@@ -192,28 +192,38 @@ export function App({
     previousListsRef.current = { files, branches, commits, stashes };
     const restore = (index: number, found: number, length: number) =>
       found >= 0 ? found : clampIndex(index, length);
-    setSelection((current) => ({
-      files: restore(
-        current.files,
-        files.findIndex((entry) => entry.path === previous.files[current.files]?.path),
-        files.length,
-      ),
-      branches: restore(
-        current.branches,
-        branches.findIndex((branch) => branch.name === previous.branches[current.branches]?.name),
-        branches.length,
-      ),
-      commits: restore(
-        current.commits,
-        commits.findIndex((commit) => commit.hash === previous.commits[current.commits]?.hash),
-        commits.length,
-      ),
-      stash: restore(
-        current.stash,
-        stashes.findIndex((stash) => stash.ref === previous.stashes[current.stash]?.ref),
-        stashes.length,
-      ),
-    }));
+    setSelection((current) => {
+      const next = {
+        files: restore(
+          current.files,
+          files.findIndex((entry) => entry.path === previous.files[current.files]?.path),
+          files.length,
+        ),
+        branches: restore(
+          current.branches,
+          branches.findIndex((branch) => branch.name === previous.branches[current.branches]?.name),
+          branches.length,
+        ),
+        commits: restore(
+          current.commits,
+          commits.findIndex((commit) => commit.hash === previous.commits[current.commits]?.hash),
+          commits.length,
+        ),
+        stash: restore(
+          current.stash,
+          stashes.findIndex((stash) => stash.ref === previous.stashes[current.stash]?.ref),
+          stashes.length,
+        ),
+      };
+      // Same indices: hand back `current` so React can bail out of the extra
+      // render this effect would otherwise add to every refresh.
+      return next.files === current.files &&
+        next.branches === current.branches &&
+        next.commits === current.commits &&
+        next.stash === current.stash
+        ? current
+        : next;
+    });
   }, [files, branches, commits, stashes]);
 
   const selectedFile = files[selection.files];

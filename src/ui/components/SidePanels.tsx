@@ -22,6 +22,19 @@ interface ListPanelProps<T> {
   onSelect: (index: number) => void;
 }
 
+// Row width budget: ListRow's shell spends 1 cell on the selection marker and 1
+// on padding (hence each panel's textWidth = width - 2); rows keep 1 trailing
+// margin cell and pay these named sections.
+const ROW_MARGIN_W = 1;
+const STATUS_PREFIX_W = 3; // "XY " porcelain letters + gap
+const HEAD_MARKER_W = 2; // "* " current-branch marker
+const GAP_W = 1; // single-cell gap between row sections
+
+/** "current/total" marker shown in a focused panel's title row. */
+function positionLabel(selectedIndex: number, length: number) {
+  return length > 0 ? `${Math.min(selectedIndex + 1, length)}/${length}` : undefined;
+}
+
 /** Render upstream divergence as the compact "↑1 ↓2" lazygit-style marker. */
 function trackGlyphs(track: Branch["track"]) {
   if (!track) {
@@ -149,21 +162,13 @@ function FilesPanelComponent({
   }, [items, status]);
 
   const renderFileRow = useCallback(
-    (entry: StatusEntry, selected: boolean, index: number) => {
+    (entry: StatusEntry, _selected: boolean, index: number) => {
       const stats = statsTexts[index] ?? { plus: "", minus: "" };
-      const statsSection = statsWidth > 0 ? statsWidth + 1 : 0;
-      const nameWidth = Math.max(1, textWidth - 1 - 3 - statsSection);
+      const statsSection = statsWidth > 0 ? statsWidth + GAP_W : 0;
+      const nameWidth = Math.max(1, textWidth - ROW_MARGIN_W - STATUS_PREFIX_W - statsSection);
       const statusText = `${entry.index}${entry.worktree}`;
       return (
-        <box
-          style={{
-            flexGrow: 1,
-            height: 1,
-            paddingLeft: 1,
-            flexDirection: "row",
-            backgroundColor: selected ? theme.panelAlt : theme.panel,
-          }}
-        >
+        <>
           <text>
             <span fg={statusCharColor(entry.index, theme)}>{statusText[0]}</span>
             <span fg={statusCharColor(entry.worktree, theme)}>{statusText[1]}</span>
@@ -177,7 +182,6 @@ function FilesPanelComponent({
                 height: 1,
                 flexDirection: "row",
                 justifyContent: "flex-end",
-                backgroundColor: selected ? theme.panelAlt : theme.panel,
               }}
             >
               <text>
@@ -187,7 +191,7 @@ function FilesPanelComponent({
               </text>
             </box>
           ) : null}
-        </box>
+        </>
       );
     },
     [statsTexts, statsWidth, textWidth, theme],
@@ -197,11 +201,7 @@ function FilesPanelComponent({
     <Panel
       focused={focused}
       hotkey="2"
-      position={
-        items.length > 0
-          ? `${Math.min(selectedIndex + 1, items.length)}/${items.length}`
-          : undefined
-      }
+      position={positionLabel(selectedIndex, items.length)}
       theme={theme}
       title="Files"
       width={width}
@@ -242,38 +242,28 @@ function BranchesPanelComponent({
   const textWidth = Math.max(1, width - 2);
 
   const renderBranchRow = useCallback(
-    (branch: Branch, selected: boolean) => {
+    (branch: Branch) => {
       const track = trackGlyphs(branch.track);
-      const trackSection = track ? measureTextWidth(track) + 1 : 0;
+      const trackSection = track ? measureTextWidth(track) + GAP_W : 0;
       // The branch name always wins space; the relative date only renders in the
       // leftover columns so short names keep their dates and long names stay legible.
-      const available = Math.max(1, textWidth - 1 - 2 - trackSection);
+      const available = Math.max(1, textWidth - ROW_MARGIN_W - HEAD_MARKER_W - trackSection);
       const nameWidth = Math.min(measureTextWidth(branch.name), Math.max(8, available - 8));
       const dateWidth = Math.min(
         measureTextWidth(branch.date),
-        Math.max(0, available - nameWidth - 1),
+        Math.max(0, available - nameWidth - GAP_W),
       );
       return (
-        <box
-          style={{
-            flexGrow: 1,
-            height: 1,
-            paddingLeft: 1,
-            flexDirection: "row",
-            backgroundColor: selected ? theme.panelAlt : theme.panel,
-          }}
-        >
-          <text>
-            <span fg={theme.accent}>{branch.isHead ? "* " : "  "}</span>
-            <span fg={branch.isHead ? theme.accent : theme.text}>
-              {padText(fitText(branch.name, nameWidth), nameWidth)}
-            </span>
-            {track ? <span fg={theme.modified}>{` ${track}`}</span> : null}
-            {dateWidth > 3 ? (
-              <span fg={theme.muted}>{` ${fitText(branch.date, dateWidth)}`}</span>
-            ) : null}
-          </text>
-        </box>
+        <text>
+          <span fg={theme.accent}>{branch.isHead ? "* " : "  "}</span>
+          <span fg={branch.isHead ? theme.accent : theme.text}>
+            {padText(fitText(branch.name, nameWidth), nameWidth)}
+          </span>
+          {track ? <span fg={theme.modified}>{` ${track}`}</span> : null}
+          {dateWidth > 3 ? (
+            <span fg={theme.muted}>{` ${fitText(branch.date, dateWidth)}`}</span>
+          ) : null}
+        </text>
       );
     },
     [textWidth, theme],
@@ -283,11 +273,7 @@ function BranchesPanelComponent({
     <Panel
       focused={focused}
       hotkey="3"
-      position={
-        items.length > 0
-          ? `${Math.min(selectedIndex + 1, items.length)}/${items.length}`
-          : undefined
-      }
+      position={positionLabel(selectedIndex, items.length)}
       theme={theme}
       title="Branches"
       width={width}
@@ -324,26 +310,16 @@ function CommitsPanelComponent({
   const textWidth = Math.max(1, width - 2);
 
   const renderCommitRow = useCallback(
-    (commit: Commit, selected: boolean) => {
+    (commit: Commit) => {
       const hashWidth = commit.shortHash.length;
-      const subjectWidth = Math.max(1, textWidth - 1 - hashWidth - 1);
+      const subjectWidth = Math.max(1, textWidth - ROW_MARGIN_W - hashWidth - GAP_W);
       return (
-        <box
-          style={{
-            flexGrow: 1,
-            height: 1,
-            paddingLeft: 1,
-            flexDirection: "row",
-            backgroundColor: selected ? theme.panelAlt : theme.panel,
-          }}
-        >
-          <text>
-            <span fg={theme.modified}>{commit.shortHash}</span>
-            <span
-              fg={theme.text}
-            >{` ${padText(fitText(commit.subject, subjectWidth), subjectWidth)}`}</span>
-          </text>
-        </box>
+        <text>
+          <span fg={theme.modified}>{commit.shortHash}</span>
+          <span
+            fg={theme.text}
+          >{` ${padText(fitText(commit.subject, subjectWidth), subjectWidth)}`}</span>
+        </text>
       );
     },
     [textWidth, theme],
@@ -353,11 +329,7 @@ function CommitsPanelComponent({
     <Panel
       focused={focused}
       hotkey="4"
-      position={
-        items.length > 0
-          ? `${Math.min(selectedIndex + 1, items.length)}/${items.length}`
-          : undefined
-      }
+      position={positionLabel(selectedIndex, items.length)}
       theme={theme}
       title="Commits"
       width={width}
@@ -394,20 +366,10 @@ function StashPanelComponent({
   const textWidth = Math.max(1, width - 2);
 
   const renderStashRow = useCallback(
-    (stash: StashEntry, selected: boolean) => {
-      const summaryWidth = Math.max(1, textWidth - 1);
+    (stash: StashEntry) => {
+      const summaryWidth = Math.max(1, textWidth - ROW_MARGIN_W);
       return (
-        <box
-          style={{
-            flexGrow: 1,
-            height: 1,
-            paddingLeft: 1,
-            flexDirection: "row",
-            backgroundColor: selected ? theme.panelAlt : theme.panel,
-          }}
-        >
-          <text fg={theme.text}>{padText(fitText(stash.summary, summaryWidth), summaryWidth)}</text>
-        </box>
+        <text fg={theme.text}>{padText(fitText(stash.summary, summaryWidth), summaryWidth)}</text>
       );
     },
     [textWidth, theme],
@@ -417,11 +379,7 @@ function StashPanelComponent({
     <Panel
       focused={focused}
       hotkey="5"
-      position={
-        items.length > 0
-          ? `${Math.min(selectedIndex + 1, items.length)}/${items.length}`
-          : undefined
-      }
+      position={positionLabel(selectedIndex, items.length)}
       theme={theme}
       title="Stash"
       width={width}

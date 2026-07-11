@@ -1,4 +1,5 @@
 import { runGitText } from "./gitRunner";
+import { parseDelimited } from "./parse";
 import type { StashEntry } from "./types";
 
 const FIELD_SEP = "\0";
@@ -7,14 +8,10 @@ const FIELD_SEP = "\0";
 export async function loadStashes(root: string): Promise<StashEntry[]> {
   const raw = await runGitText(["stash", "list", `--format=%gd%x00%gs`], { cwd: root });
 
-  return raw
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((line) => {
-      const [ref, summary] = line.split(FIELD_SEP);
-      if (!ref) {
-        return [];
-      }
-      return [{ ref, summary: summary ?? "" }];
-    });
+  return parseDelimited(raw, "\n", FIELD_SEP).flatMap(([ref, summary]) => {
+    if (!ref) {
+      return [];
+    }
+    return [{ ref, summary: summary ?? "" }];
+  });
 }

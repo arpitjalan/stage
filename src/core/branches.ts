@@ -1,4 +1,5 @@
 import { runGitText } from "./gitRunner";
+import { parseDelimited } from "./parse";
 import type { Branch } from "./types";
 
 // NUL fields / newline records: ref names and generated dates cannot contain
@@ -20,24 +21,20 @@ export async function loadBranches(root: string): Promise<Branch[]> {
     { cwd: root },
   );
 
-  return raw
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((line) => {
-      const [head, name, upstream, track, date] = line.split(FIELD_SEP);
-      if (!name || date === undefined) {
-        return [];
-      }
-      return [
-        {
-          name,
-          isHead: head === "*",
-          upstream: upstream || undefined,
-          track: parseTrack(track),
-          date,
-        },
-      ];
-    });
+  return parseDelimited(raw, "\n", FIELD_SEP).flatMap(([head, name, upstream, track, date]) => {
+    if (!name || date === undefined) {
+      return [];
+    }
+    return [
+      {
+        name,
+        isHead: head === "*",
+        upstream: upstream || undefined,
+        track: parseTrack(track),
+        date,
+      },
+    ];
+  });
 }
 
 /** Parse `%(upstream:track)` text like "[ahead 1, behind 2]" or "[gone]". */

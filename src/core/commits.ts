@@ -1,4 +1,5 @@
 import { GitError, runGitText } from "./gitRunner";
+import { parseDelimited } from "./parse";
 import type { Commit, CommitDetails } from "./types";
 
 // Records are NUL-separated (%x00 — a byte that cannot appear inside a commit
@@ -41,17 +42,14 @@ export async function loadCommits(root: string, ref?: string, limit = 300): Prom
       { cwd: root },
     );
 
-    const commits = raw
-      .split(RECORD_SEP)
-      .map((record) => (record.startsWith("\n") ? record.slice(1) : record))
-      .filter(Boolean)
-      .flatMap((record) => {
-        const [hash, shortHash, date, subject] = record.split(FIELD_SEP);
+    const commits = parseDelimited(raw, RECORD_SEP, FIELD_SEP).flatMap(
+      ([hash, shortHash, date, subject]) => {
         if (!hash || !shortHash) {
           return [];
         }
         return [{ hash, shortHash, date: date ?? "", subject: subject ?? "" }];
-      });
+      },
+    );
 
     if (oid) {
       logCache.set(cacheKey, { oid, commits });

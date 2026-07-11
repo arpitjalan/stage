@@ -1,5 +1,6 @@
 import { HELP_SECTIONS, KEY_BINDINGS, type KeyHint } from "../keys";
 import { fitText, padText } from "../../lib/text";
+import { scrollboxChrome } from "../lib/scroll";
 import type { StageTheme } from "../theme";
 import { ModalFrame } from "./Modals";
 
@@ -45,18 +46,7 @@ export function HelpModal({
         </text>
         <text fg={theme.muted}>[Esc]</text>
       </box>
-      <scrollbox
-        width="100%"
-        style={{ flexGrow: 1, flexBasis: 0 }}
-        focused={false}
-        scrollY={true}
-        rootOptions={{ backgroundColor: theme.panel }}
-        wrapperOptions={{ backgroundColor: theme.panel }}
-        viewportOptions={{ backgroundColor: theme.panel }}
-        contentOptions={{ backgroundColor: theme.panel }}
-        verticalScrollbarOptions={{ visible: false }}
-        horizontalScrollbarOptions={{ visible: false }}
-      >
+      <scrollbox width="100%" style={{ flexGrow: 1, flexBasis: 0 }} {...scrollboxChrome(theme)}>
         <box style={{ width: "100%", flexDirection: "column" }}>
           {GROUPS.map((group) => (
             <box key={group.title} style={{ width: "100%", flexDirection: "column" }}>

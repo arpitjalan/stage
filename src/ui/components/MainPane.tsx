@@ -1,7 +1,7 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { HunkReviewStream, type HunkDiffFile } from "hunkdiff/opentui";
 import { memo, useEffect, useMemo, type RefObject } from "react";
-import { scrollRowIntoView } from "../lib/scroll";
+import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
 import { fitText, padText } from "../../lib/text";
 import type { Commit, CommitDetails } from "../../core/types";
 import type { StageTheme } from "../theme";
@@ -18,6 +18,9 @@ export type MainContent =
   | { kind: "diff"; title: string; sections: DiffSection[] }
   | { kind: "commit"; title: string; details: CommitDetails; files: HunkDiffFile[] }
   | { kind: "log"; title: string; commits: Commit[] };
+
+/** Log-row cells outside the subject: selection marker + hash gap + date gap + margin. */
+const LOG_ROW_CHROME_W = 4;
 
 function contentStats(content: MainContent) {
   const files =
@@ -90,16 +93,7 @@ function MainPaneComponent({
 
   // In the log view, keep the cherry-pick cursor row visible (rows are 1 cell high
   // starting at the top of the scroll content).
-  useEffect(() => {
-    if (content.kind !== "log") {
-      return;
-    }
-    const scrollBox = scrollRef.current;
-    if (!scrollBox) {
-      return;
-    }
-    scrollRowIntoView(scrollBox, logCursor);
-  }, [logCursor, content.kind, scrollRef]);
+  useScrollRowIntoView(scrollRef, logCursor, { enabled: content.kind === "log" });
 
   return (
     <box
@@ -128,15 +122,8 @@ function MainPaneComponent({
         ref={scrollRef}
         width="100%"
         style={{ flexGrow: 1, flexBasis: 0 }}
-        focused={false}
-        scrollY={true}
         viewportCulling={true}
-        rootOptions={{ backgroundColor: theme.panel }}
-        wrapperOptions={{ backgroundColor: theme.panel }}
-        viewportOptions={{ backgroundColor: theme.panel }}
-        contentOptions={{ backgroundColor: theme.panel }}
-        verticalScrollbarOptions={{ visible: false }}
-        horizontalScrollbarOptions={{ visible: false }}
+        {...scrollboxChrome(theme)}
       >
         <box style={{ width: "100%", flexDirection: "column" }}>
           {content.kind === "empty" ? (
@@ -212,7 +199,7 @@ function MainPaneComponent({
                 const dateWidth = Math.min(16, commit.date.length);
                 const subjectWidth = Math.max(
                   1,
-                  contentWidth - commit.shortHash.length - dateWidth - 4,
+                  contentWidth - commit.shortHash.length - dateWidth - LOG_ROW_CHROME_W,
                 );
                 return (
                   <box

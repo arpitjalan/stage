@@ -1,8 +1,8 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { memo, useEffect, useMemo, type RefObject } from "react";
+import { memo, useMemo, type RefObject } from "react";
 import type { ParsedPatch } from "../../core/patch";
 import { fitText, padText } from "../../lib/text";
-import { scrollRowIntoView } from "../lib/scroll";
+import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
 import type { StageTheme } from "../theme";
 
 /** Right-pane chrome for staging mode: title row + scrollbox hosting the editor. */
@@ -49,15 +49,8 @@ export function StagingPane({
         ref={scrollRef}
         width="100%"
         style={{ flexGrow: 1, flexBasis: 0 }}
-        focused={false}
-        scrollY={true}
         viewportCulling={true}
-        rootOptions={{ backgroundColor: theme.panel }}
-        wrapperOptions={{ backgroundColor: theme.panel }}
-        viewportOptions={{ backgroundColor: theme.panel }}
-        contentOptions={{ backgroundColor: theme.panel }}
-        verticalScrollbarOptions={{ visible: false }}
-        horizontalScrollbarOptions={{ visible: false }}
+        {...scrollboxChrome(theme)}
       >
         <PatchEditor
           cursor={cursor}
@@ -154,13 +147,7 @@ export function PatchEditor({
   const textWidth = Math.max(1, width - (numberWidth * 2 + 5));
 
   // Keep the cursor row visible, mirroring the sidebar list behavior.
-  useEffect(() => {
-    const scrollBox = scrollRef.current;
-    if (!scrollBox) {
-      return;
-    }
-    scrollRowIntoView(scrollBox, cursor);
-  }, [cursor, scrollRef]);
+  useScrollRowIntoView(scrollRef, cursor);
 
   return (
     <box style={{ width: "100%", flexDirection: "column" }}>

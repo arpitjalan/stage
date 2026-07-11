@@ -21,6 +21,15 @@ function modalGeometry(
 }
 
 /**
+ * Inner text width for a modal of the given design width: ModalFrame spends 2
+ * cells on border and 2 on padding, and clamps to terminalWidth - 2 on narrow
+ * terminals (mirroring modalGeometry).
+ */
+function modalTextWidth(designWidth: number, terminalWidth: number) {
+  return Math.max(1, Math.min(designWidth, terminalWidth - 2) - 4);
+}
+
+/**
  * Shared modal chrome: the full-screen click-to-dismiss backdrop plus the
  * centered bordered frame. Every modal renders inside this — the chrome
  * (z-order, dismissal, clamping) lives in exactly one place.
@@ -95,7 +104,7 @@ export function ConfirmModal({
   title,
   onCancel,
 }: ModalProps & { message: string; title: string }) {
-  const textWidth = Math.max(1, Math.min(56, terminalWidth - 2) - 4);
+  const textWidth = modalTextWidth(56, terminalWidth);
 
   return (
     <ModalFrame
@@ -144,7 +153,7 @@ export function MenuModal({
   title: string;
   onPick: (index: number) => void;
 }) {
-  const textWidth = Math.max(1, Math.min(56, terminalWidth - 2) - 4);
+  const textWidth = modalTextWidth(56, terminalWidth);
 
   return (
     <ModalFrame
@@ -209,7 +218,7 @@ export function InputModal({
   onSubmit: (value: string) => void;
 }) {
   const [value, setValue] = useState(initialValue);
-  const textWidth = Math.max(1, Math.min(60, terminalWidth - 2) - 4);
+  const textWidth = modalTextWidth(60, terminalWidth);
 
   return (
     <ModalFrame
@@ -273,7 +282,7 @@ export function CommitModal({
   onSubmit: (message: string) => void;
 }) {
   const textareaRef = useRef<TextareaRenderable | null>(null);
-  const textWidth = Math.max(1, Math.min(72, terminalWidth - 2) - 4);
+  const textWidth = modalTextWidth(72, terminalWidth);
 
   const submit = () => {
     const message = (textareaRef.current?.plainText ?? "").trim();

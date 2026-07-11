@@ -1,7 +1,7 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { memo, useEffect, useRef, type ReactNode } from "react";
+import { memo, useRef, type ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
-import { scrollRowIntoView } from "../lib/scroll";
+import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
 import type { StageTheme } from "../theme";
 
 /**
@@ -83,29 +83,15 @@ export function SelectableList<T>({
   onSelect: (index: number) => void;
 }) {
   const scrollRef = useRef<ScrollBoxRenderable | null>(null);
-
-  useEffect(() => {
-    const scrollBox = scrollRef.current;
-    if (!scrollBox || selectedIndex < 0) {
-      return;
-    }
-    scrollRowIntoView(scrollBox, selectedIndex);
-  }, [selectedIndex, items.length]);
+  useScrollRowIntoView(scrollRef, selectedIndex, { contentVersion: items.length });
 
   return (
     <scrollbox
       ref={scrollRef}
       width="100%"
       style={{ flexGrow: 1, flexBasis: 0 }}
-      focused={false}
-      scrollY={true}
       viewportCulling={true}
-      rootOptions={{ backgroundColor: theme.panel }}
-      wrapperOptions={{ backgroundColor: theme.panel }}
-      viewportOptions={{ backgroundColor: theme.panel }}
-      contentOptions={{ backgroundColor: theme.panel }}
-      verticalScrollbarOptions={{ visible: false }}
-      horizontalScrollbarOptions={{ visible: false }}
+      {...scrollboxChrome(theme)}
     >
       <box style={{ width: "100%", flexDirection: "column" }}>
         {items.map((item, index) => (
@@ -116,9 +102,7 @@ export function SelectableList<T>({
             selected={index === selectedIndex}
             focused={focused}
             theme={theme}
-            renderItem={
-              renderItem as (item: unknown, selected: boolean, index: number) => ReactNode
-            }
+            renderItem={renderItem}
             onSelect={onSelect}
           />
         ))}
@@ -131,9 +115,11 @@ export function SelectableList<T>({
  * One list row, memoized so moving the selection reconciles only the two rows
  * whose `selected` flag flipped instead of rebuilding hundreds of row trees on
  * every keystroke. Effective only while the parent passes a stable renderItem
- * (the panels wrap theirs in useCallback).
+ * (the panels wrap theirs in useCallback). Owns the row shell — the 1-cell
+ * selection marker, padding, and selected background — so renderItem returns
+ * content only.
  */
-const ListRow = memo(function ListRow({
+function ListRowComponent<T>({
   item,
   index,
   selected,
@@ -142,12 +128,12 @@ const ListRow = memo(function ListRow({
   renderItem,
   onSelect,
 }: {
-  item: unknown;
+  item: T;
   index: number;
   selected: boolean;
   focused: boolean;
   theme: StageTheme;
-  renderItem: (item: unknown, selected: boolean, index: number) => ReactNode;
+  renderItem: (item: T, selected: boolean, index: number) => ReactNode;
   onSelect: (index: number) => void;
 }) {
   return (
@@ -167,10 +153,14 @@ const ListRow = memo(function ListRow({
           backgroundColor: selected ? (focused ? theme.accent : theme.border) : theme.panel,
         }}
       />
-      {renderItem(item, selected, index)}
+      <box style={{ flexGrow: 1, height: 1, paddingLeft: 1, flexDirection: "row" }}>
+        {renderItem(item, selected, index)}
+      </box>
     </box>
   );
-});
+}
+
+const ListRow = memo(ListRowComponent) as typeof ListRowComponent;
 
 /** Muted one-line placeholder for empty or loading panels. */
 export function PanelMessage({
