@@ -19,8 +19,12 @@ import type {
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
 import {
+  filterPanelItems,
   INITIAL_SELECTION,
+  LIST_PANEL_ORDER,
+  NO_FILTERS,
   restoreSelection,
+  type PanelFilters,
   type PanelItems,
   type ListPanelId,
   type PanelSelection,
@@ -86,6 +90,7 @@ export function App({
   const terminal = useTerminalDimensions();
   const mainScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const stagingScrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const helpScrollRef = useRef<ScrollBoxRenderable | null>(null);
 
   // ── data ────────────────────────────────────────────────────────────────────
 
@@ -186,17 +191,29 @@ export function App({
     () => ({ files, branches, commits, stash: stashes }),
     [files, branches, commits, stashes],
   );
-  const previousItemsRef = useRef(panelItems);
+
+  // `/` filters: one live query per panel, narrowing as the user types. All
+  // selection machinery below operates on the NARROWED lists, so every action
+  // (stage, checkout, drop…) targets exactly what the user sees. A watcher
+  // refresh recomputes visibleItems with the same query, so filters survive it.
+  const [panelFilters, setPanelFilters] = useState<PanelFilters>(NO_FILTERS);
+  const [filterEditing, setFilterEditing] = useState<ListPanelId | null>(null);
+  const visibleItems = useMemo(
+    () => filterPanelItems(panelItems, panelFilters),
+    [panelItems, panelFilters],
+  );
+
+  const previousItemsRef = useRef(visibleItems);
   useEffect(() => {
     const previous = previousItemsRef.current;
-    previousItemsRef.current = panelItems;
-    setSelection((current) => restoreSelection(current, previous, panelItems));
-  }, [panelItems]);
+    previousItemsRef.current = visibleItems;
+    setSelection((current) => restoreSelection(current, previous, visibleItems));
+  }, [visibleItems]);
 
-  const selectedFile = files[selection.files];
-  const selectedBranch = branches[selection.branches];
-  const selectedCommit = commits[selection.commits];
-  const selectedStash = stashes[selection.stash];
+  const selectedFile = visibleItems.files[selection.files];
+  const selectedBranch = visibleItems.branches[selection.branches];
+  const selectedCommit = visibleItems.commits[selection.commits];
+  const selectedStash = visibleItems.stash[selection.stash];
   const stagedCount = status ? statusCounts(status.entries).staged : 0;
 
   // ── controller context ──────────────────────────────────────────────────────
@@ -280,6 +297,8 @@ export function App({
   const fileActions = useFileActions(ctx, {
     selectedEntry: () => selectedFile,
     files: () => files,
+    visibleFiles: () => visibleItems.files,
+    filesFiltered: () => panelFilters.files !== "",
   });
 
   const branchActions = useBranchActions(ctx, {
@@ -303,7 +322,10 @@ export function App({
     const requestId = (contentRequestRef.current += 1);
     // While the staging editor covers the main pane, rebuilding its content is
     // wasted git spawns; reload once on exit (staging.staging is a dependency).
-    if (staging.staging) {
+    // Ditto while a filter input is narrowing live: the selection shifts per
+    // keystroke, and a git spawn per typed character is jank — rebuild once
+    // when editing ends (filterEditing is a dependency).
+    if (staging.staging || filterEditing !== null) {
       return;
     }
     void (async () => {
@@ -334,6 +356,7 @@ export function App({
     repo.root,
     refreshToken,
     staging.staging,
+    filterEditing,
     files,
     status === null,
     selectedFile?.path,
@@ -362,6 +385,9 @@ export function App({
   const focusPanel = useCallback((panel: PanelId) => {
     setFocus(panel);
     setContentSource(panel);
+    // Moving focus (keys or mouse) closes an open filter input, keeping its
+    // query — the "apply" semantics, so no half-edited input lingers offscreen.
+    setFilterEditing(null);
   }, []);
 
   const focusMain = useCallback(() => setFocus("main"), []);
@@ -398,6 +424,19 @@ export function App({
     >;
   }, [focusPanel]);
 
+  // Per-panel filter onInput handlers, created once: filter state reaches the
+  // memoized panels as primitives, so an unchanged panel never re-renders.
+  const filterInputHandlers = useMemo(
+    () =>
+      Object.fromEntries(
+        LIST_PANEL_ORDER.map((panel) => [
+          panel,
+          (value: string) => setPanelFilters((current) => ({ ...current, [panel]: value })),
+        ]),
+      ) as Record<ListPanelId, (value: string) => void>,
+    [],
+  );
+
   const cyclePanel = (direction: 1 | -1) => {
     const current: PanelId = focus === "main" ? contentSource : focus;
     const index = PANEL_ORDER.indexOf(current);
@@ -410,7 +449,7 @@ export function App({
       return;
     }
     const key: ListPanelId = panel;
-    const length = panelItems[key].length;
+    const length = visibleItems[key].length;
     if (length === 0) {
       return;
     }
@@ -514,6 +553,41 @@ export function App({
       setLogCursor(0);
       setFocus("main");
     },
+    "list.filter": () => {
+      if (focus !== "main" && focus !== "status") {
+        setFilterEditing(focus);
+      }
+    },
+    "list.clearFilter": () => {
+      if (focus !== "main" && focus !== "status" && panelFilters[focus].trim() !== "") {
+        setPanelFilters((current) => ({ ...current, [focus]: "" }));
+      }
+    },
+
+    "filter.apply": () => {
+      if (filterEditing) {
+        const panel = filterEditing;
+        // Commit the trimmed form so the indicator/clear guards and the
+        // matcher (which trims) can never disagree about "filter active".
+        setPanelFilters((current) => ({ ...current, [panel]: current[panel].trim() }));
+      }
+      setFilterEditing(null);
+    },
+    "filter.clear": () => {
+      if (filterEditing) {
+        const panel = filterEditing;
+        setPanelFilters((current) => ({ ...current, [panel]: "" }));
+        setFilterEditing(null);
+      }
+    },
+    "filter.dismiss": () => {
+      // Reads the query from BEFORE this keystroke: a backspace that deleted
+      // the last character no-ops here (the input consumed it), so only a
+      // backspace on an already-empty query dismisses the filter.
+      if (filterEditing && panelFilters[filterEditing] === "") {
+        setFilterEditing(null);
+      }
+    },
 
     "global.commit": () => void commitCtl.openCommitModal(false),
     "global.amend": () => void commitCtl.openCommitModal(true),
@@ -538,7 +612,18 @@ export function App({
     // One modal gate: the active modal owns the keyboard.
     if (activeModal) {
       switch (activeModal.kind) {
-        case "help":
+        case "help": {
+          // The reference outgrows short terminals; j/k (live bindings, so
+          // overrides apply) scroll it.
+          const helpScroll = helpScrollRef.current;
+          if (helpScroll && matchesBindingId("list.down", key)) {
+            helpScroll.scrollTo(helpScroll.scrollTop + 1);
+            return;
+          }
+          if (helpScroll && matchesBindingId("list.up", key)) {
+            helpScroll.scrollTo(Math.max(0, helpScroll.scrollTop - 1));
+            return;
+          }
           // Fixed close keys plus the live help/quit bindings, so a remapped
           // help key toggles the modal closed too.
           if (
@@ -552,6 +637,7 @@ export function App({
             closeModal();
           }
           return;
+        }
         case "commit":
         case "input":
           // The focused textarea/input owns every key; esc/submit are inline.
@@ -600,6 +686,7 @@ export function App({
       focus,
       mainIsLog,
       inConflict,
+      filterEditing: filterEditing !== null,
     })) {
       for (const binding of KEY_BINDINGS[context]) {
         if (matchesKey(binding, key)) {
@@ -644,9 +731,19 @@ export function App({
   // the four chain inputs: staging cursor moves and data refreshes re-render
   // App but never change which hints apply.
   const stagingOpen = staging.staging !== null;
+  const filterOpen = filterEditing !== null;
   const activeHints = useMemo(
-    () => footerHints(contextChain({ staging: stagingOpen, focus, mainIsLog, inConflict })),
-    [stagingOpen, focus, mainIsLog, inConflict],
+    () =>
+      footerHints(
+        contextChain({
+          staging: stagingOpen,
+          focus,
+          mainIsLog,
+          inConflict,
+          filterEditing: filterOpen,
+        }),
+      ),
+    [stagingOpen, filterOpen, focus, mainIsLog, inConflict],
   );
 
   return (
@@ -670,8 +767,11 @@ export function App({
           />
           <FilesPanel
             focused={focus === "files"}
-            items={files}
+            items={visibleItems.files}
             selectedIndex={selection.files}
+            filterQuery={panelFilters.files}
+            filterEditing={filterEditing === "files"}
+            onFilterInput={filterInputHandlers.files}
             status={status}
             theme={theme}
             width={sidebarWidth}
@@ -680,8 +780,11 @@ export function App({
           />
           <BranchesPanel
             focused={focus === "branches"}
-            items={branches}
+            items={visibleItems.branches}
             selectedIndex={selection.branches}
+            filterQuery={panelFilters.branches}
+            filterEditing={filterEditing === "branches"}
+            onFilterInput={filterInputHandlers.branches}
             theme={theme}
             width={sidebarWidth}
             onFocus={panelCallbacks.branches.onFocus}
@@ -689,8 +792,11 @@ export function App({
           />
           <CommitsPanel
             focused={focus === "commits"}
-            items={commits}
+            items={visibleItems.commits}
             selectedIndex={selection.commits}
+            filterQuery={panelFilters.commits}
+            filterEditing={filterEditing === "commits"}
+            onFilterInput={filterInputHandlers.commits}
             theme={theme}
             width={sidebarWidth}
             onFocus={panelCallbacks.commits.onFocus}
@@ -698,8 +804,11 @@ export function App({
           />
           <StashPanel
             focused={focus === "stash"}
-            items={stashes}
+            items={visibleItems.stash}
             selectedIndex={selection.stash}
+            filterQuery={panelFilters.stash}
+            filterEditing={filterEditing === "stash"}
+            onFilterInput={filterInputHandlers.stash}
             theme={theme}
             width={sidebarWidth}
             onFocus={panelCallbacks.stash.onFocus}
@@ -744,6 +853,7 @@ export function App({
 
       {activeModal?.kind === "help" ? (
         <HelpModal
+          scrollRef={helpScrollRef}
           terminalHeight={terminal.height}
           terminalWidth={terminal.width}
           theme={theme}

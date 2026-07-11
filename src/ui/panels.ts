@@ -28,6 +28,8 @@ interface PanelDef<Id extends ListPanelId> {
   emptyText: string;
   /** Identity key: what "the same item" means across refreshes (selection restore). */
   itemKey: (item: PanelItems[Id][number]) => string;
+  /** The text a `/` filter matches against. */
+  filterText: (item: PanelItems[Id][number]) => string;
 }
 
 /**
@@ -45,24 +47,28 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     flexGrow: 4,
     emptyText: "working tree clean",
     itemKey: (entry) => entry.path,
+    filterText: (entry) => entry.path,
   },
   branches: {
     title: "Branches",
     flexGrow: 3,
     emptyText: "no branches",
     itemKey: (branch) => branch.name,
+    filterText: (branch) => branch.name,
   },
   commits: {
     title: "Commits",
     flexGrow: 4,
     emptyText: "no commits yet",
     itemKey: (commit) => commit.hash,
+    filterText: (commit) => `${commit.shortHash} ${commit.subject}`,
   },
   stash: {
     title: "Stash",
     flexGrow: 2,
     emptyText: "no stashes",
     itemKey: (stash) => stash.ref,
+    filterText: (stash) => stash.summary,
   },
 };
 
@@ -72,6 +78,31 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
  */
 export function panelHotkey(id: PanelId): string | null {
   return panelJumpDisplay(PANEL_ORDER.indexOf(id));
+}
+
+/** One live `/` filter query per list panel ("" = none). */
+export type PanelFilters = Record<ListPanelId, string>;
+
+export const NO_FILTERS: PanelFilters = { files: "", branches: "", commits: "", stash: "" };
+
+/**
+ * Narrow every panel's items to its filter query (case-insensitive substring
+ * over the registry's filterText). Panels with an empty query keep their
+ * original array identity, so memoized panels skip re-renders.
+ */
+export function filterPanelItems(items: PanelItems, filters: PanelFilters): PanelItems {
+  const visible = { ...items };
+  for (const id of LIST_PANEL_ORDER) {
+    const query = filters[id].trim().toLowerCase();
+    if (query === "") {
+      continue;
+    }
+    const filterText = PANEL_DEFS[id].filterText as (item: unknown) => string;
+    visible[id] = (items[id] as unknown[]).filter((item) =>
+      filterText(item).toLowerCase().includes(query),
+    ) as never;
+  }
+  return visible;
 }
 
 /**

@@ -59,6 +59,7 @@ Press `?` in the app for the always-current reference. Highlights:
 | Context | Keys |
 |---|---|
 | Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `r` refresh · `?` help · `q` quit |
+| Panels | `/` filter (list narrows as you type) · `enter` keep filter · `esc` clear · backspace past empty dismisses |
 | Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks |
 | Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `]/[` hunk · `tab` staged side · `esc` back |
 | Branches | `space` checkout · `n` new · `d` delete · `R` rename · `m` merge · `p`/`P` pull/push · `f` fetch · `enter` browse log |

@@ -1,3 +1,5 @@
+import type { ScrollBoxRenderable } from "@opentui/core";
+import type { RefObject } from "react";
 import { bindingDisplay, HELP_SECTIONS, KEY_BINDINGS, type KeyHint } from "../keys";
 import { fitText, padText } from "../../lib/text";
 import { scrollboxChrome } from "../lib/scroll";
@@ -20,11 +22,14 @@ function helpGroups(): Array<{ title: string; hints: Array<KeyHint & { id: strin
 
 /** Centered keybinding reference, framed like hunk's dialogs. */
 export function HelpModal({
+  scrollRef,
   terminalHeight,
   terminalWidth,
   theme,
   onClose,
 }: {
+  /** Driven by the shell's keymap (j/k) — content can outgrow short terminals. */
+  scrollRef: RefObject<ScrollBoxRenderable | null>;
   terminalHeight: number;
   terminalWidth: number;
   theme: StageTheme;
@@ -52,7 +57,12 @@ export function HelpModal({
         </text>
         <text fg={theme.muted}>[Esc]</text>
       </box>
-      <scrollbox width="100%" style={{ flexGrow: 1, flexBasis: 0 }} {...scrollboxChrome(theme)}>
+      <scrollbox
+        ref={scrollRef}
+        width="100%"
+        style={{ flexGrow: 1, flexBasis: 0 }}
+        {...scrollboxChrome(theme)}
+      >
         <box style={{ width: "100%", flexDirection: "column" }}>
           {groups.map((group) => (
             <box key={group.title} style={{ width: "100%", flexDirection: "column" }}>

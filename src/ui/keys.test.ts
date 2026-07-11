@@ -48,7 +48,7 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
   const handlerIds = new Set(
     [
       ...(appSource + controllerSources).matchAll(
-        /"((?:staging|files|branches|commits|stash|list|main|log|global|op)\.[a-zA-Z]+)":/g,
+        /"((?:staging|filter|files|branches|commits|stash|list|main|log|global|op)\.[a-zA-Z]+)":/g,
       ),
     ].map((match) => match[1]!),
   );
@@ -243,6 +243,19 @@ describe("contextChain", () => {
     expect(
       contextChain({ staging: false, focus: "main", mainIsLog: true, inConflict: false }),
     ).toEqual(["log", "global"]);
+  });
+
+  test("a focused filter input isolates the whole chain", () => {
+    const chain = contextChain({
+      staging: false,
+      focus: "files",
+      mainIsLog: false,
+      inConflict: false,
+      filterEditing: true,
+    });
+    expect(chain).toEqual(["filter"]);
+    const hints = footerHints(chain);
+    expect(hints.map((hint) => hint.label)).toEqual(["apply", "clear"]);
   });
 });
 

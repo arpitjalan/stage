@@ -168,7 +168,12 @@ describe("modals and help", () => {
     await app.press("?");
     const frame = await app.waitForText("keyboard reference");
     expect(frame).toContain("Files panel");
-    expect(frame).toContain("Staging editor");
+    expect(frame).toContain("Filter input");
+    // The reference outgrows the default test terminal; j scrolls the rest in.
+    for (let step = 0; step < 12; step += 1) {
+      await app.press("j");
+    }
+    await app.waitForText("Staging editor");
     await app.press("");
     await app.waitForGone("keyboard reference");
   });

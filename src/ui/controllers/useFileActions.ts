@@ -16,7 +16,14 @@ import type { BindingHandlers, ControllerContext } from "./context";
  */
 export function useFileActions(
   ctx: ControllerContext,
-  deps: { selectedEntry: () => StatusEntry | undefined; files: () => StatusEntry[] },
+  deps: {
+    selectedEntry: () => StatusEntry | undefined;
+    /** The FULL working-tree list (stashing is whole-tree by nature). */
+    files: () => StatusEntry[];
+    /** What the files panel currently shows (narrowed by an active filter). */
+    visibleFiles: () => StatusEntry[];
+    filesFiltered: () => boolean;
+  },
 ) {
   const toggleFileStaged = (entry: StatusEntry) => {
     if (entry.isUntracked || entry.worktree !== ".") {
@@ -33,10 +40,32 @@ export function useFileActions(
   };
 
   const toggleAllStaged = () => {
-    const anyUnstaged = deps.files().some((entry) => entry.isUntracked || entry.worktree !== ".");
-    return anyUnstaged
-      ? ctx.runAction("staging", "staged all changes", () => stageAll(ctx.repo.root))
-      : ctx.runAction("unstaging", "unstaged all changes", () => unstageAll(ctx.repo.root));
+    // "All" means what the user can SEE: with a filter active, both the toggle
+    // direction and the affected files come from the narrowed list, never from
+    // hidden entries.
+    const visible = deps.visibleFiles();
+    const anyUnstaged = visible.some((entry) => entry.isUntracked || entry.worktree !== ".");
+    if (!deps.filesFiltered()) {
+      return anyUnstaged
+        ? ctx.runAction("staging", "staged all changes", () => stageAll(ctx.repo.root))
+        : ctx.runAction("unstaging", "unstaged all changes", () => unstageAll(ctx.repo.root));
+    }
+    const targets = anyUnstaged
+      ? visible.filter((entry) => entry.isUntracked || entry.worktree !== ".")
+      : visible.filter((entry) => entry.index !== ".");
+    if (targets.length === 0) {
+      return Promise.resolve();
+    }
+    const plural = targets.length === 1 ? "file" : "files";
+    return ctx.runAction(
+      anyUnstaged ? "staging" : "unstaging",
+      `${anyUnstaged ? "staged" : "unstaged"} ${targets.length} matching ${plural}`,
+      async () => {
+        for (const entry of targets) {
+          await (anyUnstaged ? stageFile(ctx.repo.root, entry) : unstageFile(ctx.repo.root, entry));
+        }
+      },
+    );
   };
 
   const confirmDiscardFile = (entry: StatusEntry) => {

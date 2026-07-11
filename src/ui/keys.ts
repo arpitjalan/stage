@@ -14,6 +14,7 @@ export const PANEL_ORDER: PanelId[] = ["status", "files", "branches", "commits",
 export type KeyContext =
   | "conflict"
   | "staging"
+  | "filter"
   | "log"
   | "main"
   | "files"
@@ -30,6 +31,8 @@ export type SpecialKeyName =
   | "escape"
   | "space"
   | "tab"
+  | "backspace"
+  | "delete"
   | "up"
   | "down"
   | "left"
@@ -105,6 +108,8 @@ const SPECIAL_LABELS: Record<SpecialKeyName, string> = {
   escape: "esc",
   space: "space",
   tab: "tab",
+  backspace: "bksp",
+  delete: "del",
   up: "↑",
   down: "↓",
   left: "←",
@@ -180,6 +185,25 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     conflict: [
       { id: "op.continue", keys: [sh("c")], label: "continue" },
       { id: "op.abort", keys: [ch("x")], label: "abort" },
+    ],
+
+    // The whole chain while a filter input is focused: printable keys belong
+    // to the input, so nothing else may be reachable (same isolation idea as
+    // staging) and the footer shows exactly what works.
+    filter: [
+      { id: "filter.apply", keys: [sp("enter")], label: "apply" },
+      { id: "filter.clear", keys: [sp("escape")], label: "clear" },
+      // Backspacing past an empty query dismisses the input (handler no-ops
+      // while text remains — the input consumes the deletion); conditional, so
+      // it stays out of the footer/help.
+      {
+        id: "filter.dismiss",
+        keys: [sp("backspace"), sp("delete")],
+        label: "close",
+        footer: false,
+        help: false,
+      },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
     staging: [
@@ -290,6 +314,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "list.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
       { id: "list.last", keys: LAST, label: "last", footer: false, help: false },
       { id: "list.open", keys: [sp("enter"), ch("l"), sp("right")], label: "focus diff" },
+      { id: "list.filter", keys: [ch("/")], label: "filter", footer: false },
+      // Only meaningful while a committed filter is active (handler no-ops
+      // otherwise), so it stays out of the footer to keep hints truthful.
+      { id: "list.clearFilter", keys: [sp("escape")], label: "clear filter", footer: false },
     ],
 
     global: [
@@ -325,6 +353,8 @@ const NOTATION_SPECIALS: Record<string, SpecialKeyName> = {
   escape: "escape",
   space: "space",
   tab: "tab",
+  backspace: "backspace",
+  delete: "delete",
   up: "up",
   down: "down",
   left: "left",
@@ -532,7 +562,13 @@ export function contextChain(state: {
   focus: FocusArea;
   mainIsLog: boolean;
   inConflict: boolean;
+  filterEditing?: boolean;
 }): KeyContext[] {
+  // A focused filter input owns every printable key; only its own apply/clear
+  // rows exist so no stray keystroke can reach panel actions.
+  if (state.filterEditing) {
+    return ["filter"];
+  }
   // Staging swallows everything except its own rows (which include help and
   // ctrl+c). One exception: during a paused conflict, C/x must stay reachable —
   // the staging editor is exactly where conflicts get resolved. Neither key
@@ -591,6 +627,7 @@ export function footerHints(chain: KeyContext[]): KeyHint[] {
 export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Global", context: "global" },
   { title: "Panels (shared)", context: "list" },
+  { title: "Filter input (/ in a panel)", context: "filter" },
   { title: "Files panel", context: "files" },
   { title: "Staging editor (enter on a file)", context: "staging" },
   { title: "Branches panel", context: "branches" },

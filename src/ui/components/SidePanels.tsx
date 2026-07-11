@@ -17,6 +17,10 @@ interface ListPanelProps<T> {
   focused: boolean;
   items: T[];
   selectedIndex: number;
+  /** Live `/` filter state, as primitives so memoized panels compare by value. */
+  filterQuery: string;
+  filterEditing: boolean;
+  onFilterInput: (value: string) => void;
   theme: StageTheme;
   width: number;
   onFocus: () => void;
@@ -141,6 +145,9 @@ function ListPanelComponent<Id extends ListPanelId>({
   focused,
   items,
   selectedIndex,
+  filterQuery,
+  filterEditing,
+  onFilterInput,
   theme,
   width,
   onFocus,
@@ -153,6 +160,9 @@ function ListPanelComponent<Id extends ListPanelId>({
   focused: boolean;
   items: PanelItems[Id];
   selectedIndex: number;
+  filterQuery: string;
+  filterEditing: boolean;
+  onFilterInput: (value: string) => void;
   theme: StageTheme;
   width: number;
   onFocus: () => void;
@@ -160,6 +170,9 @@ function ListPanelComponent<Id extends ListPanelId>({
   renderItem: (item: PanelItems[Id][number], selected: boolean, index: number) => ReactNode;
 }) {
   const def = PANEL_DEFS[id];
+  // The effective query is TRIMMED (matching filterPanelItems), so an
+  // all-whitespace query never shows an indicator for a filter doing nothing.
+  const filterActive = filterEditing || filterQuery.trim() !== "";
   return (
     <Panel
       focused={focused}
@@ -171,8 +184,29 @@ function ListPanelComponent<Id extends ListPanelId>({
       flexGrow={def.flexGrow}
       onFocus={onFocus}
     >
+      {filterActive ? (
+        <box style={{ width: "100%", height: 1, paddingLeft: 2, flexDirection: "row" }}>
+          <text fg={theme.accent}>/</text>
+          {filterEditing ? (
+            <input
+              width={Math.max(1, width - 4)}
+              value={filterQuery}
+              focused={true}
+              backgroundColor={theme.panelAlt}
+              textColor={theme.text}
+              onInput={onFilterInput}
+            />
+          ) : (
+            <text fg={theme.muted}>{fitText(filterQuery.trim(), Math.max(1, width - 4))}</text>
+          )}
+        </box>
+      ) : null}
       {items.length === 0 ? (
-        <PanelMessage text={emptyText ?? def.emptyText} theme={theme} width={width} />
+        <PanelMessage
+          text={filterActive ? "no matches" : (emptyText ?? def.emptyText)}
+          theme={theme}
+          width={width}
+        />
       ) : (
         <SelectableList
           items={items}
