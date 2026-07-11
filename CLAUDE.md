@@ -1,0 +1,113 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+```bash
+bun start                  # run the TUI (must be inside a git repository)
+bun run dev                # watch mode
+bun run typecheck          # tsc --noEmit
+bun test                   # all tests
+bun test src/core/patch.test.ts                    # one file
+bun test --test-name-pattern "whole hunk"          # one test by name
+```
+
+Tests are real-thing tests, never mocks:
+- `src/core/*.test.ts` — **golden tests against real git**: throwaway repos under the
+  OS temp dir, engine output run through actual `git apply`/`git rebase`, assertions
+  on the resulting index/worktree. New patch-engine or rebase behavior needs one.
+- `src/ui/keys.test.ts` includes the **table↔handler exhaustiveness test**: every
+  binding id must have a handler and vice versa — a typo'd id fails CI. Footer
+  truthfulness (dedupe/claims) is also asserted there.
+- `src/core/patch.fuzz.test.ts` — a **seeded fuzzer**: random mutations + random
+  line selections, applied via real `git apply`, checked against an independently
+  computed expectation. If it fails, the seed reproduces it exactly.
+- `test/pty/smoke.test.ts` — **true-PTY smoke tests** via terminal-control: the
+  real process in a real pseudo-terminal, guarding bootstrap, alternate-screen
+  lifecycle, and crash teardown. Keep this layer thin (process/terminal concerns
+  only); note the 0.3.1 quirks documented at the top of the file.
+- `test/app.test.tsx` + `test/flows.test.tsx` — **end-to-end TUI tests**: the real `<App>` rendered through
+  `@opentui/react/test-utils` against real fixture repos (`test/harness.tsx`), keys
+  fed through the real parser, assertions on the captured character frame *and* on
+  git's actual state afterwards. New keybindings, footer changes, or flow changes
+  need one — these exist precisely so behavior regressions fail in CI instead of
+  needing another review pass.
+
+## Architecture
+
+Three layers; the boundary rules matter more than the file list:
+
+- **`src/core`** — everything git. Shells out to the git binary (never a git library)
+  through `gitRunner.ts`. Parsers wrap stable plumbing formats (`status
+  --porcelain=v2 -z`, `log --format` with `%x1f`/`%x1e`, `for-each-ref`,
+  `rev-list --parents`). `patch.ts` is the staging engine; `rebase.ts` plans todo
+  lists injected via `GIT_SEQUENCE_EDITOR`; `mutations.ts` holds every write.
+- **`src/ui`** — React on `@opentui/react` (JSX intrinsics: `box`, `text`, `span`,
+  `scrollbox`, `input`, `textarea`). Three sub-layers:
+  - `App.tsx` is the **shell**: it owns state (data, selection, focus, the single
+    `ActiveModal` slot, main-pane content), the keyboard dispatch loop, and layout.
+  - `controllers/` are the **domains**: `useStagingController`, `useCommitController`,
+    `useFileActions`, `useBranchActions`/`useStashActions`, `useHistoryActions`, plus
+    the pure `buildMainContent` loader. Each receives the shared `ControllerContext`
+    (see `controllers/context.ts` for the full member list — notice/error reporting,
+    `runAction`, `conflictInterceptor`, `confirm`, `openModal`/`closeModal`). Most
+    return a `BindingHandlers` subset the shell merges; `useCommitController` instead
+    exposes open/submit functions the shell wires to `staging.commit`/`global.commit`.
+    Cross-domain wiring (`staging.commit`, `files.editHunks`, `log.pick`) lives in the
+    shell. New git features go in a controller, not the shell.
+  - `components/` are **presentation-only** (never import mutations). All modals
+    render inside the shared `ModalFrame`; read-only diffs render through hunk's
+    published `hunkdiff/opentui` components; the staging editor (`PatchEditor`) is
+    custom because those components are read-only.
+  Modals are one discriminated-union slot (`ActiveModal` in `controllers/context.ts`)
+  — two modals at once is unrepresentable, and the keyboard has exactly one gate.
+- **`src/lib`** — pure helpers (color math, terminal-cell text measurement).
+
+## Invariants that span files
+
+- **Every patch-producing git call includes `DIFF_PREFIX_ARGS`** (gitRunner.ts):
+  the parsers assume `a/`/`b/` prefixes and unquoted paths. (`--numstat -z` is
+  exempt — no prefixes, `-z` already emits literal paths.)
+- **Every repo mutation goes through `enqueue`** (mutations.ts) — one serialized
+  chain, so writes can't race into `index.lock` failures. Reads bypass it.
+- **Patch engine directionality** — see the `patch.ts` header: stage = keep-old,
+  unstage/discard = keep-new. Selections emitting a mid-hunk `\ No newline` marker
+  are rejected (git accepts them but silently corrupts the staged blob).
+- **No `%x1f`-style separators near commit-message fields** — messages may contain
+  those bytes. Records are NUL-separated, fields newline-separated. Detect git
+  outcomes via plumbing (`push --porcelain`, `merge-base --is-ancestor`), never
+  stderr prose.
+- **Conflict detection reads `.git` marker files** (`readRepoActivity`), never
+  stderr text. Sole exception: `isAutostashConflictResult` (App.tsx) — autostash
+  reapply conflicts exit 0 with no marker file, so its message is matched, safe
+  only because `runGit` pins `LC_ALL=C`.
+- **Keyboard**: `KEY_BINDINGS` + `contextChain` (keys.ts) are the single source of
+  truth; footer and help are generated from them. New key = one table row + one
+  `bindingHandlers` entry. `staging` is deliberately isolated (only `conflict`
+  precedes it while an operation is paused); mouse handlers honor this via
+  `stagingOpenRef`. Shifted keys keep their lowercase `name` — use `shifted()`,
+  and never let `plain()` shadow a capital twin.
+- **Set `language` on every `HunkDiffFile`** (`patchToDiffFiles` does); hunkdiff
+  doesn't infer it.
+- Theme ids are hunkdiff's Shiki ids; the chrome palette derives in `theme.ts`
+  from `themeData.ts` tables ported from hunk (MIT — keep the attribution
+  comments).
+
+## Conventions
+
+- **Dependencies are deliberately few** (bun + five runtime packages). Don't add
+  one — devDependencies included — without asking first.
+- **A new feature is a fixed shape**: a function in the owning controller, a
+  `KEY_BINDINGS` row, a `bindingHandlers` entry, and a TUI test. The footer and
+  help modal update themselves from the table; never hand-write hint text.
+- **Destructive actions go through the confirm modal** (`ctx.confirm`) — no
+  mutation that loses work runs on a bare keypress.
+- **Notices are terse and lowercase** ("staged src/app.ts", "conflict — resolve
+  files, then C to continue or x to abort"); errors are the first line of git's
+  message prefixed with "✗".
+- **Comments state constraints the code can't express** — which git behavior
+  forced a branch, why a flag must be present — never what the next line does.
+- Beyond tests, **verify UI changes with terminal-control** (the
+  `terminal-control` skill; `termctrl` is in `node_modules/.bin`) — run the app in
+  a scratch repository, drive keys, read or screenshot the real screen.

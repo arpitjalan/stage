@@ -1,0 +1,182 @@
+// Chrome palette derivation ported from hunk (https://github.com/modem-dev/hunk, MIT
+// license), src/ui/themes.ts. Stage keeps the same theme ids as hunkdiff/opentui so the
+// app chrome and the embedded diff renderer always agree on colors.
+
+import type { HunkDiffThemeName } from "hunkdiff/opentui";
+import { blendHex, contrastRatio, relativeLuminance } from "../lib/color";
+import {
+  BUNDLED_SHIKI_THEME_BACKGROUNDS,
+  BUNDLED_SHIKI_THEME_DIFF_COLORS,
+  BUNDLED_SHIKI_THEME_FOREGROUNDS,
+  BUNDLED_SHIKI_THEME_IDS,
+  type BundledShikiThemeId,
+} from "./themeData";
+
+export const DEFAULT_THEME_ID: BundledShikiThemeId = "github-dark-default";
+
+const MIN_CHROME_CONTRAST = 4.5;
+const MIN_SIGN_CONTRAST = 3;
+
+const FALLBACK_DIFF_COLORS = {
+  dark: { added: "#5ecc71", removed: "#ff6762", modified: "#69b1ff" },
+  light: { added: "#0dbe4e", removed: "#ff2e3f", modified: "#009fff" },
+} as const;
+
+/** Everything stage's own chrome (panels, lists, footer, modals) needs from a theme. */
+export interface StageTheme {
+  id: BundledShikiThemeId;
+  appearance: "dark" | "light";
+  /** Theme id handed to hunkdiff/opentui components. */
+  diffTheme: HunkDiffThemeName;
+  background: string;
+  panel: string;
+  panelAlt: string;
+  border: string;
+  accent: string;
+  text: string;
+  muted: string;
+  added: string;
+  removed: string;
+  modified: string;
+  /** Row tints for stage's own patch editor (hunk derives these the same way). */
+  addedBg: string;
+  removedBg: string;
+  /** Cursor / range-selection row tint in the patch editor. */
+  cursorBg: string;
+}
+
+/** Return a high-contrast foreground layered over an arbitrary surface. */
+function readableForeground(preferred: string | undefined, background: string) {
+  if (preferred && contrastRatio(preferred, background) >= MIN_CHROME_CONTRAST) {
+    return preferred;
+  }
+  return relativeLuminance(background) > 0.45 ? "#000000" : "#ffffff";
+}
+
+/** Return a readable dim foreground layered over an arbitrary surface. */
+function readableDimForeground(preferred: string, background: string) {
+  if (contrastRatio(preferred, background) >= MIN_CHROME_CONTRAST) {
+    return preferred;
+  }
+  return relativeLuminance(background) > 0.45
+    ? blendHex("#000000", background, 0.62)
+    : blendHex("#ffffff", background, 0.62);
+}
+
+/** Return the strongest tinted background that keeps foreground text readable. */
+function readableTintedBackground(
+  tintColor: string,
+  background: string,
+  foreground: string,
+  preferredAmount: number,
+) {
+  for (let amount = preferredAmount; amount >= 0.02; amount -= 0.02) {
+    const candidate = blendHex(tintColor, background, amount);
+    if (contrastRatio(foreground, candidate) >= MIN_CHROME_CONTRAST) {
+      return candidate;
+    }
+  }
+  return background;
+}
+
+/** Keep semantic status colors readable on both panel surfaces. */
+function readableChromeColor(preferred: string, panel: string, panelAlt: string) {
+  if (
+    contrastRatio(preferred, panel) >= MIN_SIGN_CONTRAST &&
+    contrastRatio(preferred, panelAlt) >= MIN_SIGN_CONTRAST
+  ) {
+    return preferred;
+  }
+
+  const lightPanel = relativeLuminance(panelAlt) > 0.45;
+  const anchor = lightPanel ? "#000000" : "#ffffff";
+  for (const amount of [0.35, 0.5, 0.65, 0.8, 1]) {
+    const candidate = blendHex(anchor, preferred, amount);
+    if (
+      contrastRatio(candidate, panel) >= MIN_SIGN_CONTRAST &&
+      contrastRatio(candidate, panelAlt) >= MIN_SIGN_CONTRAST
+    ) {
+      return candidate;
+    }
+  }
+  return anchor;
+}
+
+/** Derive one stage chrome theme from one bundled Shiki editor theme. */
+function buildTheme(themeId: BundledShikiThemeId): StageTheme {
+  const background = BUNDLED_SHIKI_THEME_BACKGROUNDS[themeId] ?? "#0d1117";
+  const editorForeground = BUNDLED_SHIKI_THEME_FOREGROUNDS[themeId];
+  const diffColors = BUNDLED_SHIKI_THEME_DIFF_COLORS[themeId];
+  const isLight = relativeLuminance(background) > 0.45;
+  const fallback = FALLBACK_DIFF_COLORS[isLight ? "light" : "dark"];
+
+  const codeForeground = readableForeground(editorForeground, background);
+  const panel = blendHex(codeForeground, background, isLight ? 0.04 : 0.08);
+  const panelAlt = blendHex(codeForeground, background, isLight ? 0.08 : 0.12);
+  const border = blendHex(codeForeground, background, isLight ? 0.15 : 0.18);
+  const text = readableForeground(editorForeground ?? codeForeground, panelAlt);
+  const muted = readableDimForeground(blendHex(text, background, 0.56), panelAlt);
+
+  const added = readableChromeColor(diffColors?.added ?? fallback.added, panel, panelAlt);
+  const removed = readableChromeColor(diffColors?.removed ?? fallback.removed, panel, panelAlt);
+  const modified = readableChromeColor(diffColors?.modified ?? fallback.modified, panel, panelAlt);
+
+  const rowTint = isLight ? 0.12 : 0.2;
+  const addedBg = readableTintedBackground(
+    diffColors?.added ?? fallback.added,
+    background,
+    text,
+    rowTint,
+  );
+  const removedBg = readableTintedBackground(
+    diffColors?.removed ?? fallback.removed,
+    background,
+    text,
+    rowTint,
+  );
+  const cursorBg = readableTintedBackground(
+    diffColors?.modified ?? fallback.modified,
+    background,
+    text,
+    isLight ? 0.18 : 0.28,
+  );
+
+  return {
+    id: themeId,
+    appearance: isLight ? "light" : "dark",
+    diffTheme: themeId,
+    background,
+    panel,
+    panelAlt,
+    border,
+    accent: modified,
+    text,
+    muted,
+    added,
+    removed,
+    modified,
+    addedBg,
+    removedBg,
+    cursorBg,
+  };
+}
+
+const THEME_CACHE = new Map<BundledShikiThemeId, StageTheme>();
+
+/** Resolve a theme id (from --theme or config), falling back to the default. */
+export function resolveStageTheme(requested?: string): StageTheme {
+  const themeId = BUNDLED_SHIKI_THEME_IDS.includes(requested as BundledShikiThemeId)
+    ? (requested as BundledShikiThemeId)
+    : DEFAULT_THEME_ID;
+
+  let theme = THEME_CACHE.get(themeId);
+  if (!theme) {
+    theme = buildTheme(themeId);
+    THEME_CACHE.set(themeId, theme);
+  }
+  return theme;
+}
+
+export function availableThemeIds(): readonly string[] {
+  return BUNDLED_SHIKI_THEME_IDS;
+}

@@ -1,0 +1,116 @@
+# stage
+
+**A lazygit-style git TUI with review-grade diffs.** stage puts lazygit's daily
+workflow — staging, committing, branching, history editing — behind
+[hunk](https://github.com/modem-dev/hunk)'s diff renderer, so every diff you act on is
+syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
+[OpenTUI](https://github.com/anomalyco/opentui).
+
+```
+┌──────────────────┬────────────────────────────────────────────────┐
+│ [1] Status       │  src/core/patch.ts                    +34  -6  │
+│  main ↑1         │ ┌──────────────────────┬─────────────────────┐ │
+│ [2] Files   2/5  │ │ 12  const old = ...  │ 12  const new = ... │ │
+│  MM src/patch.ts │ │ 13 -  return null;   │ 13 +  return plan;  │ │
+│ [3] Branches     │ │        · · · 8 unchanged lines · · ·        │ │
+│ [4] Commits      │ └──────────────────────┴─────────────────────┘ │
+│ [5] Stash        │                                                │
+├──────────────────┴────────────────────────────────────────────────┤
+│ space stage · d discard · c commit · enter edit hunks · ? help    │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+## Features
+
+- **Five-panel layout** — status, files, branches, commits, stash — with a main pane
+  that previews whatever you select, and watch-based auto-refresh (linked worktrees
+  included).
+- **Staging at every granularity**: whole files, hunks, or individual lines via the
+  staging editor (`enter` on a file) with vim-style cursor and range selection. The
+  patch engine builds minimal patches for `git apply --cached` and is golden-tested
+  against real git, including the no-newline-at-EOF cases that silently corrupt
+  naive implementations.
+- **Commit, amend, and reword any commit**; **squash / fixup / drop / reset / revert /
+  cherry-pick** — history edits run as todo-injected interactive rebases
+  (`GIT_SEQUENCE_EDITOR`) with `--autostash`, and refuse to flatten merge commits.
+- **Branches & remotes**: checkout, create, delete, rename, merge, pull, push
+  (publishes with `-u` on first push; offers `--force-with-lease` on reject), fetch,
+  stash push/apply/pop/drop.
+- **Conflicts are a state, not an error**: a banner with `C` continue / `x` abort,
+  and you resolve + stage the conflicted files without leaving the app.
+- **Drift-proof keys**: one declarative keymap table drives dispatch, the footer
+  hints, and the `?` help modal — the UI cannot advertise a key that does something
+  else.
+
+## Install & run
+
+Requires [Bun](https://bun.sh) and git.
+
+```bash
+bun install
+bun start                                # inside any git repository
+bun start -- --theme catppuccin-mocha    # one-off theme override
+```
+
+## Keys
+
+Press `?` in the app for the always-current reference. Highlights:
+
+| Context | Keys |
+|---|---|
+| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `r` refresh · `?` help · `q` quit |
+| Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks |
+| Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `]/[` hunk · `tab` staged side · `esc` back |
+| Branches | `space` checkout · `n` new · `d` delete · `R` rename · `m` merge · `p`/`P` pull/push · `f` fetch · `enter` browse log |
+| Branch log | `j/k` move · `space` cherry-pick · `esc` back |
+| Commits | `R` reword · `s` squash · `f` fixup · `d` drop · `v` revert · `x` reset |
+| Stash | `a` apply · `p` pop · `d` drop |
+| Conflicts | `C` continue · `x` abort |
+
+## Configuration
+
+`~/.config/stage/config.json`:
+
+```json
+{ "theme": "catppuccin-latte" }
+```
+
+`--theme <id>` on the command line takes precedence. Any of the ~60 bundled theme ids
+work (`github-dark-default` is the default): `github-{dark,light}-default`,
+`catppuccin-{latte,frappe,macchiato,mocha}`, `dracula`, `tokyo-night`, `nord`,
+`gruvbox-*`, `rose-pine`, `one-dark-pro`, `kanagawa-*`, `everforest-*`,
+`solarized-*`, and more. The app chrome derives its palette from the same theme as
+the diff renderer, so they always match.
+
+Keybindings are not yet configurable (planned; the keymap table is the groundwork).
+
+## Architecture
+
+```
+src/core   git plumbing: spawn runner, porcelain-v2/log/for-each-ref parsers,
+           diff loaders, the staging patch engine, serialized mutations,
+           rebase todo planner, fs watcher, config
+src/ui     App orchestrator, keymap table, theme derivation, panels,
+           staging editor, modals — all on @opentui/react
+src/lib    color math and terminal-cell text helpers
+```
+
+Diff rendering is hunk's, embedded via its public `hunkdiff/opentui` components.
+Everything that *mutates* a repo shells out to the git binary through one serialized
+queue; partial staging works by building minimal unified diffs and piping them to
+`git apply --cached [--reverse]`.
+
+## Development
+
+```bash
+bun run typecheck
+bun test          # patch-engine + rebase golden tests against real git
+bun run dev       # watch mode
+```
+
+## Credits
+
+Diff rendering by [hunk](https://github.com/modem-dev/hunk) (`hunkdiff/opentui` +
+`@pierre/diffs`). The chrome palette derivation and several terminal-text helpers are
+ported from hunk (MIT). Interaction model inspired by
+[lazygit](https://github.com/jesseduffield/lazygit).

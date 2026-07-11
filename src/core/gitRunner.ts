@@ -1,0 +1,82 @@
+export interface RunGitOptions {
+  cwd: string;
+  /** Exit codes to treat as success (git uses 1 for "differences found" in some modes). */
+  acceptExitCodes?: number[];
+  /** Text piped to git's stdin (used by `git apply -` and `git commit -F -`). */
+  input?: string;
+  /** Extra environment variables (used to inject GIT_SEQUENCE_EDITOR/GIT_EDITOR). */
+  env?: Record<string, string>;
+}
+
+export interface GitResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}
+
+export class GitError extends Error {
+  readonly args: string[];
+  readonly exitCode: number;
+  readonly stderr: string;
+  /** Some plumbing (e.g. `push --porcelain`) reports machine-readable status here. */
+  readonly stdout: string;
+
+  constructor(args: string[], exitCode: number, stderr: string, stdout = "") {
+    super(stderr.trim() || `git ${args.join(" ")} exited with code ${exitCode}`);
+    this.name = "GitError";
+    this.args = args;
+    this.exitCode = exitCode;
+    this.stderr = stderr;
+    this.stdout = stdout;
+  }
+}
+
+// @pierre/diffs assumes git-style a/ and b/ prefixes when parsing patch headers. Force
+// canonical prefixes so user git config (noprefix, mnemonicPrefix, custom prefixes)
+// cannot break parsing. Same normalization hunk applies. quotepath=false keeps
+// non-ASCII filenames literal in headers instead of C-quoted octal escapes, which
+// would defeat the parsers' "diff --git a/…" and "+++ b/…" prefix checks.
+export const DIFF_PREFIX_ARGS = [
+  "-c",
+  "core.quotepath=false",
+  "-c",
+  "diff.noprefix=false",
+  "-c",
+  "diff.mnemonicPrefix=false",
+  "-c",
+  "diff.srcPrefix=a/",
+  "-c",
+  "diff.dstPrefix=b/",
+];
+
+/** Run one git command asynchronously so the UI never blocks on repo size. */
+export async function runGit(args: string[], options: RunGitOptions): Promise<GitResult> {
+  const acceptExitCodes = options.acceptExitCodes ?? [0];
+  const proc = Bun.spawn(["git", ...args], {
+    cwd: options.cwd,
+    stdin: options.input !== undefined ? Buffer.from(options.input, "utf8") : "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    // LC_ALL=C: some outcomes are only reported as message text (e.g. the exit-0
+    // "Applying autostash resulted in conflicts" check) — pin the locale so those
+    // checks can't miss under a translated git.
+    env: { ...process.env, LC_ALL: "C", ...options.env },
+  });
+
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+
+  if (!acceptExitCodes.includes(exitCode)) {
+    throw new GitError(args, exitCode, stderr, stdout);
+  }
+
+  return { stdout, stderr, exitCode };
+}
+
+/** Run one git command, returning stdout and swallowing accepted non-zero exits. */
+export async function runGitText(args: string[], options: RunGitOptions) {
+  return (await runGit(args, options)).stdout;
+}

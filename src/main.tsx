@@ -1,0 +1,102 @@
+#!/usr/bin/env bun
+
+import { createCliRenderer } from "@opentui/core";
+import { createRoot } from "@opentui/react";
+import { loadConfig } from "./core/config";
+import { detectRepo } from "./core/repo";
+import { App } from "./ui/App";
+import { availableThemeIds, resolveStageTheme } from "./ui/theme";
+
+function parseArgs(argv: string[]) {
+  const args = { theme: undefined as string | undefined, help: false };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--theme" || arg === "-t") {
+      args.theme = argv[index + 1];
+      index += 1;
+    } else if (arg === "--help" || arg === "-h") {
+      args.help = true;
+    }
+  }
+  return args;
+}
+
+const HELP_TEXT = `stage — a lazygit-style git TUI with hunk's diff rendering
+
+Usage:
+  stage [--theme <id>]
+
+Options:
+  --theme, -t <id>   Any hunkdiff theme id (default: github-dark-default)
+  --help,  -h        Show this help
+
+Themes include: ${availableThemeIds().slice(0, 6).join(", ")}, …
+`;
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    process.stdout.write(HELP_TEXT);
+    process.exit(0);
+  }
+
+  const repo = await detectRepo(process.cwd());
+  if (!repo) {
+    process.stderr.write("stage: not a git repository (run inside a work tree)\n");
+    process.exit(1);
+  }
+
+  const config = await loadConfig();
+  const theme = resolveStageTheme(args.theme ?? config.theme);
+
+  const renderer = await createCliRenderer({
+    useMouse: true,
+    screenMode: "alternate-screen",
+    useThread: false,
+    exitOnCtrlC: false,
+  });
+  const root = createRoot(renderer);
+
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    root.unmount();
+    renderer.destroy();
+    process.exit(0);
+  };
+
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, shutdown);
+  }
+
+  // A crashed render must never leave a zombie process holding the terminal in
+  // raw mode with no working keybindings — tear down and surface the error.
+  const crash = (error: unknown) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    try {
+      root.unmount();
+      renderer.destroy();
+    } catch {
+      // Already broken; exiting is all that matters now.
+    }
+    process.stderr.write(
+      `stage crashed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+    );
+    process.exit(1);
+  };
+  process.on("uncaughtException", crash);
+  process.on("unhandledRejection", crash);
+
+  root.render(<App repo={repo} theme={theme} onQuit={shutdown} />);
+}
+
+await main().catch((error) => {
+  process.stderr.write(`stage: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+});

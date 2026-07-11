@@ -1,0 +1,67 @@
+/**
+ * Real-git fixture repo builders shared by the in-process harness and the
+ * PTY smoke tests.
+ */
+
+import { execSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export interface FixtureRepo {
+  root: string;
+  git: (args: string) => string;
+  write: (relative: string, content: string) => void;
+  dispose: () => void;
+}
+
+/** A throwaway repo with deterministic identity/config for fixtures. */
+export function createFixtureRepo(): FixtureRepo {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-tui-test-"));
+  const git = (args: string) =>
+    execSync(`git ${args}`, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git("init -q -b main");
+  git("config user.email test@example.com");
+  git("config user.name Test");
+  git("config commit.gpgsign false");
+  const write = (relative: string, content: string) => {
+    const absolute = path.join(root, relative);
+    fs.mkdirSync(path.dirname(absolute), { recursive: true });
+    fs.writeFileSync(absolute, content);
+  };
+  return {
+    root,
+    git,
+    write,
+    dispose: () => fs.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+/** Base history: one committed file, ready for staged/unstaged mutations. */
+export function seedBasicRepo(repo: FixtureRepo) {
+  repo.write(
+    "src/app.ts",
+    ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]
+      .map((word) => `const ${word} = 1;`)
+      .join("\n") + "\n",
+  );
+  repo.write("README.md", "# fixture\n");
+  repo.git("add -A");
+  repo.git('commit -qm "initial commit"');
+}
+
+/** Leave the repo mid-merge with README.md conflicted (UU). */
+export function seedMergeConflict(repo: FixtureRepo) {
+  repo.git("checkout -qb side");
+  repo.write("README.md", "# fixture SIDE\n");
+  repo.git('commit -qam "side edit"');
+  repo.git("checkout -q main");
+  repo.write("README.md", "# fixture MAIN\n");
+  repo.git('commit -qam "main edit"');
+  try {
+    repo.git("merge side");
+  } catch {
+    // Expected: the merge conflicts and leaves MERGE_HEAD.
+  }
+}
+

@@ -1,0 +1,28 @@
+{
+  "name": "stage",
+  "version": "0.1.0",
+  "description": "A lazygit-style git TUI with hunk's review-grade diff rendering.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "stage": "./src/main.tsx"
+  },
+  "scripts": {
+    "start": "bun run src/main.tsx",
+    "dev": "bun --watch src/main.tsx",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opentui/core": "^0.4.2",
+    "@opentui/react": "^0.4.2",
+    "@pierre/diffs": "^1.2.12",
+    "hunkdiff": "^0.17.0",
+    "react": "^19.2.7"
+  },
+  "devDependencies": {
+    "@kitlangton/terminal-control": "^0.3.1",
+    "@types/bun": "^1.3.14",
+    "@types/react": "^19.2.17",
+    "typescript": "^7.0.2"
+  }
+}

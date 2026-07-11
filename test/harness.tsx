@@ -1,0 +1,114 @@
+/**
+ * In-process TUI test harness: real git fixture repos + the real <App> rendered
+ * through @opentui's test renderer (hunk's own testing approach). Keys go through
+ * the actual parser/dispatch path; assertions read the actual character frame.
+ */
+
+import { testRender } from "@opentui/react/test-utils";
+export { createFixtureRepo, seedBasicRepo, seedMergeConflict, type FixtureRepo } from "./fixtures";
+import { type FixtureRepo } from "./fixtures";
+import { act } from "react";
+
+// The real fs watcher and git loaders legitimately update state between act()
+// windows; React's act warning for those is noise, not a defect signal here.
+const originalConsoleError = console.error.bind(console);
+console.error = (...args: unknown[]) => {
+  if (typeof args[0] === "string" && args[0].includes("not wrapped in act")) {
+    return;
+  }
+  originalConsoleError(...args);
+};
+import { detectRepo } from "../src/core/repo";
+import { App } from "../src/ui/App";
+import { resolveStageTheme } from "../src/ui/theme";
+
+export interface AppHarness {
+  setup: Awaited<ReturnType<typeof testRender>>;
+  repo: FixtureRepo;
+  /** Current screen as plain text. */
+  screen: () => string;
+  press: (key: string, modifiers?: { shift?: boolean; ctrl?: boolean }) => Promise<void>;
+  type: (text: string) => Promise<void>;
+  /** Wait until the frame contains `needle` (throws after maxPasses). */
+  waitForText: (needle: string, maxPasses?: number) => Promise<string>;
+  /** Wait until the frame no longer contains `needle`. */
+  waitForGone: (needle: string, maxPasses?: number) => Promise<string>;
+  quitCalled: () => boolean;
+  dispose: () => void;
+}
+
+/** Render the real App against a fixture repo inside the test renderer. */
+export async function launchApp(
+  repo: FixtureRepo,
+  options: { width?: number; height?: number } = {},
+): Promise<AppHarness> {
+  const info = await detectRepo(repo.root);
+  if (!info) {
+    throw new Error("fixture repo not detected");
+  }
+  let quit = false;
+  let setup!: Awaited<ReturnType<typeof testRender>>;
+  await act(async () => {
+    setup = await testRender(
+      <App
+        repo={info}
+        theme={resolveStageTheme("github-dark-default")}
+        onQuit={() => (quit = true)}
+      />,
+      { width: options.width ?? 120, height: options.height ?? 34 },
+    );
+  });
+
+  const settle = async (sleepMs = 0) => {
+    await act(async () => {
+      await Bun.sleep(sleepMs);
+      await setup.renderOnce();
+      await Bun.sleep(0);
+      await setup.renderOnce();
+    });
+  };
+
+  // Poll frames until the predicate matches; async git loads repaint gradually.
+  const waitPredicate = async (
+    predicate: (frame: string) => boolean,
+    label: string,
+    attempts: number,
+  ) => {
+    let frame = setup.captureCharFrame();
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (predicate(frame)) {
+        return frame;
+      }
+      await settle(30);
+      frame = setup.captureCharFrame();
+    }
+    throw new Error(`waitFor(${label}) timed out; last frame:\n${frame}`);
+  };
+
+  return {
+    setup,
+    repo,
+    screen: () => setup.captureCharFrame(),
+    press: async (key, modifiers) => {
+      await act(async () => {
+        setup.mockInput.pressKey(key, modifiers);
+      });
+      await settle();
+    },
+    type: async (text) => {
+      await act(async () => {
+        await setup.mockInput.typeText(text);
+      });
+      await settle();
+    },
+    waitForText: (needle, attempts = 60) =>
+      waitPredicate((frame) => frame.includes(needle), `text: ${needle}`, attempts),
+    waitForGone: (needle, attempts = 60) =>
+      waitPredicate((frame) => !frame.includes(needle), `gone: ${needle}`, attempts),
+    quitCalled: () => quit,
+    dispose: () => {
+      setup.renderer.destroy();
+      repo.dispose();
+    },
+  };
+}

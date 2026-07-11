@@ -1,0 +1,195 @@
+/**
+ * End-to-end TUI regression tests: the real <App> against real git repos,
+ * driven through the real key parser, asserted on the real character frame.
+ * These freeze the behaviors code reviews kept re-litigating.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  createFixtureRepo,
+  launchApp,
+  seedBasicRepo,
+  seedMergeConflict,
+  type AppHarness,
+} from "./harness";
+
+let harness: AppHarness | null = null;
+
+afterEach(() => {
+  harness?.dispose();
+  harness = null;
+});
+
+async function launchDirtyRepo(options: { width?: number; height?: number } = {}) {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write(
+    "src/app.ts",
+    fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8") + "const extra = 2;\n",
+  );
+  repo.write("notes.txt", "an untracked note\n");
+  harness = await launchApp(repo, options);
+  await harness.waitForText("src/app.ts");
+  return harness;
+}
+
+describe("boot", () => {
+  test("renders panels, footer hints, and the working-tree state", async () => {
+    // Wide enough that the full files-context hint list fits the footer.
+    const app = await launchDirtyRepo({ width: 170 });
+    const frame = await app.waitForText("[2] Files");
+    expect(frame).toContain("[1] Status");
+    expect(frame).toContain("[3] Branches");
+    expect(frame).toContain("[4] Commits");
+    expect(frame).toContain("[5] Stash");
+    expect(frame).toContain("main");
+    expect(frame).toContain("notes.txt");
+    // Footer is generated from the keymap table for the files context.
+    expect(frame).toContain("space stage/unstage");
+    expect(frame).toContain("? help");
+  });
+
+  test("small terminals get the too-small notice instead of a broken layout", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo, { width: 50, height: 10 });
+    await harness.waitForText("terminal too small");
+  });
+});
+
+describe("staging editor", () => {
+  test("enter opens the editor; panel-jump keys are isolated while it is open", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("src/app.ts");
+    await app.press("RETURN"); // enter → staging editor for the selected file
+    const frame = await app.waitForText("Staging: src/app.ts");
+    expect(frame).toContain("UNSTAGED");
+    expect(frame).toContain("space stage/unstage"); // staging footer
+
+    // Keyboard isolation: 3 must NOT focus the branches panel mid-edit.
+    await app.press("3");
+    expect(app.screen()).toContain("Staging: src/app.ts");
+
+    // esc leaves the editor.
+    await app.press("ESCAPE"); //");
+    await app.waitForGone("Staging: src/app.ts");
+  });
+
+  test("space stages the hunk — verified against the real index", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("src/app.ts");
+    await app.press("RETURN");
+    await app.waitForText("Staging: src/app.ts");
+    await app.press(" "); // cursor starts on the hunk header → stage whole hunk
+    // The editor auto-exits when the unstaged side empties.
+    await app.waitForGone("Staging: src/app.ts");
+
+    const staged = app.repo.git("diff --cached --numstat");
+    expect(staged).toContain("src/app.ts");
+    expect(app.repo.git("diff --numstat")).not.toContain("src/app.ts");
+  });
+});
+
+describe("committing", () => {
+  test("c opens the modal, ctrl+s commits, subject lands in git log", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("src/app.ts");
+    await app.press(" "); // stage selected file
+    await app.waitForText("staged src/app.ts");
+    await app.press("c");
+    await app.waitForText("Commit 1 staged file");
+    await app.type("tui test commit");
+    await app.press("s", { ctrl: true });
+    await app.waitForText("committed: tui test commit");
+    expect(app.repo.git("log -1 --format=%s")).toContain("tui test commit");
+  });
+
+  test("a failing pre-commit hook keeps the modal and the typed message alive", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("src/app.ts");
+    const hookDir = path.join(app.repo.root, ".git", "hooks");
+    fs.mkdirSync(hookDir, { recursive: true });
+    fs.writeFileSync(path.join(hookDir, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+    await app.press(" ");
+    await app.waitForText("staged src/app.ts");
+    await app.press("c");
+    await app.waitForText("Commit 1 staged file");
+    await app.type("doomed message");
+    await app.press("s", { ctrl: true });
+
+    // The failure notice appears while the modal (and message) survive.
+    const frame = await app.waitForText("✗");
+    expect(frame).toContain("doomed message");
+    expect(frame).toContain("Commit 1 staged file");
+  });
+});
+
+describe("conflicts", () => {
+  test("banner, conflicted-file view, and C/x hints during a merge conflict", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo);
+    harness = await launchApp(repo);
+
+    const frame = await harness.waitForText("MERGING");
+    expect(frame).toContain("C continue");
+    expect(frame).toContain("x abort");
+    // The files panel shows the UU entry; its preview shows worktree content
+    // with markers, not a mis-parsed combined diff.
+    expect(frame).toContain("UU README.md");
+    const preview = await harness.waitForText("CONFLICTED");
+    expect(preview).toContain("<<<<<<<");
+    // The commits-panel "x reset" hint must not be advertised during conflicts.
+    expect(preview).not.toContain("x reset");
+  });
+
+  test("x aborts the merge after confirmation", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("MERGING");
+
+    await harness.press("x");
+    await harness.waitForText("Abort merging?");
+    await harness.press("y");
+    await harness.waitForText("aborted merging");
+    expect(fs.existsSync(path.join(repo.root, ".git", "MERGE_HEAD"))).toBe(false);
+  });
+});
+
+describe("modals and help", () => {
+  test("? opens the generated keyboard reference; esc closes it", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("[2] Files");
+    await app.press("?");
+    const frame = await app.waitForText("keyboard reference");
+    expect(frame).toContain("Files panel");
+    expect(frame).toContain("Staging editor");
+    await app.press("");
+    await app.waitForGone("keyboard reference");
+  });
+
+  test("destructive discard asks for confirmation and reverts on y", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("src/app.ts");
+    await app.press("d");
+    await app.waitForText("Discard unstaged changes?");
+    await app.press("y");
+    await app.waitForText("discarded src/app.ts");
+    expect(app.repo.git("diff --numstat")).not.toContain("src/app.ts");
+  });
+});
+
+describe("refresh", () => {
+  test("r reloads externally-made changes", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("notes.txt");
+    app.repo.write("brand-new.txt", "hello\n");
+    await app.press("r");
+    await app.waitForText("brand-new.txt");
+  });
+});

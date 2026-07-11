@@ -1,0 +1,142 @@
+/**
+ * True-PTY smoke tests via @kitlangton/terminal-control (anomalyco — OpenTUI's
+ * org): stage runs as a REAL process in a REAL pseudo-terminal. This layer
+ * guards what the in-process harness cannot see — main.tsx bootstrap, raw
+ * mode, alternate-screen lifecycle, and process teardown. Behavior coverage
+ * lives in test/app.test.tsx / flows.test.tsx; keep this suite thin.
+ */
+
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import path from "node:path";
+import { TerminalControl, type Session } from "@kitlangton/terminal-control";
+import { createFixtureRepo, seedBasicRepo, type FixtureRepo } from "../fixtures";
+
+const ENTRYPOINT = path.resolve(import.meta.dir, "../../src/main.tsx");
+const BUN = process.execPath;
+
+let driver: TerminalControl;
+
+beforeAll(async () => {
+  driver = await TerminalControl.make();
+});
+
+afterAll(async () => {
+  await driver.close();
+});
+
+/**
+ * terminal-control 0.3.1 quirks under `bun test` (both verified empirically,
+ * both fine under `bun run`): keyboard.type()/press() are silently dropped —
+ * raw keyboard.write() works — and waitForExit can report "deadline" though
+ * status() shows the exit. Hence sendRaw + waitForProcessExit below.
+ */
+async function sendRaw(session: Session, bytes: string) {
+  await session.keyboard.write(new TextEncoder().encode(bytes));
+}
+
+/**
+ * waitForText proves the app is RENDERING, not that its stdin reader/raw mode
+ * is attached yet; input sent in that window is dropped. Give the input path
+ * a moment to come up before the first keystroke.
+ */
+async function waitForInputReady(session: Session) {
+  await session.screen.waitForIdle({ quietForMs: 400, timeoutMs: 8000 }).catch(() => {});
+  await Bun.sleep(500);
+}
+
+async function waitForProcessExit(session: Session, timeoutMs: number) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    const status = await session.status();
+    if (status.state === "exited" && status.exit) {
+      return status.exit;
+    }
+    await Bun.sleep(100);
+  }
+  throw new Error("process did not exit within the budget (terminal wedged?)");
+}
+
+async function launchStage(
+  repo: FixtureRepo,
+  options: { command?: [string, ...string[]] } = {},
+): Promise<Session> {
+  return driver.launch({
+    command: options.command ?? [BUN, "run", ENTRYPOINT],
+    cwd: repo.root,
+    viewport: { cols: 120, rows: 34 },
+  });
+}
+
+describe("stage in a real pseudo-terminal", () => {
+  test("boots, enters the alternate screen, and renders the panels", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const session = await launchStage(repo);
+    try {
+      await session.screen.waitForText("[2] Files", { timeoutMs: 15000 });
+      const text = await session.screen.text();
+      expect(text).toContain("[1] Status");
+      expect(text).toContain("initial commit");
+      expect((await session.status()).state).toBe("running");
+    } finally {
+      await session.stop();
+      repo.dispose();
+    }
+  }, 30000);
+
+  test("q exits cleanly and leaves the alternate screen", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const session = await launchStage(repo);
+    try {
+      await session.screen.waitForText("[2] Files", { timeoutMs: 15000 });
+      await waitForInputReady(session);
+      await sendRaw(session, "q");
+      const exit = await waitForProcessExit(session, 10000);
+      expect(exit.code).toBe(0);
+      // Alternate screen must have been exited: the TUI frame is gone.
+      const after = await session.screen.capture({ allowIncomplete: true });
+      expect(after.text).not.toContain("[2] Files");
+    } finally {
+      await session.stop();
+      repo.dispose();
+    }
+  }, 30000);
+
+  test("ctrl+c tears down like q does", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const session = await launchStage(repo);
+    try {
+      await session.screen.waitForText("[2] Files", { timeoutMs: 15000 });
+      await waitForInputReady(session);
+      await sendRaw(session, "\x03"); // ctrl+c
+      const exit = await waitForProcessExit(session, 10000);
+      expect(exit.code).toBe(0);
+    } finally {
+      await session.stop();
+      repo.dispose();
+    }
+  }, 30000);
+
+  test("a fatal error exits nonzero instead of wedging the terminal (zombie regression)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // The fault is injected by the launcher, not the app: schedule an uncaught
+    // throw on the event loop, then run the real entrypoint unmodified.
+    const crashWrapper = `setTimeout(() => { throw new Error("injected test crash"); }, 1500); await import(${JSON.stringify(ENTRYPOINT)});`;
+    const session = await launchStage(repo, { command: [BUN, "-e", crashWrapper] });
+    try {
+      await session.screen.waitForText("[2] Files", { timeoutMs: 15000 });
+      // The injected crash fires; the process MUST exit (nonzero), not hang
+      // holding the PTY in raw mode with dead keybindings.
+      const exit = await waitForProcessExit(session, 10000);
+      expect(exit.code).not.toBe(0);
+      const logs = await session.logs.text();
+      expect(logs).toContain("stage crashed");
+    } finally {
+      await session.stop();
+      repo.dispose();
+    }
+  }, 30000);
+});

@@ -1,0 +1,321 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { GitError, runGit } from "./gitRunner";
+import { planCommitRebase, runTodoRebase, type HistoryAction } from "./rebase";
+import type { RepoActivity, StatusEntry } from "./types";
+
+/**
+ * Every repo-mutating command is serialized through one promise chain so two key
+ * presses can never race each other into `index.lock` failures. Read commands
+ * (status, diffs, logs) intentionally bypass the queue.
+ */
+let mutationChain: Promise<unknown> = Promise.resolve();
+
+function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  const next = mutationChain.then(operation, operation);
+  // Keep the chain alive after failures; callers still see their own rejection.
+  mutationChain = next.catch(() => undefined);
+  return next;
+}
+
+/** Stage one file (tracked or untracked). */
+export function stageFile(root: string, entry: StatusEntry) {
+  return enqueue(() => runGit(["add", "--", entry.path], { cwd: root }));
+}
+
+/** Unstage one file; falls back to `git rm --cached` in repos without commits. */
+export function unstageFile(root: string, entry: StatusEntry) {
+  return enqueue(async () => {
+    try {
+      return await runGit(["restore", "--staged", "--", entry.path], { cwd: root });
+    } catch (error) {
+      if (error instanceof GitError) {
+        // `restore --staged` needs a HEAD to restore from; before the first
+        // commit the equivalent is dropping the path from the index entirely.
+        return runGit(["rm", "--cached", "-q", "--", entry.path], { cwd: root });
+      }
+      throw error;
+    }
+  });
+}
+
+/** Stage every change including untracked files. */
+export function stageAll(root: string) {
+  return enqueue(() => runGit(["add", "-A"], { cwd: root }));
+}
+
+/** Unstage everything; falls back for repos without commits. */
+export function unstageAll(root: string) {
+  return enqueue(async () => {
+    try {
+      return await runGit(["reset", "-q"], { cwd: root });
+    } catch (error) {
+      if (error instanceof GitError) {
+        return runGit(["rm", "-r", "--cached", "-q", "--", "."], { cwd: root });
+      }
+      throw error;
+    }
+  });
+}
+
+/**
+ * Discard one file's *unstaged* changes: restore tracked files from the index,
+ * delete untracked files outright. Destructive — the UI must confirm first.
+ */
+export function discardFile(root: string, entry: StatusEntry) {
+  return enqueue(async () => {
+    if (entry.isUntracked) {
+      // recursive: git reports an embedded repo (or ignored-content dir) as one
+      // untracked directory entry even with --untracked-files=all.
+      await fs.rm(path.join(root, entry.path), { force: true, recursive: true });
+      return;
+    }
+    await runGit(["restore", "--", entry.path], { cwd: root });
+  });
+}
+
+export interface ApplyPatchOptions {
+  cached?: boolean;
+  reverse?: boolean;
+}
+
+/** Apply an engine-built patch via stdin (stage/unstage/discard hunks and lines). */
+export function applyPatch(root: string, patchText: string, options: ApplyPatchOptions) {
+  const args = ["apply", "--whitespace=nowarn"];
+  if (options.cached) {
+    args.push("--cached");
+  }
+  if (options.reverse) {
+    args.push("--reverse");
+  }
+  args.push("-");
+  return enqueue(() => runGit(args, { cwd: root, input: patchText }));
+}
+
+/** Create (or amend) a commit with the given message, passed via stdin. */
+export function commit(root: string, message: string, options: { amend?: boolean } = {}) {
+  const args = ["commit", "--cleanup=strip", "-F", "-"];
+  if (options.amend) {
+    args.push("--amend");
+  }
+  return enqueue(() => runGit(args, { cwd: root, input: message }));
+}
+
+/** HEAD's full message, used to prefill the amend editor. */
+export function headCommitMessage(root: string) {
+  return commitMessage(root, "HEAD");
+}
+
+// ── branches ──────────────────────────────────────────────────────────────────
+
+export function checkoutBranch(root: string, name: string) {
+  return enqueue(() => runGit(["checkout", name], { cwd: root }));
+}
+
+/** Create a branch off `from` and check it out. */
+export function createBranch(root: string, name: string, from: string) {
+  return enqueue(() => runGit(["checkout", "-b", name, from], { cwd: root }));
+}
+
+export function deleteBranch(root: string, name: string, options: { force?: boolean } = {}) {
+  return enqueue(() =>
+    runGit(["branch", options.force ? "-D" : "-d", name], { cwd: root }),
+  );
+}
+
+export function renameBranch(root: string, oldName: string, newName: string) {
+  return enqueue(() => runGit(["branch", "-m", oldName, newName], { cwd: root }));
+}
+
+/** Merge the named branch into the current one. Conflicts surface via repo activity. */
+export function mergeBranch(root: string, name: string) {
+  return enqueue(() => runGit(["merge", "--no-edit", name], { cwd: root }));
+}
+
+// The one place that knows which git command aborts or continues each paused
+// operation: merge concludes by committing (there is no `merge --continue`
+// equivalent here) and bisect has no conflict-continue at all.
+const ACTIVITY_COMMANDS: Record<
+  Exclude<RepoActivity, "normal">,
+  { abort: string[]; continue?: string[] }
+> = {
+  merging: { abort: ["merge", "--abort"], continue: ["commit", "--no-edit"] },
+  rebasing: { abort: ["rebase", "--abort"], continue: ["rebase", "--continue"] },
+  "cherry-picking": { abort: ["cherry-pick", "--abort"], continue: ["cherry-pick", "--continue"] },
+  reverting: { abort: ["revert", "--abort"], continue: ["revert", "--continue"] },
+  bisecting: { abort: ["bisect", "reset"] },
+};
+
+/** Abort whichever multi-step operation is currently in progress. */
+export function abortOperation(root: string, activity: RepoActivity) {
+  if (activity === "normal") {
+    return Promise.resolve(null);
+  }
+  const args = ACTIVITY_COMMANDS[activity].abort;
+  return enqueue(() => runGit(args, { cwd: root }));
+}
+
+// ── history editing (phase 4) ─────────────────────────────────────────────────
+
+/** Apply one history action to one commit via a planned interactive rebase. */
+function historyEdit(root: string, sha: string, action: HistoryAction, message?: string) {
+  return enqueue(async () => {
+    const plan = await planCommitRebase(root, sha, action);
+    if ("error" in plan) {
+      throw new GitError(["rebase"], 1, plan.error);
+    }
+    return runTodoRebase(root, plan, message !== undefined ? { message } : {});
+  });
+}
+
+/** Rewrite one commit's message (any commit on the branch, not just HEAD). */
+export function rewordCommit(root: string, sha: string, message: string) {
+  return historyEdit(root, sha, "reword", message);
+}
+
+/** Meld a commit into its parent, keeping both messages. */
+export function squashCommit(root: string, sha: string) {
+  return historyEdit(root, sha, "squash");
+}
+
+/** Meld a commit into its parent, discarding the melded commit's message. */
+export function fixupCommit(root: string, sha: string) {
+  return historyEdit(root, sha, "fixup");
+}
+
+/** Remove one commit from history. */
+export function dropCommit(root: string, sha: string) {
+  return historyEdit(root, sha, "drop");
+}
+
+export type ResetMode = "soft" | "mixed" | "hard";
+
+/** Reset the current branch to a commit. Hard resets are confirmed by the UI. */
+export function resetToCommit(root: string, sha: string, mode: ResetMode) {
+  return enqueue(() => runGit(["reset", `--${mode}`, sha], { cwd: root }));
+}
+
+/** Create a new commit that reverts the given one. */
+export function revertCommit(root: string, sha: string) {
+  return enqueue(() => runGit(["revert", "--no-edit", sha], { cwd: root }));
+}
+
+/** Apply one commit from another branch onto the current one. */
+export function cherryPick(root: string, sha: string) {
+  return enqueue(() => runGit(["cherry-pick", sha], { cwd: root }));
+}
+
+/** Whether pressing "continue" is meaningful for this activity. */
+export function canContinueOperation(activity: RepoActivity) {
+  return activity !== "normal" && ACTIVITY_COMMANDS[activity].continue !== undefined;
+}
+
+/**
+ * Continue whichever multi-step operation is paused on resolved conflicts.
+ * GIT_EDITOR=true accepts whatever message git proposes for the continued
+ * commit instead of blocking on a terminal editor the TUI can't show.
+ * Known limitation: if a future multi-action todo pauses BEFORE a reword step,
+ * continuing would accept the original message (the injected message file is
+ * gone) — single-action rewords replay onto their own parent and cannot pause,
+ * so this is unreachable today. Revisit when todos carry multiple actions.
+ */
+export function continueOperation(root: string, activity: RepoActivity) {
+  const args = activity === "normal" ? undefined : ACTIVITY_COMMANDS[activity].continue;
+  if (!args) {
+    return Promise.resolve(null);
+  }
+  return enqueue(() => runGit(args, { cwd: root, env: { GIT_EDITOR: "true" } }));
+}
+
+/** One commit's full message (reword prefill, amend prefill via HEAD). */
+export async function commitMessage(root: string, ref: string) {
+  try {
+    const result = await runGit(["log", "-1", "--format=%B", ref], { cwd: root });
+    return result.stdout.trimEnd();
+  } catch {
+    return "";
+  }
+}
+
+// ── remotes ───────────────────────────────────────────────────────────────────
+
+export function fetchAll(root: string) {
+  return enqueue(() => runGit(["fetch", "--all", "--prune"], { cwd: root }));
+}
+
+export function pull(root: string) {
+  return enqueue(() => runGit(["pull", "--no-edit"], { cwd: root }));
+}
+
+/**
+ * Push the current branch; publishes with `-u origin <branch>` when it has no
+ * upstream yet. `forceWithLease` is only sent after the UI re-confirmed a reject.
+ */
+export function push(
+  root: string,
+  branch: string,
+  options: { hasUpstream: boolean; forceWithLease?: boolean },
+) {
+  // --porcelain: machine-readable per-ref status on stdout; rejections are
+  // detectable without pattern-matching localized stderr prose.
+  const args = ["push", "--porcelain"];
+  if (options.forceWithLease) {
+    args.push("--force-with-lease");
+  }
+  if (!options.hasUpstream) {
+    args.push("-u", "origin", branch);
+  }
+  return enqueue(() => runGit(args, { cwd: root }));
+}
+
+/**
+ * Whether a failed push was a non-fast-forward rejection. `push --porcelain`
+ * marks rejected refs with a leading "!" — stable plumbing, locale-independent.
+ */
+export function isPushRejection(error: unknown) {
+  return (
+    error instanceof GitError &&
+    error.stdout.split("\n").some((line) => line.startsWith("!"))
+  );
+}
+
+/**
+ * Whether the branch is fully contained in HEAD, via `merge-base --is-ancestor`
+ * exit codes — the locale-independent way to decide if deleting needs force.
+ */
+export async function isBranchMerged(root: string, name: string) {
+  try {
+    const result = await runGit(["merge-base", "--is-ancestor", name, "HEAD"], {
+      cwd: root,
+      acceptExitCodes: [0, 1],
+    });
+    return result.exitCode === 0;
+  } catch {
+    // Unborn HEAD (orphan branch) exits 128; "unknown" safely means "ask about
+    // force" rather than crashing the caller.
+    return false;
+  }
+}
+
+// ── stash ─────────────────────────────────────────────────────────────────────
+
+/** Stash all changes including untracked files, with an optional message. */
+export function stashPush(root: string, message: string) {
+  const args = ["stash", "push", "--include-untracked"];
+  if (message.trim()) {
+    args.push("-m", message.trim());
+  }
+  return enqueue(() => runGit(args, { cwd: root }));
+}
+
+export function stashApply(root: string, ref: string) {
+  return enqueue(() => runGit(["stash", "apply", "-q", ref], { cwd: root }));
+}
+
+export function stashPop(root: string, ref: string) {
+  return enqueue(() => runGit(["stash", "pop", "-q", ref], { cwd: root }));
+}
+
+export function stashDrop(root: string, ref: string) {
+  return enqueue(() => runGit(["stash", "drop", "-q", ref], { cwd: root }));
+}
