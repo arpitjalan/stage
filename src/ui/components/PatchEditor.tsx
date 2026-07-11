@@ -2,6 +2,7 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { memo, useMemo, type RefObject } from "react";
 import type { ParsedPatch } from "../../core/patch";
 import { fitText, padText } from "../../lib/text";
+import { fitTokens, type CodeToken } from "../lib/highlight";
 import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
 import type { StageTheme } from "../theme";
 
@@ -11,6 +12,7 @@ export function StagingPane({
   anchor,
   path,
   rows,
+  tokens,
   scrollRef,
   side,
   theme,
@@ -20,6 +22,7 @@ export function StagingPane({
   anchor: number | null;
   path: string;
   rows: PatchRow[];
+  tokens: Array<CodeToken[] | undefined> | null;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   side: "unstaged" | "staged";
   theme: StageTheme;
@@ -56,6 +59,7 @@ export function StagingPane({
           cursor={cursor}
           anchor={anchor}
           rows={rows}
+          tokens={tokens}
           scrollRef={scrollRef}
           theme={theme}
           width={Math.max(20, width - 1)}
@@ -123,6 +127,7 @@ export function PatchEditor({
   cursor,
   anchor,
   rows,
+  tokens,
   scrollRef,
   theme,
   width,
@@ -130,6 +135,7 @@ export function PatchEditor({
   cursor: number;
   anchor: number | null;
   rows: PatchRow[];
+  tokens: Array<CodeToken[] | undefined> | null;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   theme: StageTheme;
   width: number;
@@ -157,6 +163,7 @@ export function PatchEditor({
             row.type === "hunk" ? `hunk:${row.hunkIndex}` : `line:${row.hunkIndex}:${row.lineIndex}`
           }
           row={row}
+          tokens={tokens?.[index] ?? null}
           inRange={index >= rangeStart && index <= rangeEnd}
           isCursor={index === cursor}
           numberWidth={numberWidth}
@@ -172,6 +179,7 @@ export function PatchEditor({
 /** One patch row, memoized: cursor moves reconcile only the rows that changed. */
 const PatchRowView = memo(function PatchRowView({
   row,
+  tokens,
   inRange,
   isCursor,
   numberWidth,
@@ -180,6 +188,8 @@ const PatchRowView = memo(function PatchRowView({
   theme,
 }: {
   row: PatchRow;
+  /** Syntax tokens for this row; null/empty = plain text render. */
+  tokens: CodeToken[] | null;
   inRange: boolean;
   isCursor: boolean;
   numberWidth: number;
@@ -232,7 +242,19 @@ const PatchRowView = memo(function PatchRowView({
         <span> </span>
         <span fg={signColor}>{sign}</span>
         <span> </span>
-        <span fg={theme.text}>{fitText(row.text, textWidth)}</span>
+        {/* Both branches render SANITIZED text: tokens were built from
+            sanitizeLine(row.text) in tokenizePatchRows, and fitText sanitizes
+            internally — edits to either branch must keep that agreement. */}
+        {tokens && tokens.length > 0 ? (
+          fitTokens(tokens, textWidth).map((token, index) => (
+            // Index keys are fine: token arrays are immutable per row.
+            <span key={index} fg={token.color ?? theme.text}>
+              {token.content}
+            </span>
+          ))
+        ) : (
+          <span fg={theme.text}>{fitText(row.text, textWidth)}</span>
+        )}
       </text>
     </box>
   );

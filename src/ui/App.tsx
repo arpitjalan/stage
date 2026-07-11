@@ -301,6 +301,7 @@ export function App({
     onEnter: () => setFocus("main"),
     onExit: () => setFocus("files"),
     viewportHeight: () => Math.max(1, stagingScrollRef.current?.viewport.height ?? 20),
+    themeId: () => theme.id,
   });
 
   const commitCtl = useCommitController(ctx, {
@@ -758,6 +759,7 @@ export function App({
             anchor={staging.staging.anchor}
             path={staging.staging.path}
             rows={staging.staging.rows}
+            tokens={staging.staging.tokens}
             scrollRef={stagingScrollRef}
             side={staging.staging.side}
             theme={theme}

@@ -98,7 +98,9 @@ Three layers; the boundary rules matter more than the file list:
   matchKeySpec keeps them distinct from their plain twins. Modal-local keys
   (confirm y/n, help close) stay fixed matchers by design.
 - **Set `language` on every `HunkDiffFile`** (`patchToDiffFiles` does); hunkdiff
-  doesn't infer it.
+  doesn't infer it. The staging editor highlights through the same
+  `languageForPath` (→ `tokenizePatchRows` in ui/lib/highlight.ts) and silently
+  falls back to plain text when the language is unknown.
 - Theme ids are hunkdiff's Shiki ids; the chrome palette derives in `theme.ts`
   from `themeData.ts` tables ported from hunk (MIT — keep the attribution
   comments).

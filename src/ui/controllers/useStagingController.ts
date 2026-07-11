@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { loadRawStagedPatch, loadRawUnstagedPatch } from "../../core/diffs";
+import { languageForPath, loadRawStagedPatch, loadRawUnstagedPatch } from "../../core/diffs";
 import { applyPatch } from "../../core/mutations";
 import {
   buildSelectionPatch,
@@ -12,6 +12,7 @@ import {
 import type { StatusEntry } from "../../core/types";
 import { clampIndex } from "../../lib/list";
 import { buildPatchRows, type PatchRow } from "../components/PatchEditor";
+import { tokenizePatchRows, type CodeToken } from "../lib/highlight";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /** State for the hunk/line staging editor occupying the main pane. */
@@ -20,6 +21,8 @@ export interface StagingState {
   side: "unstaged" | "staged";
   parsed: ParsedPatch;
   rows: PatchRow[];
+  /** Per-row syntax tokens; null until the async highlight lands (plain render). */
+  tokens: Array<CodeToken[] | undefined> | null;
   cursor: number;
   anchor: number | null;
 }
@@ -37,6 +40,8 @@ export function useStagingController(
     onEnter: () => void;
     onExit: () => void;
     viewportHeight: () => number;
+    /** Shiki theme id for syntax-highlighting the editor rows. */
+    themeId: () => string;
   },
 ) {
   const [staging, setStaging] = useState<StagingState | null>(null);
@@ -63,9 +68,35 @@ export function useStagingController(
       side,
       parsed,
       rows,
+      tokens: null,
       cursor: clampIndex(previous?.cursor ?? 0, rows.length),
       anchor: null,
     };
+  };
+
+  // Highlighting arrives after the rows do (shiki loads lazily). It is kicked
+  // from the row-producing events — open/reload/side-toggle all land here —
+  // not from an effect: rows only ever change through these events. The seq
+  // aborts in-flight tokenization (between hunks) and drops stale results; the
+  // rows-identity check keeps tokens paired with exactly their rows. themeId
+  // is read once per fill — the theme is fixed for the session (no runtime
+  // switch exists); if one ever lands, re-highlight on theme change.
+  const highlightSeqRef = useRef(0);
+  const openStagingState = (state: StagingState) => {
+    setStaging(state);
+    const seq = (highlightSeqRef.current += 1);
+    const stale = () => highlightSeqRef.current !== seq;
+    void tokenizePatchRows(state.rows, languageForPath(state.path), deps.themeId(), stale)
+      .then((tokens) => {
+        if (tokens && !stale()) {
+          setStaging((current) =>
+            current && current.rows === state.rows ? { ...current, tokens } : current,
+          );
+        }
+      })
+      // Highlighting is strictly cosmetic: any failure means staying plain,
+      // never an unhandledRejection reaching the process crash handler.
+      .catch(() => {});
   };
 
   const enterStaging = async (entry: StatusEntry) => {
@@ -88,7 +119,7 @@ export function useStagingController(
         ctx.showNotice("no editable hunks (binary/rename patches stage whole-file only)");
         return;
       }
-      setStaging(state);
+      openStagingState(state);
       deps.onEnter();
     } catch (error) {
       ctx.reportError(error);
@@ -98,6 +129,7 @@ export function useStagingController(
   };
 
   const exitStaging = () => {
+    highlightSeqRef.current += 1; // abort any in-flight highlight
     setStaging(null);
     deps.onExit();
   };
@@ -106,7 +138,7 @@ export function useStagingController(
     try {
       const next = await loadStagingState(state.path, state.side, state);
       if (next) {
-        setStaging(next);
+        openStagingState(next);
       } else {
         exitStaging();
       }
@@ -223,7 +255,7 @@ export function useStagingController(
     try {
       const next = await loadStagingState(staging.path, otherSide);
       if (next) {
-        setStaging(next);
+        openStagingState(next);
       } else {
         ctx.showNotice(`nothing on the ${otherSide} side`);
       }

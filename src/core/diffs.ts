@@ -17,7 +17,8 @@ export function patchToDiffFiles(patchText: string, sourceId: string): HunkDiffF
   }));
 }
 
-function languageForPath(path: string | undefined) {
+/** Shiki language id for a path (shared by hunkdiff files and the staging editor). */
+export function languageForPath(path: string | undefined) {
   if (!path) {
     return undefined;
   }
