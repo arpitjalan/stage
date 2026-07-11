@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
 import { statusCounts } from "../../core/status";
 import type {
@@ -9,6 +9,7 @@ import type {
   StatusEntry,
   StatusModel,
 } from "../../core/types";
+import { PANEL_DEFS, panelHotkey, type ListPanelId, type PanelItems } from "../panels";
 import type { StageTheme } from "../theme";
 import { Panel, PanelMessage, SelectableList } from "./Panel";
 
@@ -91,7 +92,7 @@ function StatusPanelComponent({
   return (
     <Panel
       focused={focused}
-      hotkey="1"
+      hotkey={panelHotkey("status")}
       theme={theme}
       title="Status"
       width={width}
@@ -129,17 +130,71 @@ function StatusPanelComponent({
   );
 }
 
-/** [2] Files — the working-tree entries with hunk-style +/- stats. */
-function FilesPanelComponent({
+/**
+ * Generic list panel: chrome (title, hotkey, flexGrow, empty text) comes from
+ * the registry def; only the row renderer is per-panel. Every list panel is a
+ * thin wrapper that owns its useCallback renderer and delegates here.
+ */
+function ListPanelComponent<Id extends ListPanelId>({
+  id,
+  emptyText,
   focused,
   items,
   selectedIndex,
-  status,
   theme,
   width,
   onFocus,
   onSelect,
+  renderItem,
+}: {
+  id: Id;
+  /** Overrides the registry's empty text (Files shows "loading…" pre-status). */
+  emptyText?: string;
+  focused: boolean;
+  items: PanelItems[Id];
+  selectedIndex: number;
+  theme: StageTheme;
+  width: number;
+  onFocus: () => void;
+  onSelect: (index: number) => void;
+  renderItem: (item: PanelItems[Id][number], selected: boolean, index: number) => ReactNode;
+}) {
+  const def = PANEL_DEFS[id];
+  return (
+    <Panel
+      focused={focused}
+      hotkey={panelHotkey(id)}
+      position={positionLabel(selectedIndex, items.length)}
+      theme={theme}
+      title={def.title}
+      width={width}
+      flexGrow={def.flexGrow}
+      onFocus={onFocus}
+    >
+      {items.length === 0 ? (
+        <PanelMessage text={emptyText ?? def.emptyText} theme={theme} width={width} />
+      ) : (
+        <SelectableList
+          items={items}
+          selectedIndex={selectedIndex}
+          focused={focused}
+          theme={theme}
+          itemKey={PANEL_DEFS[id].itemKey as (item: PanelItems[Id][number]) => string}
+          onSelect={onSelect}
+          renderItem={renderItem}
+        />
+      )}
+    </Panel>
+  );
+}
+const ListPanel = ListPanelComponent;
+
+/** [2] Files — the working-tree entries with hunk-style +/- stats. */
+function FilesPanelComponent({
+  status,
+  ...props
 }: ListPanelProps<StatusEntry> & { status: StatusModel | null }) {
+  const { items, theme, width } = props;
   const textWidth = Math.max(1, width - 2);
   const { statsTexts, statsWidth } = useMemo(() => {
     const texts = items.map((entry) => {
@@ -198,47 +253,18 @@ function FilesPanelComponent({
   );
 
   return (
-    <Panel
-      focused={focused}
-      hotkey="2"
-      position={positionLabel(selectedIndex, items.length)}
-      theme={theme}
-      title="Files"
-      width={width}
-      flexGrow={4}
-      onFocus={onFocus}
-    >
-      {items.length === 0 ? (
-        <PanelMessage
-          text={status ? "working tree clean" : "loading…"}
-          theme={theme}
-          width={width}
-        />
-      ) : (
-        <SelectableList
-          items={items}
-          selectedIndex={selectedIndex}
-          focused={focused}
-          theme={theme}
-          itemKey={(entry) => entry.path}
-          onSelect={onSelect}
-          renderItem={renderFileRow}
-        />
-      )}
-    </Panel>
+    <ListPanel
+      {...props}
+      id="files"
+      emptyText={status ? undefined : "loading…"}
+      renderItem={renderFileRow}
+    />
   );
 }
 
 /** [3] Branches — local branches, current first-class like lazygit. */
-function BranchesPanelComponent({
-  focused,
-  items,
-  selectedIndex,
-  theme,
-  width,
-  onFocus,
-  onSelect,
-}: ListPanelProps<Branch>) {
+function BranchesPanelComponent(props: ListPanelProps<Branch>) {
+  const { theme, width } = props;
   const textWidth = Math.max(1, width - 2);
 
   const renderBranchRow = useCallback(
@@ -269,44 +295,12 @@ function BranchesPanelComponent({
     [textWidth, theme],
   );
 
-  return (
-    <Panel
-      focused={focused}
-      hotkey="3"
-      position={positionLabel(selectedIndex, items.length)}
-      theme={theme}
-      title="Branches"
-      width={width}
-      flexGrow={3}
-      onFocus={onFocus}
-    >
-      {items.length === 0 ? (
-        <PanelMessage text="no branches" theme={theme} width={width} />
-      ) : (
-        <SelectableList
-          items={items}
-          selectedIndex={selectedIndex}
-          focused={focused}
-          theme={theme}
-          itemKey={(branch) => branch.name}
-          onSelect={onSelect}
-          renderItem={renderBranchRow}
-        />
-      )}
-    </Panel>
-  );
+  return <ListPanel id="branches" {...props} renderItem={renderBranchRow} />;
 }
 
 /** [4] Commits — recent history for the checked-out branch. */
-function CommitsPanelComponent({
-  focused,
-  items,
-  selectedIndex,
-  theme,
-  width,
-  onFocus,
-  onSelect,
-}: ListPanelProps<Commit>) {
+function CommitsPanelComponent(props: ListPanelProps<Commit>) {
+  const { theme, width } = props;
   const textWidth = Math.max(1, width - 2);
 
   const renderCommitRow = useCallback(
@@ -325,44 +319,12 @@ function CommitsPanelComponent({
     [textWidth, theme],
   );
 
-  return (
-    <Panel
-      focused={focused}
-      hotkey="4"
-      position={positionLabel(selectedIndex, items.length)}
-      theme={theme}
-      title="Commits"
-      width={width}
-      flexGrow={4}
-      onFocus={onFocus}
-    >
-      {items.length === 0 ? (
-        <PanelMessage text="no commits yet" theme={theme} width={width} />
-      ) : (
-        <SelectableList
-          items={items}
-          selectedIndex={selectedIndex}
-          focused={focused}
-          theme={theme}
-          itemKey={(commit) => commit.hash}
-          onSelect={onSelect}
-          renderItem={renderCommitRow}
-        />
-      )}
-    </Panel>
-  );
+  return <ListPanel id="commits" {...props} renderItem={renderCommitRow} />;
 }
 
 /** [5] Stash — stashed changesets. */
-function StashPanelComponent({
-  focused,
-  items,
-  selectedIndex,
-  theme,
-  width,
-  onFocus,
-  onSelect,
-}: ListPanelProps<StashEntry>) {
+function StashPanelComponent(props: ListPanelProps<StashEntry>) {
+  const { theme, width } = props;
   const textWidth = Math.max(1, width - 2);
 
   const renderStashRow = useCallback(
@@ -375,32 +337,7 @@ function StashPanelComponent({
     [textWidth, theme],
   );
 
-  return (
-    <Panel
-      focused={focused}
-      hotkey="5"
-      position={positionLabel(selectedIndex, items.length)}
-      theme={theme}
-      title="Stash"
-      width={width}
-      flexGrow={2}
-      onFocus={onFocus}
-    >
-      {items.length === 0 ? (
-        <PanelMessage text="no stashes" theme={theme} width={width} />
-      ) : (
-        <SelectableList
-          items={items}
-          selectedIndex={selectedIndex}
-          focused={focused}
-          theme={theme}
-          itemKey={(stash) => stash.ref}
-          onSelect={onSelect}
-          renderItem={renderStashRow}
-        />
-      )}
-    </Panel>
-  );
+  return <ListPanel id="stash" {...props} renderItem={renderStashRow} />;
 }
 
 export const StatusPanel = memo(StatusPanelComponent);

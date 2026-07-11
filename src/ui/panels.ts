@@ -1,0 +1,104 @@
+import type { Branch, Commit, StashEntry, StatusEntry } from "../core/types";
+import { clampIndex } from "../lib/list";
+import { panelJumpDisplay, PANEL_ORDER, type PanelId } from "./keys";
+
+/** Panels whose body is a selectable list — everything except Status. */
+export type ListPanelId = Exclude<PanelId, "status">;
+
+export const LIST_PANEL_ORDER = PANEL_ORDER.filter((id): id is ListPanelId => id !== "status");
+
+/** The items each list panel holds — the registry's type backbone. */
+export interface PanelItems {
+  files: StatusEntry[];
+  branches: Branch[];
+  commits: Commit[];
+  stash: StashEntry[];
+}
+
+/** One selection index per list panel. */
+export type PanelSelection = Record<ListPanelId, number>;
+
+export const INITIAL_SELECTION: PanelSelection = { files: 0, branches: 0, commits: 0, stash: 0 };
+
+interface PanelDef<Id extends ListPanelId> {
+  title: string;
+  /** Sidebar height share (Panel's flexGrow). */
+  flexGrow: number;
+  /** Placeholder for an empty list. */
+  emptyText: string;
+  /** Identity key: what "the same item" means across refreshes (selection restore). */
+  itemKey: (item: PanelItems[Id][number]) => string;
+}
+
+/**
+ * The panel registry: every per-panel fact that is data, in one place.
+ * Selection state, identity restore, jump badges, chrome, and callbacks all
+ * derive from it. Adding a list panel still touches a few typed sites — each
+ * a compile error if missed: PanelId + PANEL_ORDER (keys.ts), a PanelItems
+ * field + PANEL_DEFS entry (here), the panelItems map + JSX in App.tsx, a row
+ * renderer in SidePanels, a buildMainContent case, and its own KeyContext
+ * rows if it has panel-specific actions.
+ */
+export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
+  files: {
+    title: "Files",
+    flexGrow: 4,
+    emptyText: "working tree clean",
+    itemKey: (entry) => entry.path,
+  },
+  branches: {
+    title: "Branches",
+    flexGrow: 3,
+    emptyText: "no branches",
+    itemKey: (branch) => branch.name,
+  },
+  commits: {
+    title: "Commits",
+    flexGrow: 4,
+    emptyText: "no commits yet",
+    itemKey: (commit) => commit.hash,
+  },
+  stash: {
+    title: "Stash",
+    flexGrow: 2,
+    emptyText: "no stashes",
+    itemKey: (stash) => stash.ref,
+  },
+};
+
+/**
+ * The panel's jump-key badge, read from the live global.jump binding (so a
+ * config override changes the badge along with the key); null = no badge.
+ */
+export function panelHotkey(id: PanelId): string | null {
+  return panelJumpDisplay(PANEL_ORDER.indexOf(id));
+}
+
+/**
+ * After a refresh reshuffles the lists, keep the same ITEM selected in every
+ * panel (by the registry's identity key), falling back to clamping when the
+ * item disappeared. Returns `current` untouched when nothing moved, so React
+ * state updates can bail out.
+ */
+export function restoreSelection(
+  current: PanelSelection,
+  previous: PanelItems,
+  next: PanelItems,
+): PanelSelection {
+  const result = { ...current };
+  let changed = false;
+  for (const id of LIST_PANEL_ORDER) {
+    const itemKey = PANEL_DEFS[id].itemKey as (item: unknown) => string;
+    const previousItem = previous[id][current[id]];
+    const found =
+      previousItem === undefined
+        ? -1
+        : next[id].findIndex((item) => itemKey(item) === itemKey(previousItem));
+    const index = found >= 0 ? found : clampIndex(current[id], next[id].length);
+    if (index !== current[id]) {
+      result[id] = index;
+      changed = true;
+    }
+  }
+  return changed ? result : current;
+}

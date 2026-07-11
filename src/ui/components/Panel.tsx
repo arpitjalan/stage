@@ -22,7 +22,8 @@ export function Panel({
 }: {
   children: ReactNode;
   focused: boolean;
-  hotkey: string;
+  /** Jump-key badge; null (jump key unbound for this position) omits it. */
+  hotkey: string | null;
   /** "current/total" marker rendered right-aligned while the panel is focused. */
   position?: string;
   theme: StageTheme;
@@ -51,7 +52,7 @@ export function Panel({
     >
       <box style={{ width: "100%", height: 1, paddingLeft: 1, flexDirection: "row" }}>
         <text fg={focused ? theme.accent : theme.muted}>
-          {padText(`[${hotkey}] ${title}`, titleWidth)}
+          {padText(hotkey === null ? title : `[${hotkey}] ${title}`, titleWidth)}
         </text>
         {positionText ? <text fg={theme.muted}>{` ${positionText}`}</text> : null}
       </box>

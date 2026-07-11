@@ -1,3 +1,4 @@
+import { PANEL_DEFS } from "../panels";
 import type { HunkDiffFile } from "hunkdiff/opentui";
 import { loadCommitDetails, loadCommits } from "../../core/commits";
 import {
@@ -67,7 +68,7 @@ export async function buildMainContent(
       }
       return sections.length > 0
         ? { kind: "diff", title: "Working tree", sections }
-        : { kind: "empty", title: "Working tree", message: "working tree clean" };
+        : { kind: "empty", title: "Working tree", message: PANEL_DEFS.files.emptyText };
     }
 
     case "files": {
@@ -76,7 +77,7 @@ export async function buildMainContent(
         return {
           kind: "empty",
           title: "Files",
-          message: inputs.statusLoaded ? "working tree clean" : "loading…",
+          message: inputs.statusLoaded ? PANEL_DEFS.files.emptyText : "loading…",
         };
       }
       if (entry.isUntracked) {
@@ -118,7 +119,7 @@ export async function buildMainContent(
     case "branches": {
       const branch = inputs.selectedBranch;
       if (!branch) {
-        return { kind: "empty", title: "Branches", message: "no branches" };
+        return { kind: "empty", title: "Branches", message: PANEL_DEFS.branches.emptyText };
       }
       const branchCommits = await loadCommits(root, branch.name, 100);
       return { kind: "log", title: `${branch.name} — recent commits`, commits: branchCommits };
@@ -127,7 +128,7 @@ export async function buildMainContent(
     case "commits": {
       const commit = inputs.selectedCommit;
       if (!commit) {
-        return { kind: "empty", title: "Commits", message: "no commits yet" };
+        return { kind: "empty", title: "Commits", message: PANEL_DEFS.commits.emptyText };
       }
       const [details, patchFiles] = await Promise.all([
         loadCommitDetails(root, commit.hash),
@@ -144,7 +145,7 @@ export async function buildMainContent(
     case "stash": {
       const stash = inputs.selectedStash;
       if (!stash) {
-        return { kind: "empty", title: "Stash", message: "no stashes" };
+        return { kind: "empty", title: "Stash", message: PANEL_DEFS.stash.emptyText };
       }
       const stashFiles = await loadStashPatch(root, stash.ref);
       return {

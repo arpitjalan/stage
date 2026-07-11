@@ -60,10 +60,18 @@ Three layers; the boundary rules matter more than the file list:
     exposes open/submit functions the shell wires to `staging.commit`/`global.commit`.
     Cross-domain wiring (`staging.commit`, `files.editHunks`, `log.pick`) lives in the
     shell. New git features go in a controller, not the shell.
+  - `panels.ts` is the **panel registry**: every per-panel fact that is data
+    (title, jump badge, flexGrow, empty text, selection identity key) plus the
+    selection-restore logic. Adding a list panel touches typed sites that each
+    fail the build if missed: `PanelId`/`PANEL_ORDER` (keys.ts), `PanelItems` +
+    `PANEL_DEFS` (panels.ts), the `panelItems` map + JSX (App.tsx), a row
+    renderer (SidePanels), a `buildMainContent` case, and its own key rows if
+    it has panel-specific actions.
   - `components/` are **presentation-only** (never import mutations). All modals
     render inside the shared `ModalFrame`; read-only diffs render through hunk's
     published `hunkdiff/opentui` components; the staging editor (`PatchEditor`) is
-    custom because those components are read-only.
+    custom because those components are read-only; the four list panels are thin
+    wrappers (row renderer only) around the registry-driven `ListPanel`.
   Modals are one discriminated-union slot (`ActiveModal` in `controllers/context.ts`)
   — two modals at once is unrepresentable, and the keyboard has exactly one gate.
 - **`src/lib`** — pure helpers (color math, terminal-cell text measurement).

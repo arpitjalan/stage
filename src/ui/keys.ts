@@ -509,6 +509,16 @@ export function panelJumpTarget(key: KeyEvent): PanelId | null {
   return index >= 0 ? (PANEL_ORDER[index] ?? null) : null;
 }
 
+/**
+ * Display string for the Nth panel's jump key, from the LIVE global.jump
+ * binding so config overrides keep the panel-title badges truthful; null when
+ * the binding has no key for that position (badge is omitted).
+ */
+export function panelJumpDisplay(index: number): string | null {
+  const spec = bindingById("global.jump")?.keys[index];
+  return spec ? displayKeySpec(spec) : null;
+}
+
 // ── derived UI (dispatch order, footer, help) ─────────────────────────────────
 
 /**

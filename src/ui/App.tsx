@@ -18,6 +18,13 @@ import type {
 } from "../core/types";
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
+import {
+  INITIAL_SELECTION,
+  restoreSelection,
+  type PanelItems,
+  type ListPanelId,
+  type PanelSelection,
+} from "./panels";
 import { Footer } from "./components/Footer";
 import { HelpModal } from "./components/HelpModal";
 import { MainPane, type MainContent } from "./components/MainPane";
@@ -62,13 +69,6 @@ const MIN_TERMINAL_HEIGHT = 14;
 const SPLIT_LAYOUT_MIN_WIDTH = 100;
 const NOTICE_TIMEOUT_MS = 3000;
 
-interface PanelSelection {
-  files: number;
-  branches: number;
-  commits: number;
-  stash: number;
-}
-
 /**
  * The app shell. Domain logic lives in src/ui/controllers/*; this component
  * owns state (data, selection, focus, the single modal slot, main-pane
@@ -100,12 +100,7 @@ export function App({
 
   const [focus, setFocus] = useState<FocusArea>("files");
   const [contentSource, setContentSource] = useState<PanelId>("files");
-  const [selection, setSelection] = useState<PanelSelection>({
-    files: 0,
-    branches: 0,
-    commits: 0,
-    stash: 0,
-  });
+  const [selection, setSelection] = useState<PanelSelection>(INITIAL_SELECTION);
 
   const [mainContent, setMainContent] = useState<MainContent>({
     kind: "empty",
@@ -181,50 +176,22 @@ export function App({
     return watchRepo(repo.root, repo.gitDir, repo.commonDir, bumpRefresh);
   }, [repo.root, repo.gitDir, repo.commonDir, bumpRefresh]);
 
-  // After a refresh reshuffles a list, keep the same item selected (by identity key),
-  // not the same row number; fall back to clamping when the item disappeared. The
-  // previous lists are snapshotted inside this same effect — a separate every-render
-  // snapshot effect would run first on the render where the lists changed and capture
-  // post-change data, silently retargeting the selection (and destructive keys).
-  const previousListsRef = useRef({ files, branches, commits, stashes });
+  // After a refresh reshuffles a list, keep the same item selected (identity
+  // keys live in the panel registry); restoreSelection returns `current` when
+  // nothing moved so React can bail out. The previous lists are snapshotted
+  // inside this same effect — a separate every-render snapshot effect would run
+  // first on the render where the lists changed and capture post-change data,
+  // silently retargeting the selection (and destructive keys).
+  const panelItems: PanelItems = useMemo(
+    () => ({ files, branches, commits, stash: stashes }),
+    [files, branches, commits, stashes],
+  );
+  const previousItemsRef = useRef(panelItems);
   useEffect(() => {
-    const previous = previousListsRef.current;
-    previousListsRef.current = { files, branches, commits, stashes };
-    const restore = (index: number, found: number, length: number) =>
-      found >= 0 ? found : clampIndex(index, length);
-    setSelection((current) => {
-      const next = {
-        files: restore(
-          current.files,
-          files.findIndex((entry) => entry.path === previous.files[current.files]?.path),
-          files.length,
-        ),
-        branches: restore(
-          current.branches,
-          branches.findIndex((branch) => branch.name === previous.branches[current.branches]?.name),
-          branches.length,
-        ),
-        commits: restore(
-          current.commits,
-          commits.findIndex((commit) => commit.hash === previous.commits[current.commits]?.hash),
-          commits.length,
-        ),
-        stash: restore(
-          current.stash,
-          stashes.findIndex((stash) => stash.ref === previous.stashes[current.stash]?.ref),
-          stashes.length,
-        ),
-      };
-      // Same indices: hand back `current` so React can bail out of the extra
-      // render this effect would otherwise add to every refresh.
-      return next.files === current.files &&
-        next.branches === current.branches &&
-        next.commits === current.commits &&
-        next.stash === current.stash
-        ? current
-        : next;
-    });
-  }, [files, branches, commits, stashes]);
+    const previous = previousItemsRef.current;
+    previousItemsRef.current = panelItems;
+    setSelection((current) => restoreSelection(current, previous, panelItems));
+  }, [panelItems]);
 
   const selectedFile = files[selection.files];
   const selectedBranch = branches[selection.branches];
@@ -409,7 +376,7 @@ export function App({
   // Stable per-panel callbacks: the memoized side panels only skip re-renders
   // while their props (including these handlers) keep identity across renders.
   const panelCallbacks = useMemo(() => {
-    const make = (panel: PanelId, key: keyof PanelSelection | null) => ({
+    const make = (panel: PanelId) => ({
       onFocus: () => {
         if (!stagingOpenRef.current) {
           focusPanel(panel);
@@ -420,18 +387,15 @@ export function App({
           return;
         }
         focusPanel(panel);
-        if (key) {
-          setSelection((current) => ({ ...current, [key]: index }));
+        if (panel !== "status") {
+          setSelection((current) => ({ ...current, [panel]: index }));
         }
       },
     });
-    return {
-      status: make("status", null),
-      files: make("files", "files"),
-      branches: make("branches", "branches"),
-      commits: make("commits", "commits"),
-      stash: make("stash", "stash"),
-    };
+    return Object.fromEntries(PANEL_ORDER.map((panel) => [panel, make(panel)])) as Record<
+      PanelId,
+      ReturnType<typeof make>
+    >;
   }, [focusPanel]);
 
   const cyclePanel = (direction: 1 | -1) => {
@@ -441,24 +405,16 @@ export function App({
     focusPanel(next);
   };
 
-  const listLengthFor = (panel: PanelId) =>
-    panel === "files"
-      ? files.length
-      : panel === "branches"
-        ? branches.length
-        : panel === "commits"
-          ? commits.length
-          : panel === "stash"
-            ? stashes.length
-            : 0;
-
   const moveSelection = (panel: PanelId, move: number | "first" | "last") => {
-    const length = listLengthFor(panel);
-    if (length === 0 || panel === "status") {
+    if (panel === "status") {
+      return;
+    }
+    const key: ListPanelId = panel;
+    const length = panelItems[key].length;
+    if (length === 0) {
       return;
     }
     setSelection((current) => {
-      const key = panel as keyof PanelSelection;
       const target = move === "first" ? 0 : move === "last" ? length - 1 : current[key] + move;
       return { ...current, [key]: clampIndex(target, length) };
     });
