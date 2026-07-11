@@ -22,7 +22,7 @@ Tests are real-thing tests, never mocks:
   on the resulting index/worktree. New patch-engine or rebase behavior needs one.
 - `src/ui/keys.test.ts` includes the **table↔handler exhaustiveness test**: every
   binding id must have a handler and vice versa — a typo'd id fails CI. Footer
-  truthfulness (dedupe/claims) is also asserted there.
+  truthfulness (dedupe of claimed keys) is also asserted there.
 - `src/core/patch.fuzz.test.ts` — a **seeded fuzzer**: random mutations + random
   line selections, applied via real `git apply`, checked against an independently
   computed expectation. If it fails, the seed reproduces it exactly.
@@ -87,11 +87,16 @@ Three layers; the boundary rules matter more than the file list:
   reapply conflicts exit 0 with no marker file, so its message is matched, safe
   only because `runGit` pins `LC_ALL=C`.
 - **Keyboard**: `KEY_BINDINGS` + `contextChain` (keys.ts) are the single source of
-  truth; footer and help are generated from them. New key = one table row + one
-  `bindingHandlers` entry. `staging` is deliberately isolated (only `conflict`
-  precedes it while an operation is paused); mouse handlers honor this via
-  `stagingOpenRef`. Shifted keys keep their lowercase `name` — use `shifted()`,
-  and never let `plain()` shadow a capital twin.
+  truth. Each row's `keys: KeySpec[]` is data that compiles to matcher, display,
+  footer, and help — never write a matcher closure. New key = one table row + one
+  `bindingHandlers` entry. Config overrides (`"keys"` in config.json, lazygit
+  notation, `<disabled>`) go through `setKeyOverrides` before render:
+  all-or-nothing validation, applied to every row sharing the id, curated
+  `display` cleared so hints stay truthful. `staging` is deliberately isolated
+  (only `conflict` precedes it while an operation is paused); mouse handlers
+  honor this via `stagingOpenRef`. Shifted letters are `{ char, shift: true }`;
+  matchKeySpec keeps them distinct from their plain twins. Modal-local keys
+  (confirm y/n, help close) stay fixed matchers by design.
 - **Set `language` on every `HunkDiffFile`** (`patchToDiffFiles` does); hunkdiff
   doesn't infer it.
 - Theme ids are hunkdiff's Shiki ids; the chrome palette derives in `theme.ts`

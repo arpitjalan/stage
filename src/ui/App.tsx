@@ -43,12 +43,12 @@ import {
   footerHints,
   isConfirmNoKey,
   isConfirmYesKey,
-  isDownKey,
-  isUpKey,
   isEnterKey,
   isEscapeKey,
   isHelpKey,
   isQuitKey,
+  matchesBindingId,
+  matchesKey,
   panelJumpTarget,
   PANEL_ORDER,
   type FocusArea,
@@ -582,7 +582,16 @@ export function App({
     if (activeModal) {
       switch (activeModal.kind) {
         case "help":
-          if (isEscapeKey(key) || isQuitKey(key) || isHelpKey(key) || isEnterKey(key)) {
+          // Fixed close keys plus the live help/quit bindings, so a remapped
+          // help key toggles the modal closed too.
+          if (
+            isEscapeKey(key) ||
+            isQuitKey(key) ||
+            isHelpKey(key) ||
+            isEnterKey(key) ||
+            matchesBindingId("global.help", key) ||
+            matchesBindingId("global.quit", key)
+          ) {
             closeModal();
           }
           return;
@@ -613,13 +622,15 @@ export function App({
                   }
                 : current,
             );
-          if (isDownKey(key)) {
+          // Nav routes through the live list bindings so config overrides
+          // (e.g. remapped j/k) apply inside menus too.
+          if (matchesBindingId("list.down", key)) {
             moveMenu(1);
-          } else if (isUpKey(key)) {
+          } else if (matchesBindingId("list.up", key)) {
             moveMenu(-1);
           } else if (isEnterKey(key)) {
             activeModal.onPick(activeModal.selectedIndex);
-          } else if (isEscapeKey(key) || isQuitKey(key)) {
+          } else if (isEscapeKey(key) || isQuitKey(key) || matchesBindingId("global.quit", key)) {
             closeModal();
           }
           return;
@@ -634,7 +645,7 @@ export function App({
       inConflict,
     })) {
       for (const binding of KEY_BINDINGS[context]) {
-        if (binding.match(key)) {
+        if (matchesKey(binding, key)) {
           try {
             bindingHandlers[binding.id]?.(key);
           } catch (error) {
@@ -672,9 +683,13 @@ export function App({
   const mainWidth = terminal.width - sidebarWidth - 1;
   const diffLayout = mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH ? "split" : "stack";
   // Hints come from the same table + context chain that dispatches keys, so the
-  // footer always describes exactly what the keys do right now.
-  const activeHints = footerHints(
-    contextChain({ staging: staging.staging !== null, focus, mainIsLog, inConflict }),
+  // footer always describes exactly what the keys do right now. Memoized on
+  // the four chain inputs: staging cursor moves and data refreshes re-render
+  // App but never change which hints apply.
+  const stagingOpen = staging.staging !== null;
+  const activeHints = useMemo(
+    () => footerHints(contextChain({ staging: stagingOpen, focus, mainIsLog, inConflict })),
+    [stagingOpen, focus, mainIsLog, inConflict],
   );
 
   return (

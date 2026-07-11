@@ -5,6 +5,7 @@ import { createRoot } from "@opentui/react";
 import { loadConfig } from "./core/config";
 import { detectRepo } from "./core/repo";
 import { App } from "./ui/App";
+import { setKeyOverrides } from "./ui/keys";
 import { availableThemeIds, resolveStageTheme } from "./ui/theme";
 
 function parseArgs(argv: string[]) {
@@ -48,6 +49,16 @@ async function main() {
 
   const config = await loadConfig();
   const theme = resolveStageTheme(args.theme ?? config.theme);
+
+  // A silently misapplied keymap is worse than not starting: refuse to run
+  // with a key config we don't understand (lazygit does the same).
+  const keyErrors = setKeyOverrides(config.keys ?? {});
+  if (keyErrors.length > 0) {
+    process.stderr.write(
+      `stage: invalid "keys" in config.json\n${keyErrors.map((error) => `  - ${error}`).join("\n")}\n`,
+    );
+    process.exit(1);
+  }
 
   const renderer = await createCliRenderer({
     useMouse: true,

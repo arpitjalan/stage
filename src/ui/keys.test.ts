@@ -1,8 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { KeyEvent } from "@opentui/core";
-import { KEY_BINDINGS, contextChain, footerHints } from "./keys";
+import {
+  KEY_BINDINGS,
+  bindingDisplay,
+  contextChain,
+  footerHints,
+  matchesKey,
+  panelJumpTarget,
+  parseKeyNotation,
+  setKeyOverrides,
+} from "./keys";
 
 /** Minimal parsed-key factory matching what the terminal parser emits. */
 function key(partial: Partial<KeyEvent> & { name: string }): KeyEvent {
@@ -20,7 +29,12 @@ function key(partial: Partial<KeyEvent> & { name: string }): KeyEvent {
   } as KeyEvent;
 }
 
-const allBindings = Object.values(KEY_BINDINGS).flat();
+// Overrides mutate the live table; never leak them into other tests/files.
+afterEach(() => {
+  expect(setKeyOverrides({})).toEqual([]);
+});
+
+const allBindings = () => Object.values(KEY_BINDINGS).flat();
 
 describe("keymap table ↔ handler map exhaustiveness", () => {
   // The shell's bindingHandlers is defined inside App; extract its ids from
@@ -38,7 +52,7 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
       ),
     ].map((match) => match[1]!),
   );
-  const tableIds = new Set(allBindings.map((binding) => binding.id));
+  const tableIds = new Set(allBindings().map((binding) => binding.id));
 
   test("every table binding has a handler", () => {
     const dead = [...tableIds].filter((id) => !handlerIds.has(id));
@@ -55,26 +69,154 @@ describe("matchers", () => {
   // global.quit/help intentionally appear in two contexts; test the global rows.
   const binding = (id: string) =>
     KEY_BINDINGS.global.find((entry) => entry.id === id) ??
-    allBindings.find((entry) => entry.id === id)!;
+    allBindings().find((entry) => entry.id === id)!;
 
   test("capital letters never trigger their lowercase twin", () => {
     // Shift+R (reword/rename) arrives as name "r" + shift; refresh must not fire.
     const shiftR = key({ name: "r", sequence: "R", shift: true });
-    expect(binding("global.refresh").match(shiftR)).toBe(false);
-    expect(binding("commits.reword").match(shiftR)).toBe(true);
+    expect(matchesKey(binding("global.refresh"), shiftR)).toBe(false);
+    expect(matchesKey(binding("commits.reword"), shiftR)).toBe(true);
   });
 
   test("ctrl+c quits; plain q quits; Q does not", () => {
-    expect(binding("global.quit").match(key({ name: "c", ctrl: true }))).toBe(true);
-    expect(binding("global.quit").match(key({ name: "q" }))).toBe(true);
-    expect(binding("global.quit").match(key({ name: "q", sequence: "Q", shift: true }))).toBe(
+    expect(matchesKey(binding("global.quit"), key({ name: "c", ctrl: true }))).toBe(true);
+    expect(matchesKey(binding("global.quit"), key({ name: "q" }))).toBe(true);
+    expect(matchesKey(binding("global.quit"), key({ name: "q", sequence: "Q", shift: true }))).toBe(
       false,
     );
   });
 
   test("main pane half-page accepts both d and ctrl+d", () => {
-    expect(binding("main.halfDown").match(key({ name: "d" }))).toBe(true);
-    expect(binding("main.halfDown").match(key({ name: "d", ctrl: true }))).toBe(true);
+    expect(matchesKey(binding("main.halfDown"), key({ name: "d" }))).toBe(true);
+    expect(matchesKey(binding("main.halfDown"), key({ name: "d", ctrl: true }))).toBe(true);
+  });
+
+  test("punctuation matches by sequence, shift-agnostic (? needs shift on US layouts)", () => {
+    const helpBinding = binding("global.help");
+    expect(matchesKey(helpBinding, key({ name: "/", sequence: "?", shift: true }))).toBe(true);
+    expect(matchesKey(helpBinding, key({ name: "?", sequence: "?" }))).toBe(true);
+    // shift+] produces a different sequence; the "]" binding must not fire.
+    const nextHunk = allBindings().find((entry) => entry.id === "staging.nextHunk")!;
+    expect(matchesKey(nextHunk, key({ name: "]", sequence: "}", shift: true }))).toBe(false);
+  });
+
+  test("shift+tab is prev panel, plain tab is next panel", () => {
+    const shiftTab = key({ name: "tab", shift: true });
+    expect(matchesKey(binding("global.prevPanel"), shiftTab)).toBe(true);
+    expect(matchesKey(binding("global.nextPanel"), shiftTab)).toBe(false);
+    expect(matchesKey(binding("global.nextPanel"), key({ name: "tab" }))).toBe(true);
+  });
+
+  test("enter/escape/arrows tolerate stray modifier bits (kitty shift+enter)", () => {
+    // Shift+Enter must still open the hunk editor; alt+Esc must still go back.
+    const editHunks = allBindings().find((entry) => entry.id === "files.editHunks")!;
+    expect(matchesKey(editHunks, key({ name: "return", shift: true }))).toBe(true);
+    const back = allBindings().find((entry) => entry.id === "main.back")!;
+    expect(matchesKey(back, key({ name: "escape", meta: true }))).toBe(true);
+    const down = allBindings().find((entry) => entry.id === "list.down")!;
+    expect(matchesKey(down, key({ name: "down", shift: true }))).toBe(true);
+    // tab stays exact — its shifted twin is a distinct binding.
+    expect(matchesKey(binding("global.nextPanel"), key({ name: "tab", ctrl: true }))).toBe(false);
+  });
+});
+
+describe("parseKeyNotation", () => {
+  test("chars, case, angle notation, and aliases", () => {
+    expect(parseKeyNotation("x")).toEqual([{ char: "x" }]);
+    expect(parseKeyNotation("X")).toEqual([{ char: "x", shift: true }]);
+    expect(parseKeyNotation("?")).toEqual([{ char: "?" }]);
+    expect(parseKeyNotation("<c-s>")).toEqual([{ char: "s", ctrl: true }]);
+    expect(parseKeyNotation("<enter>")).toEqual([{ special: "enter" }]);
+    expect(parseKeyNotation("<esc>")).toEqual([{ special: "escape" }]);
+    expect(parseKeyNotation("<s-tab>")).toEqual([{ special: "tab", shift: true }]);
+    expect(parseKeyNotation("j,<down>")).toEqual([{ char: "j" }, { special: "down" }]);
+    expect(parseKeyNotation("<comma>")).toEqual([{ char: "," }]);
+    // The footer displays "pgdn"; the notation must accept what the app shows.
+    expect(parseKeyNotation("<pgdn>")).toEqual([{ special: "pagedown" }]);
+    expect(parseKeyNotation("<pgdown>")).toEqual([{ special: "pagedown" }]);
+    expect(parseKeyNotation("<disabled>")).toBe("disabled");
+  });
+
+  test("rejects what it does not understand", () => {
+    for (const bad of ["", " ", "xy", "<c-enter>", "<c-1>", "<bogus>", "ctrl+s", "x,,y"]) {
+      expect(parseKeyNotation(bad)).toBeNull();
+    }
+    // Terminals alias these ctrl combos to tab/return/backspace/linefeed; a
+    // binding on them would validate but never fire, so they are rejected.
+    for (const dead of ["<c-i>", "<c-m>", "<c-h>", "<c-j>"]) {
+      expect(parseKeyNotation(dead)).toBeNull();
+    }
+  });
+});
+
+describe("setKeyOverrides", () => {
+  const filesChain = contextChain({
+    staging: false,
+    focus: "files",
+    mainIsLog: false,
+    inConflict: false,
+  });
+
+  test("rebinds dispatch, display, and footer together", () => {
+    expect(setKeyOverrides({ "files.stage": "x" })).toEqual([]);
+    const stage = KEY_BINDINGS.files.find((entry) => entry.id === "files.stage")!;
+    expect(matchesKey(stage, key({ name: "x" }))).toBe(true);
+    expect(matchesKey(stage, key({ name: "space", sequence: " " }))).toBe(false);
+    expect(bindingDisplay(stage)).toBe("x");
+    const hint = footerHints(filesChain).find((entry) => entry.label === "stage/unstage");
+    expect(hint?.keys).toBe("x");
+  });
+
+  test("<disabled> unbinds the key and hides the hint", () => {
+    expect(setKeyOverrides({ "files.stash": "<disabled>" })).toEqual([]);
+    const stash = KEY_BINDINGS.files.find((entry) => entry.id === "files.stash")!;
+    expect(matchesKey(stash, key({ name: "s" }))).toBe(false);
+    expect(footerHints(filesChain).some((entry) => entry.label === "stash")).toBe(false);
+  });
+
+  test("any error leaves the defaults fully untouched", () => {
+    const errors = setKeyOverrides({
+      "files.stage": "x",
+      "files.bogus": "y",
+      "files.discard": "<nope>",
+    });
+    expect(errors).toHaveLength(2);
+    const stage = KEY_BINDINGS.files.find((entry) => entry.id === "files.stage")!;
+    expect(matchesKey(stage, key({ name: "space", sequence: " " }))).toBe(true);
+    expect(matchesKey(stage, key({ name: "x" }))).toBe(false);
+  });
+
+  test("a twinned id is overridden in every context that carries it", () => {
+    expect(setKeyOverrides({ "global.quit": "<c-q>" })).toEqual([]);
+    const ctrlQ = key({ name: "q", ctrl: true });
+    const globalQuit = KEY_BINDINGS.global.find((entry) => entry.id === "global.quit")!;
+    const stagingQuit = KEY_BINDINGS.staging.find((entry) => entry.id === "global.quit")!;
+    expect(matchesKey(globalQuit, ctrlQ)).toBe(true);
+    expect(matchesKey(stagingQuit, ctrlQ)).toBe(true);
+    expect(matchesKey(globalQuit, key({ name: "q" }))).toBe(false);
+  });
+
+  test("each call starts from defaults (no override stacking)", () => {
+    expect(setKeyOverrides({ "files.stage": "x" })).toEqual([]);
+    expect(setKeyOverrides({ "files.discard": "D" })).toEqual([]);
+    const stage = KEY_BINDINGS.files.find((entry) => entry.id === "files.stage")!;
+    expect(matchesKey(stage, key({ name: "space", sequence: " " }))).toBe(true);
+  });
+
+  test("non-string values are loud errors, not silently dropped", () => {
+    const errors = setKeyOverrides({ "files.stage": 5 });
+    expect(errors).toEqual(['key for "files.stage" must be a string']);
+    const stage = KEY_BINDINGS.files.find((entry) => entry.id === "files.stage")!;
+    expect(matchesKey(stage, key({ name: "space", sequence: " " }))).toBe(true);
+  });
+
+  test("panelJumpTarget follows global.jump overrides (spec position = panel)", () => {
+    expect(panelJumpTarget(key({ name: "3" }))).toBe("branches");
+    expect(setKeyOverrides({ "global.jump": "q,w,e" })).toEqual([]);
+    expect(panelJumpTarget(key({ name: "3" }))).toBeNull();
+    expect(panelJumpTarget(key({ name: "q" }))).toBe("status");
+    expect(panelJumpTarget(key({ name: "e" }))).toBe("branches");
+    expect(panelJumpTarget(key({ name: "r" }))).toBeNull();
   });
 });
 
@@ -105,7 +247,7 @@ describe("contextChain", () => {
 });
 
 describe("footerHints (the footer can never lie)", () => {
-  test("staging footer does not advertise q as quit (staging.back claims q)", () => {
+  test("staging footer does not advertise q as quit (staging.back consumes q)", () => {
     const hints = footerHints(
       contextChain({ staging: true, focus: "main", mainIsLog: false, inConflict: false }),
     );

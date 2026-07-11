@@ -72,7 +72,15 @@ Press `?` in the app for the always-current reference. Highlights:
 `~/.config/stage/config.json`:
 
 ```json
-{ "theme": "catppuccin-latte" }
+{
+  "theme": "catppuccin-latte",
+  "keys": {
+    "files.stage": "x",
+    "global.quit": "<c-q>",
+    "staging.down": "j,<down>",
+    "files.stash": "<disabled>"
+  }
+}
 ```
 
 `--theme <id>` on the command line takes precedence. Any of the ~60 bundled theme ids
@@ -82,7 +90,16 @@ work (`github-dark-default` is the default): `github-{dark,light}-default`,
 `solarized-*`, and more. The app chrome derives its palette from the same theme as
 the diff renderer, so they always match.
 
-Keybindings are not yet configurable (planned; the keymap table is the groundwork).
+`keys` remaps any binding id to lazygit-style key notation: bare chars (`x`, `X`),
+`<c-x>` for ctrl, specials (`<enter>`, `<esc>`, `<space>`, `<tab>`, `<s-tab>`,
+arrows, `<pgup>`, `<pgdn>`, `<comma>`), comma-separated aliases, and `<disabled>`
+to unbind. (`<c-i>`/`<c-m>`/`<c-h>`/`<c-j>` are rejected — terminals deliver
+those as tab/enter/backspace/linefeed, so such a binding could never fire.)
+The binding ids are the left column of the help modal's source table
+(`src/ui/keys.ts`) — `files.stage`, `branches.checkout`, `commits.reword`, and so
+on. The footer and `?` help always show the effective keys, and stage refuses to
+start (with a precise error) rather than run with a key config it can't parse.
+Modal-local keys (`y`/`n` confirms, `esc`, `ctrl+c`) are deliberately fixed.
 
 ## Architecture
 

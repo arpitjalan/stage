@@ -23,56 +23,458 @@ export type KeyContext =
   | "list"
   | "global";
 
+// ── key specs ─────────────────────────────────────────────────────────────────
+
+export type SpecialKeyName =
+  | "enter"
+  | "escape"
+  | "space"
+  | "tab"
+  | "up"
+  | "down"
+  | "left"
+  | "right"
+  | "pageup"
+  | "pagedown";
+
+/**
+ * One concrete key, as data. Compiles to both the matcher and the display
+ * string, so dispatch, footer, help, and config overrides can never disagree
+ * about what a key is.
+ */
+export type KeySpec =
+  | { char: string; ctrl?: boolean; shift?: boolean }
+  | { special: SpecialKeyName; shift?: boolean };
+
+const LOWER_LETTER = /^[a-z]$/;
+
+/** Match one spec against a parsed terminal key event. */
+export function matchKeySpec(spec: KeySpec, key: KeyEvent): boolean {
+  if ("special" in spec) {
+    // tab and space pair with shifted twins as distinct bindings (tab/s-tab,
+    // space/shift+space), so they — and any explicitly shifted spec — demand
+    // exact modifiers. The rest match by name alone, tolerating stray modifier
+    // bits (kitty's shift+enter, alt+esc, shift+arrows), matching how the
+    // modal gates and the pre-spec matchers behave.
+    const exact = spec.shift === true || spec.special === "tab" || spec.special === "space";
+    if (exact) {
+      if (key.ctrl || key.meta || key.option) {
+        return false;
+      }
+      if (Boolean(key.shift) !== (spec.shift === true)) {
+        return false;
+      }
+    }
+    switch (spec.special) {
+      case "enter":
+        return isEnterKey(key);
+      case "escape":
+        return isEscapeKey(key);
+      case "space":
+        return key.name === "space" || key.sequence === " ";
+      default:
+        return key.name === spec.special;
+    }
+  }
+  if (key.meta || key.option) {
+    return false;
+  }
+  if (spec.ctrl) {
+    return key.ctrl === true && key.name === spec.char;
+  }
+  if (key.ctrl) {
+    return false;
+  }
+  if (LOWER_LETTER.test(spec.char)) {
+    if (spec.shift) {
+      // Terminals report a shifted letter as lowercase `name` + shift, or as
+      // the uppercase sequence.
+      return (
+        key.sequence === spec.char.toUpperCase() || (key.shift === true && key.name === spec.char)
+      );
+    }
+    return !key.shift && (key.name === spec.char || key.sequence === spec.char);
+  }
+  // Digits and punctuation: the sequence is authoritative ("?" already needs
+  // shift on most layouts, and shift+] produces a different sequence entirely).
+  return key.sequence === spec.char;
+}
+
+const SPECIAL_LABELS: Record<SpecialKeyName, string> = {
+  enter: "enter",
+  escape: "esc",
+  space: "space",
+  tab: "tab",
+  up: "↑",
+  down: "↓",
+  left: "←",
+  right: "→",
+  pageup: "pgup",
+  pagedown: "pgdn",
+};
+
+/** Human-readable form of one spec ("s", "S", "ctrl+s", "esc", "shift+tab"). */
+export function displayKeySpec(spec: KeySpec): string {
+  if ("special" in spec) {
+    return spec.shift ? `shift+${SPECIAL_LABELS[spec.special]}` : SPECIAL_LABELS[spec.special];
+  }
+  if (spec.ctrl) {
+    return `ctrl+${spec.char}`;
+  }
+  return spec.shift ? spec.char.toUpperCase() : spec.char;
+}
+
 export interface KeyBinding {
   /** Stable action id the App maps to a handler, e.g. "files.stage". */
   id: string;
-  /** Display string for footer/help ("j/k", "space", "ctrl+s"). */
-  keys: string;
+  /** Every key this binding matches; first is primary. Empty = disabled. */
+  keys: KeySpec[];
   label: string;
-  match: (key: KeyEvent) => boolean;
+  /**
+   * Curated footer/help display for aliased pairs ("j/k", "g/G"); omitted →
+   * derived from the primary spec. Cleared when a config override replaces
+   * `keys`, so the footer always tells the truth about the effective keys.
+   */
+  display?: string;
   /** false = help-only (footer stays short). Default true. */
   footer?: boolean;
   /** false = omit from the help modal too (hidden twins like "k" of "j/k"). */
   help?: boolean;
-  /**
-   * Extra primary keys this binding's matcher consumes beyond keys' first
-   * segment, so footer dedupe can suppress later contexts' hints for them
-   * (e.g. staging.back displays "esc" but also claims "q").
-   */
-  claims?: string[];
 }
 
-// ── matchers ──────────────────────────────────────────────────────────────────
-
-function isPlain(key: KeyEvent) {
-  return !key.ctrl && !key.meta && !key.option;
+/** True when any of the binding's specs matches the event. */
+export function matchesKey(binding: KeyBinding, key: KeyEvent): boolean {
+  return binding.keys.some((spec) => matchKeySpec(spec, key));
 }
 
-/** Lowercase letter/char without any modifier (shift excluded: see shifted()). */
-function plain(char: string) {
-  return (key: KeyEvent) =>
-    isPlain(key) && !key.shift && (key.name === char || key.sequence === char);
+/** The string the footer/help shows for this binding ("" when disabled). */
+export function bindingDisplay(binding: KeyBinding): string {
+  if (binding.display !== undefined) {
+    return binding.display;
+  }
+  const primary = binding.keys[0];
+  return primary ? displayKeySpec(primary) : "";
 }
 
-/** Shifted letter: terminals report lowercase `name` + shift, or the sequence. */
-function shifted(upper: string) {
-  const lower = upper.toLowerCase();
-  return (key: KeyEvent) =>
-    isPlain(key) && (key.sequence === upper || (key.shift === true && key.name === lower));
+// ── spec shorthands (table construction only) ─────────────────────────────────
+
+const ch = (char: string): KeySpec => ({ char });
+const sh = (char: string): KeySpec => ({ char, shift: true });
+const ctrl = (char: string): KeySpec => ({ char, ctrl: true });
+const sp = (special: SpecialKeyName, shift?: boolean): KeySpec =>
+  shift ? { special, shift } : { special };
+
+const DOWN = [ch("j"), sp("down")];
+const UP = [ch("k"), sp("up")];
+const FIRST = [ch("g")];
+const LAST = [sh("g")];
+const BACK = [sp("escape"), ch("h"), sp("left")];
+const PAGE_DOWN = [sp("pagedown"), ch("f"), sp("space")];
+const PAGE_UP = [sp("pageup"), ch("b"), sp("space", true)];
+const JUMP_DIGITS = PANEL_ORDER.map((_, index) => ch(String(index + 1)));
+
+// ── the table ─────────────────────────────────────────────────────────────────
+
+function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
+  return {
+    conflict: [
+      { id: "op.continue", keys: [sh("c")], label: "continue" },
+      { id: "op.abort", keys: [ch("x")], label: "abort" },
+    ],
+
+    staging: [
+      { id: "staging.back", keys: [...BACK, ch("q")], label: "back", display: "esc" },
+      { id: "staging.apply", keys: [sp("space")], label: "stage/unstage" },
+      { id: "staging.discard", keys: [ch("d")], label: "discard" },
+      { id: "staging.side", keys: [sp("tab")], label: "other side" },
+      { id: "staging.select", keys: [ch("v")], label: "select" },
+      { id: "staging.nextHunk", keys: [ch("]"), sh("j")], label: "hunk", display: "]/[" },
+      {
+        id: "staging.prevHunk",
+        keys: [ch("["), sh("k")],
+        label: "prev hunk",
+        footer: false,
+        help: false,
+      },
+      { id: "staging.down", keys: DOWN, label: "move", display: "j/k" },
+      { id: "staging.up", keys: UP, label: "up", footer: false, help: false },
+      {
+        id: "staging.halfDown",
+        keys: [ctrl("d")],
+        label: "half page",
+        display: "ctrl+d/u",
+        footer: false,
+      },
+      { id: "staging.halfUp", keys: [ctrl("u")], label: "half up", footer: false, help: false },
+      {
+        id: "staging.pageDown",
+        keys: PAGE_DOWN,
+        label: "page",
+        display: "f/b",
+        footer: false,
+      },
+      { id: "staging.pageUp", keys: PAGE_UP, label: "page up", footer: false, help: false },
+      { id: "staging.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
+      { id: "staging.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "staging.commit", keys: [ch("c")], label: "commit" },
+      // Staging is deliberately isolated from the global context (contextChain);
+      // only help and force-quit reach through, mirroring the pre-table behavior.
+      { id: "global.help", keys: [ch("?")], label: "help" },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false },
+    ],
+
+    log: [
+      { id: "log.pick", keys: [sp("space")], label: "cherry-pick" },
+      { id: "log.down", keys: DOWN, label: "move", display: "j/k" },
+      { id: "log.up", keys: UP, label: "up", footer: false, help: false },
+      { id: "log.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
+      { id: "log.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "log.back", keys: BACK, label: "back", display: "esc" },
+    ],
+
+    main: [
+      { id: "main.back", keys: BACK, label: "back", display: "esc" },
+      { id: "main.down", keys: DOWN, label: "scroll", display: "j/k" },
+      { id: "main.up", keys: UP, label: "up", footer: false, help: false },
+      { id: "main.halfDown", keys: [ch("d"), ctrl("d")], label: "half page", display: "d/u" },
+      {
+        id: "main.halfUp",
+        keys: [ch("u"), ctrl("u")],
+        label: "half up",
+        footer: false,
+        help: false,
+      },
+      { id: "main.pageDown", keys: PAGE_DOWN, label: "page", display: "space/b" },
+      { id: "main.pageUp", keys: PAGE_UP, label: "page up", footer: false, help: false },
+      { id: "main.first", keys: FIRST, label: "top/bottom", display: "g/G" },
+      { id: "main.last", keys: LAST, label: "bottom", footer: false, help: false },
+    ],
+
+    files: [
+      { id: "files.stage", keys: [sp("space")], label: "stage/unstage" },
+      { id: "files.stageAll", keys: [ch("a")], label: "toggle all" },
+      { id: "files.discard", keys: [ch("d")], label: "discard" },
+      { id: "files.stash", keys: [ch("s")], label: "stash" },
+      { id: "files.editHunks", keys: [sp("enter")], label: "edit hunks" },
+    ],
+
+    branches: [
+      { id: "branches.checkout", keys: [sp("space")], label: "checkout" },
+      { id: "branches.new", keys: [ch("n")], label: "new" },
+      { id: "branches.delete", keys: [ch("d")], label: "delete" },
+      { id: "branches.rename", keys: [sh("r")], label: "rename" },
+      { id: "branches.merge", keys: [ch("m")], label: "merge" },
+      { id: "branches.pull", keys: [ch("p")], label: "pull/push", display: "p/P" },
+      { id: "branches.push", keys: [sh("p")], label: "push", footer: false, help: false },
+      { id: "branches.fetch", keys: [ch("f")], label: "fetch" },
+    ],
+
+    commits: [
+      { id: "commits.reword", keys: [sh("r")], label: "reword" },
+      { id: "commits.squash", keys: [ch("s")], label: "squash" },
+      { id: "commits.fixup", keys: [ch("f")], label: "fixup" },
+      { id: "commits.drop", keys: [ch("d")], label: "drop" },
+      { id: "commits.revert", keys: [ch("v")], label: "revert" },
+      { id: "commits.reset", keys: [ch("x")], label: "reset" },
+    ],
+
+    stash: [
+      { id: "stash.apply", keys: [ch("a")], label: "apply" },
+      { id: "stash.pop", keys: [ch("p")], label: "pop" },
+      { id: "stash.drop", keys: [ch("d")], label: "drop" },
+    ],
+
+    list: [
+      { id: "list.down", keys: DOWN, label: "navigate", display: "j/k" },
+      { id: "list.up", keys: UP, label: "up", footer: false, help: false },
+      { id: "list.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
+      { id: "list.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "list.open", keys: [sp("enter"), ch("l"), sp("right")], label: "focus diff" },
+    ],
+
+    global: [
+      { id: "global.commit", keys: [ch("c")], label: "commit" },
+      { id: "global.amend", keys: [sh("a")], label: "amend", footer: false },
+      {
+        id: "global.jump",
+        keys: JUMP_DIGITS,
+        label: "jump to panel",
+        display: "1-5",
+        footer: false,
+      },
+      { id: "global.nextPanel", keys: [sp("tab")], label: "next panel", footer: false },
+      { id: "global.prevPanel", keys: [sp("tab", true)], label: "prev panel", footer: false },
+      { id: "global.refresh", keys: [ch("r")], label: "refresh", footer: false },
+      { id: "global.help", keys: [ch("?")], label: "help" },
+      { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", display: "q" },
+    ],
+  };
 }
 
-function special(...names: string[]) {
-  return (key: KeyEvent) => names.includes(key.name);
+/**
+ * The live table every consumer reads (dispatch, footer, help). Config
+ * overrides mutate it in place via setKeyOverrides, before the app renders.
+ */
+export const KEY_BINDINGS: Record<KeyContext, KeyBinding[]> = buildKeyBindings();
+
+// ── config overrides ──────────────────────────────────────────────────────────
+
+const NOTATION_SPECIALS: Record<string, SpecialKeyName> = {
+  enter: "enter",
+  esc: "escape",
+  escape: "escape",
+  space: "space",
+  tab: "tab",
+  up: "up",
+  down: "down",
+  left: "left",
+  right: "right",
+  pgup: "pageup",
+  pgdown: "pagedown",
+  pgdn: "pagedown", // what the footer/help display for pagedown
+};
+
+// Chars that need angle notation: "," is the alias separator.
+const NOTATION_CHARS: Record<string, string> = { comma: "," };
+
+// Legacy terminals deliver these ctrl combos as other keys (ctrl+i = tab,
+// ctrl+m = return, ctrl+h = backspace, ctrl+j = linefeed), so a binding on
+// them would validate but never fire — reject rather than accept a dead key.
+const CTRL_ALIASED = new Set(["i", "m", "h", "j"]);
+
+function parseKeyAtom(atom: string): KeySpec | null {
+  const angled = /^<(.+)>$/.exec(atom)?.[1]?.toLowerCase();
+  if (angled !== undefined) {
+    const modified = /^([cs])-(.+)$/.exec(angled);
+    if (modified) {
+      const modifier = modified[1]!;
+      const rest = modified[2]!;
+      if (modifier === "c") {
+        return LOWER_LETTER.test(rest) && !CTRL_ALIASED.has(rest)
+          ? { char: rest, ctrl: true }
+          : null;
+      }
+      const special = NOTATION_SPECIALS[rest];
+      if (special) {
+        return { special, shift: true };
+      }
+      return LOWER_LETTER.test(rest) ? { char: rest, shift: true } : null;
+    }
+    const special = NOTATION_SPECIALS[angled];
+    if (special) {
+      return { special };
+    }
+    const char = NOTATION_CHARS[angled];
+    return char ? { char } : null;
+  }
+  // Bare atoms are single printable ASCII chars; everything else (space,
+  // control, unicode) must use <angle> notation.
+  if (!/^[!-~]$/.test(atom)) {
+    return null;
+  }
+  if (/^[A-Z]$/.test(atom)) {
+    return { char: atom.toLowerCase(), shift: true };
+  }
+  return { char: atom };
 }
 
-function anyOf(...matchers: Array<(key: KeyEvent) => boolean>) {
-  return (key: KeyEvent) => matchers.some((matcher) => matcher(key));
+/**
+ * Parse lazygit-style key notation: "x", "X", "<c-s>", "<enter>", "<s-tab>",
+ * comma-separated aliases ("j,<down>"), or "<disabled>" to unbind. Returns
+ * null when the notation is not understood.
+ */
+export function parseKeyNotation(value: string): KeySpec[] | "disabled" | null {
+  const trimmed = value.trim();
+  if (trimmed.toLowerCase() === "<disabled>") {
+    return "disabled";
+  }
+  const atoms = trimmed.split(",").map((atom) => atom.trim());
+  if (atoms.length === 0 || atoms.some((atom) => atom.length === 0)) {
+    return null;
+  }
+  const specs: KeySpec[] = [];
+  for (const atom of atoms) {
+    const spec = parseKeyAtom(atom);
+    if (!spec) {
+      return null;
+    }
+    specs.push(spec);
+  }
+  return specs;
 }
 
-function ctrl(char: string) {
-  return (key: KeyEvent) => key.ctrl === true && key.name === char;
+/**
+ * Apply `{"keys": {...}}` overrides from the config file to the live table.
+ * All-or-nothing: any error leaves the defaults untouched and is returned for
+ * the caller to surface (main.tsx exits with them, lazygit-style). An override
+ * replaces every table row carrying that id (global.help exists twice), clears
+ * curated display strings so the footer reflects the real keys, and `[]`
+ * (from `<disabled>`) makes the binding unmatchable and hides it.
+ */
+export function setKeyOverrides(overrides: Record<string, unknown>): string[] {
+  const errors: string[] = [];
+  const knownIds = new Set(
+    Object.values(KEY_BINDINGS)
+      .flat()
+      .map((binding) => binding.id),
+  );
+  const parsed = new Map<string, KeySpec[]>();
+  for (const [id, value] of Object.entries(overrides)) {
+    if (!knownIds.has(id)) {
+      errors.push(`unknown binding id "${id}"`);
+      continue;
+    }
+    if (typeof value !== "string") {
+      errors.push(`key for "${id}" must be a string`);
+      continue;
+    }
+    const specs = parseKeyNotation(value);
+    if (specs === null) {
+      errors.push(`cannot parse key "${value}" for "${id}"`);
+      continue;
+    }
+    parsed.set(id, specs === "disabled" ? [] : specs);
+  }
+  if (errors.length > 0) {
+    return errors;
+  }
+  const fresh = buildKeyBindings();
+  for (const context of Object.keys(KEY_BINDINGS) as KeyContext[]) {
+    KEY_BINDINGS[context] = fresh[context];
+    for (const binding of KEY_BINDINGS[context]) {
+      const specs = parsed.get(binding.id);
+      if (specs !== undefined) {
+        binding.keys = specs;
+        binding.display = undefined;
+      }
+    }
+  }
+  return [];
 }
 
+const ALL_CONTEXTS = Object.keys(KEY_BINDINGS) as KeyContext[];
+
+/** Find one live binding by id (menu-modal nav routes through list.* rows). */
+function bindingById(id: string): KeyBinding | undefined {
+  for (const context of ALL_CONTEXTS) {
+    const found = KEY_BINDINGS[context].find((binding) => binding.id === id);
+    if (found) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
+/** True when the live binding with this id matches the event. */
+export function matchesBindingId(id: string, key: KeyEvent): boolean {
+  const binding = bindingById(id);
+  return binding !== undefined && matchesKey(binding, key);
+}
+
+// ── standalone matchers (modal-local keys, outside table dispatch) ────────────
+
+// The two modifier-blind name checks every escape/enter consumer shares —
+// matchKeySpec delegates here so terminal quirks live in exactly one place.
 export function isEscapeKey(key: KeyEvent) {
   return key.name === "escape" || key.name === "esc" || key.sequence === "\u001b";
 }
@@ -81,223 +483,33 @@ export function isEnterKey(key: KeyEvent) {
   return key.name === "return" || key.name === "enter";
 }
 
-const isSpace = (key: KeyEvent) =>
-  isPlain(key) && !key.shift && (key.name === "space" || key.sequence === " ");
+// Confirm/help/quit gates are deliberately fixed specs: y/n/esc answer modals
+// and ctrl+c must always work, regardless of user overrides.
+const YES_SPEC = ch("y");
+const NO_SPEC = ch("n");
+const HELP_SPEC = ch("?");
+const QUIT_SPECS = [ch("q"), ctrl("c")];
 
-const isDown = anyOf(plain("j"), special("down"));
-const isUp = anyOf(plain("k"), special("up"));
-const isFirst = plain("g");
-const isLast = shifted("G");
-const isBack = anyOf(isEscapeKey, plain("h"), special("left"));
-const isPageDown = anyOf(special("pagedown"), plain("f"), isSpace);
-const isPageUp = anyOf(
-  special("pageup"),
-  plain("b"),
-  (key) => key.shift === true && key.name === "space",
-);
+export const isConfirmYesKey = (key: KeyEvent) => matchKeySpec(YES_SPEC, key) || isEnterKey(key);
+export const isConfirmNoKey = (key: KeyEvent) => isEscapeKey(key) || matchKeySpec(NO_SPEC, key);
+export const isHelpKey = (key: KeyEvent) => matchKeySpec(HELP_SPEC, key);
+export const isQuitKey = (key: KeyEvent) => QUIT_SPECS.some((spec) => matchKeySpec(spec, key));
 
-/** Map the 1..5 panel jump keys to their panel ids. */
+/**
+ * Map a matched global.jump key to its panel: the spec's position in the live
+ * binding is the panel's position, so config overrides stay in lockstep with
+ * dispatch (an override with N keys jumps to the first N panels).
+ */
 export function panelJumpTarget(key: KeyEvent): PanelId | null {
-  if (!isPlain(key)) {
+  const jump = bindingById("global.jump");
+  if (!jump) {
     return null;
   }
-  const index = Number(key.sequence);
-  if (!Number.isInteger(index) || index < 1 || index > PANEL_ORDER.length) {
-    return null;
-  }
-  return PANEL_ORDER[index - 1] ?? null;
+  const index = jump.keys.findIndex((spec) => matchKeySpec(spec, key));
+  return index >= 0 ? (PANEL_ORDER[index] ?? null) : null;
 }
 
-// Used by modal components/gates, outside table dispatch.
-export const isConfirmYesKey = (key: KeyEvent) => plain("y")(key) || isEnterKey(key);
-export const isConfirmNoKey = (key: KeyEvent) => isEscapeKey(key) || plain("n")(key);
-export const isHelpKey = (key: KeyEvent) => isPlain(key) && key.sequence === "?";
-export const isQuitKey = (key: KeyEvent) =>
-  plain("q")(key) || (key.ctrl === true && key.name === "c");
-export const isDownKey = isDown;
-export const isUpKey = isUp;
-
-// ── the table ─────────────────────────────────────────────────────────────────
-
-export const KEY_BINDINGS: Record<KeyContext, KeyBinding[]> = {
-  conflict: [
-    { id: "op.continue", keys: "C", label: "continue", match: shifted("C") },
-    { id: "op.abort", keys: "x", label: "abort", match: plain("x") },
-  ],
-
-  staging: [
-    {
-      id: "staging.back",
-      keys: "esc",
-      label: "back",
-      match: anyOf(isBack, plain("q")),
-      claims: ["q"],
-    },
-    { id: "staging.apply", keys: "space", label: "stage/unstage", match: isSpace },
-    { id: "staging.discard", keys: "d", label: "discard", match: plain("d") },
-    {
-      id: "staging.side",
-      keys: "tab",
-      label: "other side",
-      match: (key) => key.name === "tab" && !key.shift,
-    },
-    { id: "staging.select", keys: "v", label: "select", match: plain("v") },
-    { id: "staging.nextHunk", keys: "]/[", label: "hunk", match: anyOf(plain("]"), shifted("J")) },
-    {
-      id: "staging.prevHunk",
-      keys: "[",
-      label: "prev hunk",
-      match: anyOf(plain("["), shifted("K")),
-      footer: false,
-      help: false,
-    },
-    { id: "staging.down", keys: "j/k", label: "move", match: isDown },
-    { id: "staging.up", keys: "k", label: "up", match: isUp, footer: false, help: false },
-    {
-      id: "staging.halfDown",
-      keys: "ctrl+d/u",
-      label: "half page",
-      match: ctrl("d"),
-      footer: false,
-    },
-    {
-      id: "staging.halfUp",
-      keys: "ctrl+u",
-      label: "half up",
-      match: ctrl("u"),
-      footer: false,
-      help: false,
-    },
-    { id: "staging.pageDown", keys: "f/b", label: "page", match: isPageDown, footer: false },
-    {
-      id: "staging.pageUp",
-      keys: "b",
-      label: "page up",
-      match: isPageUp,
-      footer: false,
-      help: false,
-    },
-    { id: "staging.first", keys: "g/G", label: "first/last", match: isFirst, footer: false },
-    { id: "staging.last", keys: "G", label: "last", match: isLast, footer: false, help: false },
-    { id: "staging.commit", keys: "c", label: "commit", match: plain("c") },
-    // Staging is deliberately isolated from the global context (contextChain);
-    // only help and force-quit reach through, mirroring the pre-table behavior.
-    { id: "global.help", keys: "?", label: "help", match: isHelpKey },
-    { id: "global.quit", keys: "ctrl+c", label: "quit", match: ctrl("c"), footer: false },
-  ],
-
-  log: [
-    { id: "log.pick", keys: "space", label: "cherry-pick", match: isSpace },
-    { id: "log.down", keys: "j/k", label: "move", match: isDown },
-    { id: "log.up", keys: "k", label: "up", match: isUp, footer: false, help: false },
-    { id: "log.first", keys: "g/G", label: "first/last", match: isFirst, footer: false },
-    { id: "log.last", keys: "G", label: "last", match: isLast, footer: false, help: false },
-    { id: "log.back", keys: "esc", label: "back", match: isBack },
-  ],
-
-  main: [
-    { id: "main.back", keys: "esc", label: "back", match: isBack },
-    { id: "main.down", keys: "j/k", label: "scroll", match: isDown },
-    { id: "main.up", keys: "k", label: "up", match: isUp, footer: false, help: false },
-    { id: "main.halfDown", keys: "d/u", label: "half page", match: anyOf(plain("d"), ctrl("d")) },
-    {
-      id: "main.halfUp",
-      keys: "u",
-      label: "half up",
-      match: anyOf(plain("u"), ctrl("u")),
-      footer: false,
-      help: false,
-    },
-    { id: "main.pageDown", keys: "space/b", label: "page", match: isPageDown },
-    { id: "main.pageUp", keys: "b", label: "page up", match: isPageUp, footer: false, help: false },
-    { id: "main.first", keys: "g/G", label: "top/bottom", match: isFirst },
-    { id: "main.last", keys: "G", label: "bottom", match: isLast, footer: false, help: false },
-  ],
-
-  files: [
-    { id: "files.stage", keys: "space", label: "stage/unstage", match: isSpace },
-    { id: "files.stageAll", keys: "a", label: "toggle all", match: plain("a") },
-    { id: "files.discard", keys: "d", label: "discard", match: plain("d") },
-    { id: "files.stash", keys: "s", label: "stash", match: plain("s") },
-    { id: "files.editHunks", keys: "enter", label: "edit hunks", match: isEnterKey },
-  ],
-
-  branches: [
-    { id: "branches.checkout", keys: "space", label: "checkout", match: isSpace },
-    { id: "branches.new", keys: "n", label: "new", match: plain("n") },
-    { id: "branches.delete", keys: "d", label: "delete", match: plain("d") },
-    { id: "branches.rename", keys: "R", label: "rename", match: shifted("R") },
-    { id: "branches.merge", keys: "m", label: "merge", match: plain("m") },
-    { id: "branches.pull", keys: "p/P", label: "pull/push", match: plain("p") },
-    {
-      id: "branches.push",
-      keys: "P",
-      label: "push",
-      match: shifted("P"),
-      footer: false,
-      help: false,
-    },
-    { id: "branches.fetch", keys: "f", label: "fetch", match: plain("f") },
-  ],
-
-  commits: [
-    { id: "commits.reword", keys: "R", label: "reword", match: shifted("R") },
-    { id: "commits.squash", keys: "s", label: "squash", match: plain("s") },
-    { id: "commits.fixup", keys: "f", label: "fixup", match: plain("f") },
-    { id: "commits.drop", keys: "d", label: "drop", match: plain("d") },
-    { id: "commits.revert", keys: "v", label: "revert", match: plain("v") },
-    { id: "commits.reset", keys: "x", label: "reset", match: plain("x") },
-  ],
-
-  stash: [
-    { id: "stash.apply", keys: "a", label: "apply", match: plain("a") },
-    { id: "stash.pop", keys: "p", label: "pop", match: plain("p") },
-    { id: "stash.drop", keys: "d", label: "drop", match: plain("d") },
-  ],
-
-  list: [
-    { id: "list.down", keys: "j/k", label: "navigate", match: isDown },
-    { id: "list.up", keys: "k", label: "up", match: isUp, footer: false, help: false },
-    { id: "list.first", keys: "g/G", label: "first/last", match: isFirst, footer: false },
-    { id: "list.last", keys: "G", label: "last", match: isLast, footer: false, help: false },
-    {
-      id: "list.open",
-      keys: "enter",
-      label: "focus diff",
-      match: anyOf(isEnterKey, plain("l"), special("right")),
-      claims: ["l"],
-    },
-  ],
-
-  global: [
-    { id: "global.commit", keys: "c", label: "commit", match: plain("c") },
-    { id: "global.amend", keys: "A", label: "amend", match: shifted("A"), footer: false },
-    {
-      id: "global.jump",
-      keys: "1-5",
-      label: "jump to panel",
-      match: (key) => panelJumpTarget(key) !== null,
-      footer: false,
-    },
-    {
-      id: "global.nextPanel",
-      keys: "tab",
-      label: "next panel",
-      match: (key) => key.name === "tab" && !key.shift,
-      footer: false,
-    },
-    {
-      id: "global.prevPanel",
-      keys: "shift+tab",
-      label: "prev panel",
-      match: (key) => key.name === "tab" && key.shift === true,
-      footer: false,
-    },
-    { id: "global.refresh", keys: "r", label: "refresh", match: plain("r"), footer: false },
-    { id: "global.help", keys: "?", label: "help", match: isHelpKey },
-    { id: "global.quit", keys: "q", label: "quit", match: isQuitKey },
-  ],
-};
+// ── derived UI (dispatch order, footer, help) ─────────────────────────────────
 
 /**
  * The dispatch order for a given UI state: most-specific context first, then
@@ -345,20 +557,21 @@ export function footerHints(chain: KeyContext[]): KeyHint[] {
   const seenKeys = new Set<string>();
   for (const context of chain) {
     for (const binding of KEY_BINDINGS[context]) {
-      if (binding.footer === false) {
+      if (binding.keys.length === 0) {
+        continue; // disabled by config
+      }
+      // Every key this binding consumes is claimed, so a later (less specific)
+      // context never advertises a key a more specific context already owns —
+      // mirrors dispatch precedence exactly.
+      const claimed = binding.keys.map(displayKeySpec);
+      const alreadyClaimed = seenKeys.has(claimed[0]!);
+      for (const claim of claimed) {
+        seenKeys.add(claim);
+      }
+      if (binding.footer === false || alreadyClaimed) {
         continue;
       }
-      // A later (less specific) context never advertises a key a more specific
-      // context already claimed — mirrors dispatch precedence exactly.
-      const primaryKey = binding.keys.split("/")[0]!;
-      if (seenKeys.has(primaryKey)) {
-        continue;
-      }
-      seenKeys.add(primaryKey);
-      for (const claimed of binding.claims ?? []) {
-        seenKeys.add(claimed);
-      }
-      hints.push({ keys: binding.keys, label: binding.label });
+      hints.push({ keys: bindingDisplay(binding), label: binding.label });
     }
   }
   return hints;

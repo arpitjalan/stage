@@ -60,7 +60,10 @@ export async function runGit(args: string[], options: RunGitOptions): Promise<Gi
     // LC_ALL=C: some outcomes are only reported as message text (e.g. the exit-0
     // "Applying autostash resulted in conflicts" check) — pin the locale so those
     // checks can't miss under a translated git.
-    env: { ...process.env, LC_ALL: "C", ...options.env },
+    // GIT_OPTIONAL_LOCKS=0: reads bypass the mutation queue, and `git status`
+    // otherwise takes index.lock opportunistically to refresh its stat cache —
+    // racing a concurrent `git add` into "Unable to create index.lock".
+    env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", ...options.env },
   });
 
   const [stdout, stderr, exitCode] = await Promise.all([
