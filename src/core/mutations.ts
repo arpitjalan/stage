@@ -118,9 +118,7 @@ export function createBranch(root: string, name: string, from: string) {
 }
 
 export function deleteBranch(root: string, name: string, options: { force?: boolean } = {}) {
-  return enqueue(() =>
-    runGit(["branch", options.force ? "-D" : "-d", name], { cwd: root }),
-  );
+  return enqueue(() => runGit(["branch", options.force ? "-D" : "-d", name], { cwd: root }));
 }
 
 export function renameBranch(root: string, oldName: string, newName: string) {
@@ -273,10 +271,7 @@ export function push(
  * marks rejected refs with a leading "!" — stable plumbing, locale-independent.
  */
 export function isPushRejection(error: unknown) {
-  return (
-    error instanceof GitError &&
-    error.stdout.split("\n").some((line) => line.startsWith("!"))
-  );
+  return error instanceof GitError && error.stdout.split("\n").some((line) => line.startsWith("!"));
 }
 
 /**

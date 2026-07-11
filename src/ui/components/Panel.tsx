@@ -116,7 +116,9 @@ export function SelectableList<T>({
             selected={index === selectedIndex}
             focused={focused}
             theme={theme}
-            renderItem={renderItem as (item: unknown, selected: boolean, index: number) => ReactNode}
+            renderItem={
+              renderItem as (item: unknown, selected: boolean, index: number) => ReactNode
+            }
             onSelect={onSelect}
           />
         ))}
@@ -171,7 +173,15 @@ const ListRow = memo(function ListRow({
 });
 
 /** Muted one-line placeholder for empty or loading panels. */
-export function PanelMessage({ text, theme, width }: { text: string; theme: StageTheme; width: number }) {
+export function PanelMessage({
+  text,
+  theme,
+  width,
+}: {
+  text: string;
+  theme: StageTheme;
+  width: number;
+}) {
   return (
     <box style={{ width: "100%", height: 1, paddingLeft: 2 }}>
       <text fg={theme.muted}>{fitText(text, Math.max(1, width - 3))}</text>

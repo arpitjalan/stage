@@ -128,7 +128,15 @@ export async function loadFullStagedDiff(root: string) {
 /** Load the full patch of one commit for the commit view. */
 export async function loadCommitPatch(root: string, hash: string) {
   const patch = await runGitText(
-    [...DIFF_PREFIX_ARGS, "show", "--format=", "--no-ext-diff", "--no-color", "--find-renames", hash],
+    [
+      ...DIFF_PREFIX_ARGS,
+      "show",
+      "--format=",
+      "--no-ext-diff",
+      "--no-color",
+      "--find-renames",
+      hash,
+    ],
     { cwd: root },
   );
   return patchToDiffFiles(patch, `commit:${hash}`);

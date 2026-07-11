@@ -149,7 +149,7 @@ export function App({
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const [nextStatus, nextBranches, nextCommits, nextStashes] = await Promise.all([
           loadStatus(repo.root),
@@ -328,7 +328,7 @@ export function App({
     if (staging.staging) {
       return;
     }
-    (async () => {
+    void (async () => {
       try {
         const content = await buildMainContent(repo.root, contentSource, {
           files,

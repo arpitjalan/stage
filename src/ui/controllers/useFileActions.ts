@@ -1,4 +1,11 @@
-import { discardFile, stageAll, stageFile, stashPush, unstageAll, unstageFile } from "../../core/mutations";
+import {
+  discardFile,
+  stageAll,
+  stageFile,
+  stashPush,
+  unstageAll,
+  unstageFile,
+} from "../../core/mutations";
 import type { StatusEntry } from "../../core/types";
 import type { BindingHandlers, ControllerContext } from "./context";
 

@@ -10,6 +10,7 @@ const printableAsciiRegex = /^[ -~]*$/;
 
 /** Replace control characters so a single row can never corrupt the terminal grid. */
 export function sanitizeLine(text: string) {
+  // oxlint-disable-next-line no-control-regex -- stripping control chars is the point
   return text.replaceAll("\t", "  ").replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
 }
 

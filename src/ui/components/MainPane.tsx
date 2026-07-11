@@ -36,7 +36,15 @@ function contentStats(content: MainContent) {
 }
 
 /** Section label row rendered above each diff group, hunk-file-header adjacent. */
-function SectionLabel({ label, theme, width }: { label: string; theme: StageTheme; width: number }) {
+function SectionLabel({
+  label,
+  theme,
+  width,
+}: {
+  label: string;
+  theme: StageTheme;
+  width: number;
+}) {
   return (
     <box style={{ width: "100%", height: 1, paddingLeft: 1, backgroundColor: theme.panelAlt }}>
       <text fg={theme.muted}>{fitText(label.toUpperCase(), Math.max(1, width - 2))}</text>
@@ -139,7 +147,10 @@ function MainPaneComponent({
 
           {content.kind === "diff"
             ? content.sections.map((section, index) => (
-                <box key={section.label ?? index} style={{ width: "100%", flexDirection: "column" }}>
+                <box
+                  key={section.label ?? index}
+                  style={{ width: "100%", flexDirection: "column" }}
+                >
                   {section.label ? (
                     <SectionLabel label={section.label} theme={theme} width={width} />
                   ) : null}
@@ -159,12 +170,21 @@ function MainPaneComponent({
 
           {content.kind === "commit" ? (
             <>
-              <box style={{ width: "100%", flexDirection: "column", paddingLeft: 1, paddingBottom: 1 }}>
-                <text fg={theme.modified}>{fitText(`commit ${content.details.hash}`, contentWidth)}</text>
-                <text fg={theme.text}>
-                  {fitText(`Author: ${content.details.author} <${content.details.email}>`, contentWidth)}
+              <box
+                style={{ width: "100%", flexDirection: "column", paddingLeft: 1, paddingBottom: 1 }}
+              >
+                <text fg={theme.modified}>
+                  {fitText(`commit ${content.details.hash}`, contentWidth)}
                 </text>
-                <text fg={theme.text}>{fitText(`Date:   ${content.details.date}`, contentWidth)}</text>
+                <text fg={theme.text}>
+                  {fitText(
+                    `Author: ${content.details.author} <${content.details.email}>`,
+                    contentWidth,
+                  )}
+                </text>
+                <text fg={theme.text}>
+                  {fitText(`Date:   ${content.details.date}`, contentWidth)}
+                </text>
                 <text> </text>
                 {content.details.body.split("\n").map((line, index) => (
                   <text key={index} fg={theme.text}>
@@ -213,7 +233,9 @@ function MainPaneComponent({
                     />
                     <text>
                       <span fg={theme.modified}>{commit.shortHash}</span>
-                      <span fg={theme.text}>{` ${padText(fitText(commit.subject, subjectWidth), subjectWidth)}`}</span>
+                      <span
+                        fg={theme.text}
+                      >{` ${padText(fitText(commit.subject, subjectWidth), subjectWidth)}`}</span>
                       <span fg={theme.muted}>{` ${fitText(commit.date, dateWidth)}`}</span>
                     </text>
                   </box>

@@ -58,12 +58,7 @@ function isInside(parent: string, child: string) {
  * get their own watchers — fs.watch(root) would never see them. Returns a
  * dispose function.
  */
-export function watchRepo(
-  root: string,
-  gitDir: string,
-  commonDir: string,
-  onChange: () => void,
-) {
+export function watchRepo(root: string, gitDir: string, commonDir: string, onChange: () => void) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 

@@ -113,7 +113,7 @@ export function ConfirmModal({
       <text> </text>
       <text>
         <span fg={theme.accent}>y</span>
-        <span fg={theme.muted}> confirm   </span>
+        <span fg={theme.muted}> confirm </span>
         <span fg={theme.accent}>n/esc</span>
         <span fg={theme.muted}> cancel</span>
       </text>
@@ -248,7 +248,7 @@ export function InputModal({
       </box>
       <text>
         <span fg={theme.accent}>enter</span>
-        <span fg={theme.muted}> confirm   </span>
+        <span fg={theme.muted}> confirm </span>
         <span fg={theme.accent}>esc</span>
         <span fg={theme.muted}> cancel</span>
       </text>

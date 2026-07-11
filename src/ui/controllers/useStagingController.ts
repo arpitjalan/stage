@@ -246,9 +246,7 @@ export function useStagingController(
     "staging.side": () => void toggleStagingSide(),
     "staging.select": () =>
       setStaging((current) =>
-        current
-          ? { ...current, anchor: current.anchor === null ? current.cursor : null }
-          : current,
+        current ? { ...current, anchor: current.anchor === null ? current.cursor : null } : current,
       ),
     "staging.nextHunk": () => {
       if (!staging) {

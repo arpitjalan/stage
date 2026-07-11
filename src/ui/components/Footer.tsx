@@ -26,7 +26,8 @@ export function Footer({
   let used = 0;
   const visible: KeyHint[] = [];
   for (const hint of hints) {
-    const cost = hint.keys.length + 1 + hint.label.length + (visible.length > 0 ? SEPARATOR.length : 0);
+    const cost =
+      hint.keys.length + 1 + hint.label.length + (visible.length > 0 ? SEPARATOR.length : 0);
     if (used + cost > budget) {
       break;
     }

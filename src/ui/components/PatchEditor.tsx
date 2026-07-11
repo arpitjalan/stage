@@ -166,7 +166,9 @@ export function PatchEditor({
     <box style={{ width: "100%", flexDirection: "column" }}>
       {rows.map((row, index) => (
         <PatchRowView
-          key={row.type === "hunk" ? `hunk:${row.hunkIndex}` : `line:${row.hunkIndex}:${row.lineIndex}`}
+          key={
+            row.type === "hunk" ? `hunk:${row.hunkIndex}` : `line:${row.hunkIndex}:${row.lineIndex}`
+          }
           row={row}
           inRange={index >= rangeStart && index <= rangeEnd}
           isCursor={index === cursor}
@@ -208,7 +210,9 @@ const PatchRowView = memo(function PatchRowView({
           backgroundColor: inRange ? theme.cursorBg : theme.panelAlt,
         }}
       >
-        <box style={{ width: 1, height: 1, backgroundColor: isCursor ? theme.accent : "transparent" }} />
+        <box
+          style={{ width: 1, height: 1, backgroundColor: isCursor ? theme.accent : "transparent" }}
+        />
         <text fg={theme.modified}>{fitText(row.label, Math.max(1, width - 2))}</text>
       </box>
     );
@@ -227,7 +231,9 @@ const PatchRowView = memo(function PatchRowView({
 
   return (
     <box style={{ width: "100%", height: 1, flexDirection: "row", backgroundColor: rowBg }}>
-      <box style={{ width: 1, height: 1, backgroundColor: isCursor ? theme.accent : "transparent" }} />
+      <box
+        style={{ width: 1, height: 1, backgroundColor: isCursor ? theme.accent : "transparent" }}
+      />
       <text>
         <span fg={theme.muted}>
           {padText(row.oldNo === null ? "" : String(row.oldNo), numberWidth)}

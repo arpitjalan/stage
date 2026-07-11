@@ -40,7 +40,9 @@ export function HelpModal({
       onDismiss={onClose}
     >
       <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
-        <text fg={theme.text}>{padText("stage — keyboard reference", Math.max(1, textWidth - 6))}</text>
+        <text fg={theme.text}>
+          {padText("stage — keyboard reference", Math.max(1, textWidth - 6))}
+        </text>
         <text fg={theme.muted}>[Esc]</text>
       </box>
       <scrollbox

@@ -90,7 +90,11 @@ const isFirst = plain("g");
 const isLast = shifted("G");
 const isBack = anyOf(isEscapeKey, plain("h"), special("left"));
 const isPageDown = anyOf(special("pagedown"), plain("f"), isSpace);
-const isPageUp = anyOf(special("pageup"), plain("b"), (key) => key.shift === true && key.name === "space");
+const isPageUp = anyOf(
+  special("pageup"),
+  plain("b"),
+  (key) => key.shift === true && key.name === "space",
+);
 
 /** Map the 1..5 panel jump keys to their panel ids. */
 export function panelJumpTarget(key: KeyEvent): PanelId | null {
@@ -108,7 +112,8 @@ export function panelJumpTarget(key: KeyEvent): PanelId | null {
 export const isConfirmYesKey = (key: KeyEvent) => plain("y")(key) || isEnterKey(key);
 export const isConfirmNoKey = (key: KeyEvent) => isEscapeKey(key) || plain("n")(key);
 export const isHelpKey = (key: KeyEvent) => isPlain(key) && key.sequence === "?";
-export const isQuitKey = (key: KeyEvent) => plain("q")(key) || (key.ctrl === true && key.name === "c");
+export const isQuitKey = (key: KeyEvent) =>
+  plain("q")(key) || (key.ctrl === true && key.name === "c");
 export const isDownKey = isDown;
 export const isUpKey = isUp;
 
@@ -121,19 +126,57 @@ export const KEY_BINDINGS: Record<KeyContext, KeyBinding[]> = {
   ],
 
   staging: [
-    { id: "staging.back", keys: "esc", label: "back", match: anyOf(isBack, plain("q")), claims: ["q"] },
+    {
+      id: "staging.back",
+      keys: "esc",
+      label: "back",
+      match: anyOf(isBack, plain("q")),
+      claims: ["q"],
+    },
     { id: "staging.apply", keys: "space", label: "stage/unstage", match: isSpace },
     { id: "staging.discard", keys: "d", label: "discard", match: plain("d") },
-    { id: "staging.side", keys: "tab", label: "other side", match: (key) => key.name === "tab" && !key.shift },
+    {
+      id: "staging.side",
+      keys: "tab",
+      label: "other side",
+      match: (key) => key.name === "tab" && !key.shift,
+    },
     { id: "staging.select", keys: "v", label: "select", match: plain("v") },
     { id: "staging.nextHunk", keys: "]/[", label: "hunk", match: anyOf(plain("]"), shifted("J")) },
-    { id: "staging.prevHunk", keys: "[", label: "prev hunk", match: anyOf(plain("["), shifted("K")), footer: false, help: false },
+    {
+      id: "staging.prevHunk",
+      keys: "[",
+      label: "prev hunk",
+      match: anyOf(plain("["), shifted("K")),
+      footer: false,
+      help: false,
+    },
     { id: "staging.down", keys: "j/k", label: "move", match: isDown },
     { id: "staging.up", keys: "k", label: "up", match: isUp, footer: false, help: false },
-    { id: "staging.halfDown", keys: "ctrl+d/u", label: "half page", match: ctrl("d"), footer: false },
-    { id: "staging.halfUp", keys: "ctrl+u", label: "half up", match: ctrl("u"), footer: false, help: false },
+    {
+      id: "staging.halfDown",
+      keys: "ctrl+d/u",
+      label: "half page",
+      match: ctrl("d"),
+      footer: false,
+    },
+    {
+      id: "staging.halfUp",
+      keys: "ctrl+u",
+      label: "half up",
+      match: ctrl("u"),
+      footer: false,
+      help: false,
+    },
     { id: "staging.pageDown", keys: "f/b", label: "page", match: isPageDown, footer: false },
-    { id: "staging.pageUp", keys: "b", label: "page up", match: isPageUp, footer: false, help: false },
+    {
+      id: "staging.pageUp",
+      keys: "b",
+      label: "page up",
+      match: isPageUp,
+      footer: false,
+      help: false,
+    },
     { id: "staging.first", keys: "g/G", label: "first/last", match: isFirst, footer: false },
     { id: "staging.last", keys: "G", label: "last", match: isLast, footer: false, help: false },
     { id: "staging.commit", keys: "c", label: "commit", match: plain("c") },
@@ -157,7 +200,14 @@ export const KEY_BINDINGS: Record<KeyContext, KeyBinding[]> = {
     { id: "main.down", keys: "j/k", label: "scroll", match: isDown },
     { id: "main.up", keys: "k", label: "up", match: isUp, footer: false, help: false },
     { id: "main.halfDown", keys: "d/u", label: "half page", match: anyOf(plain("d"), ctrl("d")) },
-    { id: "main.halfUp", keys: "u", label: "half up", match: anyOf(plain("u"), ctrl("u")), footer: false, help: false },
+    {
+      id: "main.halfUp",
+      keys: "u",
+      label: "half up",
+      match: anyOf(plain("u"), ctrl("u")),
+      footer: false,
+      help: false,
+    },
     { id: "main.pageDown", keys: "space/b", label: "page", match: isPageDown },
     { id: "main.pageUp", keys: "b", label: "page up", match: isPageUp, footer: false, help: false },
     { id: "main.first", keys: "g/G", label: "top/bottom", match: isFirst },
@@ -179,7 +229,14 @@ export const KEY_BINDINGS: Record<KeyContext, KeyBinding[]> = {
     { id: "branches.rename", keys: "R", label: "rename", match: shifted("R") },
     { id: "branches.merge", keys: "m", label: "merge", match: plain("m") },
     { id: "branches.pull", keys: "p/P", label: "pull/push", match: plain("p") },
-    { id: "branches.push", keys: "P", label: "push", match: shifted("P"), footer: false, help: false },
+    {
+      id: "branches.push",
+      keys: "P",
+      label: "push",
+      match: shifted("P"),
+      footer: false,
+      help: false,
+    },
     { id: "branches.fetch", keys: "f", label: "fetch", match: plain("f") },
   ],
 
@@ -215,9 +272,27 @@ export const KEY_BINDINGS: Record<KeyContext, KeyBinding[]> = {
   global: [
     { id: "global.commit", keys: "c", label: "commit", match: plain("c") },
     { id: "global.amend", keys: "A", label: "amend", match: shifted("A"), footer: false },
-    { id: "global.jump", keys: "1-5", label: "jump to panel", match: (key) => panelJumpTarget(key) !== null, footer: false },
-    { id: "global.nextPanel", keys: "tab", label: "next panel", match: (key) => key.name === "tab" && !key.shift, footer: false },
-    { id: "global.prevPanel", keys: "shift+tab", label: "prev panel", match: (key) => key.name === "tab" && key.shift === true, footer: false },
+    {
+      id: "global.jump",
+      keys: "1-5",
+      label: "jump to panel",
+      match: (key) => panelJumpTarget(key) !== null,
+      footer: false,
+    },
+    {
+      id: "global.nextPanel",
+      keys: "tab",
+      label: "next panel",
+      match: (key) => key.name === "tab" && !key.shift,
+      footer: false,
+    },
+    {
+      id: "global.prevPanel",
+      keys: "shift+tab",
+      label: "prev panel",
+      match: (key) => key.name === "tab" && key.shift === true,
+      footer: false,
+    },
     { id: "global.refresh", keys: "r", label: "refresh", match: plain("r"), footer: false },
     { id: "global.help", keys: "?", label: "help", match: isHelpKey },
     { id: "global.quit", keys: "q", label: "quit", match: isQuitKey },

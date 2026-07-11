@@ -6,10 +6,7 @@ import type { ControllerContext } from "./context";
 export type CommitKind = "commit" | "amend" | "reword";
 
 /** Per-kind copy in one place instead of scattered ternaries. */
-export const COMMIT_KIND_META: Record<
-  CommitKind,
-  { cta: string; doneVerb: string }
-> = {
+export const COMMIT_KIND_META: Record<CommitKind, { cta: string; doneVerb: string }> = {
   commit: { cta: "commit", doneVerb: "committed" },
   amend: { cta: "amend", doneVerb: "amended" },
   reword: { cta: "reword", doneVerb: "reworded" },

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { runGit, runGitText } from "./gitRunner";
+import { runGitText } from "./gitRunner";
 import type { BranchHeader, FileStats, StatusEntry, StatusModel } from "./types";
 
 const EMPTY_BRANCH: BranchHeader = {
@@ -168,9 +168,9 @@ export async function loadStatus(root: string): Promise<StatusModel> {
 
   // Untracked files have no numstat; count their lines as additions so the sidebar
   // reads like hunk's (which synthesizes no-index patches for untracked files).
-  pruneUntrackedLineCache(new Set(
-    entries.filter((entry) => entry.isUntracked).map((entry) => `${root}/${entry.path}`),
-  ));
+  pruneUntrackedLineCache(
+    new Set(entries.filter((entry) => entry.isUntracked).map((entry) => `${root}/${entry.path}`)),
+  );
   await Promise.all(
     entries
       .filter((entry) => entry.isUntracked && !statsByPath.has(entry.path))

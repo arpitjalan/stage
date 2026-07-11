@@ -64,4 +64,3 @@ export function seedMergeConflict(repo: FixtureRepo) {
     // Expected: the merge conflicts and leaves MERGE_HEAD.
   }
 }
-

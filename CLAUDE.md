@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 bun start                  # run the TUI (must be inside a git repository)
 bun run dev                # watch mode
-bun run typecheck          # tsc --noEmit
+bun run lint               # oxlint: lint rules + full type checking (replaces tsc --noEmit)
+bun run fmt                # oxfmt --write (fmt:check to verify; config in .oxfmtrc.json)
 bun test                   # all tests
 bun test src/core/patch.test.ts                    # one file
 bun test --test-name-pattern "whole hunk"          # one test by name

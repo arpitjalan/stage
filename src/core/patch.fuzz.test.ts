@@ -90,9 +90,10 @@ function expectedIndexContent(
 
 function randomFile(rand: () => number, lineCount: number) {
   return (
-    Array.from({ length: lineCount }, (_, index) => `line-${index}-${Math.floor(rand() * 1000)}`).join(
-      "\n",
-    ) + "\n"
+    Array.from(
+      { length: lineCount },
+      (_, index) => `line-${index}-${Math.floor(rand() * 1000)}`,
+    ).join("\n") + "\n"
   );
 }
 
