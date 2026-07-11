@@ -8,8 +8,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 bun start                  # run the TUI (must be inside a git repository)
 bun run dev                # watch mode
 bun run lint               # oxlint: lint rules + full type checking (replaces tsc --noEmit)
+bun run build              # standalone binary → dist/stage
 bun run fmt                # oxfmt --write (fmt:check to verify; config in .oxfmtrc.json)
 bun test                   # all tests
+# git commit runs .husky/pre-commit: lint (incl. type check) + oxfmt on staged files
 bun test src/core/patch.test.ts                    # one file
 bun test --test-name-pattern "whole hunk"          # one test by name
 ```
@@ -25,8 +27,9 @@ Tests are real-thing tests, never mocks:
   line selections, applied via real `git apply`, checked against an independently
   computed expectation. If it fails, the seed reproduces it exactly.
 - `test/pty/smoke.test.ts` — **true-PTY smoke tests** via terminal-control: the
-  real process in a real pseudo-terminal, guarding bootstrap, alternate-screen
-  lifecycle, and crash teardown. Keep this layer thin (process/terminal concerns
+  compiled binary (built in beforeAll with the `bun run build` flags) in a real
+  pseudo-terminal, guarding the shipped artifact — bootstrap, alternate-screen
+  lifecycle, crash teardown. Keep this layer thin (process/terminal concerns
   only); note the 0.3.1 quirks documented at the top of the file.
 - `test/app.test.tsx` + `test/flows.test.tsx` — **end-to-end TUI tests**: the real `<App>` rendered through
   `@opentui/react/test-utils` against real fixture repos (`test/harness.tsx`), keys

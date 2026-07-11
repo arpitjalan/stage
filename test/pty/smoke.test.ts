@@ -1,27 +1,47 @@
 /**
  * True-PTY smoke tests via @kitlangton/terminal-control (anomalyco — OpenTUI's
- * org): stage runs as a REAL process in a REAL pseudo-terminal. This layer
- * guards what the in-process harness cannot see — main.tsx bootstrap, raw
- * mode, alternate-screen lifecycle, and process teardown. Behavior coverage
- * lives in test/app.test.tsx / flows.test.tsx; keep this suite thin.
+ * org): the COMPILED BINARY (same flags as `bun run build`) runs as a real
+ * process in a real pseudo-terminal, so this layer guards the shipped artifact
+ * — bundling, main.tsx bootstrap, raw mode, alternate-screen lifecycle, and
+ * process teardown. Behavior coverage lives in test/app.test.tsx /
+ * flows.test.tsx; keep this suite thin.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { TerminalControl, type Session } from "@kitlangton/terminal-control";
 import { createFixtureRepo, seedBasicRepo, type FixtureRepo } from "../fixtures";
 
-const ENTRYPOINT = path.resolve(import.meta.dir, "../../src/main.tsx");
+const REPO_ROOT = path.resolve(import.meta.dir, "../..");
+const ENTRYPOINT = path.join(REPO_ROOT, "src/main.tsx");
 const BUN = process.execPath;
 
 let driver: TerminalControl;
+let binaryDir: string;
+let binaryPath: string;
 
 beforeAll(async () => {
   driver = await TerminalControl.make();
-});
+  // Compile into the OS temp dir so test runs never touch dist/.
+  binaryDir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-bin-"));
+  binaryPath = path.join(binaryDir, "stage");
+  const build = Bun.spawnSync(
+    // Same flags as the package.json `build` script — this suite guards the
+    // shipped artifact, so the two must not drift. (No --bytecode: measured
+    // ~0 startup gain for +22 MB — parse time is a tiny slice of stage's boot.)
+    [BUN, "build", "--compile", "--minify", "--sourcemap", ENTRYPOINT, "--outfile", binaryPath],
+    { cwd: REPO_ROOT, stderr: "pipe" },
+  );
+  if (build.exitCode !== 0) {
+    throw new Error(`binary build failed: ${build.stderr.toString()}`);
+  }
+}, 30000);
 
 afterAll(async () => {
   await driver.close();
+  fs.rmSync(binaryDir, { recursive: true, force: true });
 });
 
 /**
@@ -61,7 +81,7 @@ async function launchStage(
   options: { command?: [string, ...string[]] } = {},
 ): Promise<Session> {
   return driver.launch({
-    command: options.command ?? [BUN, "run", ENTRYPOINT],
+    command: options.command ?? [binaryPath],
     cwd: repo.root,
     viewport: { cols: 120, rows: 34 },
   });
@@ -123,7 +143,9 @@ describe("stage in a real pseudo-terminal", () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     // The fault is injected by the launcher, not the app: schedule an uncaught
-    // throw on the event loop, then run the real entrypoint unmodified.
+    // throw on the event loop, then run the real entrypoint unmodified. This is
+    // the one test that must run from source — the injection works by importing
+    // the entrypoint, which a compiled binary can't offer.
     const crashWrapper = `setTimeout(() => { throw new Error("injected test crash"); }, 1500); await import(${JSON.stringify(ENTRYPOINT)});`;
     const session = await launchStage(repo, { command: [BUN, "-e", crashWrapper] });
     try {
