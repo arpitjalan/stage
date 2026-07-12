@@ -1,10 +1,14 @@
 import { useCallback, useRef, useState } from "react";
 import {
+  DEFAULT_DIFF_CONTEXT,
+  DEFAULT_SCROLL_SPEED,
+  DEFAULT_SIDEBAR_WIDTH,
   DIFF_CONTEXT_MAX,
   DIFF_LAYOUTS,
   SCROLL_SPEED_MAX,
   SIDEBAR_WIDTHS,
   saveConfig,
+  type ChunkConfig,
   type DiffLayoutMode,
 } from "../../core/config";
 import { bindingDisplayById } from "../keys";
@@ -103,6 +107,26 @@ export function useSettings(
     void saveConfig({ theme: id }).catch(onSaveError);
   };
 
+  /**
+   * Adopt a freshly RELOADED config (the in-$EDITOR flow) — the file is now
+   * the source of truth, so every pref resets to its value or its default
+   * (same fallbacks main.tsx applies at startup). Nothing is saved back:
+   * echoing the file into itself would clobber a concurrent hand edit.
+   */
+  const applyLoadedConfig = (config: ChunkConfig) => {
+    // No theme key ≠ "reset to default": the session theme may come from the
+    // --theme flag or an in-modal commit, neither of which the file records.
+    // A file WITH a theme wins (editing it is the explicit gesture).
+    theme.set(resolveChunkTheme(config.theme ?? theme.ref.current.id));
+    diffLayout.set(config.diffLayout ?? "auto");
+    wrap.set(config.wrap ?? true);
+    sidebarWidth.set(config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH);
+    diffContext.set(config.diffContext ?? DEFAULT_DIFF_CONTEXT);
+    scrollSpeed.set(config.scrollSpeed ?? DEFAULT_SCROLL_SPEED);
+    confirmOnQuit.set(config.confirmOnQuit ?? false);
+    transparentBackground.set(config.transparentBackground ?? false);
+  };
+
   // The single source for the options-tab rows this render: the modal renders
   // it, the keyboard gate derives its row count from it, and cycle() switches
   // on row id — adding a row cannot silently miss a site.
@@ -138,7 +162,7 @@ export function useSettings(
 
   // Keys-tab rows: the config overrides with their LIVE display strings (via
   // bindingDisplayById, so a hint here can never disagree with dispatch).
-  // Read-only until config-in-$EDITOR lands — its action row belongs here.
+  // Activating any row opens config.json in $EDITOR (the shell owns that).
   const keysRows: KeysRow[] =
     keyOverrideIds.length === 0
       ? [{ label: "defaults", value: "no overrides — edit keys in config.json" }]
@@ -211,5 +235,6 @@ export function useSettings(
     keysRows,
     cycle,
     commitTheme,
+    applyLoadedConfig,
   };
 }

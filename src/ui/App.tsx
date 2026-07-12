@@ -1,5 +1,5 @@
 import type { KeyEvent, ScrollBoxRenderable } from "@opentui/core";
-import { useKeyboard, useTerminalDimensions } from "@opentui/react";
+import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadBranches } from "../core/branches";
 import { loadCommits } from "../core/commits";
@@ -20,8 +20,10 @@ import {
   DEFAULT_DIFF_CONTEXT,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
+  loadConfig,
   type DiffLayoutMode,
 } from "../core/config";
+import { configFileIsParseable, openConfigInEditor } from "./lib/configEditor";
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
 import {
@@ -29,6 +31,7 @@ import {
   INITIAL_SELECTION,
   LIST_PANEL_ORDER,
   NO_FILTERS,
+  panelHotkey,
   restoreSelection,
   type PanelFilters,
   type PanelItems,
@@ -73,6 +76,7 @@ import {
   isEscapeKey,
   isHelpKey,
   isQuitKey,
+  setKeyOverrides,
   matchesBindingId,
   matchesKey,
   matchKeySpec,
@@ -168,6 +172,7 @@ export function App({
   onQuit: () => void;
 }) {
   const terminal = useTerminalDimensions();
+  const renderer = useRenderer();
   const mainScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const stagingScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const helpScrollRef = useRef<ScrollBoxRenderable | null>(null);
@@ -242,6 +247,14 @@ export function App({
     showNotice(`✗ ${message}`);
   };
 
+  // Which binding ids carry config overrides: state, not the prop, because a
+  // config-in-$EDITOR reload can change the set mid-session. hintsVersion
+  // bumps alongside — KEY_BINDINGS mutates in place, so memoized hint
+  // derivations (the footer) need an explicit reason to recompute.
+  const [overrideIds, setOverrideIds] = useState<readonly string[]>(keyOverrideIds);
+  const [hintsVersion, setHintsVersion] = useState(0);
+  const editingConfigRef = useRef(false);
+
   // Live-cyclable preferences (state+ref pairs, settings rows, cycle dispatch)
   // live in the controller; the shell reads the values for layout and hands
   // the refs to consumers that need same-tick reads (staging controller).
@@ -256,7 +269,7 @@ export function App({
       confirmOnQuit: initialConfirmOnQuit,
       transparentBackground: initialTransparentBackground,
     },
-    keyOverrideIds,
+    overrideIds,
     reportError,
   );
   // The theme-tab preview is DERIVED from the modal cursor, never stored:
@@ -414,8 +427,83 @@ export function App({
       }
     } else if (current.tab === "options") {
       settings.cycle(index, 1);
+    } else {
+      // The keys tab's rows all mean the same thing: the config file.
+      void editConfigInEditor();
     }
   };
+  /**
+   * The lazygit open-config trick, reachable from every settings tab: suspend
+   * the TUI, run $EDITOR on config.json (blocking), resume, then RELOAD at
+   * this controlled moment — no fs watcher, no echo loop. Key overrides
+   * re-validate all-or-nothing (invalid = notice + keep the old table, never
+   * exit mid-session the way startup does); every other pref resets to the
+   * file's value or its default.
+   */
+  const editConfigInEditor = async () => {
+    // One session at a time: spawnSync blocks re-entry while the editor is
+    // up, but the reload tail after resume is async — a queued second `e`
+    // (or a double click) must not reopen the editor mid-reload.
+    if (editingConfigRef.current) {
+      return;
+    }
+    editingConfigRef.current = true;
+    try {
+      await runConfigEditSession();
+    } catch (error) {
+      // Anything the session throws must become a notice, never the
+      // unhandledRejection path (which tears the whole app down).
+      reportError(error);
+    } finally {
+      editingConfigRef.current = false;
+    }
+  };
+
+  const runConfigEditSession = async () => {
+    // suspend/resume can throw on exotic terminals; the editor result decides
+    // the reload, but a resume failure must never leave the app wedged.
+    try {
+      renderer.suspend();
+    } catch {
+      // Not suspendable (tests, pipes): the editor still gets the terminal.
+    }
+    let result: ReturnType<typeof openConfigInEditor>;
+    try {
+      result = openConfigInEditor();
+    } finally {
+      try {
+        renderer.resume();
+      } catch {
+        // Nothing to resume when suspend was a no-op.
+      }
+    }
+    if (!result.ok) {
+      showNotice(`✗ ${result.error} — config unchanged`);
+      return;
+    }
+    if (!(await configFileIsParseable())) {
+      // Reloading would silently reset every pref to its default.
+      showNotice("✗ config.json is not valid JSON — config unchanged");
+      return;
+    }
+    const config = await loadConfig();
+    const keyErrors = setKeyOverrides(config.keys ?? {});
+    if (keyErrors.length > 0) {
+      showNotice(`✗ invalid "keys" in config.json — kept previous keybindings`);
+    } else {
+      setOverrideIds(Object.keys(config.keys ?? {}));
+      showNotice("config.json applied");
+    }
+    settings.applyLoadedConfig(config);
+    setHintsVersion((version) => version + 1);
+    // Re-enter the current tab so the theme cursor lands on the (possibly
+    // new) committed theme — otherwise the derived preview keeps painting
+    // whatever the cursor sat on before the edit.
+    applyModal((current) =>
+      current?.kind === "settings" ? settingsTabState(current, current.tab) : current,
+    );
+  };
+
   /** Wheel: move the cursor (the theme tab previews as it goes). */
   const settingsScroll = (delta: 1 | -1) => {
     const current = activeModalRef.current;
@@ -921,6 +1009,13 @@ export function App({
             return;
           }
 
+          // Config-in-$EDITOR from ANY tab (a fixed modal-local key, like the
+          // cycle keys; inside filter editing `e` stays text — handled above).
+          if (matchKeySpec({ char: "e" }, key)) {
+            void editConfigInEditor();
+            return;
+          }
+
           if (modal.tab === "theme") {
             const moveTo = (target: (index: number, last: number) => number) =>
               update((current) => {
@@ -985,6 +1080,9 @@ export function App({
             SETTINGS_NEXT.some((spec) => matchKeySpec(spec, key))
           ) {
             settings.cycle(modal.selectedIndex, 1);
+          } else if (modal.tab === "keys" && isEnterKey(key)) {
+            // Every keys row means the config file; enter opens it.
+            void editConfigInEditor();
           } else if (
             isEscapeKey(key) ||
             isQuitKey(key) ||
@@ -1148,7 +1246,9 @@ export function App({
           filterEditing: filterOpen,
         }),
       ),
-    [stagingOpen, filterOpen, focus, mainIsLog, inConflict],
+    // hintsVersion: KEY_BINDINGS mutates IN PLACE on a config reload — the
+    // bump is the only signal that the same chain now yields different hints.
+    [stagingOpen, filterOpen, focus, mainIsLog, inConflict, hintsVersion],
   );
 
   return (
@@ -1176,6 +1276,7 @@ export function App({
               activity={activity}
               counts={counts}
               focused={focus === "status"}
+              hotkey={panelHotkey("status")}
               status={status}
               theme={theme}
               width={sidebarWidth}
@@ -1183,6 +1284,7 @@ export function App({
             />
             <FilesPanel
               focused={focus === "files"}
+              hotkey={panelHotkey("files")}
               items={visibleItems.files}
               selectedIndex={selection.files}
               filterQuery={panelFilters.files}
@@ -1196,6 +1298,7 @@ export function App({
             />
             <BranchesPanel
               focused={focus === "branches"}
+              hotkey={panelHotkey("branches")}
               items={visibleItems.branches}
               selectedIndex={selection.branches}
               filterQuery={panelFilters.branches}
@@ -1208,6 +1311,7 @@ export function App({
             />
             <CommitsPanel
               focused={focus === "commits"}
+              hotkey={panelHotkey("commits")}
               items={visibleItems.commits}
               selectedIndex={selection.commits}
               filterQuery={panelFilters.commits}
@@ -1220,6 +1324,7 @@ export function App({
             />
             <StashPanel
               focused={focus === "stash"}
+              hotkey={panelHotkey("stash")}
               items={visibleItems.stash}
               selectedIndex={selection.stash}
               filterQuery={panelFilters.stash}
@@ -1318,6 +1423,7 @@ export function App({
             onSelectTab={settingsSelectTab}
             onRowClick={settingsRowClick}
             onScroll={settingsScroll}
+            onEditConfig={() => void editConfigInEditor()}
           />
         ) : null}
 

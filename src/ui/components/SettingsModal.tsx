@@ -33,10 +33,12 @@ function TabBar({
   active,
   theme,
   onSelectTab,
+  onEditConfig,
 }: {
   active: SettingsTab;
   theme: ChunkTheme;
   onSelectTab: (tab: SettingsTab) => void;
+  onEditConfig: () => void;
 }) {
   return (
     <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
@@ -54,6 +56,20 @@ function TabBar({
           </text>
         </box>
       ))}
+      <box style={{ flexGrow: 1 }} />
+      {/* Reachable from EVERY tab, so it lives in the shared chrome. */}
+      <box
+        style={{ height: 1 }}
+        onMouseUp={(event) => {
+          event.stopPropagation();
+          onEditConfig();
+        }}
+      >
+        <text>
+          <span fg={theme.accent}>e</span>
+          <span fg={theme.muted}> edit config</span>
+        </text>
+      </box>
     </box>
   );
 }
@@ -80,9 +96,11 @@ function FooterHints({ hints, theme }: { hints: [string, string][]; theme: Chunk
  * on the tab bar to switch. Theme tab: j/k (or the wheel) previews LIVE,
  * enter commits + persists, / filters, leaving without enter reverts.
  * Options tab: j/k picks a row, h/l cycles its value — changes apply live
- * and persist immediately. Keys tab: read-only override list (config.json
- * is the editor until config-in-$EDITOR lands). Mouse: click selects a row,
- * clicking the selected row activates it (commit theme / cycle option).
+ * and persist immediately. Keys tab: the override list; activating a row
+ * opens config.json. `e` (or the tab-bar affordance) opens config.json in
+ * $EDITOR from ANY tab, reloading it on return. Mouse: click selects a row,
+ * clicking the selected row activates it (commit theme / cycle option /
+ * edit config).
  */
 export function SettingsModal({
   tab,
@@ -99,6 +117,7 @@ export function SettingsModal({
   onSelectTab,
   onRowClick,
   onScroll,
+  onEditConfig,
 }: {
   tab: SettingsTab;
   selectedIndex: number;
@@ -115,6 +134,7 @@ export function SettingsModal({
   onSelectTab: (tab: SettingsTab) => void;
   onRowClick: (index: number) => void;
   onScroll: (delta: 1 | -1) => void;
+  onEditConfig: () => void;
 }) {
   const textWidth = modalTextWidth(WIDTH, terminalWidth);
   const listHeight = tabListHeight(terminalHeight);
@@ -252,7 +272,7 @@ export function SettingsModal({
       </>
     );
     hints = [
-      ["config.json", "edit keys"],
+      ["e/enter", "edit config.json"],
       ["tab", "section"],
       ["esc", "close"],
     ];
@@ -275,7 +295,7 @@ export function SettingsModal({
         <text fg={theme.accent}>{padText("Settings", Math.max(1, textWidth - 6))}</text>
         <text fg={theme.muted}>[Esc]</text>
       </box>
-      <TabBar active={tab} theme={theme} onSelectTab={onSelectTab} />
+      <TabBar active={tab} theme={theme} onSelectTab={onSelectTab} onEditConfig={onEditConfig} />
       <text> </text>
       <box
         style={{ width: "100%", flexDirection: "column" }}

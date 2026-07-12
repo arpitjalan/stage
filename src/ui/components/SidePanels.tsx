@@ -8,12 +8,19 @@ import type {
   StatusEntry,
   StatusModel,
 } from "../../core/types";
-import { PANEL_DEFS, panelHotkey, type ListPanelId, type PanelItems } from "../panels";
+import { PANEL_DEFS, type ListPanelId, type PanelItems } from "../panels";
 import type { ChunkTheme } from "../theme";
 import { Panel, PanelMessage, SelectableList } from "./Panel";
 
 interface ListPanelProps<T> {
   focused: boolean;
+  /**
+   * Jump badge from the LIVE global.jump binding, computed by App: these
+   * panels are memo()ized, so reading the mutable binding table in here
+   * would go stale when a config reload rebinds the jump keys — App
+   * re-renders on hintsVersion and hands down the fresh string.
+   */
+  hotkey: string | null;
   items: T[];
   selectedIndex: number;
   /** Live `/` filter state, as primitives so memoized panels compare by value. */
@@ -74,6 +81,7 @@ function StatusPanelComponent({
   activity,
   counts,
   focused,
+  hotkey,
   status,
   theme,
   width,
@@ -83,6 +91,8 @@ function StatusPanelComponent({
   /** Shell-computed statusCounts — presentation must not re-derive from core. */
   counts: { staged: number; unstaged: number; untracked: number };
   focused: boolean;
+  /** See ListPanelProps.hotkey — App owns the live-binding read. */
+  hotkey: string | null;
   status: StatusModel | null;
   theme: ChunkTheme;
   width: number;
@@ -98,7 +108,7 @@ function StatusPanelComponent({
   return (
     <Panel
       focused={focused}
-      hotkey={panelHotkey("status")}
+      hotkey={hotkey}
       theme={theme}
       title="Status"
       width={width}
@@ -145,6 +155,7 @@ function ListPanelComponent<Id extends ListPanelId>({
   id,
   emptyText,
   focused,
+  hotkey,
   items,
   selectedIndex,
   filterQuery,
@@ -160,6 +171,7 @@ function ListPanelComponent<Id extends ListPanelId>({
   /** Overrides the registry's empty text (Files shows "loading…" pre-status). */
   emptyText?: string;
   focused: boolean;
+  hotkey: string | null;
   items: PanelItems[Id];
   selectedIndex: number;
   filterQuery: string;
@@ -178,7 +190,7 @@ function ListPanelComponent<Id extends ListPanelId>({
   return (
     <Panel
       focused={focused}
-      hotkey={panelHotkey(id)}
+      hotkey={hotkey}
       position={positionLabel(selectedIndex, items.length)}
       theme={theme}
       title={def.title}

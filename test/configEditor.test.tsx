@@ -1,0 +1,177 @@
+/**
+ * Config-in-$EDITOR: `e` in the settings modal suspends the TUI, runs $EDITOR
+ * on config.json, and reloads it on return — settings apply live, key
+ * overrides re-validate all-or-nothing (invalid = keep the old table, never
+ * exit mid-session). $EDITOR is a script here, exactly how git tests fake it.
+ */
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { setKeyOverrides } from "../src/ui/keys";
+import {
+  claimTempConfigHome,
+  createFixtureRepo,
+  launchApp,
+  seedBasicRepo,
+  type AppHarness,
+} from "./harness";
+
+let harness: AppHarness | null = null;
+let restoreConfigHome: () => void;
+let savedVisual: string | undefined;
+let savedEditor: string | undefined;
+
+beforeEach(() => {
+  restoreConfigHome = claimTempConfigHome("chunk-editor-");
+  savedVisual = process.env.VISUAL;
+  savedEditor = process.env.EDITOR;
+  delete process.env.VISUAL; // VISUAL outranks EDITOR — tests pin EDITOR
+  // These tests assert default footer keys, so force the shared table to a
+  // clean baseline instead of trusting every other file's afterEach.
+  expect(setKeyOverrides({})).toEqual([]);
+});
+
+afterEach(() => {
+  harness?.dispose();
+  harness = null;
+  process.env.VISUAL = savedVisual;
+  process.env.EDITOR = savedEditor;
+  if (savedVisual === undefined) delete process.env.VISUAL;
+  if (savedEditor === undefined) delete process.env.EDITOR;
+  // A reload may have mutated the shared binding table; never leak it.
+  expect(setKeyOverrides({})).toEqual([]);
+  restoreConfigHome();
+});
+
+function installEditor(root: string, script: string): void {
+  const file = path.join(root, "fake-editor.sh");
+  fs.writeFileSync(file, `#!/bin/sh\n${script}\n`);
+  fs.chmodSync(file, 0o755);
+  process.env.EDITOR = file;
+}
+
+test("e reloads the edited config: settings, theme, and keybindings apply live", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  installEditor(
+    repo.root,
+    `cat > "$1" <<'EOF'
+{ "theme": "catppuccin-mocha", "wrap": false, "keys": { "files.stage": "x" } }
+EOF`,
+  );
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("space stage/unstage"); // pre-edit footer
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("e");
+
+  // The reload landed: notice, checkmark AND cursor on the new theme.
+  await harness.waitForText("config.json applied");
+  await harness.waitForText("▌ ✓ catppuccin-mocha");
+
+  await harness.press("TAB");
+  await harness.waitForText("Wrap lines");
+  expect(harness.screen()).toContain("‹ off ›");
+
+  await harness.press("TAB");
+  await harness.waitForText("files.stage");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  // The footer recomputed from the mutated table (the hintsVersion bump).
+  // Generous attempts: the 3s notice owns the footer line until it expires.
+  await harness.waitForText("x stage/unstage", 150);
+  expect(harness.screen()).not.toContain("space stage/unstage");
+});
+
+test("invalid keys in the edited config keep the old table; other settings still apply", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  installEditor(
+    repo.root,
+    `cat > "$1" <<'EOF'
+{ "wrap": false, "keys": { "not.a.binding": "x" } }
+EOF`,
+  );
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("space stage/unstage");
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("e");
+
+  await harness.waitForText('✗ invalid "keys" in config.json');
+  await harness.press("TAB");
+  await harness.waitForText("Wrap lines");
+  expect(harness.screen()).toContain("‹ off ›"); // wrap applied despite bad keys
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  // Old table survived (footer surfaces once the 3s notice expires).
+  await harness.waitForText("space stage/unstage", 150);
+});
+
+test("a reload without a theme key keeps the session theme (not the default)", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  // The editor REPLACES the file, dropping the theme key the modal commit
+  // just wrote — the session theme must survive (--theme flags and modal
+  // commits aren't recorded in the file the user is editing).
+  installEditor(repo.root, `printf '{ "wrap": false }' > "$1"`);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.type("/catppuccin-lat");
+  await harness.waitForText("1/1");
+  await harness.press("RETURN"); // keep filter
+  await harness.press("RETURN"); // commit catppuccin-latte
+  await harness.waitForText("✓ catppuccin-latte");
+
+  await harness.press("e");
+  await harness.waitForText("config.json applied");
+  // Cursor re-enters on the committed theme — which must still be latte.
+  await harness.waitForText("▌ ✓ catppuccin-latte");
+
+  await harness.press("TAB");
+  await harness.waitForText("Wrap lines");
+  expect(harness.screen()).toContain("‹ off ›"); // the reload did land
+});
+
+test("a config left as invalid JSON is refused — no silent reset to defaults", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  installEditor(repo.root, `printf '{ "wrap": fal' > "$1"`); // typo'd mid-edit
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await harness.waitForText("Wrap lines");
+
+  await harness.press("e");
+  await harness.waitForText("✗ config.json is not valid JSON — config unchanged");
+  expect(harness.screen()).toContain("‹ on ›"); // session kept, not defaulted
+});
+
+test("an aborting editor (exit 1) changes nothing", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  installEditor(repo.root, `exit 1`);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("TAB"); // options tab
+  await harness.waitForText("Wrap lines");
+  expect(harness.screen()).toContain("‹ on ›");
+
+  await harness.press("e");
+  await harness.waitForText("✗ editor exited with 1 — config unchanged");
+  expect(harness.screen()).toContain("‹ on ›"); // wrap untouched
+});
