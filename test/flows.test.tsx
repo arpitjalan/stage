@@ -63,7 +63,9 @@ describe("branches panel", () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     const remote = path.join(repo.root, "..", `remote-${path.basename(repo.root)}.git`);
-    execSync(`git init -q --bare ${JSON.stringify(remote)}`);
+    // -b main: keep the bare remote's HEAD machine-independent (CI runners
+    // default to master; a pushed main would leave HEAD dangling).
+    execSync(`git init -q -b main --bare ${JSON.stringify(remote)}`);
     repo.git(`remote add origin ${JSON.stringify(remote)}`);
     harness = await launchApp(repo);
     await harness.waitForText("initial commit");

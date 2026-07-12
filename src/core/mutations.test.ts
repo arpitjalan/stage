@@ -21,7 +21,10 @@ beforeEach(() => {
   root = path.join(dir, "work");
   remote = path.join(dir, "remote.git");
   fs.mkdirSync(root);
-  execSync(`git init -q --bare ${JSON.stringify(remote)}`);
+  // -b main: without it the bare remote's HEAD follows the machine's
+  // init.defaultBranch (master on CI runners), and `git log HEAD` there
+  // resolves a nonexistent ref after we push main.
+  execSync(`git init -q -b main --bare ${JSON.stringify(remote)}`);
   git("init -q -b main");
   git("config user.email t@t");
   git("config user.name t");
