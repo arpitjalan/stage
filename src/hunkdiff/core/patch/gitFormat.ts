@@ -97,7 +97,9 @@ function rewriteGitDiffHeader(
 
   const quotedMatch = rest.match(/^"((?:\\.|[^"\\])*)" "((?:\\.|[^"\\])*)"$/);
   if (quotedMatch) {
-    const [, oldPath = "", newPath = ""] = quotedMatch;
+    // CHUNK: decode the escapes, not just the quotes (see unquoteGitPath).
+    const oldPath = unquoteGitPath(quotedMatch[1] ?? "");
+    const newPath = unquoteGitPath(quotedMatch[2] ?? "");
     const pair = canonicalizeGitPathPair(oldPath, newPath, blockLines);
     // Pierre's git header parser does not currently handle the quoted `"a/..." "b/..."`
     // form, so canonicalize quoted paths to the unquoted form even when prefixes exist.
@@ -152,9 +154,85 @@ function splitGitMnemonicPrefix(path: string) {
   return { prefix, path: rest.join("/") };
 }
 
+// CHUNK: git C-quotes header paths that contain backslashes, quotes, control
+// characters, or (under core.quotePath) non-ASCII bytes as octal escapes.
+// Upstream stripped the quotes but left the escapes ENCODED, so a file named
+// back\slash.txt rendered as back\\slash.txt and café.txt as caf\303\251.txt.
+// Decode git's quote.c escape set into real characters; octal escapes are
+// UTF-8 BYTES, so they collect into a buffer decoded at the end (raw
+// multibyte characters — quotePath=off — ride through as their own bytes).
+const GIT_PATH_ESCAPES: Record<string, number> = {
+  "\\": 0x5c,
+  '"': 0x22,
+  a: 0x07,
+  b: 0x08,
+  f: 0x0c,
+  n: 0x0a,
+  r: 0x0d,
+  t: 0x09,
+  v: 0x0b,
+};
+
+// Decoded paths are spliced back into LINE-ORIENTED header text: a raw
+// newline/CR would split the header, and a raw tab collides with the
+// `--- path<TAB>timestamp` field separator. Those bytes stay as their
+// visible escape text (matching synthesizeAddedFilePatch's newline rule);
+// everything else decodes to the real character.
+const LINE_HAZARD_ESCAPES: Record<number, string> = {
+  0x0a: "\\n",
+  0x0d: "\\r",
+  0x09: "\\t",
+};
+
+function unquoteGitPath(inner: string): string {
+  if (!inner.includes("\\")) {
+    return inner;
+  }
+  const encoder = new TextEncoder();
+  const bytes: number[] = [];
+  const pushByte = (byte: number) => {
+    const hazard = LINE_HAZARD_ESCAPES[byte];
+    if (hazard !== undefined) {
+      bytes.push(...encoder.encode(hazard));
+    } else {
+      bytes.push(byte);
+    }
+  };
+  for (let index = 0; index < inner.length; index += 1) {
+    if (inner[index] !== "\\") {
+      // Copy the FULL code point — indexing would split surrogate pairs.
+      const char = String.fromCodePoint(inner.codePointAt(index)!);
+      bytes.push(...encoder.encode(char));
+      index += char.length - 1;
+      continue;
+    }
+    const next = inner[index + 1] ?? "";
+    const mapped = GIT_PATH_ESCAPES[next];
+    if (mapped !== undefined) {
+      pushByte(mapped);
+      index += 1;
+    } else if (next >= "0" && next <= "7") {
+      // Octal byte: up to three digits. Non-UTF-8 sequences decode lossily
+      // to U+FFFD (display-only path; core panels carry the exact bytes).
+      let end = index + 1;
+      while (end < index + 4 && inner[end]! >= "0" && inner[end]! <= "7") {
+        end += 1;
+      }
+      pushByte(Number.parseInt(inner.slice(index + 1, end), 8) & 0xff);
+      index = end - 1;
+    } else {
+      // Unknown escape: keep it verbatim rather than guessing.
+      bytes.push(0x5c);
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
 /** Remove Git's outer quotes from one path-like metadata value. */
 function stripGitPathQuotes(path: string) {
-  return path.match(/^"((?:\\.|[^"\\])*)"$/)?.[1] ?? path;
+  const inner = path.match(/^"((?:\\.|[^"\\])*)"$/)?.[1];
+  // CHUNK: decode the escapes, not just the quotes (see unquoteGitPath).
+  return inner !== undefined ? unquoteGitPath(inner) : path;
 }
 
 /** Return rename metadata, which Git writes without mnemonic side prefixes. */
@@ -247,7 +325,8 @@ function rewriteUnifiedFileLine(
 ) {
   const path = line.slice(marker.length);
   const quotedPath = path.match(/^"((?:\\.|[^"\\])*)"(.*)$/);
-  const pathName = quotedPath?.[1] ?? path;
+  // CHUNK: decode the escapes, not just the quotes (see unquoteGitPath).
+  const pathName = quotedPath?.[1] !== undefined ? unquoteGitPath(quotedPath[1]) : path;
   const suffix = quotedPath?.[2] ?? "";
 
   if (pathName === "/dev/null" || pathName.startsWith("/dev/null\t")) {

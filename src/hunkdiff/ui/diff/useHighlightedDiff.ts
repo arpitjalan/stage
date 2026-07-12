@@ -11,7 +11,10 @@ import { loadHighlightedDiff, type HighlightedDiffCode } from "./pierre";
  * cache can dominate memory while navigating large changesets. Keep a viewport-local working set
  * instead of retaining every file the user has visited in the current review.
  */
-const MAX_CACHE_ENTRIES = 40;
+// CHUNK: raised from 40 — chunk's theme picker previews live while j/k walks
+// ~65 themes, and each (theme × file) result is one entry; 40 evicted the
+// start of a full crawl before the user got back to it.
+const MAX_CACHE_ENTRIES = 80;
 
 const SHARED_HIGHLIGHTED_DIFF_CACHE = new Map<string, HighlightedDiffCode>();
 const SHARED_HIGHLIGHT_PROMISES = new Map<string, Promise<HighlightedDiffCode>>();
@@ -78,10 +81,17 @@ function patchFingerprint(file: DiffFile) {
   return `${patch.length}:${patch.slice(0, 64)}:${patch.slice(mid, mid + 64)}:${patch.slice(-64)}`;
 }
 
+// CHUNK: the theme-independent half of the cache key, split out so the hook
+// can tell "same file, new theme" (stale colors are usable) from "new file"
+// (stale spans would belong to different rows).
+function buildFileKey(file: DiffFile) {
+  return `${file.id}:${patchFingerprint(file)}`;
+}
+
 /** Cache key that includes a content fingerprint so stale entries are never served
  *  after reload. Unchanged files keep their cache hit across reloads. */
 function buildCacheKey(theme: AppTheme, file: DiffFile) {
-  return `${theme.id}:${theme.syntaxTheme ?? theme.appearance}:${file.id}:${patchFingerprint(file)}`;
+  return `${theme.id}:${theme.syntaxTheme ?? theme.appearance}:${buildFileKey(file)}`;
 }
 
 /** Only commit a highlight result if the promise is still the active one for that key.
@@ -142,14 +152,19 @@ export function prefetchHighlightedDiff({ file, theme }: { file: DiffFile; theme
 }
 
 /** Read the best already-available highlight result without starting async work during render. */
-function resolveHighlightedSnapshot({
+// CHUNK: exported for tests; gained the stale-while-revalidate arm below.
+export function resolveHighlightedSnapshot({
   appearanceCacheKey,
+  fileKey,
   highlighted,
   highlightedCacheKey,
+  highlightedFileKey,
 }: {
   appearanceCacheKey: string | null;
+  fileKey: string | null;
   highlighted: HighlightedDiffCode | null;
   highlightedCacheKey: string | null;
+  highlightedFileKey: string | null;
 }) {
   if (!appearanceCacheKey) {
     return null;
@@ -159,7 +174,16 @@ function resolveHighlightedSnapshot({
     return highlighted;
   }
 
-  return SHARED_HIGHLIGHTED_DIFF_CACHE.get(appearanceCacheKey) ?? null;
+  const cached = SHARED_HIGHLIGHTED_DIFF_CACHE.get(appearanceCacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  // CHUNK: stale-while-revalidate — a theme-only change keeps the PREVIOUS
+  // theme's spans until the new render lands. Same file + patch means the
+  // row shape is identical; only the colors are stale. Without this, every
+  // theme-preview keystroke flashed the whole diff to plain text.
+  return highlightedFileKey !== null && highlightedFileKey === fileKey ? highlighted : null;
 }
 
 /** Resolve highlighted diff content with shared caching and background prefetch support. */
@@ -174,7 +198,11 @@ export function useHighlightedDiff({
 }) {
   const [highlighted, setHighlighted] = useState<HighlightedDiffCode | null>(null);
   const [highlightedCacheKey, setHighlightedCacheKey] = useState<string | null>(null);
+  // CHUNK: which FILE the current `highlighted` spans belong to, so a
+  // theme-only change can keep them on screen while the new render loads.
+  const [highlightedFileKey, setHighlightedFileKey] = useState<string | null>(null);
   const appearanceCacheKey = file ? buildCacheKey(theme, file) : null;
+  const fileKey = file ? buildFileKey(file) : null;
 
   // Use a layout effect so a newly available cached result can replace the plain-text fallback
   // before the next diff paint whenever possible. That reduces flash/stutter as files enter view.
@@ -182,6 +210,7 @@ export function useHighlightedDiff({
     if (!file || !appearanceCacheKey) {
       setHighlighted(null);
       setHighlightedCacheKey(null);
+      setHighlightedFileKey(null);
       return;
     }
 
@@ -193,6 +222,7 @@ export function useHighlightedDiff({
     if (cached) {
       setHighlighted(cached);
       setHighlightedCacheKey(appearanceCacheKey);
+      setHighlightedFileKey(fileKey);
       return;
     }
 
@@ -201,7 +231,14 @@ export function useHighlightedDiff({
     }
 
     let cancelled = false;
-    setHighlighted(null);
+    // CHUNK: upstream nulled unconditionally here, flashing the diff to
+    // plain text on every theme change. Only a FILE change may drop the
+    // spans — stale-theme colors for the SAME file stay visible until the
+    // new render commits (the snapshot resolver serves them meanwhile).
+    if (highlightedFileKey !== fileKey) {
+      setHighlighted(null);
+      setHighlightedFileKey(null);
+    }
 
     // CHUNK: void added to satisfy chunk lint (no-floating-promises); behavior unchanged
     void ensureHighlightedDiffLoaded(file, theme, appearanceCacheKey).then((nextHighlighted) => {
@@ -211,17 +248,27 @@ export function useHighlightedDiff({
 
       setHighlighted(nextHighlighted);
       setHighlightedCacheKey(appearanceCacheKey);
+      setHighlightedFileKey(fileKey);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [appearanceCacheKey, file, highlightedCacheKey, shouldLoadHighlight]);
+  }, [
+    appearanceCacheKey,
+    fileKey,
+    file,
+    highlightedCacheKey,
+    highlightedFileKey,
+    shouldLoadHighlight,
+  ]);
 
   // Prefer cached highlights during render so revisiting a file can paint immediately.
   return resolveHighlightedSnapshot({
     appearanceCacheKey,
+    fileKey,
     highlighted,
     highlightedCacheKey,
+    highlightedFileKey,
   });
 }

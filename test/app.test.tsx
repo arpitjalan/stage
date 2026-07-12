@@ -51,6 +51,24 @@ describe("boot", () => {
     expect(frame).toContain("? help");
   });
 
+  test("a backslash filename renders undoubled through git's quoted diff header", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // Tracked + modified so the diff comes from REAL git, which C-quotes the
+    // header ("a/back\\slash.txt") — the renderer must decode it back.
+    repo.write("back\\slash.txt", "one\n");
+    repo.git("add .");
+    repo.git('commit -qm "add backslash file"');
+    repo.write("back\\slash.txt", "two\n");
+    harness = await launchApp(repo, { width: 170 });
+
+    const frame = await harness.waitForText("back\\slash.txt");
+    expect(frame).not.toContain("back\\\\slash.txt");
+
+    await harness.press("j"); // ensure selecting/rendering the diff also works
+    expect(harness.screen()).not.toContain("\\\\");
+  });
+
   test("small terminals get the too-small notice instead of a broken layout", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);

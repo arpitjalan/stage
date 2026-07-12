@@ -3,15 +3,251 @@ import { createHunkDiffFilesFromPatch, type HunkDiffFile } from "../hunkdiff/ope
 import { DIFF_PREFIX_ARGS, runGitText } from "./gitRunner";
 import type { StatusEntry } from "./types";
 
-/** Parse raw patch text into hunkdiff's public file model, with language detection. */
-export function patchToDiffFiles(patchText: string, sourceId: string): HunkDiffFile[] {
+/**
+ * Hunk-body rows a single view will render. Past ~8k rows the renderer takes
+ * seconds; past ~20k opentui's native TextBuffer allocation fails and the
+ * whole app dies. Until real row windowing lands, display views TRUNCATE at
+ * this budget (with a banner) and the staging editor refuses to open — an
+ * availability guard, not a feature.
+ */
+export const MAX_DIFF_VIEW_LINES = 4000;
+
+/**
+ * One VIEW's shared row budget. A single main-pane view can aggregate many
+ * patchToDiffFiles calls (whole-tree overview: unstaged + staged + up to 50
+ * untracked + conflicts), so the cap must be drawn from one pot — capping
+ * per call would let a pile of medium files re-create the fatal row count.
+ * Callers create one per view and pass it to every loader composing it.
+ */
+export interface DiffViewBudget {
+  limit: number;
+  remaining: number;
+  /** Body rows seen across the whole view, INCLUDING dropped ones. */
+  total: number;
+  /** Files dropped entirely after the budget ran out. */
+  hiddenFiles: number;
+}
+
+export function newDiffViewBudget(limit = MAX_DIFF_VIEW_LINES): DiffViewBudget {
+  return { limit, remaining: limit, total: 0, hiddenFiles: 0 };
+}
+
+export interface DiffViewTruncation {
+  shown: number;
+  total: number;
+  hiddenFiles: number;
+}
+
+/** What a view's banner should say, or null when everything fit. */
+export function viewTruncation(budget: DiffViewBudget): DiffViewTruncation | null {
+  const shown = budget.limit - budget.remaining;
+  return budget.total > shown
+    ? { shown, total: budget.total, hiddenFiles: budget.hiddenFiles }
+    : null;
+}
+
+// Standard unified hunk. Combined (merge) diffs use `@@@ … @@@` with one
+// -range PER PARENT; those never get a mid-hunk cut (rewriting multi-parent
+// counts isn't worth it) — they truncate at whole-hunk boundaries instead.
+const STANDARD_HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/;
+
+/** True for unified-diff hunk BODY rows (context/add/del/no-newline marker).
+ *  Combined-diff bodies use two prefix COLUMNS ("++", " +", "- "…) whose
+ *  first character is still one of these, so the test covers both forms. */
+function isHunkBodyLine(line: string) {
+  const first = line[0];
+  return first === " " || first === "+" || first === "-" || first === "\\";
+}
+
+/** Estimated rendered rows for one line: long lines WRAP into several rows,
+ *  so a 4000-line minified diff can cost far more than 4000 mounted rows.
+ *  Conservative 200-column estimate — overestimating only truncates earlier. */
+function rowCost(line: string) {
+  return 1 + Math.floor(line.length / 200);
+}
+
+/**
+ * Wrap-aware estimate of the rows a patch mounts (hunk headers included).
+ * This is the unit MAX_DIFF_VIEW_LINES budgets — the staging guard and the
+ * display truncation must count with the SAME ruler. Metadata lines that
+ * share prefixes (`+++`, `---`) always precede the first `@@` of their file
+ * block, so the in-hunk flag cannot misfire on them; combined `@@@` headers
+ * match `startsWith("@@")` and are counted like any other hunk.
+ */
+export function patchRenderCost(patchText: string) {
+  let cost = 0;
+  let inHunk = false;
+  for (const line of patchText.split("\n")) {
+    if (line.startsWith("@@")) {
+      inHunk = true;
+      cost += 1;
+      continue;
+    }
+    if (!inHunk) {
+      continue;
+    }
+    if (isHunkBodyLine(line)) {
+      cost += rowCost(line);
+    } else {
+      inHunk = false;
+    }
+  }
+  return cost;
+}
+
+function countFileHeaders(patchText: string) {
+  let count = 0;
+  for (const line of patchText.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+interface TruncateResult {
+  text: string;
+  /** Row cost actually emitted. */
+  kept: number;
+  /** Row cost of the whole patch, dropped parts included. */
+  total: number;
+  hiddenFiles: number;
+  truncated: boolean;
+}
+
+/**
+ * Cut a patch to at most `maxCost` rendered rows for DISPLAY. A standard
+ * hunk can be cut mid-body (its `@@` counts get rewritten so the result
+ * still parses); combined `@@@` hunks are kept or dropped whole. Everything
+ * after the cut is dropped, with whole files counted for the banner. The
+ * output is never fed to `git apply` — the staging editor refuses oversized
+ * files outright instead of editing a truncated view.
+ */
+function truncatePatchForDisplay(patchText: string, maxCost: number): TruncateResult {
+  const lines = patchText.split("\n");
+  const out: string[] = [];
+  let budget = maxCost;
+  let total = 0;
+  let hiddenFiles = 0;
+  let truncated = false;
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index]!;
+    if (line.startsWith("@@")) {
+      let end = index + 1;
+      while (end < lines.length && isHunkBodyLine(lines[end]!)) {
+        end += 1;
+      }
+      const body = lines.slice(index + 1, end);
+      let bodyCost = 0;
+      for (const bodyLine of body) {
+        bodyCost += rowCost(bodyLine);
+      }
+      total += 1 + bodyCost;
+      if (!truncated) {
+        if (1 + bodyCost <= budget) {
+          out.push(line, ...body);
+          budget -= 1 + bodyCost;
+        } else {
+          truncated = true;
+          const standard = line.match(STANDARD_HUNK);
+          if (standard && budget > 1) {
+            let costLeft = budget - 1; // the rewritten header renders a row
+            const keptRows: string[] = [];
+            let deletions = 0;
+            let additions = 0;
+            let context = 0;
+            for (const bodyLine of body) {
+              const cost = rowCost(bodyLine);
+              if (cost > costLeft) {
+                break;
+              }
+              keptRows.push(bodyLine);
+              costLeft -= cost;
+              if (bodyLine.startsWith("+")) {
+                additions += 1;
+              } else if (bodyLine.startsWith("-")) {
+                deletions += 1;
+              } else if (bodyLine.startsWith(" ")) {
+                context += 1;
+              }
+            }
+            if (keptRows.length > 0) {
+              out.push(
+                `@@ -${standard[1]},${deletions + context} +${standard[2]},${additions + context} @@${standard[3] ?? ""}`,
+                ...keptRows,
+              );
+              budget = costLeft;
+            }
+          }
+        }
+      }
+      index = end;
+      continue;
+    }
+    if (truncated) {
+      if (line.startsWith("diff --git ")) {
+        hiddenFiles += 1;
+      }
+      index += 1;
+      continue;
+    }
+    out.push(line);
+    index += 1;
+  }
+  if (!truncated) {
+    return { text: patchText, kept: maxCost - budget, total, hiddenFiles: 0, truncated: false };
+  }
+  // The cut can land exactly on a file boundary, leaving that file's metadata
+  // emitted with zero hunks — drop the phantom block and count it hidden.
+  const lastHeader = out.findLastIndex((outLine) => outLine.startsWith("diff --git "));
+  if (lastHeader >= 0 && !out.slice(lastHeader).some((outLine) => outLine.startsWith("@@"))) {
+    out.length = lastHeader;
+    hiddenFiles += 1;
+  }
+  return {
+    text: `${out.join("\n")}\n`,
+    kept: maxCost - budget,
+    total,
+    hiddenFiles,
+    truncated: true,
+  };
+}
+
+/**
+ * Parse raw patch text into hunkdiff's public file model, with language
+ * detection. Display callers pass their VIEW's shared budget (one per
+ * buildMainContent view — a per-call cap would let a pile of medium files
+ * re-create the fatal row count); the staging editor passes `null`: it must
+ * never see a silently truncated file (its rows have to align with the full
+ * parsed patch) and applies its own patchRenderCost guard instead.
+ */
+export function patchToDiffFiles(
+  patchText: string,
+  sourceId: string,
+  budget: DiffViewBudget | null,
+): HunkDiffFile[] {
   if (!patchText.trim()) {
     return [];
   }
 
+  let text = patchText;
+  if (budget) {
+    if (budget.remaining <= 0) {
+      budget.total += patchRenderCost(patchText);
+      budget.hiddenFiles += countFileHeaders(patchText);
+      return [];
+    }
+    const result = truncatePatchForDisplay(patchText, budget.remaining);
+    budget.total += result.total;
+    budget.remaining -= result.kept;
+    budget.hiddenFiles += result.hiddenFiles;
+    text = result.text;
+  }
+
   // createHunkDiffFilesFromPatch does not infer languages, and hunkdiff only syntax
   // highlights files whose `language` is set, so fill it from the path here.
-  return createHunkDiffFilesFromPatch(patchText, sourceId).map((file) => ({
+  return createHunkDiffFilesFromPatch(text, sourceId).map((file) => ({
     ...file,
     language: file.language ?? languageForPath(file.path ?? file.metadata.name),
   }));
@@ -56,15 +292,25 @@ export function loadRawStagedPatch(
 }
 
 /** Load the unstaged patch for one tracked file. */
-export async function loadUnstagedFileDiff(root: string, entry: StatusEntry, context?: number) {
+export async function loadUnstagedFileDiff(
+  root: string,
+  entry: StatusEntry,
+  budget: DiffViewBudget,
+  context?: number,
+) {
   const patch = await loadRawUnstagedPatch(root, entry.path, context);
-  return patchToDiffFiles(patch, `unstaged:${entry.path}`);
+  return patchToDiffFiles(patch, `unstaged:${entry.path}`, budget);
 }
 
 /** Load the staged patch for one file (includes both rename sides when needed). */
-export async function loadStagedFileDiff(root: string, entry: StatusEntry, context?: number) {
+export async function loadStagedFileDiff(
+  root: string,
+  entry: StatusEntry,
+  budget: DiffViewBudget,
+  context?: number,
+) {
   const patch = await loadRawStagedPatch(root, entry.path, entry.origPath, context);
-  return patchToDiffFiles(patch, `staged:${entry.path}`);
+  return patchToDiffFiles(patch, `staged:${entry.path}`, budget);
 }
 
 const MAX_SYNTHESIZED_PATCH_BYTES = 1024 * 1024;
@@ -120,9 +366,13 @@ export async function synthesizeAddedFilePatch(root: string, filePath: string) {
 }
 
 /** Render one untracked file like an added file (hunk does the same). */
-export async function loadUntrackedFileDiff(root: string, entry: StatusEntry) {
+export async function loadUntrackedFileDiff(
+  root: string,
+  entry: StatusEntry,
+  budget: DiffViewBudget,
+) {
   const patch = await synthesizeAddedFilePatch(root, entry.path);
-  return patchToDiffFiles(patch, `untracked:${entry.path}`);
+  return patchToDiffFiles(patch, `untracked:${entry.path}`, budget);
 }
 
 /**
@@ -131,33 +381,42 @@ export async function loadUntrackedFileDiff(root: string, entry: StatusEntry) {
  * Show the current worktree content — conflict markers included — as an
  * added-file patch instead; resolving + whole-file staging is the real flow.
  */
-export async function loadConflictedFileDiff(root: string, entry: StatusEntry) {
+export async function loadConflictedFileDiff(
+  root: string,
+  entry: StatusEntry,
+  budget: DiffViewBudget,
+) {
   const patch = await synthesizeAddedFilePatch(root, entry.path);
-  return patchToDiffFiles(patch, `conflicted:${entry.path}`);
+  return patchToDiffFiles(patch, `conflicted:${entry.path}`, budget);
 }
 
 /** Load the unstaged patch for the entire working tree (status-panel overview). */
-export async function loadFullUnstagedDiff(root: string, context?: number) {
+export async function loadFullUnstagedDiff(root: string, budget: DiffViewBudget, context?: number) {
   // --diff-filter=u excludes unmerged paths: their combined `diff --cc` output
   // would mis-parse; the caller renders conflicts via loadConflictedFileDiff.
   const patch = await runGitText(
     [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--diff-filter=u"],
     { cwd: root },
   );
-  return patchToDiffFiles(patch, "worktree:unstaged");
+  return patchToDiffFiles(patch, "worktree:unstaged", budget);
 }
 
 /** Load the staged patch for the entire working tree (status-panel overview). */
-export async function loadFullStagedDiff(root: string, context?: number) {
+export async function loadFullStagedDiff(root: string, budget: DiffViewBudget, context?: number) {
   const patch = await runGitText(
     [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--staged"],
     { cwd: root },
   );
-  return patchToDiffFiles(patch, "worktree:staged");
+  return patchToDiffFiles(patch, "worktree:staged", budget);
 }
 
 /** Load the full patch of one commit for the commit view. */
-export async function loadCommitPatch(root: string, hash: string, context?: number) {
+export async function loadCommitPatch(
+  root: string,
+  hash: string,
+  budget: DiffViewBudget,
+  context?: number,
+) {
   const patch = await runGitText(
     [
       ...DIFF_PREFIX_ARGS,
@@ -171,11 +430,16 @@ export async function loadCommitPatch(root: string, hash: string, context?: numb
     ],
     { cwd: root },
   );
-  return patchToDiffFiles(patch, `commit:${hash}`);
+  return patchToDiffFiles(patch, `commit:${hash}`, budget);
 }
 
 /** Load the patch of one stash entry for the stash view. */
-export async function loadStashPatch(root: string, ref: string, context?: number) {
+export async function loadStashPatch(
+  root: string,
+  ref: string,
+  budget: DiffViewBudget,
+  context?: number,
+) {
   const patch = await runGitText(
     [
       ...DIFF_PREFIX_ARGS,
@@ -189,5 +453,5 @@ export async function loadStashPatch(root: string, ref: string, context?: number
     ],
     { cwd: root },
   );
-  return patchToDiffFiles(patch, `stash:${ref}`);
+  return patchToDiffFiles(patch, `stash:${ref}`, budget);
 }

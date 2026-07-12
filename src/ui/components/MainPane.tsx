@@ -1,10 +1,40 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { HunkReviewStream, type AppTheme } from "../../hunkdiff/opentui";
 import { memo, useEffect, useMemo, type RefObject } from "react";
+import type { DiffViewTruncation } from "../../core/diffs";
 import { fitText, padText, wrapText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
 import { PaneShell } from "./PaneShell";
 import type { ChunkTheme } from "../theme";
+
+/** One warning row above a view whose patch was cut at the display budget. */
+function TruncationBanner({
+  truncation,
+  theme,
+  width,
+}: {
+  truncation: DiffViewTruncation | undefined;
+  theme: ChunkTheme;
+  width: number;
+}) {
+  if (!truncation) {
+    return null;
+  }
+  const hidden =
+    truncation.hiddenFiles > 0
+      ? `, ${truncation.hiddenFiles} file${truncation.hiddenFiles === 1 ? "" : "s"} hidden`
+      : "";
+  return (
+    <box style={{ width: "100%", height: 1, paddingLeft: 1 }}>
+      <text fg={theme.modified}>
+        {fitText(
+          `⚠ diff truncated — showing ~${truncation.shown} of ~${truncation.total} rows${hidden}`,
+          Math.max(1, width - 2),
+        )}
+      </text>
+    </box>
+  );
+}
 
 /**
  * The content variants MainPane itself renders. The log variant is excluded at
@@ -75,8 +105,16 @@ function MainPaneComponent({
 }) {
   const contentWidth = Math.max(20, width - 2);
   const stats = useMemo(() => contentStats(content), [content]);
+  // Truncated views sum stats over the TRUNCATED file model — mark them as
+  // lower bounds so the header can't silently disagree with the sidebar's
+  // full numstat counts.
+  const partial =
+    (content.kind === "diff" || content.kind === "commit") && content.truncation !== undefined;
+  const bound = partial ? "≥" : "";
   const statsText =
-    stats.additions > 0 || stats.deletions > 0 ? `+${stats.additions}  -${stats.deletions}` : "";
+    stats.additions > 0 || stats.deletions > 0
+      ? `+${bound}${stats.additions}  -${bound}${stats.deletions}`
+      : "";
   const titleWidth = Math.max(1, width - 2 - (statsText ? statsText.length + 2 : 0));
 
   // Every context switch starts reading from the top, like opening a fresh review.
@@ -95,8 +133,8 @@ function MainPaneComponent({
           <text fg={focused ? theme.text : theme.muted}>{padText(content.title, titleWidth)}</text>
           {statsText ? (
             <text>
-              <span fg={theme.added}>{` +${stats.additions}`}</span>
-              <span fg={theme.removed}>{`  -${stats.deletions}`}</span>
+              <span fg={theme.added}>{` +${bound}${stats.additions}`}</span>
+              <span fg={theme.removed}>{`  -${bound}${stats.deletions}`}</span>
             </text>
           ) : null}
         </>
@@ -107,6 +145,10 @@ function MainPaneComponent({
           <box style={{ width: "100%", paddingLeft: 1, paddingTop: 1 }}>
             <text fg={theme.muted}>{fitText(content.message, contentWidth)}</text>
           </box>
+        ) : null}
+
+        {content.kind === "diff" || content.kind === "commit" ? (
+          <TruncationBanner truncation={content.truncation} theme={theme} width={width} />
         ) : null}
 
         {content.kind === "diff"

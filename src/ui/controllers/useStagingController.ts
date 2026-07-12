@@ -1,5 +1,11 @@
 import { useRef, useState } from "react";
-import { loadRawStagedPatch, loadRawUnstagedPatch, patchToDiffFiles } from "../../core/diffs";
+import {
+  loadRawStagedPatch,
+  loadRawUnstagedPatch,
+  MAX_DIFF_VIEW_LINES,
+  patchRenderCost,
+  patchToDiffFiles,
+} from "../../core/diffs";
 import { applyPatch } from "../../core/mutations";
 import {
   buildSelectionPatch,
@@ -67,10 +73,22 @@ export function useStagingController(
     if (!parsed || parsed.hunks.length === 0 || !parsed.isEditable) {
       return null;
     }
+    // Oversized diffs kill the renderer (native TextBuffer allocation), and
+    // the editor cannot use a truncated view — its rows must align with the
+    // full parsed patch. Refuse with guidance; whole-file staging still works.
+    // patchRenderCost is wrap-aware: a few thousand very long lines mount as
+    // many more rows than their line count.
+    const renderCost = patchRenderCost(raw);
+    if (renderCost > MAX_DIFF_VIEW_LINES) {
+      throw new Error(
+        `file too large for the staging editor (~${renderCost} rows) — space stages it whole`,
+      );
+    }
     // The renderer consumes hunkdiff's file model built from the SAME patch
     // text (patchToDiffFiles also sets `language`, required for highlighting).
     // Anything but exactly one file means the patch is not line-editable here.
-    const files = patchToDiffFiles(raw, `staging:${side}:${path}`);
+    // maxLines null: display truncation must NEVER apply here (see guard above).
+    const files = patchToDiffFiles(raw, `staging:${side}:${path}`, null);
     const file = files.length === 1 ? files[0] : undefined;
     if (!file) {
       return null;

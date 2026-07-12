@@ -104,6 +104,75 @@ describe("normalizeGitPatchPrefixes", () => {
     );
   });
 
+  // CHUNK: chunk-authored tests for unquoteGitPath (backslash-doubling fix).
+  test("decodes escaped backslashes in quoted paths instead of doubling them", () => {
+    const input = patch(
+      'diff --git "a/back\\\\slash.txt" "b/back\\\\slash.txt"',
+      '--- "a/back\\\\slash.txt"',
+      '+++ "b/back\\\\slash.txt"',
+    );
+    expect(normalizeGitPatchPrefixes(input)).toBe(
+      patch(
+        "diff --git a/back\\slash.txt b/back\\slash.txt",
+        "--- a/back\\slash.txt",
+        "+++ b/back\\slash.txt",
+      ),
+    );
+  });
+
+  test("decodes octal UTF-8 escapes (core.quotePath) into real characters", () => {
+    const input = patch(
+      'diff --git "a/caf\\303\\251.txt" "b/caf\\303\\251.txt"',
+      '--- "a/caf\\303\\251.txt"',
+      '+++ "b/caf\\303\\251.txt"',
+    );
+    expect(normalizeGitPatchPrefixes(input)).toBe(
+      patch("diff --git a/café.txt b/café.txt", "--- a/café.txt", "+++ b/café.txt"),
+    );
+  });
+
+  test("decodes escaped quotes and mixed raw multibyte characters", () => {
+    const input = patch(
+      'diff --git "a/say \\"hi\\" 你好.ts" "b/say \\"hi\\" 你好.ts"',
+      '--- "a/say \\"hi\\" 你好.ts"',
+      '+++ "b/say \\"hi\\" 你好.ts"',
+    );
+    expect(normalizeGitPatchPrefixes(input)).toBe(
+      patch(
+        'diff --git a/say "hi" 你好.ts b/say "hi" 你好.ts',
+        '--- a/say "hi" 你好.ts',
+        '+++ b/say "hi" 你好.ts',
+      ),
+    );
+  });
+
+  test("line-hazard escapes stay visible text — a decoded newline would split the header", () => {
+    const input = patch(
+      'diff --git "a/foo\\nbar.txt" "b/foo\\nbar.txt"',
+      '--- "a/foo\\nbar.txt"',
+      '+++ "b/foo\\nbar.txt"',
+    );
+    // \n stays as the two-character escape, keeping every header single-line.
+    expect(normalizeGitPatchPrefixes(input)).toBe(
+      patch(
+        "diff --git a/foo\\nbar.txt b/foo\\nbar.txt",
+        "--- a/foo\\nbar.txt",
+        "+++ b/foo\\nbar.txt",
+      ),
+    );
+  });
+
+  test("decodes quoted rename metadata paths", () => {
+    const input = patch(
+      'diff --git "a/old\\\\p.txt" "b/new\\\\p.txt"',
+      "similarity index 100%",
+      'rename from "old\\\\p.txt"',
+      'rename to "new\\\\p.txt"',
+    );
+    const result = normalizeGitPatchPrefixes(input);
+    expect(result).toContain("diff --git a/old\\p.txt b/new\\p.txt");
+  });
+
   test("never rewrites hunk-body lines that merely look like file headers", () => {
     const input = patch(
       "diff --git foo.ts foo.ts",

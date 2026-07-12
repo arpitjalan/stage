@@ -10,6 +10,9 @@ import {
   loadStashPatch,
   loadUnstagedFileDiff,
   loadUntrackedFileDiff,
+  newDiffViewBudget,
+  viewTruncation,
+  type DiffViewTruncation,
 } from "../../core/diffs";
 import type { Branch, Commit, CommitDetails, StashEntry, StatusEntry } from "../../core/types";
 import type { PanelId } from "../keys";
@@ -26,8 +29,14 @@ export interface DiffSection {
  */
 export type MainContent =
   | { kind: "empty"; title: string; message: string }
-  | { kind: "diff"; title: string; sections: DiffSection[] }
-  | { kind: "commit"; title: string; details: CommitDetails; files: HunkDiffFile[] }
+  | { kind: "diff"; title: string; sections: DiffSection[]; truncation?: DiffViewTruncation }
+  | {
+      kind: "commit";
+      title: string;
+      details: CommitDetails;
+      files: HunkDiffFile[];
+      truncation?: DiffViewTruncation;
+    }
   | { kind: "log"; title: string; commits: Commit[] };
 
 /** Cap synthesized untracked-file patches in the whole-tree overview. */
@@ -59,16 +68,20 @@ export async function buildMainContent(
       const untrackedEntries = inputs.files
         .filter((entry) => entry.isUntracked)
         .slice(0, MAX_UNTRACKED_OVERVIEW_FILES);
-      const [unstaged, staged, untrackedLists, conflictedLists] = await Promise.all([
-        loadFullUnstagedDiff(root, inputs.diffContext),
-        loadFullStagedDiff(root, inputs.diffContext),
-        Promise.all(untrackedEntries.map((entry) => loadUntrackedFileDiff(root, entry))),
-        Promise.all(
-          inputs.files
-            .filter((entry) => entry.isUnmerged)
-            .map((entry) => loadConflictedFileDiff(root, entry)),
-        ),
-      ]);
+      // One budget for the WHOLE view, drawn down sequentially in display
+      // order — parallel draws would make which files survive truncation
+      // nondeterministic across refreshes.
+      const budget = newDiffViewBudget();
+      const conflictedLists: HunkDiffFile[][] = [];
+      for (const entry of inputs.files.filter((item) => item.isUnmerged)) {
+        conflictedLists.push(await loadConflictedFileDiff(root, entry, budget));
+      }
+      const unstaged = await loadFullUnstagedDiff(root, budget, inputs.diffContext);
+      const untrackedLists: HunkDiffFile[][] = [];
+      for (const entry of untrackedEntries) {
+        untrackedLists.push(await loadUntrackedFileDiff(root, entry, budget));
+      }
+      const staged = await loadFullStagedDiff(root, budget, inputs.diffContext);
       const unstagedAll = [...unstaged, ...untrackedLists.flat()];
       const sections: DiffSection[] = [];
       if (conflictedLists.length > 0) {
@@ -84,7 +97,12 @@ export async function buildMainContent(
         sections.push({ label: "Staged changes", files: staged });
       }
       return sections.length > 0
-        ? { kind: "diff", title: "Working tree", sections }
+        ? {
+            kind: "diff",
+            title: "Working tree",
+            sections,
+            truncation: viewTruncation(budget) ?? undefined,
+          }
         : { kind: "empty", title: "Working tree", message: PANEL_DEFS.files.emptyText };
     }
 
@@ -97,32 +115,37 @@ export async function buildMainContent(
           message: inputs.statusLoaded ? PANEL_DEFS.files.emptyText : "loading…",
         };
       }
+      const budget = newDiffViewBudget();
       if (entry.isUntracked) {
-        const untracked = await loadUntrackedFileDiff(root, entry);
+        const untracked = await loadUntrackedFileDiff(root, entry, budget);
         return {
           kind: "diff",
           title: entry.path,
           sections: [{ label: "Untracked", files: untracked }],
+          truncation: viewTruncation(budget) ?? undefined,
         };
       }
       if (entry.isUnmerged) {
         // Combined diff --cc output mis-parses; show the worktree content
         // (conflict markers included) instead.
-        const conflicted = await loadConflictedFileDiff(root, entry);
+        const conflicted = await loadConflictedFileDiff(root, entry, budget);
         return {
           kind: "diff",
           title: entry.path,
           sections: [{ label: "Conflicted — resolve markers, then stage", files: conflicted }],
+          truncation: viewTruncation(budget) ?? undefined,
         };
       }
-      const [unstagedFiles, stagedFiles] = await Promise.all([
+      // Sequential in display order: the shared budget must drain
+      // deterministically (unstaged section first).
+      const unstagedFiles =
         entry.worktree !== "."
-          ? loadUnstagedFileDiff(root, entry, inputs.diffContext)
-          : Promise.resolve<HunkDiffFile[]>([]),
+          ? await loadUnstagedFileDiff(root, entry, budget, inputs.diffContext)
+          : [];
+      const stagedFiles =
         entry.index !== "."
-          ? loadStagedFileDiff(root, entry, inputs.diffContext)
-          : Promise.resolve<HunkDiffFile[]>([]),
-      ]);
+          ? await loadStagedFileDiff(root, entry, budget, inputs.diffContext)
+          : [];
       const sections: DiffSection[] = [];
       if (unstagedFiles.length > 0) {
         sections.push({ label: "Unstaged changes", files: unstagedFiles });
@@ -131,7 +154,12 @@ export async function buildMainContent(
         sections.push({ label: "Staged changes", files: stagedFiles });
       }
       return sections.length > 0
-        ? { kind: "diff", title: entry.path, sections }
+        ? {
+            kind: "diff",
+            title: entry.path,
+            sections,
+            truncation: viewTruncation(budget) ?? undefined,
+          }
         : { kind: "empty", title: entry.path, message: "no changes to show" };
     }
 
@@ -149,15 +177,17 @@ export async function buildMainContent(
       if (!commit) {
         return { kind: "empty", title: "Commits", message: PANEL_DEFS.commits.emptyText };
       }
+      const budget = newDiffViewBudget();
       const [details, patchFiles] = await Promise.all([
         loadCommitDetails(root, commit.hash),
-        loadCommitPatch(root, commit.hash, inputs.diffContext),
+        loadCommitPatch(root, commit.hash, budget, inputs.diffContext),
       ]);
       return {
         kind: "commit",
         title: `commit ${commit.shortHash} — ${commit.subject}`,
         details,
         files: patchFiles,
+        truncation: viewTruncation(budget) ?? undefined,
       };
     }
 
@@ -166,11 +196,13 @@ export async function buildMainContent(
       if (!stash) {
         return { kind: "empty", title: "Stash", message: PANEL_DEFS.stash.emptyText };
       }
-      const stashFiles = await loadStashPatch(root, stash.ref, inputs.diffContext);
+      const budget = newDiffViewBudget();
+      const stashFiles = await loadStashPatch(root, stash.ref, budget, inputs.diffContext);
       return {
         kind: "diff",
         title: `${stash.ref}: ${stash.summary}`,
         sections: [{ files: stashFiles }],
+        truncation: viewTruncation(budget) ?? undefined,
       };
     }
   }
