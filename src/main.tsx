@@ -104,7 +104,15 @@ async function main() {
   process.on("uncaughtException", crash);
   process.on("unhandledRejection", crash);
 
-  root.render(<App repo={repo} theme={theme} onQuit={shutdown} />);
+  root.render(
+    <App
+      repo={repo}
+      theme={theme}
+      initialDiffLayout={config.diffLayout ?? "auto"}
+      keyOverrideCount={Object.keys(config.keys ?? {}).length}
+      onQuit={shutdown}
+    />,
+  );
 }
 
 await main().catch((error) => {

@@ -333,6 +333,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.nextPanel", keys: [sp("tab")], label: "next panel", footer: false },
       { id: "global.prevPanel", keys: [sp("tab", true)], label: "prev panel", footer: false },
       { id: "global.refresh", keys: [ch("r")], label: "refresh", footer: false },
+      { id: "global.settings", keys: [ch(",")], label: "settings", footer: false },
       { id: "global.help", keys: [ch("?")], label: "help" },
       { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", display: "q" },
     ],

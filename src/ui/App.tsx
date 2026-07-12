@@ -16,6 +16,7 @@ import type {
   StashEntry,
   StatusModel,
 } from "../core/types";
+import { DIFF_LAYOUTS, saveConfig, type DiffLayoutMode } from "../core/config";
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
 import {
@@ -34,6 +35,7 @@ import { HelpModal } from "./components/HelpModal";
 import { MainPane, type MainContent } from "./components/MainPane";
 import { CommitModal, ConfirmModal, InputModal, MenuModal } from "./components/Modals";
 import { StagingPane } from "./components/PatchEditor";
+import { SettingsModal, settingsRows } from "./components/SettingsModal";
 import {
   BranchesPanel,
   CommitsPanel,
@@ -60,12 +62,23 @@ import {
   isQuitKey,
   matchesBindingId,
   matchesKey,
+  matchKeySpec,
   panelJumpTarget,
   PANEL_ORDER,
   type FocusArea,
+  type KeySpec,
   type PanelId,
 } from "./keys";
-import type { StageTheme } from "./theme";
+import { availableThemeIds, resolveStageTheme, type StageTheme } from "./theme";
+
+// Settings modal-local cycle keys, fixed by design (like confirm y/n).
+const SETTINGS_PREV: KeySpec[] = [{ char: "h" }, { special: "left" }];
+const SETTINGS_NEXT: KeySpec[] = [
+  { char: "l" },
+  { special: "right" },
+  { special: "space" },
+  { special: "enter" },
+];
 
 const MIN_TERMINAL_WIDTH = 70;
 const MIN_TERMINAL_HEIGHT = 14;
@@ -80,17 +93,29 @@ const NOTICE_TIMEOUT_MS = 3000;
  */
 export function App({
   repo,
-  theme,
+  theme: initialTheme,
+  initialDiffLayout = "auto",
+  keyOverrideCount = 0,
   onQuit,
 }: {
   repo: RepoInfo;
+  /** Resolved startup theme; the settings modal can switch it live. */
   theme: StageTheme;
+  initialDiffLayout?: DiffLayoutMode;
+  keyOverrideCount?: number;
   onQuit: () => void;
 }) {
   const terminal = useTerminalDimensions();
   const mainScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const stagingScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const helpScrollRef = useRef<ScrollBoxRenderable | null>(null);
+
+  // Settings-owned prefs. themeRef mirrors the state so repeated cycle keys
+  // landing in one tick each advance from the previous press (state would
+  // still show the last render); the staging controller reads it too.
+  const [theme, setTheme] = useState(initialTheme);
+  const themeRef = useRef(theme);
+  const [diffLayoutMode, setDiffLayoutMode] = useState<DiffLayoutMode>(initialDiffLayout);
 
   // ── data ────────────────────────────────────────────────────────────────────
 
@@ -285,7 +310,7 @@ export function App({
     onEnter: () => setFocus("main"),
     onExit: () => setFocus("files"),
     viewportHeight: () => Math.max(1, stagingScrollRef.current?.viewport.height ?? 20),
-    themeId: () => theme.id,
+    themeId: () => themeRef.current.id,
   });
 
   const commitCtl = useCommitController(ctx, {
@@ -503,6 +528,40 @@ export function App({
   const mainScrollBy = (rows: number) => mainScrollRef.current?.scrollBy(rows);
   const mainPage = () => Math.max(1, (mainScrollRef.current?.viewport.height ?? 21) - 1);
 
+  // The single source for the settings rows this render (the gate derives its
+  // row count from it, and cycling switches on row id — adding a row cannot
+  // silently miss a site).
+  const settingsRowList = settingsRows({
+    themeId: theme.id,
+    diffLayout: diffLayoutMode,
+    keyOverrideCount,
+  });
+
+  const cycleSetting = (rowIndex: number, direction: 1 | -1) => {
+    const row = settingsRowList[rowIndex];
+    if (!row?.cyclable) {
+      return;
+    }
+    if (row.id === "theme") {
+      const ids = availableThemeIds();
+      // The ref, not state: two cycle keys in one tick (key repeat) must each
+      // advance from the previous press, not both from the last render.
+      const index = Math.max(0, ids.indexOf(themeRef.current.id));
+      const nextId = ids[(index + direction + ids.length) % ids.length]!;
+      const next = resolveStageTheme(nextId);
+      themeRef.current = next;
+      setTheme(next);
+      // Staging can't be open while settings is (staging isolates the keymap);
+      // if that ever changes, re-highlight the open editor here.
+      void saveConfig({ theme: nextId }).catch(reportError);
+    } else if (row.id === "diffLayout") {
+      const index = DIFF_LAYOUTS.indexOf(diffLayoutMode);
+      const next = DIFF_LAYOUTS[(index + direction + DIFF_LAYOUTS.length) % DIFF_LAYOUTS.length]!;
+      setDiffLayoutMode(next);
+      void saveConfig({ diffLayout: next }).catch(reportError);
+    }
+  };
+
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {
     ...staging.handlers,
     ...fileActions.handlers,
@@ -600,6 +659,7 @@ export function App({
     "global.nextPanel": () => cyclePanel(1),
     "global.prevPanel": () => cyclePanel(-1),
     "global.refresh": () => bumpRefresh(),
+    "global.settings": () => openModal({ kind: "settings", selectedIndex: 0 }),
     "global.help": () => openModal({ kind: "help" }),
     "global.quit": () => onQuit(),
   };
@@ -612,6 +672,38 @@ export function App({
     // One modal gate: the active modal owns the keyboard.
     if (activeModal) {
       switch (activeModal.kind) {
+        case "settings": {
+          const modal = activeModal;
+          const moveRow = (delta: number) =>
+            setActiveModal((current) =>
+              current?.kind === "settings"
+                ? {
+                    ...current,
+                    selectedIndex: clampIndex(
+                      current.selectedIndex + delta,
+                      settingsRowList.length,
+                    ),
+                  }
+                : current,
+            );
+          if (matchesBindingId("list.down", key)) {
+            moveRow(1);
+          } else if (matchesBindingId("list.up", key)) {
+            moveRow(-1);
+          } else if (SETTINGS_PREV.some((spec) => matchKeySpec(spec, key))) {
+            cycleSetting(modal.selectedIndex, -1);
+          } else if (SETTINGS_NEXT.some((spec) => matchKeySpec(spec, key))) {
+            cycleSetting(modal.selectedIndex, 1);
+          } else if (
+            isEscapeKey(key) ||
+            isQuitKey(key) ||
+            matchesBindingId("global.settings", key) ||
+            matchesBindingId("global.quit", key)
+          ) {
+            closeModal();
+          }
+          return;
+        }
         case "help": {
           // The reference outgrows short terminals; j/k (live bindings, so
           // overrides apply) scroll it.
@@ -725,7 +817,12 @@ export function App({
 
   const sidebarWidth = Math.min(44, Math.max(30, Math.floor(terminal.width * 0.3)));
   const mainWidth = terminal.width - sidebarWidth - 1;
-  const diffLayout = mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH ? "split" : "stack";
+  const diffLayout =
+    diffLayoutMode === "auto"
+      ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
+        ? "split"
+        : "stack"
+      : diffLayoutMode;
   // Hints come from the same table + context chain that dispatches keys, so the
   // footer always describes exactly what the keys do right now. Memoized on
   // the four chain inputs: staging cursor moves and data refreshes re-render
@@ -850,6 +947,17 @@ export function App({
         theme={theme}
         width={terminal.width}
       />
+
+      {activeModal?.kind === "settings" ? (
+        <SettingsModal
+          rows={settingsRowList}
+          selectedIndex={activeModal.selectedIndex}
+          terminalHeight={terminal.height}
+          terminalWidth={terminal.width}
+          theme={theme}
+          onClose={closeModal}
+        />
+      ) : null}
 
       {activeModal?.kind === "help" ? (
         <HelpModal

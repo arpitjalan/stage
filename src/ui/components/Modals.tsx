@@ -25,7 +25,7 @@ function modalGeometry(
  * cells on border and 2 on padding, and clamps to terminalWidth - 2 on narrow
  * terminals (mirroring modalGeometry).
  */
-function modalTextWidth(designWidth: number, terminalWidth: number) {
+export function modalTextWidth(designWidth: number, terminalWidth: number) {
   return Math.max(1, Math.min(designWidth, terminalWidth - 2) - 4);
 }
 

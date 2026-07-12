@@ -8,6 +8,7 @@ import type { RepoInfo } from "../../core/types";
  */
 export type ActiveModal =
   | { kind: "help" }
+  | { kind: "settings"; selectedIndex: number }
   | { kind: "confirm"; title: string; message: string; action: () => void | Promise<void> }
   | { kind: "commit"; mode: "commit" | "amend" | "reword"; sha?: string; initial: string }
   | {

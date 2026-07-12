@@ -58,7 +58,7 @@ Press `?` in the app for the always-current reference. Highlights:
 
 | Context | Keys |
 |---|---|
-| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `r` refresh · `?` help · `q` quit |
+| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `r` refresh · `,` settings · `?` help · `q` quit |
 | Panels | `/` filter (list narrows as you type) · `enter` keep filter · `esc` clear · backspace past empty dismisses |
 | Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks |
 | Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `]/[` hunk · `tab` staged side · `esc` back |
@@ -75,6 +75,7 @@ Press `?` in the app for the always-current reference. Highlights:
 ```json
 {
   "theme": "catppuccin-latte",
+  "diffLayout": "auto",
   "keys": {
     "files.stage": "x",
     "global.quit": "<c-q>",
@@ -83,6 +84,11 @@ Press `?` in the app for the always-current reference. Highlights:
   }
 }
 ```
+
+Press `,` in the app for the settings modal: switch the theme (applies live,
+previewing each one) and the diff layout, both persisted back to config.json.
+`diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
+or `"stack"`. `XDG_CONFIG_HOME` is honored for the config location.
 
 `--theme <id>` on the command line takes precedence. Any of the ~60 bundled theme ids
 work (`github-dark-default` is the default): `github-{dark,light}-default`,
@@ -121,8 +127,8 @@ queue; partial staging works by building minimal unified diffs and piping them t
 ## Development
 
 ```bash
-bun run typecheck
-bun test          # patch-engine + rebase golden tests against real git
+bun run lint      # oxlint: lint rules + full type checking
+bun test          # golden tests against real git, TUI suites, PTY smoke tests
 bun run dev       # watch mode
 ```
 
