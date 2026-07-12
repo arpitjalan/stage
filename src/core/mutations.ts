@@ -1,7 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { GitError, runGit } from "./gitRunner";
-import { planCommitRebase, runTodoRebase, type HistoryAction } from "./rebase";
+import { GitError, runGit, runGitText } from "./gitRunner";
+import {
+  amendRebaseTodo,
+  planAmendRebase,
+  planCommitRebase,
+  runTodoRebase,
+  type HistoryAction,
+} from "./rebase";
 import type { RepoActivity, StatusEntry } from "./types";
 
 /**
@@ -184,6 +190,43 @@ export function fixupCommit(root: string, sha: string) {
 /** Remove one commit from history. */
 export function dropCommit(root: string, sha: string) {
   return historyEdit(root, sha, "drop");
+}
+
+/**
+ * Meld the staged changes into an arbitrary commit (lazygit's amend-into):
+ * validate the replay first (a refused plan touches nothing), commit the
+ * index as a temporary fixup commit, then rebase it to sit directly after
+ * its target. One enqueue end-to-end, so no other mutation can interleave
+ * between the fixup commit and the rebase that consumes it. If the replay
+ * conflicts and the user aborts, the fixup! commit remains at HEAD (same as
+ * lazygit) — visible in the commits panel, recoverable with a soft reset.
+ */
+export function amendIntoCommit(root: string, sha: string) {
+  return enqueue(async () => {
+    const plan = await planAmendRebase(root, sha);
+    if ("error" in plan) {
+      throw new GitError(["rebase"], 1, plan.error);
+    }
+    // --no-verify: this commit is internal plumbing the rebase consumes, and
+    // hook side effects (auto-format + re-stage) would fold content the user
+    // never staged into the amend. The rebase replay runs no hooks either way.
+    await runGit(["commit", "--no-verify", "--fixup", sha], { cwd: root });
+    const fixupSha = (await runGitText(["rev-parse", "HEAD"], { cwd: root })).trim();
+    try {
+      return await runTodoRebase(root, amendRebaseTodo(plan, sha, fixupSha));
+    } catch (error) {
+      // A conflict pauses the rebase with HEAD detached mid-replay; any other
+      // failure makes git self-abort back to the branch — with the temporary
+      // fixup commit still at its tip. Only in that case, drop it so the
+      // staged changes return to the index instead of hiding in a stray
+      // fixup! commit.
+      const head = (await runGitText(["rev-parse", "HEAD"], { cwd: root })).trim();
+      if (head === fixupSha) {
+        await runGit(["reset", "--soft", "HEAD^"], { cwd: root });
+      }
+      throw error;
+    }
+  });
 }
 
 export type ResetMode = "soft" | "mixed" | "hard";

@@ -113,6 +113,45 @@ describe("history editing", () => {
     expect(fs.existsSync(path.join(repo.root, "second.txt"))).toBe(false);
   });
 
+  test("A amends the staged changes into an older commit", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // "initial commit" with src/app.ts
+    repo.write("later.txt", "later\n");
+    repo.git("add -A");
+    repo.git('commit -qm "later commit"');
+    // Stage a change that belongs in the initial commit.
+    repo.write("src/app.ts", "const amended = 1;\n");
+    repo.git("add src/app.ts");
+    harness = await launchApp(repo);
+    await harness.waitForText("later commit");
+
+    await harness.press("4");
+    await harness.press("G"); // oldest row = initial commit
+    await harness.type("A");
+    await harness.waitForText("Amend into commit?");
+    await harness.press("y");
+    await harness.waitForText("amended staged changes into");
+    // Same history shape, change inside the OLDER commit's tree, clean index.
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "later commit",
+      "initial commit",
+    ]);
+    expect(repo.git("show HEAD^:src/app.ts")).toContain("const amended = 1;");
+    expect(repo.git("status --porcelain").trim()).toBe("");
+  });
+
+  test("A with nothing staged is a notice, not a broken rebase", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.type("A");
+    await harness.waitForText("nothing staged");
+    expect(harness.screen()).not.toContain("Amend into commit?");
+  });
+
   test("x opens the reset menu with a marked-destructive hard option", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);

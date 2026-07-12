@@ -49,12 +49,9 @@ export async function planCommitRebase(
   sha: string,
   action: HistoryAction,
 ): Promise<RebasePlan | { error: string }> {
-  const [target] = await revListParents(root, ["--no-walk", sha]);
-  if (!target) {
-    return { error: "commit not found" };
-  }
-  if (target.parents.length > 1) {
-    return { error: "cannot edit a merge commit" };
+  const target = await resolveRebaseTarget(root, sha, "cannot edit a merge commit");
+  if ("error" in target) {
+    return target;
   }
 
   let baseSha: string | undefined;
@@ -73,6 +70,48 @@ export async function planCommitRebase(
     baseSha = target.parents[0];
   }
 
+  const validated = await validatedReplayRange(root, sha, baseSha);
+  if ("error" in validated) {
+    return validated;
+  }
+
+  const todo = `${validated.range
+    .map((entry) => (entry.sha === sha ? `${action} ${entry.sha}` : `pick ${entry.sha}`))
+    .join("\n")}\n`;
+
+  return { baseArgs: validated.baseArgs, todo };
+}
+
+/**
+ * Resolve one commit and refuse merges — the shared prologue of every
+ * planner, so target-resolution rules can never drift between actions.
+ * `mergeError` names the refused action for the notice.
+ */
+async function resolveRebaseTarget(
+  root: string,
+  sha: string,
+  mergeError: string,
+): Promise<CommitWithParents | { error: string }> {
+  const [target] = await revListParents(root, ["--no-walk", sha]);
+  if (!target) {
+    return { error: "commit not found" };
+  }
+  if (target.parents.length > 1) {
+    return { error: mergeError };
+  }
+  return target;
+}
+
+/**
+ * The base..HEAD replay range with the planner's shared validations: the
+ * target must be on the current branch and the range must be merge-free (a
+ * flat pick-list todo without --rebase-merges would silently linearize).
+ */
+async function validatedReplayRange(
+  root: string,
+  sha: string,
+  baseSha: string | undefined,
+): Promise<{ baseArgs: string[]; range: CommitWithParents[] } | { error: string }> {
   const baseArgs = baseSha ? [baseSha] : ["--root"];
   const range = await revListParents(
     root,
@@ -84,12 +123,47 @@ export async function planCommitRebase(
   if (range.some((entry) => entry.parents.length > 1)) {
     return { error: "history above the target contains a merge commit — not supported yet" };
   }
+  return { baseArgs, range };
+}
 
-  const todo = `${range
-    .map((entry) => (entry.sha === sha ? `${action} ${entry.sha}` : `pick ${entry.sha}`))
+/** A validated amend replay: everything but the fixup commit's sha, which
+ *  only exists after the caller commits the index (see amendRebaseTodo). */
+export interface AmendPlan {
+  baseArgs: string[];
+  range: CommitWithParents[];
+}
+
+/**
+ * Plan melding the staged changes into `targetSha` (lazygit's amend-into):
+ * validate BEFORE the caller creates the temporary fixup commit, so a refused
+ * plan leaves the repository completely untouched.
+ */
+export async function planAmendRebase(
+  root: string,
+  targetSha: string,
+): Promise<AmendPlan | { error: string }> {
+  const target = await resolveRebaseTarget(root, targetSha, "cannot amend into a merge commit");
+  if ("error" in target) {
+    return target;
+  }
+  return validatedReplayRange(root, targetSha, target.parents[0]);
+}
+
+/**
+ * The executable plan for an amend: replay the pre-fixup range with the fixup
+ * commit (now at HEAD) placed directly after its target. An explicit
+ * sha-addressed todo like every other history edit — NOT `--autosquash`,
+ * whose subject-string matching would work here (the target is always first
+ * in this range) but couples correctness to message semantics (e.g. targets
+ * whose subjects are themselves "fixup!"-prefixed).
+ */
+export function amendRebaseTodo(plan: AmendPlan, targetSha: string, fixupSha: string): RebasePlan {
+  const todo = `${plan.range
+    .flatMap((entry) =>
+      entry.sha === targetSha ? [`pick ${entry.sha}`, `fixup ${fixupSha}`] : [`pick ${entry.sha}`],
+    )
     .join("\n")}\n`;
-
-  return { baseArgs, todo };
+  return { baseArgs: plan.baseArgs, todo };
 }
 
 /** POSIX-shell single-quote so editor paths survive quotes/$/backticks in TMPDIR. */
@@ -123,10 +197,15 @@ export async function runTodoRebase(
   }
 
   try {
-    return await runGit(["rebase", "--interactive", "--autostash", ...plan.baseArgs], {
-      cwd: root,
-      env,
-    });
+    // --empty=keep: a replayed commit whose changes the edit already absorbed
+    // (e.g. an amend introducing what a later commit also adds) would
+    // otherwise HALT the rebase demanding --skip — a stall the UI can only
+    // misread as a conflict. Keeping the now-empty commit preserves history
+    // shape and messages.
+    return await runGit(
+      ["rebase", "--interactive", "--autostash", "--empty=keep", ...plan.baseArgs],
+      { cwd: root, env },
+    );
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

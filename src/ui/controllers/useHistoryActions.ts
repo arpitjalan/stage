@@ -1,4 +1,5 @@
 import {
+  amendIntoCommit,
   cherryPick,
   dropCommit,
   fixupCommit,
@@ -20,6 +21,7 @@ export function useHistoryActions(
     selectedCommit: () => Commit | undefined;
     activity: () => RepoActivity;
     status: () => StatusModel | null;
+    stagedCount: () => number;
     openRewordModal: (target: Commit) => Promise<void>;
   },
 ) {
@@ -54,6 +56,36 @@ export function useHistoryActions(
           ? squashCommit(ctx.repo.root, target.hash)
           : fixupCommit(ctx.repo.root, target.hash),
       ctx.conflictInterceptor,
+    );
+  };
+
+  const confirmAmendInto = (target: Commit) => {
+    if (deps.stagedCount() === 0) {
+      ctx.showNotice("nothing staged — stage the changes to amend first");
+      return;
+    }
+    ctx.confirm(
+      "Amend into commit?",
+      `Meld staged changes into ${target.shortHash} "${target.subject}".`,
+      () =>
+        ctx.runAction(
+          `amending into ${target.shortHash}`,
+          `amended staged changes into ${target.shortHash}`,
+          () => amendIntoCommit(ctx.repo.root, target.hash),
+          (error) => {
+            if (!ctx.conflictInterceptor(error)) {
+              return false;
+            }
+            // The staged changes already left the index — they sit in the
+            // temporary fixup! commit the paused rebase is replaying, and
+            // aborting keeps that commit at HEAD. The generic conflict notice
+            // would undersell what x does here.
+            ctx.showNotice(
+              "conflict — resolve, then C · x abort keeps your change as a fixup! commit",
+            );
+            return true;
+          },
+        ),
     );
   };
 
@@ -119,6 +151,13 @@ export function useHistoryActions(
   };
 
   const handlers: BindingHandlers = {
+    "commits.amendInto": () =>
+      guardHistory(() => {
+        const target = deps.selectedCommit();
+        if (target) {
+          confirmAmendInto(target);
+        }
+      }),
     "commits.reword": () =>
       guardHistory(() => {
         const target = deps.selectedCommit();

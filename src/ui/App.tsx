@@ -406,6 +406,7 @@ export function App({
     selectedCommit: () => selectedCommit,
     activity: () => activity,
     status: () => status,
+    stagedCount: () => stagedCount,
     openRewordModal: commitCtl.openRewordModal,
   });
 

@@ -294,6 +294,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     ],
 
     commits: [
+      // Shadows global.amend (A) while this panel is focused — deliberate,
+      // lazygit's binding: amend the STAGED changes into the selected commit.
+      { id: "commits.amendInto", keys: [sh("a")], label: "amend into" },
       { id: "commits.reword", keys: [sh("r")], label: "reword" },
       { id: "commits.squash", keys: [ch("s")], label: "squash" },
       { id: "commits.fixup", keys: [ch("f")], label: "fixup" },

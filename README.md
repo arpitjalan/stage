@@ -64,7 +64,7 @@ Press `?` in the app for the always-current reference. Highlights:
 | Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `]/[` hunk · `tab` staged side · `esc` back |
 | Branches | `space` checkout · `n` new · `d` delete · `R` rename · `m` merge · `p`/`P` pull/push · `f` fetch · `enter` browse log |
 | Branch log | `j/k` move · `space` cherry-pick · `esc` back |
-| Commits | `R` reword · `s` squash · `f` fixup · `d` drop · `v` revert · `x` reset |
+| Commits | `A` amend staged changes into · `R` reword · `s` squash · `f` fixup · `d` drop · `v` revert · `x` reset |
 | Stash | `a` apply · `p` pop · `d` drop |
 | Conflicts | `C` continue · `x` abort |
 
