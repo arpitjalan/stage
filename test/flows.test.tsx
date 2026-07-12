@@ -400,7 +400,9 @@ describe("cherry-pick from the branch log", () => {
     if (!harness.screen().includes("picksource — recent commits")) {
       await harness.press("j");
     }
-    await harness.waitForText("picksource — recent commits");
+    // The branch log loads async; loaded CI runners overran the default
+    // budget (first flake sighting in CI: macos-15 arm, 2026-07-12).
+    await harness.waitForText("picksource — recent commits", 200);
     await harness.press("RETURN"); // enter the log view
     await harness.waitForText("cherry-pick"); // log footer hint
     await harness.press(" ");

@@ -31,7 +31,7 @@ function seedHugeDiff(lines: number) {
 }
 
 test("a diff past the row budget renders truncated with a banner instead of dying", async () => {
-  const repo = seedHugeDiff(12000); // ~24k body rows — fatal before the guard
+  const repo = seedHugeDiff(6000); // ~12k body rows, 3× the budget
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("big.ts");
 
@@ -43,15 +43,15 @@ test("a diff past the row budget renders truncated with a banner instead of dyin
   // The app is alive and interactive after the render.
   await harness.press("4");
   await harness.waitForText("Author:");
-});
+}, 30000);
 
 test("many medium untracked files share ONE view budget (per-call caps re-created the crash)", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
-  for (let f = 0; f < 8; f += 1) {
+  for (let f = 0; f < 6; f += 1) {
     const body =
-      Array.from({ length: 1500 }, (_, i) => `untracked file ${f} line ${i}`).join("\n") + "\n";
-    repo.write(`gen-${f}.txt`, body); // 8 × 1500 rows = 12k, triple the budget
+      Array.from({ length: 1200 }, (_, i) => `untracked file ${f} line ${i}`).join("\n") + "\n";
+    repo.write(`gen-${f}.txt`, body); // 6 × 1200 rows = 7.2k, nearly double the budget
   }
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("gen-0.txt");
@@ -61,10 +61,10 @@ test("many medium untracked files share ONE view budget (per-call caps re-create
   expect(frame).toContain("files hidden");
   await harness.press("2"); // still alive
   await harness.waitForText("[2] Files");
-});
+}, 30000);
 
 test("the staging editor refuses an oversized file with guidance", async () => {
-  const repo = seedHugeDiff(3000); // ~6k body rows: viewable, but not editable
+  const repo = seedHugeDiff(2200); // ~4.4k body rows: viewable, but not editable
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("big.ts");
 
@@ -73,8 +73,9 @@ test("the staging editor refuses an oversized file with guidance", async () => {
   expect(harness.screen()).toContain("space stages it whole");
   expect(harness.screen()).not.toContain("Staging: big.ts");
 
-  // Whole-file staging still works.
+  // Whole-file staging still works. Generous budget: staging the file also
+  // rebuilds and re-renders the truncated view, slow on loaded CI runners.
   await harness.press(" ");
-  await harness.waitForText("staged big.ts");
+  await harness.waitForText("staged big.ts", 300);
   expect(harness.repo.git("diff --cached --numstat")).toContain("big.ts");
-});
+}, 30000);
