@@ -72,6 +72,15 @@ Three layers; the boundary rules matter more than the file list:
     published `hunkdiff/opentui` components; the staging editor (`PatchEditor`) is
     custom because those components are read-only; the four list panels are thin
     wrappers (row renderer only) around the registry-driven `ListPanel`.
+    `PaneErrorBoundary` (the one class component — boundaries have no hook form)
+    wraps the sidebar, the main slot, and the modal group in App.tsx so a
+    render/effect crash degrades to an inline fallback (both phases proven in
+    test/errorBoundary.test.tsx); `resetKey` retries on content change, the
+    keyboard keeps working (dispatch lives outside every boundary — including
+    the gate-level escape that closes a CRASHED commit/input modal whose inline
+    handlers are gone), and the process-level crash handler in main.tsx remains
+    for everything else (the Footer is deliberately unwrapped: it renders the
+    error surface itself).
   Modals are one discriminated-union slot (`ActiveModal` in `controllers/context.ts`)
   — two modals at once is unrepresentable, and the keyboard has exactly one gate.
 - **`src/lib`** — pure helpers (color math, terminal-cell text measurement).

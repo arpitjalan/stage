@@ -35,6 +35,7 @@ import {
   type ListPanelId,
   type PanelSelection,
 } from "./panels";
+import { PaneErrorBoundary } from "./components/ErrorBoundary";
 import { Footer } from "./components/Footer";
 import { HelpModal } from "./components/HelpModal";
 import { LogPane } from "./components/LogPane";
@@ -789,6 +790,13 @@ export function App({
         case "commit":
         case "input":
           // The focused textarea/input owns every key; esc/submit are inline.
+          // Escape ALSO closes here: when healthy this doubles the component's
+          // own esc-cancel (closeModal is idempotent), but when the modal has
+          // CRASHED into the boundary fallback its inline handlers are gone —
+          // the gate is the only layer left that can free the keyboard.
+          if (isEscapeKey(key)) {
+            closeModal();
+          }
           return;
         case "confirm": {
           if (isConfirmYesKey(key)) {
@@ -920,104 +928,125 @@ export function App({
     >
       <box style={{ flexGrow: 1, flexBasis: 0, width: "100%", flexDirection: "row" }}>
         <box style={{ width: sidebarWidth, height: "100%", flexDirection: "column" }}>
-          <StatusPanel
-            activity={activity}
-            counts={counts}
-            focused={focus === "status"}
-            status={status}
+          {/* One boundary for the whole sidebar: the five panels share the
+              registry-driven ListPanel, so crashes are near-certain to be
+              correlated; resetKey changes on every data refresh or filter
+              edit, so r retries. */}
+          <PaneErrorBoundary
+            label="Sidebar"
             theme={theme}
             width={sidebarWidth}
-            onFocus={panelCallbacks.status.onFocus}
-          />
-          <FilesPanel
-            focused={focus === "files"}
-            items={visibleItems.files}
-            selectedIndex={selection.files}
-            filterQuery={panelFilters.files}
-            filterEditing={filterEditing === "files"}
-            onFilterInput={filterInputHandlers.files}
-            status={status}
-            theme={theme}
-            width={sidebarWidth}
-            onFocus={panelCallbacks.files.onFocus}
-            onSelect={panelCallbacks.files.onSelect}
-          />
-          <BranchesPanel
-            focused={focus === "branches"}
-            items={visibleItems.branches}
-            selectedIndex={selection.branches}
-            filterQuery={panelFilters.branches}
-            filterEditing={filterEditing === "branches"}
-            onFilterInput={filterInputHandlers.branches}
-            theme={theme}
-            width={sidebarWidth}
-            onFocus={panelCallbacks.branches.onFocus}
-            onSelect={panelCallbacks.branches.onSelect}
-          />
-          <CommitsPanel
-            focused={focus === "commits"}
-            items={visibleItems.commits}
-            selectedIndex={selection.commits}
-            filterQuery={panelFilters.commits}
-            filterEditing={filterEditing === "commits"}
-            onFilterInput={filterInputHandlers.commits}
-            theme={theme}
-            width={sidebarWidth}
-            onFocus={panelCallbacks.commits.onFocus}
-            onSelect={panelCallbacks.commits.onSelect}
-          />
-          <StashPanel
-            focused={focus === "stash"}
-            items={visibleItems.stash}
-            selectedIndex={selection.stash}
-            filterQuery={panelFilters.stash}
-            filterEditing={filterEditing === "stash"}
-            onFilterInput={filterInputHandlers.stash}
-            theme={theme}
-            width={sidebarWidth}
-            onFocus={panelCallbacks.stash.onFocus}
-            onSelect={panelCallbacks.stash.onSelect}
-          />
+            resetKey={visibleItems}
+          >
+            <StatusPanel
+              activity={activity}
+              counts={counts}
+              focused={focus === "status"}
+              status={status}
+              theme={theme}
+              width={sidebarWidth}
+              onFocus={panelCallbacks.status.onFocus}
+            />
+            <FilesPanel
+              focused={focus === "files"}
+              items={visibleItems.files}
+              selectedIndex={selection.files}
+              filterQuery={panelFilters.files}
+              filterEditing={filterEditing === "files"}
+              onFilterInput={filterInputHandlers.files}
+              status={status}
+              theme={theme}
+              width={sidebarWidth}
+              onFocus={panelCallbacks.files.onFocus}
+              onSelect={panelCallbacks.files.onSelect}
+            />
+            <BranchesPanel
+              focused={focus === "branches"}
+              items={visibleItems.branches}
+              selectedIndex={selection.branches}
+              filterQuery={panelFilters.branches}
+              filterEditing={filterEditing === "branches"}
+              onFilterInput={filterInputHandlers.branches}
+              theme={theme}
+              width={sidebarWidth}
+              onFocus={panelCallbacks.branches.onFocus}
+              onSelect={panelCallbacks.branches.onSelect}
+            />
+            <CommitsPanel
+              focused={focus === "commits"}
+              items={visibleItems.commits}
+              selectedIndex={selection.commits}
+              filterQuery={panelFilters.commits}
+              filterEditing={filterEditing === "commits"}
+              onFilterInput={filterInputHandlers.commits}
+              theme={theme}
+              width={sidebarWidth}
+              onFocus={panelCallbacks.commits.onFocus}
+              onSelect={panelCallbacks.commits.onSelect}
+            />
+            <StashPanel
+              focused={focus === "stash"}
+              items={visibleItems.stash}
+              selectedIndex={selection.stash}
+              filterQuery={panelFilters.stash}
+              filterEditing={filterEditing === "stash"}
+              onFilterInput={filterInputHandlers.stash}
+              theme={theme}
+              width={sidebarWidth}
+              onFocus={panelCallbacks.stash.onFocus}
+              onSelect={panelCallbacks.stash.onSelect}
+            />
+          </PaneErrorBoundary>
         </box>
 
         <box style={{ width: 1, height: "100%", backgroundColor: theme.background }} />
 
-        {staging.staging ? (
-          <StagingPane
-            cursor={staging.staging.cursor}
-            anchor={staging.staging.anchor}
-            path={staging.staging.path}
-            rows={staging.staging.rows}
-            tokens={staging.staging.tokens}
-            wrap={wrapLines}
-            scrollRef={stagingScrollRef}
-            side={staging.staging.side}
-            theme={theme}
-            width={mainWidth}
-          />
-        ) : mainContent.kind === "log" ? (
-          <LogPane
-            commits={mainContent.commits}
-            cursor={logCursor}
-            focused={focus === "main"}
-            scrollRef={mainScrollRef}
-            theme={theme}
-            title={mainContent.title}
-            width={mainWidth}
-            onFocus={focusMain}
-          />
-        ) : (
-          <MainPane
-            content={mainContent}
-            diffLayout={diffLayout}
-            wrap={wrapLines}
-            focused={focus === "main"}
-            scrollRef={mainScrollRef}
-            theme={theme}
-            width={mainWidth}
-            onFocus={focusMain}
-          />
-        )}
+        {/* One boundary for the whole main slot: staging state and content
+            identity both change on every user action, so any keypress that
+            reloads data (r, esc) naturally retries a crashed pane. */}
+        <PaneErrorBoundary
+          label="Main pane"
+          theme={theme}
+          width={mainWidth}
+          resetKey={staging.staging ?? mainContent}
+        >
+          {staging.staging ? (
+            <StagingPane
+              cursor={staging.staging.cursor}
+              anchor={staging.staging.anchor}
+              path={staging.staging.path}
+              rows={staging.staging.rows}
+              tokens={staging.staging.tokens}
+              wrap={wrapLines}
+              scrollRef={stagingScrollRef}
+              side={staging.staging.side}
+              theme={theme}
+              width={mainWidth}
+            />
+          ) : mainContent.kind === "log" ? (
+            <LogPane
+              commits={mainContent.commits}
+              cursor={logCursor}
+              focused={focus === "main"}
+              scrollRef={mainScrollRef}
+              theme={theme}
+              title={mainContent.title}
+              width={mainWidth}
+              onFocus={focusMain}
+            />
+          ) : (
+            <MainPane
+              content={mainContent}
+              diffLayout={diffLayout}
+              wrap={wrapLines}
+              focused={focus === "main"}
+              scrollRef={mainScrollRef}
+              theme={theme}
+              width={mainWidth}
+              onFocus={focusMain}
+            />
+          )}
+        </PaneErrorBoundary>
       </box>
 
       <Footer
@@ -1027,85 +1056,96 @@ export function App({
         width={terminal.width}
       />
 
-      {activeModal?.kind === "settings" ? (
-        <SettingsModal
-          rows={settings.rows}
-          selectedIndex={activeModal.selectedIndex}
-          terminalHeight={terminal.height}
-          terminalWidth={terminal.width}
-          theme={theme}
-          onClose={closeModal}
-        />
-      ) : null}
+      {/* Modals share one boundary: a crashed modal falls back to a plain box
+          (ModalFrame's overlay positioning is inside the crashed subtree), and
+          the keyboard gate still closes it — closing clears resetKey. */}
+      <PaneErrorBoundary
+        label="Modal"
+        theme={theme}
+        width={terminal.width}
+        resetKey={activeModal}
+        compact={true}
+      >
+        {activeModal?.kind === "settings" ? (
+          <SettingsModal
+            rows={settings.rows}
+            selectedIndex={activeModal.selectedIndex}
+            terminalHeight={terminal.height}
+            terminalWidth={terminal.width}
+            theme={theme}
+            onClose={closeModal}
+          />
+        ) : null}
 
-      {activeModal?.kind === "help" ? (
-        <HelpModal
-          scrollRef={helpScrollRef}
-          terminalHeight={terminal.height}
-          terminalWidth={terminal.width}
-          theme={theme}
-          onClose={closeModal}
-        />
-      ) : null}
+        {activeModal?.kind === "help" ? (
+          <HelpModal
+            scrollRef={helpScrollRef}
+            terminalHeight={terminal.height}
+            terminalWidth={terminal.width}
+            theme={theme}
+            onClose={closeModal}
+          />
+        ) : null}
 
-      {activeModal?.kind === "confirm" ? (
-        <ConfirmModal
-          title={activeModal.title}
-          message={activeModal.message}
-          terminalHeight={terminal.height}
-          terminalWidth={terminal.width}
-          theme={theme}
-          onCancel={closeModal}
-        />
-      ) : null}
+        {activeModal?.kind === "confirm" ? (
+          <ConfirmModal
+            title={activeModal.title}
+            message={activeModal.message}
+            terminalHeight={terminal.height}
+            terminalWidth={terminal.width}
+            theme={theme}
+            onCancel={closeModal}
+          />
+        ) : null}
 
-      {activeModal?.kind === "input" ? (
-        <InputModal
-          title={activeModal.title}
-          placeholder={activeModal.placeholder}
-          initialValue={activeModal.initial}
-          allowEmpty={activeModal.allowEmpty}
-          terminalHeight={terminal.height}
-          terminalWidth={terminal.width}
-          theme={theme}
-          onCancel={closeModal}
-          onSubmit={(value) => void activeModal.onSubmit(value)}
-        />
-      ) : null}
+        {activeModal?.kind === "input" ? (
+          <InputModal
+            title={activeModal.title}
+            placeholder={activeModal.placeholder}
+            initialValue={activeModal.initial}
+            allowEmpty={activeModal.allowEmpty}
+            terminalHeight={terminal.height}
+            terminalWidth={terminal.width}
+            theme={theme}
+            onCancel={closeModal}
+            onSubmit={(value) => void activeModal.onSubmit(value)}
+          />
+        ) : null}
 
-      {activeModal?.kind === "menu" ? (
-        <MenuModal
-          title={activeModal.title}
-          items={activeModal.items}
-          selectedIndex={activeModal.selectedIndex}
-          terminalHeight={terminal.height}
-          terminalWidth={terminal.width}
-          theme={theme}
-          onCancel={closeModal}
-          onPick={activeModal.onPick}
-        />
-      ) : null}
+        {activeModal?.kind === "menu" ? (
+          <MenuModal
+            title={activeModal.title}
+            items={activeModal.items}
+            selectedIndex={activeModal.selectedIndex}
+            terminalHeight={terminal.height}
+            terminalWidth={terminal.width}
+            theme={theme}
+            onCancel={closeModal}
+            onPick={activeModal.onPick}
+          />
+        ) : null}
 
-      {activeModal?.kind === "commit" ? (
-        <CommitModal
-          title={
-            activeModal.mode === "amend"
-              ? "Amend last commit"
-              : activeModal.mode === "reword"
-                ? `Reword ${activeModal.sha?.slice(0, 7) ?? ""}`
-                : `Commit ${stagedCount} staged file${stagedCount === 1 ? "" : "s"}`
-          }
-          ctaLabel={COMMIT_KIND_META[activeModal.mode].cta}
-          initialMessage={activeModal.initial}
-          terminalHeight={terminal.height}
-          terminalWidth={terminal.width}
-          theme={theme}
-          onCancel={closeModal}
-          onSubmit={(message) =>
-            void commitCtl.submitCommit(activeModal.mode, activeModal.sha, message)
-          }
-        />
-      ) : null}
+        {activeModal?.kind === "commit" ? (
+          <CommitModal
+            title={
+              activeModal.mode === "amend"
+                ? "Amend last commit"
+                : activeModal.mode === "reword"
+                  ? `Reword ${activeModal.sha?.slice(0, 7) ?? ""}`
+                  : `Commit ${stagedCount} staged file${stagedCount === 1 ? "" : "s"}`
+            }
+            ctaLabel={COMMIT_KIND_META[activeModal.mode].cta}
+            initialMessage={activeModal.initial}
+            terminalHeight={terminal.height}
+            terminalWidth={terminal.width}
+            theme={theme}
+            onCancel={closeModal}
+            onSubmit={(message) =>
+              void commitCtl.submitCommit(activeModal.mode, activeModal.sha, message)
+            }
+          />
+        ) : null}
+      </PaneErrorBoundary>
     </box>
   );
 }

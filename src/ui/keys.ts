@@ -505,6 +505,16 @@ export function matchesBindingId(id: string, key: KeyEvent): boolean {
   return binding !== undefined && matchesKey(binding, key);
 }
 
+/**
+ * Display string for one live binding id ("" when unknown or disabled) — for
+ * hint text outside the footer/help derivations (e.g. the crash fallback), so
+ * config overrides can never make a hint lie.
+ */
+export function bindingDisplayById(id: string): string {
+  const binding = bindingById(id);
+  return binding ? bindingDisplay(binding) : "";
+}
+
 // ── standalone matchers (modal-local keys, outside table dispatch) ────────────
 
 // The two modifier-blind name checks every escape/enter consumer shares —
