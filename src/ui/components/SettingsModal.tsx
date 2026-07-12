@@ -1,38 +1,271 @@
+import type { ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
-import type { SettingsRow } from "../controllers/useSettings";
+import {
+  SETTINGS_TABS,
+  filterThemeIds,
+  type KeysRow,
+  type SettingsRow,
+  type SettingsTab,
+} from "../controllers/useSettings";
 import type { ChunkTheme } from "../theme";
 import { ModalFrame, modalTextWidth } from "./Modals";
 
 const WIDTH = 62;
 
 /**
- * Settings: j/k picks a row, h/l (or space/enter) cycles its value. Changes
- * apply LIVE and persist to config.json immediately; esc just closes.
+ * List rows visible at once. The modal's size is FIXED per terminal: every
+ * tab windows its rows to the height the full theme list gets, so switching
+ * sections never resizes the frame. The `terminalHeight - 10` term is exact:
+ * ModalFrame clamps to terminalHeight - 2 and the tab chrome spends 8 rows
+ * (2 borders + header + tabs + 2 blanks + footer + the theme filter line) —
+ * one more list row and the FOOTER is what gets clipped.
+ */
+function tabListHeight(terminalHeight: number) {
+  return Math.max(3, Math.min(14, terminalHeight - 10, filterThemeIds("").length));
+}
+
+/** Window `rowCount` rows around the cursor; returns the slice start. */
+function windowStart(cursor: number, listHeight: number, rowCount: number) {
+  return Math.max(0, Math.min(cursor - (listHeight >> 1), rowCount - listHeight));
+}
+
+function TabBar({
+  active,
+  theme,
+  onSelectTab,
+}: {
+  active: SettingsTab;
+  theme: ChunkTheme;
+  onSelectTab: (tab: SettingsTab) => void;
+}) {
+  return (
+    <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
+      {SETTINGS_TABS.map((tab) => (
+        <box
+          key={tab}
+          style={{ height: 1, marginRight: 1 }}
+          onMouseUp={(event) => {
+            event.stopPropagation();
+            onSelectTab(tab);
+          }}
+        >
+          <text fg={tab === active ? theme.accent : theme.muted}>
+            {tab === active ? `[ ${tab} ]` : `  ${tab}  `}
+          </text>
+        </box>
+      ))}
+    </box>
+  );
+}
+
+function FooterHints({ hints, theme }: { hints: [string, string][]; theme: ChunkTheme }) {
+  return (
+    <text>
+      {hints.map(([key, label], index) => (
+        <span key={key + label}>
+          <span fg={theme.accent}>{key}</span>
+          <span fg={theme.muted}>
+            {" "}
+            {label}
+            {index < hints.length - 1 ? " " : ""}
+          </span>
+        </span>
+      ))}
+    </text>
+  );
+}
+
+/**
+ * Settings: three sections (theme / options / keys), tab or [ ] or a click
+ * on the tab bar to switch. Theme tab: j/k (or the wheel) previews LIVE,
+ * enter commits + persists, / filters, leaving without enter reverts.
+ * Options tab: j/k picks a row, h/l cycles its value — changes apply live
+ * and persist immediately. Keys tab: read-only override list (config.json
+ * is the editor until config-in-$EDITOR lands). Mouse: click selects a row,
+ * clicking the selected row activates it (commit theme / cycle option).
  */
 export function SettingsModal({
-  rows,
+  tab,
   selectedIndex,
+  filter,
+  filterEditing,
+  optionsRows,
+  keysRows,
+  activeThemeId,
   terminalHeight,
   terminalWidth,
   theme,
   onClose,
+  onSelectTab,
+  onRowClick,
+  onScroll,
 }: {
-  rows: SettingsRow[];
+  tab: SettingsTab;
   selectedIndex: number;
+  filter: string;
+  filterEditing: boolean;
+  optionsRows: SettingsRow[];
+  keysRows: KeysRow[];
+  /** The COMMITTED theme id (checkmark); the cursor previews without moving it. */
+  activeThemeId: string;
   terminalHeight: number;
   terminalWidth: number;
   theme: ChunkTheme;
   onClose: () => void;
+  onSelectTab: (tab: SettingsTab) => void;
+  onRowClick: (index: number) => void;
+  onScroll: (delta: 1 | -1) => void;
 }) {
   const textWidth = modalTextWidth(WIDTH, terminalWidth);
-  const labelWidth = 14; // longest label ("Sidebar width") + one gap column
-  const valueWidth = Math.max(1, textWidth - labelWidth - 4);
+  const listHeight = tabListHeight(terminalHeight);
+
+  const rowShell = (index: number, key: string, content: ReactNode) => (
+    <box
+      key={key}
+      style={{
+        width: "100%",
+        height: 1,
+        flexDirection: "row",
+        backgroundColor: index === selectedIndex ? theme.panelAlt : theme.surface,
+      }}
+      onMouseUp={(event) => {
+        event.stopPropagation();
+        onRowClick(index);
+      }}
+    >
+      {content}
+    </box>
+  );
+
+  let body: ReactNode;
+  let hints: [string, string][];
+
+  if (tab === "theme") {
+    const ids = filterThemeIds(filter);
+    const cursor = Math.min(selectedIndex, Math.max(0, ids.length - 1));
+    const start = windowStart(cursor, listHeight, ids.length);
+    const visible = ids.slice(start, start + listHeight);
+    const position = ids.length === 0 ? "0/0" : `${cursor + 1}/${ids.length}`;
+    const filterLabel =
+      filterEditing || filter !== "" ? `/${filter}${filterEditing ? "▎" : ""}` : "";
+
+    body = (
+      <>
+        <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
+          <text>
+            <span fg={filterEditing ? theme.accent : theme.muted}>
+              {padText(filterLabel, Math.max(1, textWidth - position.length - 1))}
+            </span>
+            <span fg={theme.muted}> {position}</span>
+          </text>
+        </box>
+        {ids.length === 0 ? (
+          <text fg={theme.muted}> no matching themes</text>
+        ) : (
+          visible.map((id, offset) => {
+            const index = start + offset;
+            const active = id === activeThemeId;
+            const selected = index === cursor;
+            return rowShell(
+              index,
+              id,
+              <text>
+                <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
+                <span fg={active ? theme.added : theme.muted}>{active ? "✓ " : "  "}</span>
+                <span fg={selected || active ? theme.text : theme.muted}>
+                  {fitText(id, Math.max(1, textWidth - 4))}
+                </span>
+              </text>,
+            );
+          })
+        )}
+      </>
+    );
+    hints = filterEditing
+      ? [
+          ["enter", "keep filter"],
+          ["esc", "clear"],
+        ]
+      : [
+          ["j/k", "preview"],
+          ["enter", "apply"],
+          ["/", "filter"],
+          ["tab", "section"],
+          // With a kept filter the first esc only clears it — say so.
+          ["esc", filter === "" ? "close" : "clear filter"],
+        ];
+  } else if (tab === "options") {
+    const labelWidth = 14; // longest label ("Sidebar width") + one gap column
+    const valueWidth = Math.max(1, textWidth - labelWidth - 4);
+    const start = windowStart(selectedIndex, listHeight, optionsRows.length);
+    const visible = optionsRows.slice(start, start + listHeight);
+    body = (
+      <>
+        {visible.map((row, offset) => {
+          const index = start + offset;
+          const selected = index === selectedIndex;
+          return rowShell(
+            index,
+            row.id,
+            <text>
+              <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
+              <span fg={theme.text}>{padText(row.label, labelWidth)}</span>
+              <span fg={selected ? theme.accent : theme.muted}>{"‹ "}</span>
+              <span fg={theme.modified}>{fitText(row.value, valueWidth)}</span>
+              <span fg={selected ? theme.accent : theme.muted}> ›</span>
+            </text>,
+          );
+        })}
+      </>
+    );
+    hints = [
+      ["j/k", "row"],
+      ["h/l", "change (live)"],
+      ["tab", "section"],
+      ["esc", "close"],
+    ];
+  } else {
+    const labelWidth = Math.min(
+      24,
+      keysRows.reduce((max, row) => Math.max(max, row.label.length), 8) + 2,
+    );
+    const start = windowStart(selectedIndex, listHeight, keysRows.length);
+    const visible = keysRows.slice(start, start + listHeight);
+    body = (
+      <>
+        {visible.map((row, offset) => {
+          const index = start + offset;
+          return rowShell(
+            index,
+            row.label,
+            <text>
+              <span fg={index === selectedIndex ? theme.accent : theme.muted}>
+                {index === selectedIndex ? "▌ " : "  "}
+              </span>
+              <span fg={theme.text}>{padText(fitText(row.label, labelWidth), labelWidth)}</span>
+              <span fg={theme.modified}>
+                {fitText(row.value, Math.max(1, textWidth - labelWidth - 2))}
+              </span>
+            </text>,
+          );
+        })}
+      </>
+    );
+    hints = [
+      ["config.json", "edit keys"],
+      ["tab", "section"],
+      ["esc", "close"],
+    ];
+  }
 
   return (
     <ModalFrame
       borderColor={theme.accent}
       width={WIDTH}
-      height={rows.length + 5}
+      // Fixed for every tab: the theme list's height + its filter line + the
+      // 5 chrome rows + BOTH border rows (one short and yoga compresses
+      // children into the same row). Shorter tabs pad via the flex spacer.
+      height={listHeight + 8}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -42,42 +275,21 @@ export function SettingsModal({
         <text fg={theme.accent}>{padText("Settings", Math.max(1, textWidth - 6))}</text>
         <text fg={theme.muted}>[Esc]</text>
       </box>
+      <TabBar active={tab} theme={theme} onSelectTab={onSelectTab} />
       <text> </text>
-      {rows.map((row, index) => {
-        const selected = index === selectedIndex;
-        return (
-          <box
-            key={row.label}
-            style={{
-              width: "100%",
-              height: 1,
-              flexDirection: "row",
-              backgroundColor: selected ? theme.panelAlt : theme.panel,
-            }}
-          >
-            <text>
-              <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
-              <span fg={theme.text}>{padText(row.label, labelWidth)}</span>
-              <span fg={row.cyclable && selected ? theme.accent : theme.muted}>
-                {row.cyclable ? "‹ " : "  "}
-              </span>
-              <span fg={row.cyclable ? theme.modified : theme.muted}>
-                {fitText(row.value, valueWidth)}
-              </span>
-              {row.cyclable ? <span fg={selected ? theme.accent : theme.muted}> ›</span> : null}
-            </text>
-          </box>
-        );
-      })}
+      <box
+        style={{ width: "100%", flexDirection: "column" }}
+        onMouseScroll={(event) => {
+          if (event.scroll?.direction === "up" || event.scroll?.direction === "down") {
+            onScroll(event.scroll.direction === "down" ? 1 : -1);
+          }
+        }}
+      >
+        {body}
+      </box>
+      <box style={{ flexGrow: 1 }} />
       <text> </text>
-      <text>
-        <span fg={theme.accent}>j/k</span>
-        <span fg={theme.muted}> row </span>
-        <span fg={theme.accent}>h/l</span>
-        <span fg={theme.muted}> change (applies live) </span>
-        <span fg={theme.accent}>esc</span>
-        <span fg={theme.muted}> close</span>
-      </text>
+      <FooterHints hints={hints} theme={theme} />
     </ModalFrame>
   );
 }

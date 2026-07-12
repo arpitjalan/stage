@@ -7,25 +7,39 @@ import {
   saveConfig,
   type DiffLayoutMode,
 } from "../../core/config";
+import { bindingDisplayById } from "../keys";
 import { availableThemeIds, resolveChunkTheme, type ChunkTheme } from "../theme";
 
+/** The settings modal's sections; tab/[/] cycle through them in this order. */
+export type SettingsTab = "theme" | "options" | "keys";
+export const SETTINGS_TABS: readonly SettingsTab[] = ["theme", "options", "keys"];
+
+/** Theme ids matching a narrowing filter (case-insensitive substring). */
+export function filterThemeIds(filter: string): readonly string[] {
+  const query = filter.trim().toLowerCase();
+  const ids = availableThemeIds();
+  return query === "" ? ids : ids.filter((id) => id.toLowerCase().includes(query));
+}
+
 export type SettingsRowId =
-  | "theme"
   | "diffLayout"
   | "wrap"
   | "sidebarWidth"
   | "diffContext"
   | "scrollSpeed"
   | "confirmOnQuit"
-  | "transparentBackground"
-  | "keybinds";
+  | "transparentBackground";
 
 export interface SettingsRow {
   id: SettingsRowId;
   label: string;
   value: string;
-  /** false = informational row (no ‹ › affordance). */
-  cyclable: boolean;
+}
+
+/** One keys-tab row: a config override (or the defaults placeholder). */
+export interface KeysRow {
+  label: string;
+  value: string;
 }
 
 /**
@@ -57,13 +71,18 @@ export interface InitialSettings {
 
 /**
  * Owns every live-cyclable preference: the state+ref pairs, the settings-modal
- * row list, and the cycle dispatch (which applies live and persists via
- * saveConfig). Adding a setting means touching THIS file plus config.ts — the
- * row list and the cycle switch sit side by side so they cannot drift.
+ * row lists (one per tab), and the cycle dispatch (which applies live and
+ * persists via saveConfig). Adding a setting means touching THIS file plus
+ * config.ts — the row list and the cycle switch sit side by side so they
+ * cannot drift.
+ *
+ * The theme is not a cyclable row: the theme tab's cursor previews it (a
+ * render-time derivation in the shell), and commitTheme — enter — is the only
+ * path that applies AND persists it.
  */
 export function useSettings(
   initial: InitialSettings,
-  keyOverrideCount: number,
+  keyOverrideIds: readonly string[],
   onSaveError: (error: unknown) => void,
 ) {
   const theme = useSettingState(initial.theme);
@@ -75,68 +94,65 @@ export function useSettings(
   const confirmOnQuit = useSettingState(initial.confirmOnQuit);
   const transparentBackground = useSettingState(initial.transparentBackground);
 
-  // The single source for the settings rows this render: the modal renders
+  // The theme-tab PREVIEW never lands here: the shell derives it from the
+  // modal cursor at render time (so it can't desync under batched keys and
+  // vanishes with the modal). Committing is the only theme write.
+  /** Apply AND persist a theme; the checkmark (theme.value.id) follows. */
+  const commitTheme = (id: string) => {
+    theme.set(resolveChunkTheme(id));
+    void saveConfig({ theme: id }).catch(onSaveError);
+  };
+
+  // The single source for the options-tab rows this render: the modal renders
   // it, the keyboard gate derives its row count from it, and cycle() switches
   // on row id — adding a row cannot silently miss a site.
-  const rows: SettingsRow[] = [
-    { id: "theme", label: "Theme", value: theme.value.id, cyclable: true },
-    { id: "diffLayout", label: "Diff layout", value: diffLayout.value, cyclable: true },
-    { id: "wrap", label: "Wrap lines", value: wrap.value ? "on" : "off", cyclable: true },
+  const optionsRows: SettingsRow[] = [
+    { id: "diffLayout", label: "Diff layout", value: diffLayout.value },
+    { id: "wrap", label: "Wrap lines", value: wrap.value ? "on" : "off" },
     {
       id: "sidebarWidth",
       label: "Sidebar width",
       value: `${Math.round(sidebarWidth.value * 100)}%`,
-      cyclable: true,
     },
     {
       id: "diffContext",
       label: "Diff context",
       value: `${diffContext.value} line${diffContext.value === 1 ? "" : "s"}`,
-      cyclable: true,
     },
     {
       id: "scrollSpeed",
       label: "Scroll speed",
       value: `${scrollSpeed.value} row${scrollSpeed.value === 1 ? "" : "s"}`,
-      cyclable: true,
     },
     {
       id: "confirmOnQuit",
       label: "Confirm quit",
       value: confirmOnQuit.value ? "on" : "off",
-      cyclable: true,
     },
     {
       id: "transparentBackground",
       label: "Transparency",
       value: transparentBackground.value ? "on" : "off",
-      cyclable: true,
-    },
-    {
-      id: "keybinds",
-      label: "Keybinds",
-      value:
-        keyOverrideCount === 0
-          ? "defaults (edit in config.json)"
-          : `${keyOverrideCount} override${keyOverrideCount === 1 ? "" : "s"} (config.json)`,
-      cyclable: false,
     },
   ];
 
+  // Keys-tab rows: the config overrides with their LIVE display strings (via
+  // bindingDisplayById, so a hint here can never disagree with dispatch).
+  // Read-only until config-in-$EDITOR lands — its action row belongs here.
+  const keysRows: KeysRow[] =
+    keyOverrideIds.length === 0
+      ? [{ label: "defaults", value: "no overrides — edit keys in config.json" }]
+      : keyOverrideIds.map((id) => ({
+          label: id,
+          value: bindingDisplayById(id) || "disabled",
+        }));
+
   const cycle = (rowIndex: number, direction: 1 | -1) => {
-    const row = rows[rowIndex];
-    if (!row?.cyclable) {
+    const row = optionsRows[rowIndex];
+    if (!row) {
       return;
     }
-    if (row.id === "theme") {
-      const ids = availableThemeIds();
-      const index = Math.max(0, ids.indexOf(theme.ref.current.id));
-      const nextId = ids[(index + direction + ids.length) % ids.length]!;
-      theme.set(resolveChunkTheme(nextId));
-      // The renderer re-highlights reactively from its theme prop, so a
-      // theme switch needs no manual re-highlight anywhere.
-      void saveConfig({ theme: nextId }).catch(onSaveError);
-    } else if (row.id === "diffLayout") {
+    if (row.id === "diffLayout") {
       const index = DIFF_LAYOUTS.indexOf(diffLayout.ref.current);
       const next = DIFF_LAYOUTS[(index + direction + DIFF_LAYOUTS.length) % DIFF_LAYOUTS.length]!;
       diffLayout.set(next);
@@ -191,7 +207,9 @@ export function useSettings(
     scrollSpeed,
     confirmOnQuit,
     transparentBackground,
-    rows,
+    optionsRows,
+    keysRows,
     cycle,
+    commitTheme,
   };
 }

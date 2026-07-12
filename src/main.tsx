@@ -120,7 +120,7 @@ async function main() {
       initialScrollSpeed={config.scrollSpeed ?? DEFAULT_SCROLL_SPEED}
       initialConfirmOnQuit={config.confirmOnQuit ?? false}
       initialTransparentBackground={config.transparentBackground ?? false}
-      keyOverrideCount={Object.keys(config.keys ?? {}).length}
+      keyOverrideIds={Object.keys(config.keys ?? {})}
       onQuit={shutdown}
     />,
   );

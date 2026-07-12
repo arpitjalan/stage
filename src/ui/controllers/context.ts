@@ -1,5 +1,6 @@
 import type { MenuItem } from "../components/Modals";
 import type { RepoInfo } from "../../core/types";
+import type { SettingsTab } from "./useSettings";
 
 /**
  * The single modal slot. A discriminated union (rather than one state atom
@@ -8,7 +9,16 @@ import type { RepoInfo } from "../../core/types";
  */
 export type ActiveModal =
   | { kind: "help" }
-  | { kind: "settings"; selectedIndex: number }
+  | {
+      kind: "settings";
+      tab: SettingsTab;
+      /** Cursor within the ACTIVE tab's rows (theme tab: the filtered list). */
+      selectedIndex: number;
+      /** Theme-tab narrowing filter; survives enter (kept) until esc clears it. */
+      filter: string;
+      /** True while `/` routes printable keys into the filter query. */
+      filterEditing: boolean;
+    }
   | { kind: "confirm"; title: string; message: string; action: () => void | Promise<void> }
   | { kind: "commit"; mode: "commit" | "amend" | "reword"; sha?: string; initial: string }
   | {

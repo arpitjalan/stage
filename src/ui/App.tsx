@@ -56,7 +56,12 @@ import { useBranchActions, useStashActions } from "./controllers/useBranchAction
 import { COMMIT_KIND_META, useCommitController } from "./controllers/useCommitController";
 import { useFileActions } from "./controllers/useFileActions";
 import { useHistoryActions } from "./controllers/useHistoryActions";
-import { useSettings } from "./controllers/useSettings";
+import {
+  filterThemeIds,
+  SETTINGS_TABS,
+  useSettings,
+  type SettingsTab,
+} from "./controllers/useSettings";
 import { useStagingController } from "./controllers/useStagingController";
 import {
   KEY_BINDINGS,
@@ -77,7 +82,12 @@ import {
   type KeySpec,
   type PanelId,
 } from "./keys";
-import { resolveDiffTheme, withTransparentSurfaces, type ChunkTheme } from "./theme";
+import {
+  resolveChunkTheme,
+  resolveDiffTheme,
+  withTransparentSurfaces,
+  type ChunkTheme,
+} from "./theme";
 
 // Settings modal-local cycle keys, fixed by design (like confirm y/n).
 const SETTINGS_PREV: KeySpec[] = [{ char: "h" }, { special: "left" }];
@@ -135,7 +145,7 @@ export function App({
   initialScrollSpeed = DEFAULT_SCROLL_SPEED,
   initialConfirmOnQuit = false,
   initialTransparentBackground = false,
-  keyOverrideCount = 0,
+  keyOverrideIds = [],
   onQuit,
 }: {
   repo: RepoInfo;
@@ -153,7 +163,8 @@ export function App({
   initialConfirmOnQuit?: boolean;
   /** Stop painting neutral surfaces (terminal transparency shows through). */
   initialTransparentBackground?: boolean;
-  keyOverrideCount?: number;
+  /** Binding ids overridden in config.json (the settings keys tab lists them). */
+  keyOverrideIds?: readonly string[];
   onQuit: () => void;
 }) {
   const terminal = useTerminalDimensions();
@@ -189,7 +200,19 @@ export function App({
   const [logCursorState, setLogCursorState] = useState(NO_LOG_CURSOR);
   const logCursorRef = useRef(logCursorState);
 
-  const [activeModal, setActiveModal] = useState<ActiveModal | null>(null);
+  const [activeModal, setActiveModalState] = useState<ActiveModal | null>(null);
+  // State+ref lockstep (the settings-cycle idiom): keystrokes batched into
+  // one tick (key repeat, paste, fast typing over a slow PTY) must gate and
+  // branch on what the PREVIOUS handler set, not this render's snapshot —
+  // e.g. `/rose` typed into the theme filter arrives as one chunk, and every
+  // letter after the `/` must already see filterEditing=true. All modal
+  // writes go through applyModal so the ref can never drift.
+  const activeModalRef = useRef<ActiveModal | null>(null);
+  const applyModal = (updater: (current: ActiveModal | null) => ActiveModal | null) => {
+    const next = updater(activeModalRef.current);
+    activeModalRef.current = next;
+    setActiveModalState(next);
+  };
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -233,23 +256,31 @@ export function App({
       confirmOnQuit: initialConfirmOnQuit,
       transparentBackground: initialTransparentBackground,
     },
-    keyOverrideCount,
+    keyOverrideIds,
     reportError,
   );
+  // The theme-tab preview is DERIVED from the modal cursor, never stored:
+  // closing the modal (or leaving the tab) falls back to the committed theme
+  // by construction, and batched keystrokes cannot desync cursor and theme.
+  let previewThemeId: string | undefined;
+  if (activeModal?.kind === "settings" && activeModal.tab === "theme") {
+    const ids = filterThemeIds(activeModal.filter);
+    previewThemeId = ids[clampIndex(activeModal.selectedIndex, ids.length)];
+  }
+  // resolveChunkTheme caches per id, so the memos below keep firing only on
+  // actual theme changes.
+  const baseTheme = previewThemeId ? resolveChunkTheme(previewThemeId) : settings.theme.value;
   // The DISPLAYED theme: the transparency toggle is a view over the resolved
   // theme, never baked into it — the cached theme objects stay pristine and
   // the toggle applies live without re-resolving.
   const theme = useMemo(
-    () =>
-      settings.transparentBackground.value
-        ? withTransparentSurfaces(settings.theme.value)
-        : settings.theme.value,
-    [settings.theme.value, settings.transparentBackground.value],
+    () => (settings.transparentBackground.value ? withTransparentSurfaces(baseTheme) : baseTheme),
+    [baseTheme, settings.transparentBackground.value],
   );
   // Same id, same transparency, for the vendored diff renderer.
   const diffTheme = useMemo(
-    () => resolveDiffTheme(settings.theme.value.id, settings.transparentBackground.value),
-    [settings.theme.value.id, settings.transparentBackground.value],
+    () => resolveDiffTheme(baseTheme.id, settings.transparentBackground.value),
+    [baseTheme.id, settings.transparentBackground.value],
   );
   const diffLayoutMode = settings.diffLayout.value;
   const wrapLines = settings.wrap.value;
@@ -336,8 +367,71 @@ export function App({
 
   // ── controller context ──────────────────────────────────────────────────────
 
-  const openModal = (modal: ActiveModal) => setActiveModal(modal);
-  const closeModal = () => setActiveModal(null);
+  const openModal = (modal: ActiveModal) => applyModal(() => modal);
+  const closeModal = () => applyModal(() => null);
+
+  // ── settings-modal transitions ──────────────────────────────────────────────
+  // Shared by the keyboard gate and the modal's mouse handlers so the two
+  // input paths cannot drift; everything reads/writes through applyModal.
+  type SettingsModalState = Extract<ActiveModal, { kind: "settings" }>;
+  const settingsTabState = (current: SettingsModalState, tab: SettingsTab): SettingsModalState => ({
+    ...current,
+    tab,
+    filter: "",
+    filterEditing: false,
+    // Entering the theme tab puts the cursor on the committed theme.
+    selectedIndex:
+      tab === "theme" ? Math.max(0, filterThemeIds("").indexOf(settings.theme.ref.current.id)) : 0,
+  });
+  const settingsSelectTab = (tab: SettingsTab) =>
+    applyModal((current) =>
+      current?.kind === "settings" ? settingsTabState(current, tab) : current,
+    );
+  const settingsRowCount = (modal: SettingsModalState) =>
+    modal.tab === "theme"
+      ? filterThemeIds(modal.filter).length
+      : modal.tab === "options"
+        ? settings.optionsRows.length
+        : settings.keysRows.length;
+  /** Click: first click selects (previewing on the theme tab), a click on the
+   *  already-selected row activates it (commit theme / cycle option). */
+  const settingsRowClick = (index: number) => {
+    const current = activeModalRef.current;
+    if (current?.kind !== "settings") {
+      return;
+    }
+    if (index !== current.selectedIndex) {
+      applyModal((modal) =>
+        modal?.kind === "settings" ? { ...modal, selectedIndex: index } : modal,
+      );
+      return;
+    }
+    if (current.tab === "theme") {
+      const ids = filterThemeIds(current.filter);
+      const id = ids[clampIndex(index, ids.length)];
+      if (id) {
+        settings.commitTheme(id);
+      }
+    } else if (current.tab === "options") {
+      settings.cycle(index, 1);
+    }
+  };
+  /** Wheel: move the cursor (the theme tab previews as it goes). */
+  const settingsScroll = (delta: 1 | -1) => {
+    const current = activeModalRef.current;
+    if (current?.kind !== "settings") {
+      return;
+    }
+    const rowCount = settingsRowCount(current);
+    if (rowCount === 0) {
+      return;
+    }
+    applyModal((modal) =>
+      modal?.kind === "settings"
+        ? { ...modal, selectedIndex: clampIndex(modal.selectedIndex + delta, rowCount) }
+        : modal,
+    );
+  };
 
   /**
    * Shared interceptor: a conflicted operation is a state, not an error. The
@@ -731,7 +825,15 @@ export function App({
     "global.nextPanel": () => cyclePanel(1),
     "global.prevPanel": () => cyclePanel(-1),
     "global.refresh": () => bumpRefresh(),
-    "global.settings": () => openModal({ kind: "settings", selectedIndex: 0 }),
+    "global.settings": () =>
+      openModal({
+        kind: "settings",
+        tab: "theme",
+        // Open with the cursor on the active theme so j/k browses from there.
+        selectedIndex: Math.max(0, filterThemeIds("").indexOf(settings.theme.ref.current.id)),
+        filter: "",
+        filterEditing: false,
+      }),
     "global.help": () => openModal({ kind: "help" }),
     "global.quit": (key) => {
       // ctrl+c is the force path and always quits immediately, like lazygit.
@@ -748,27 +850,140 @@ export function App({
       return;
     }
 
-    // One modal gate: the active modal owns the keyboard.
-    if (activeModal) {
-      switch (activeModal.kind) {
+    // One modal gate: the active modal owns the keyboard. Gate on the REF,
+    // not the render snapshot: a key that opened or closed a modal earlier in
+    // this same tick must already steer the keys behind it.
+    const gateModal = activeModalRef.current;
+    if (gateModal) {
+      switch (gateModal.kind) {
         case "settings": {
-          const modal = activeModal;
-          const moveRow = (delta: number) =>
-            setActiveModal((current) =>
-              current?.kind === "settings"
-                ? {
-                    ...current,
-                    selectedIndex: clampIndex(current.selectedIndex + delta, settings.rows.length),
-                  }
-                : current,
+          const modal = gateModal;
+          // The theme preview is derived from this state at render time, so
+          // every update here moves it for free.
+          const update = (patch: (current: SettingsModalState) => Partial<SettingsModalState>) =>
+            applyModal((current) =>
+              current?.kind === "settings" ? { ...current, ...patch(current) } : current,
             );
+          // Where the cursor lands when the filtered list changes: stick to
+          // the previewed theme if it survived the narrowing, else the top.
+          const refilter = (current: SettingsModalState, filter: string) => {
+            const before = filterThemeIds(current.filter);
+            const previewed = before[clampIndex(current.selectedIndex, before.length)];
+            const after = filterThemeIds(filter);
+            return {
+              filter,
+              selectedIndex: Math.max(0, previewed ? after.indexOf(previewed) : 0),
+            };
+          };
+
+          // Theme-tab filter editing: printable keys belong to the query
+          // (same isolation rule as the panel `/` filter).
+          if (modal.tab === "theme" && modal.filterEditing) {
+            if (isEnterKey(key)) {
+              update(() => ({ filterEditing: false }));
+            } else if (isEscapeKey(key)) {
+              update((current) => ({ ...refilter(current, ""), filterEditing: false }));
+            } else if (isQuitKey(key) && key.ctrl) {
+              // ctrl+c must stay an escape hatch even while typing (plain q
+              // is filter text); like everywhere else it force-closes.
+              closeModal();
+            } else if (key.name === "backspace") {
+              update((current) => refilter(current, current.filter.slice(0, -1)));
+            } else if (
+              key.sequence &&
+              key.sequence.length === 1 &&
+              key.sequence >= " " &&
+              !key.ctrl &&
+              !key.meta &&
+              !key.option
+            ) {
+              update((current) => refilter(current, current.filter + key.sequence));
+            }
+            return;
+          }
+
+          // Section switching: tab / shift+tab, plus lazygit's [ and ].
+          const tabDelta =
+            key.name === "tab"
+              ? key.shift
+                ? -1
+                : 1
+              : key.sequence === "]"
+                ? 1
+                : key.sequence === "["
+                  ? -1
+                  : 0;
+          if (tabDelta !== 0) {
+            const index = SETTINGS_TABS.indexOf(modal.tab);
+            settingsSelectTab(
+              SETTINGS_TABS[(index + tabDelta + SETTINGS_TABS.length) % SETTINGS_TABS.length]!,
+            );
+            return;
+          }
+
+          if (modal.tab === "theme") {
+            const moveTo = (target: (index: number, last: number) => number) =>
+              update((current) => {
+                const ids = filterThemeIds(current.filter);
+                return {
+                  selectedIndex: clampIndex(
+                    target(current.selectedIndex, ids.length - 1),
+                    ids.length,
+                  ),
+                };
+              });
+            if (matchesBindingId("list.down", key)) {
+              moveTo((index) => index + 1);
+            } else if (matchesBindingId("list.up", key)) {
+              moveTo((index) => index - 1);
+            } else if (matchesBindingId("list.first", key)) {
+              moveTo(() => 0);
+            } else if (matchesBindingId("list.last", key)) {
+              moveTo((_index, last) => last);
+            } else if (isEnterKey(key) || matchKeySpec({ special: "space" }, key)) {
+              const ids = filterThemeIds(modal.filter);
+              const id = ids[clampIndex(modal.selectedIndex, ids.length)];
+              if (id) {
+                settings.commitTheme(id);
+              }
+            } else if (key.sequence === "/") {
+              update(() => ({ filterEditing: true }));
+            } else if (isEscapeKey(key) && modal.filter !== "") {
+              // First esc clears a kept filter; the next one closes.
+              update((current) => refilter(current, ""));
+            } else if (
+              isEscapeKey(key) ||
+              isQuitKey(key) ||
+              matchesBindingId("global.settings", key) ||
+              matchesBindingId("global.quit", key)
+            ) {
+              closeModal(); // an uncommitted preview dies with the modal
+            }
+            return;
+          }
+
+          const rowCount = settingsRowCount(modal);
+          const moveRow = (delta: number) =>
+            update((current) => ({
+              selectedIndex: clampIndex(current.selectedIndex + delta, rowCount),
+            }));
           if (matchesBindingId("list.down", key)) {
             moveRow(1);
           } else if (matchesBindingId("list.up", key)) {
             moveRow(-1);
-          } else if (SETTINGS_PREV.some((spec) => matchKeySpec(spec, key))) {
+          } else if (matchesBindingId("list.first", key)) {
+            update(() => ({ selectedIndex: 0 }));
+          } else if (matchesBindingId("list.last", key)) {
+            update(() => ({ selectedIndex: Math.max(0, rowCount - 1) }));
+          } else if (
+            modal.tab === "options" &&
+            SETTINGS_PREV.some((spec) => matchKeySpec(spec, key))
+          ) {
             settings.cycle(modal.selectedIndex, -1);
-          } else if (SETTINGS_NEXT.some((spec) => matchKeySpec(spec, key))) {
+          } else if (
+            modal.tab === "options" &&
+            SETTINGS_NEXT.some((spec) => matchKeySpec(spec, key))
+          ) {
             settings.cycle(modal.selectedIndex, 1);
           } else if (
             isEscapeKey(key) ||
@@ -819,7 +1034,7 @@ export function App({
           return;
         case "confirm": {
           if (isConfirmYesKey(key)) {
-            const pending = activeModal;
+            const pending = gateModal;
             closeModal();
             // Confirm actions are arbitrary async work; a rejection here must
             // become a notice, never an unhandledRejection the crash handler
@@ -832,7 +1047,7 @@ export function App({
         }
         case "menu": {
           const moveMenu = (delta: number) =>
-            setActiveModal((current) =>
+            applyModal((current) =>
               current?.kind === "menu"
                 ? {
                     ...current,
@@ -847,7 +1062,7 @@ export function App({
           } else if (matchesBindingId("list.up", key)) {
             moveMenu(-1);
           } else if (isEnterKey(key)) {
-            activeModal.onPick(activeModal.selectedIndex);
+            gateModal.onPick(gateModal.selectedIndex);
           } else if (isEscapeKey(key) || isQuitKey(key) || matchesBindingId("global.quit", key)) {
             closeModal();
           }
@@ -1089,12 +1304,20 @@ export function App({
       >
         {activeModal?.kind === "settings" ? (
           <SettingsModal
-            rows={settings.rows}
+            tab={activeModal.tab}
             selectedIndex={activeModal.selectedIndex}
+            filter={activeModal.filter}
+            filterEditing={activeModal.filterEditing}
+            optionsRows={settings.optionsRows}
+            keysRows={settings.keysRows}
+            activeThemeId={settings.theme.value.id}
             terminalHeight={terminal.height}
             terminalWidth={terminal.width}
             theme={theme}
             onClose={closeModal}
+            onSelectTab={settingsSelectTab}
+            onRowClick={settingsRowClick}
+            onScroll={settingsScroll}
           />
         ) : null}
 

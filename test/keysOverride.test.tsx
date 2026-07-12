@@ -47,3 +47,32 @@ test("overridden stage key drives dispatch, footer, and disabled hints end to en
   await harness.press("s");
   expect(harness.screen()).not.toContain("Stash all changes");
 });
+
+test("the settings keys tab lists overrides with their live displays", async () => {
+  expect(setKeyOverrides({ "files.stage": "x", "files.stash": "<disabled>" })).toEqual([]);
+
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, {
+    width: 170,
+    keyOverrideIds: ["files.stage", "files.stash"],
+  });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await harness.press("TAB"); // theme → options → keys
+  const frame = await harness.waitForText("[ keys ]");
+  expect(frame).toContain("files.stage");
+  expect(frame).toContain("x"); // the LIVE display, not the default "space"
+  expect(frame).toContain("files.stash");
+  expect(frame).toContain("disabled");
+  expect(frame).not.toContain("no overrides");
+
+  await harness.press("G"); // list.last works on the keys tab too
+  await harness.waitForText("▌ files.stash");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
