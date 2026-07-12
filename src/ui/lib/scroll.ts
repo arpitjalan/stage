@@ -2,37 +2,34 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { useEffect, type RefObject } from "react";
 import type { StageTheme } from "../theme";
 
-/**
- * Keep one 1-cell-high row visible inside a scrollbox — the shared clamp used
- * by the sidebar lists, the staging editor cursor, and the branch-log cursor.
- */
-export function scrollRowIntoView(scrollBox: ScrollBoxRenderable, row: number) {
+/** Keep a [top, top+height) cell span visible (wrapped rows are taller than 1). */
+export function scrollSpanIntoView(scrollBox: ScrollBoxRenderable, top: number, height: number) {
   const viewportHeight = Math.max(1, scrollBox.viewport.height);
-  if (row < scrollBox.scrollTop) {
-    scrollBox.scrollTo(row);
-  } else if (row >= scrollBox.scrollTop + viewportHeight) {
-    scrollBox.scrollTo(row - viewportHeight + 1);
+  if (top < scrollBox.scrollTop) {
+    scrollBox.scrollTo(top);
+  } else if (top + height > scrollBox.scrollTop + viewportHeight) {
+    scrollBox.scrollTo(Math.max(0, top + height - viewportHeight));
   }
 }
 
 /**
- * Effect form of scrollRowIntoView: follow a cursor/selection row as it moves.
+ * Effect form of scrollSpanIntoView: follow a cursor/selection row as it moves.
  * `contentVersion` re-clamps when the list changes shape under a stable row
- * (the sidebar lists pass items.length).
+ * (the sidebar lists pass items.length); `height` spans wrapped rows.
  */
 export function useScrollRowIntoView(
   scrollRef: RefObject<ScrollBoxRenderable | null>,
   row: number,
-  options: { enabled?: boolean; contentVersion?: unknown } = {},
+  options: { enabled?: boolean; contentVersion?: unknown; height?: number } = {},
 ) {
-  const { enabled = true, contentVersion } = options;
+  const { enabled = true, contentVersion, height = 1 } = options;
   useEffect(() => {
     const scrollBox = scrollRef.current;
     if (!enabled || !scrollBox || row < 0) {
       return;
     }
-    scrollRowIntoView(scrollBox, row);
-  }, [row, enabled, contentVersion, scrollRef]);
+    scrollSpanIntoView(scrollBox, row, height);
+  }, [row, height, enabled, contentVersion, scrollRef]);
 }
 
 /**

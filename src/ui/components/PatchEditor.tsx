@@ -1,8 +1,9 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { memo, useMemo, type RefObject } from "react";
 import type { ParsedPatch } from "../../core/patch";
-import { fitText, padText } from "../../lib/text";
-import { fitTokens, type CodeToken } from "../lib/highlight";
+import { clampIndex } from "../../lib/list";
+import { fitText, padText, wrapText } from "../../lib/text";
+import { fitTokens, wrapTokens, type CodeToken } from "../lib/highlight";
 import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
 import type { StageTheme } from "../theme";
 
@@ -13,6 +14,7 @@ export function StagingPane({
   path,
   rows,
   tokens,
+  wrap,
   scrollRef,
   side,
   theme,
@@ -23,6 +25,8 @@ export function StagingPane({
   path: string;
   rows: PatchRow[];
   tokens: Array<CodeToken[] | undefined> | null;
+  /** Wrap long code lines onto continuation rows instead of clipping. */
+  wrap: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   side: "unstaged" | "staged";
   theme: StageTheme;
@@ -60,9 +64,10 @@ export function StagingPane({
           anchor={anchor}
           rows={rows}
           tokens={tokens}
+          wrap={wrap}
           scrollRef={scrollRef}
           theme={theme}
-          width={Math.max(20, width - 1)}
+          width={stagingEditorWidth(width)}
         />
       </scrollbox>
     </box>
@@ -82,6 +87,31 @@ export type PatchRow =
       newNo: number | null;
       text: string;
     };
+
+/** PatchEditor's width inside StagingPane (one column of pane chrome). */
+export function stagingEditorWidth(paneWidth: number) {
+  return Math.max(20, paneWidth - 1);
+}
+
+/** The content-column width for a given editor width (numbers gutter + sign). */
+export function patchTextWidth(rows: PatchRow[], width: number) {
+  const maxLineNo = rows.reduce(
+    (max, row) => (row.type === "line" ? Math.max(max, row.oldNo ?? 0, row.newNo ?? 0) : max),
+    1,
+  );
+  const numberWidth = String(maxLineNo).length;
+  return { numberWidth, textWidth: Math.max(1, width - (numberWidth * 2 + 5)) };
+}
+
+/**
+ * Visual height of one row when wrapping. MUST agree with PatchRowView's
+ * rendered line count (both sides derive breaks from wrapText over the same
+ * sanitized text; wrapTokens partitions identically) — cursor scrolling and
+ * page strides drift otherwise.
+ */
+export function patchRowHeight(row: PatchRow, textWidth: number) {
+  return row.type === "hunk" ? 1 : wrapText(row.text, textWidth).length;
+}
 
 /** Flatten a parsed patch into cursor-addressable rows with computed line numbers. */
 export function buildPatchRows(patch: ParsedPatch): PatchRow[] {
@@ -128,6 +158,7 @@ export function PatchEditor({
   anchor,
   rows,
   tokens,
+  wrap = false,
   scrollRef,
   theme,
   width,
@@ -136,6 +167,7 @@ export function PatchEditor({
   anchor: number | null;
   rows: PatchRow[];
   tokens: Array<CodeToken[] | undefined> | null;
+  wrap?: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   theme: StageTheme;
   width: number;
@@ -143,17 +175,35 @@ export function PatchEditor({
   const rangeStart = anchor === null ? cursor : Math.min(anchor, cursor);
   const rangeEnd = anchor === null ? cursor : Math.max(anchor, cursor);
   // Invariant for a given patch: never recompute on cursor moves.
-  const numberWidth = useMemo(() => {
-    const maxLineNo = rows.reduce(
-      (max, row) => (row.type === "line" ? Math.max(max, row.oldNo ?? 0, row.newNo ?? 0) : max),
-      1,
-    );
-    return String(maxLineNo).length;
-  }, [rows]);
-  const textWidth = Math.max(1, width - (numberWidth * 2 + 5));
+  const { numberWidth, textWidth } = useMemo(() => patchTextWidth(rows, width), [rows, width]);
 
-  // Keep the cursor row visible, mirroring the sidebar list behavior.
-  useScrollRowIntoView(scrollRef, cursor);
+  // Wrapped rows are taller than one cell, so cursor scrolling needs each
+  // row's visual offset (prefix sums of heights) instead of its index. The
+  // duplicate wrap pass here (PatchRowView wraps again to render) is
+  // deliberate: sharing the lines through props would break row memoization
+  // for a cost that only appears on reload/resize.
+  const rowOffsets = useMemo(() => {
+    if (!wrap) {
+      return null;
+    }
+    const offsets = Array.from<number>({ length: rows.length + 1 });
+    let top = 0;
+    rows.forEach((row, index) => {
+      offsets[index] = top;
+      top += patchRowHeight(row, textWidth);
+    });
+    offsets[rows.length] = top;
+    return offsets;
+  }, [wrap, rows, textWidth]);
+
+  // Keep the cursor row visible, mirroring the sidebar list behavior. The
+  // cursor is clamped for the transient render where rows shrank first.
+  const safeCursor = clampIndex(cursor, rows.length);
+  const cursorTop = rowOffsets ? (rowOffsets[safeCursor] ?? 0) : safeCursor;
+  const cursorHeight = rowOffsets
+    ? Math.max(1, (rowOffsets[safeCursor + 1] ?? cursorTop + 1) - cursorTop)
+    : 1;
+  useScrollRowIntoView(scrollRef, cursorTop, { height: cursorHeight });
 
   return (
     <box style={{ width: "100%", flexDirection: "column" }}>
@@ -164,6 +214,7 @@ export function PatchEditor({
           }
           row={row}
           tokens={tokens?.[index] ?? null}
+          wrap={wrap}
           inRange={index >= rangeStart && index <= rangeEnd}
           isCursor={index === cursor}
           numberWidth={numberWidth}
@@ -180,6 +231,7 @@ export function PatchEditor({
 const PatchRowView = memo(function PatchRowView({
   row,
   tokens,
+  wrap,
   inRange,
   isCursor,
   numberWidth,
@@ -190,6 +242,7 @@ const PatchRowView = memo(function PatchRowView({
   row: PatchRow;
   /** Syntax tokens for this row; null/empty = plain text render. */
   tokens: CodeToken[] | null;
+  wrap: boolean;
   inRange: boolean;
   isCursor: boolean;
   numberWidth: number;
@@ -226,36 +279,80 @@ const PatchRowView = memo(function PatchRowView({
   const signColor =
     row.kind === "add" ? theme.added : row.kind === "del" ? theme.removed : theme.muted;
 
+  const gutter = (
+    <>
+      <span fg={theme.muted}>
+        {padText(row.oldNo === null ? "" : String(row.oldNo), numberWidth)}
+      </span>
+      <span> </span>
+      <span fg={theme.muted}>
+        {padText(row.newNo === null ? "" : String(row.newNo), numberWidth)}
+      </span>
+      <span> </span>
+      <span fg={signColor}>{sign}</span>
+      <span> </span>
+    </>
+  );
+
+  if (!wrap) {
+    return (
+      <box style={{ width: "100%", height: 1, flexDirection: "row", backgroundColor: rowBg }}>
+        <box
+          style={{ width: 1, height: 1, backgroundColor: isCursor ? theme.accent : "transparent" }}
+        />
+        <text>
+          {gutter}
+          {/* Both branches render SANITIZED text: tokens were built from
+              sanitizeLine(row.text) in tokenizePatchRows, and fitText sanitizes
+              internally — edits to either branch must keep that agreement. */}
+          {tokens && tokens.length > 0 ? (
+            fitTokens(tokens, textWidth).map((token, index) => (
+              // Index keys are fine: token arrays are immutable per row.
+              <span key={index} fg={token.color ?? theme.text}>
+                {token.content}
+              </span>
+            ))
+          ) : (
+            <span fg={theme.text}>{fitText(row.text, textWidth)}</span>
+          )}
+        </text>
+      </box>
+    );
+  }
+
+  // Wrapped: one logical row spans N visual lines; continuations render under
+  // the content column with a blank gutter. The cursor bar and row tint cover
+  // the full span. Line breaks must agree with PatchEditor's rowOffsets, so
+  // both sides derive them from wrapText over the same (sanitized) text.
+  const lines: CodeToken[][] =
+    tokens && tokens.length > 0
+      ? wrapTokens(tokens, textWidth)
+      : wrapText(row.text, textWidth).map((text) => [{ content: text }]);
+  const gutterPad = " ".repeat(numberWidth * 2 + 4);
+
   return (
-    <box style={{ width: "100%", height: 1, flexDirection: "row", backgroundColor: rowBg }}>
+    <box
+      style={{ width: "100%", height: lines.length, flexDirection: "row", backgroundColor: rowBg }}
+    >
       <box
-        style={{ width: 1, height: 1, backgroundColor: isCursor ? theme.accent : "transparent" }}
+        style={{
+          width: 1,
+          height: lines.length,
+          backgroundColor: isCursor ? theme.accent : "transparent",
+        }}
       />
-      <text>
-        <span fg={theme.muted}>
-          {padText(row.oldNo === null ? "" : String(row.oldNo), numberWidth)}
-        </span>
-        <span> </span>
-        <span fg={theme.muted}>
-          {padText(row.newNo === null ? "" : String(row.newNo), numberWidth)}
-        </span>
-        <span> </span>
-        <span fg={signColor}>{sign}</span>
-        <span> </span>
-        {/* Both branches render SANITIZED text: tokens were built from
-            sanitizeLine(row.text) in tokenizePatchRows, and fitText sanitizes
-            internally — edits to either branch must keep that agreement. */}
-        {tokens && tokens.length > 0 ? (
-          fitTokens(tokens, textWidth).map((token, index) => (
-            // Index keys are fine: token arrays are immutable per row.
-            <span key={index} fg={token.color ?? theme.text}>
-              {token.content}
-            </span>
-          ))
-        ) : (
-          <span fg={theme.text}>{fitText(row.text, textWidth)}</span>
-        )}
-      </text>
+      <box style={{ flexGrow: 1, flexDirection: "column" }}>
+        {lines.map((lineTokens, lineIndex) => (
+          <text key={lineIndex}>
+            {lineIndex === 0 ? gutter : <span>{gutterPad}</span>}
+            {lineTokens.map((token, index) => (
+              <span key={index} fg={token.color ?? theme.text}>
+                {token.content}
+              </span>
+            ))}
+          </text>
+        ))}
+      </box>
     </box>
   );
 });

@@ -2,7 +2,7 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { HunkReviewStream, type HunkDiffFile } from "hunkdiff/opentui";
 import { memo, useEffect, useMemo, type RefObject } from "react";
 import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
-import { fitText, padText } from "../../lib/text";
+import { fitText, padText, wrapText } from "../../lib/text";
 import type { Commit, CommitDetails } from "../../core/types";
 import type { StageTheme } from "../theme";
 
@@ -68,6 +68,7 @@ function MainPaneComponent({
   scrollRef,
   theme,
   width,
+  wrap = false,
   onFocus,
 }: {
   content: MainContent;
@@ -78,6 +79,8 @@ function MainPaneComponent({
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   theme: StageTheme;
   width: number;
+  /** Wrap prose (commit bodies) instead of clipping. */
+  wrap?: boolean;
   onFocus: () => void;
 }) {
   const contentWidth = Math.max(20, width - 2);
@@ -173,11 +176,16 @@ function MainPaneComponent({
                   {fitText(`Date:   ${content.details.date}`, contentWidth)}
                 </text>
                 <text> </text>
-                {content.details.body.split("\n").map((line, index) => (
-                  <text key={index} fg={theme.text}>
-                    {`  ${fitText(line, Math.max(1, contentWidth - 2))}`}
-                  </text>
-                ))}
+                {content.details.body
+                  .split("\n")
+                  .flatMap((line) =>
+                    wrap ? wrapText(line, Math.max(1, contentWidth - 2), { words: true }) : [line],
+                  )
+                  .map((line, index) => (
+                    <text key={index} fg={theme.text}>
+                      {`  ${fitText(line, Math.max(1, contentWidth - 2))}`}
+                    </text>
+                  ))}
               </box>
               <HunkReviewStream
                 files={content.files}

@@ -95,6 +95,7 @@ export function App({
   repo,
   theme: initialTheme,
   initialDiffLayout = "auto",
+  initialWrap = true,
   keyOverrideCount = 0,
   onQuit,
 }: {
@@ -102,6 +103,7 @@ export function App({
   /** Resolved startup theme; the settings modal can switch it live. */
   theme: StageTheme;
   initialDiffLayout?: DiffLayoutMode;
+  initialWrap?: boolean;
   keyOverrideCount?: number;
   onQuit: () => void;
 }) {
@@ -116,6 +118,9 @@ export function App({
   const [theme, setTheme] = useState(initialTheme);
   const themeRef = useRef(theme);
   const [diffLayoutMode, setDiffLayoutMode] = useState<DiffLayoutMode>(initialDiffLayout);
+  const diffLayoutRef = useRef(initialDiffLayout);
+  const [wrapLines, setWrapLines] = useState(initialWrap);
+  const wrapRef = useRef(initialWrap);
 
   // ── data ────────────────────────────────────────────────────────────────────
 
@@ -310,6 +315,8 @@ export function App({
     onEnter: () => setFocus("main"),
     onExit: () => setFocus("files"),
     viewportHeight: () => Math.max(1, stagingScrollRef.current?.viewport.height ?? 20),
+    paneWidth: () => mainWidth,
+    wrap: () => wrapRef.current,
     themeId: () => themeRef.current.id,
   });
 
@@ -534,6 +541,7 @@ export function App({
   const settingsRowList = settingsRows({
     themeId: theme.id,
     diffLayout: diffLayoutMode,
+    wrap: wrapLines,
     keyOverrideCount,
   });
 
@@ -555,10 +563,18 @@ export function App({
       // if that ever changes, re-highlight the open editor here.
       void saveConfig({ theme: nextId }).catch(reportError);
     } else if (row.id === "diffLayout") {
-      const index = DIFF_LAYOUTS.indexOf(diffLayoutMode);
+      // Refs, like the theme: repeated cycle keys in one tick must each
+      // advance from the previous press, not all from the last render.
+      const index = DIFF_LAYOUTS.indexOf(diffLayoutRef.current);
       const next = DIFF_LAYOUTS[(index + direction + DIFF_LAYOUTS.length) % DIFF_LAYOUTS.length]!;
+      diffLayoutRef.current = next;
       setDiffLayoutMode(next);
       void saveConfig({ diffLayout: next }).catch(reportError);
+    } else if (row.id === "wrap") {
+      const next = !wrapRef.current;
+      wrapRef.current = next;
+      setWrapLines(next);
+      void saveConfig({ wrap: next }).catch(reportError);
     }
   };
 
@@ -922,6 +938,7 @@ export function App({
             path={staging.staging.path}
             rows={staging.staging.rows}
             tokens={staging.staging.tokens}
+            wrap={wrapLines}
             scrollRef={stagingScrollRef}
             side={staging.staging.side}
             theme={theme}
@@ -931,6 +948,7 @@ export function App({
           <MainPane
             content={mainContent}
             diffLayout={diffLayout}
+            wrap={wrapLines}
             focused={focus === "main"}
             logCursor={logCursor}
             scrollRef={mainScrollRef}

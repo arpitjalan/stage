@@ -10,6 +10,8 @@ export interface StageConfig {
   theme?: string;
   /** Read-only diff layout; "auto" (default) picks split when the pane is wide. */
   diffLayout?: DiffLayoutMode;
+  /** Wrap long lines (staging editor rows, commit bodies) instead of clipping. */
+  wrap?: boolean;
   /**
    * Keybinding overrides: binding id → lazygit-style key notation, e.g.
    * {"files.stage": "x", "global.quit": "<c-q>", "files.stash": "<disabled>"}.
@@ -37,6 +39,7 @@ export async function loadConfig(): Promise<StageConfig> {
     diffLayout: DIFF_LAYOUTS.includes(raw.diffLayout as DiffLayoutMode)
       ? (raw.diffLayout as DiffLayoutMode)
       : undefined,
+    wrap: typeof raw.wrap === "boolean" ? raw.wrap : undefined,
     keys: parseKeysSection(raw.keys),
   };
 }
@@ -50,7 +53,7 @@ let saveChain: Promise<unknown> = Promise.resolve();
  * Merge updates into config.json, preserving keys this version doesn't know
  * about (forward compatibility) and creating the file/directory on first save.
  */
-export function saveConfig(updates: Partial<Pick<StageConfig, "theme" | "diffLayout">>) {
+export function saveConfig(updates: Partial<Pick<StageConfig, "theme" | "diffLayout" | "wrap">>) {
   const next = saveChain.then(async () => {
     const raw = await readRawConfig();
     const merged = { ...raw, ...updates };

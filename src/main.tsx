@@ -109,6 +109,7 @@ async function main() {
       repo={repo}
       theme={theme}
       initialDiffLayout={config.diffLayout ?? "auto"}
+      initialWrap={config.wrap ?? true}
       keyOverrideCount={Object.keys(config.keys ?? {}).length}
       onQuit={shutdown}
     />,

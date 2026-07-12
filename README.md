@@ -76,6 +76,7 @@ Press `?` in the app for the always-current reference. Highlights:
 {
   "theme": "catppuccin-latte",
   "diffLayout": "auto",
+  "wrap": true,
   "keys": {
     "files.stage": "x",
     "global.quit": "<c-q>",
@@ -86,7 +87,10 @@ Press `?` in the app for the always-current reference. Highlights:
 ```
 
 Press `,` in the app for the settings modal: switch the theme (applies live,
-previewing each one) and the diff layout, both persisted back to config.json.
+previewing each one), the diff layout, and line wrapping — all persisted back
+to config.json. `wrap` folds long lines onto continuation rows in the staging
+editor and commit bodies instead of clipping them (on by default; set it to
+false for lazygit-style clipping).
 `diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
 or `"stack"`. `XDG_CONFIG_HOME` is honored for the config location.
 

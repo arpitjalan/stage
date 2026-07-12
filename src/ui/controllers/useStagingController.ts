@@ -11,7 +11,13 @@ import {
 } from "../../core/patch";
 import type { StatusEntry } from "../../core/types";
 import { clampIndex } from "../../lib/list";
-import { buildPatchRows, type PatchRow } from "../components/PatchEditor";
+import {
+  buildPatchRows,
+  patchRowHeight,
+  patchTextWidth,
+  stagingEditorWidth,
+  type PatchRow,
+} from "../components/PatchEditor";
 import { tokenizePatchRows, type CodeToken } from "../lib/highlight";
 import type { BindingHandlers, ControllerContext } from "./context";
 
@@ -40,6 +46,9 @@ export function useStagingController(
     onEnter: () => void;
     onExit: () => void;
     viewportHeight: () => number;
+    /** Staging pane width (wrap-aware page strides need row heights). */
+    paneWidth: () => number;
+    wrap: () => boolean;
     /** Shiki theme id for syntax-highlighting the editor rows. */
     themeId: () => string;
   },
@@ -266,6 +275,34 @@ export function useStagingController(
     }
   };
 
+  const halfPage = () => Math.ceil(deps.viewportHeight() / 2);
+
+  /**
+   * Rows to stride so the cursor travels ~`cells` of VISUAL height. Without
+   * wrap every row is one cell, so this is the cell count itself; with wrap
+   * it walks row heights so a "page" stays one screenful, not one screenful
+   * of logical rows.
+   */
+  const strideForCells = (state: StagingState, direction: 1 | -1, cells: number) => {
+    if (!deps.wrap()) {
+      return cells;
+    }
+    const { textWidth } = patchTextWidth(state.rows, stagingEditorWidth(deps.paneWidth()));
+    let travelled = 0;
+    let steps = 0;
+    let index = state.cursor;
+    while (travelled < cells) {
+      index += direction;
+      const row = state.rows[index];
+      if (!row) {
+        break;
+      }
+      travelled += patchRowHeight(row, textWidth);
+      steps += 1;
+    }
+    return Math.max(1, steps);
+  };
+
   const moveCursor = (target: number) =>
     setStaging((current) =>
       current ? { ...current, cursor: clampIndex(target, current.rows.length) } : current,
@@ -301,11 +338,13 @@ export function useStagingController(
     "staging.down": () => staging && moveCursor(staging.cursor + 1),
     "staging.up": () => staging && moveCursor(staging.cursor - 1),
     "staging.halfDown": () =>
-      staging && moveCursor(staging.cursor + Math.ceil(deps.viewportHeight() / 2)),
+      staging && moveCursor(staging.cursor + strideForCells(staging, 1, halfPage())),
     "staging.halfUp": () =>
-      staging && moveCursor(staging.cursor - Math.ceil(deps.viewportHeight() / 2)),
-    "staging.pageDown": () => staging && moveCursor(staging.cursor + deps.viewportHeight()),
-    "staging.pageUp": () => staging && moveCursor(staging.cursor - deps.viewportHeight()),
+      staging && moveCursor(staging.cursor - strideForCells(staging, -1, halfPage())),
+    "staging.pageDown": () =>
+      staging && moveCursor(staging.cursor + strideForCells(staging, 1, deps.viewportHeight())),
+    "staging.pageUp": () =>
+      staging && moveCursor(staging.cursor - strideForCells(staging, -1, deps.viewportHeight())),
     "staging.first": () => moveCursor(0),
     "staging.last": () => staging && moveCursor(staging.rows.length - 1),
   };

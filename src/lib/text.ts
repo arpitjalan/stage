@@ -54,6 +54,41 @@ export function sliceTextByWidth(text: string, width: number) {
   return visible;
 }
 
+/**
+ * Wrap text into lines of at most `width` cells. `words` breaks at the last
+ * space that fits (prose: commit bodies); without it, lines hard-break at the
+ * width like a terminal (code). Always returns at least one line.
+ */
+export function wrapText(text: string, width: number, options: { words?: boolean } = {}): string[] {
+  const safe = sanitizeLine(text);
+  if (width <= 0 || measureTextWidth(safe) <= width) {
+    return [safe];
+  }
+  const lines: string[] = [];
+  let rest = safe;
+  while (measureTextWidth(rest) > width) {
+    let head = sliceTextByWidth(rest, width);
+    if (head.length === 0) {
+      break; // width narrower than one cluster; emit the rest oversized
+    }
+    if (options.words) {
+      const lastSpace = head.lastIndexOf(" ");
+      // Only break at a space when one exists past the line's cell midpoint —
+      // pathological tokens (URLs) fall back to a hard break.
+      if (lastSpace > 0 && measureTextWidth(head.slice(0, lastSpace)) > width / 2) {
+        head = head.slice(0, lastSpace);
+      }
+    }
+    lines.push(head);
+    rest = rest.slice(head.length);
+    if (options.words) {
+      rest = rest.replace(/^ +/, "");
+    }
+  }
+  lines.push(rest);
+  return lines;
+}
+
 /** Clamp text to a fixed width using hunk's plain-dot truncation marker. */
 export function fitText(text: string, width: number) {
   const safe = sanitizeLine(text);

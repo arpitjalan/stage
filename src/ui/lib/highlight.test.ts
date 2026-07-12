@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildPatchRows } from "../components/PatchEditor";
 import { parsePatch } from "../../core/patch";
-import { fitTokens, tokenizePatchRows } from "./highlight";
+import { fitTokens, tokenizePatchRows, wrapTokens } from "./highlight";
 
 const PATCH = `diff --git a/x.ts b/x.ts
 index 0000000..1111111 100644
@@ -83,5 +83,27 @@ describe("fitTokens", () => {
         .map((token) => token.content)
         .join(""),
     ).toBe("日.");
+  });
+});
+
+describe("wrapTokens", () => {
+  test("splits across lines preserving each fragment's color", () => {
+    const tokens = [
+      { content: "const ", color: "#f00" },
+      { content: "verylongidentifier", color: "#0f0" },
+    ];
+    const lines = wrapTokens(tokens, 10);
+    expect(lines.map((line) => line.map((token) => token.content).join(""))).toEqual([
+      "const very",
+      "longidenti",
+      "fier",
+    ]);
+    expect(lines[0]![1]!.color).toBe("#0f0");
+    expect(lines[1]![0]!.color).toBe("#0f0");
+  });
+
+  test("returns the original array when nothing wraps", () => {
+    const tokens = [{ content: "short" }];
+    expect(wrapTokens(tokens, 40)[0]).toBe(tokens);
   });
 });

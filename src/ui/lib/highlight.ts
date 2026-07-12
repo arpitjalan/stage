@@ -1,5 +1,5 @@
 import { getHighlighterOptions, getSharedHighlighter } from "@pierre/diffs";
-import { fitText, sanitizeLine } from "../../lib/text";
+import { fitText, sanitizeLine, wrapText } from "../../lib/text";
 
 /** One syntax-colored fragment of a patch row (color unset = theme text). */
 export interface CodeToken {
@@ -94,6 +94,44 @@ export async function tokenizePatchRows(
     // Unknown language / engine failure: plain text is always correct.
     return null;
   }
+}
+
+/**
+ * Wrap a token line into visual lines of at most `width` cells (hard breaks,
+ * like a terminal), colors intact: wrapText decides the break points over the
+ * joined contents, then each visual line's characters are redistributed across
+ * the original tokens.
+ */
+export function wrapTokens(tokens: CodeToken[], width: number): CodeToken[][] {
+  const full = tokens.map((token) => token.content).join("");
+  const lines = wrapText(full, width);
+  if (lines.length === 1) {
+    return [tokens];
+  }
+  const out: CodeToken[][] = [];
+  let tokenIndex = 0;
+  let offset = 0; // characters consumed within tokens[tokenIndex]
+  for (const line of lines) {
+    const lineTokens: CodeToken[] = [];
+    let remaining = line.length;
+    while (remaining > 0 && tokenIndex < tokens.length) {
+      const token = tokens[tokenIndex]!;
+      const take = Math.min(token.content.length - offset, remaining);
+      lineTokens.push(
+        take === token.content.length
+          ? token
+          : { ...token, content: token.content.slice(offset, offset + take) },
+      );
+      remaining -= take;
+      offset += take;
+      if (offset >= token.content.length) {
+        tokenIndex += 1;
+        offset = 0;
+      }
+    }
+    out.push(lineTokens);
+  }
+  return out;
 }
 
 /**

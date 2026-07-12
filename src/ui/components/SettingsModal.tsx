@@ -3,7 +3,7 @@ import type { DiffLayoutMode } from "../../core/config";
 import type { StageTheme } from "../theme";
 import { ModalFrame, modalTextWidth } from "./Modals";
 
-export type SettingsRowId = "theme" | "diffLayout" | "keybinds";
+export type SettingsRowId = "theme" | "diffLayout" | "wrap" | "keybinds";
 
 export interface SettingsRow {
   id: SettingsRowId;
@@ -16,11 +16,13 @@ export interface SettingsRow {
 export function settingsRows(state: {
   themeId: string;
   diffLayout: DiffLayoutMode;
+  wrap: boolean;
   keyOverrideCount: number;
 }): SettingsRow[] {
   return [
     { id: "theme", label: "Theme", value: state.themeId, cyclable: true },
     { id: "diffLayout", label: "Diff layout", value: state.diffLayout, cyclable: true },
+    { id: "wrap", label: "Wrap lines", value: state.wrap ? "on" : "off", cyclable: true },
     {
       id: "keybinds",
       label: "Keybinds",

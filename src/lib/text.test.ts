@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fitText, measureTextWidth, padText, sanitizeLine } from "./text";
+import { fitText, measureTextWidth, padText, sanitizeLine, wrapText } from "./text";
 
 describe("sanitizeLine", () => {
   test("strips C0 and C1 control bytes that could corrupt the terminal grid", () => {
@@ -32,5 +32,27 @@ describe("cell-width math", () => {
   test("padText yields exactly the requested width", () => {
     expect(padText("ab", 5)).toBe("ab   ");
     expect(measureTextWidth(padText("日本", 7))).toBe(7);
+  });
+});
+
+describe("wrapText", () => {
+  test("hard-breaks code lines at the exact cell width", () => {
+    expect(wrapText("abcdefghij", 4)).toEqual(["abcd", "efgh", "ij"]);
+    expect(wrapText("short", 10)).toEqual(["short"]);
+  });
+
+  test("word mode breaks at spaces and swallows the break space", () => {
+    expect(wrapText("the quick brown fox", 10, { words: true })).toEqual([
+      "the quick",
+      "brown fox",
+    ]);
+  });
+
+  test("word mode hard-breaks pathological tokens (no space past midpoint)", () => {
+    expect(wrapText("https://example.com/very/long", 10, { words: true })[0]!.length).toBe(10);
+  });
+
+  test("wide glyphs never split across lines", () => {
+    expect(wrapText("日本語です", 5)).toEqual(["日本", "語で", "す"]);
   });
 });
