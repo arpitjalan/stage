@@ -240,6 +240,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "staging.pageUp", keys: PAGE_UP, label: "page up", footer: false, help: false },
       { id: "staging.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
       { id: "staging.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "staging.yank", keys: [ch("y")], label: "yank selection", footer: false },
       { id: "staging.commit", keys: [ch("c")], label: "commit" },
       // Staging is deliberately isolated from the global context (contextChain);
       // only help and force-quit reach through, mirroring the pre-table behavior.
@@ -303,6 +304,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.drop", keys: [ch("d")], label: "drop" },
       { id: "commits.revert", keys: [ch("v")], label: "revert" },
       { id: "commits.reset", keys: [ch("x")], label: "reset" },
+      { id: "commits.yank", keys: [ch("y")], label: "yank sha", footer: false },
     ],
 
     stash: [

@@ -54,3 +54,19 @@ export function buildPatchRows(patch: ParsedPatch): PatchRow[] {
 
   return rows;
 }
+
+/**
+ * Clean text of a row range for yanking: line rows only — the content the
+ * user sees, without signs or gutters. A trailing newline makes the paste
+ * line-wise, like vim's yank.
+ */
+export function rangeText(rows: PatchRow[], start: number, end: number): string {
+  const lines: string[] = [];
+  for (let index = Math.max(0, start); index <= Math.min(end, rows.length - 1); index += 1) {
+    const row = rows[index];
+    if (row?.type === "line") {
+      lines.push(row.text);
+    }
+  }
+  return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+}

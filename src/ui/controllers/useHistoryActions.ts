@@ -9,6 +9,7 @@ import {
   type ResetMode,
 } from "../../core/mutations";
 import type { Commit, RepoActivity, StatusModel } from "../../core/types";
+import { copyToClipboard } from "../lib/clipboard";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /**
@@ -193,6 +194,13 @@ export function useHistoryActions(
           confirmRevert(target);
         }
       }),
+    "commits.yank": () => {
+      const target = deps.selectedCommit();
+      if (target) {
+        copyToClipboard(target.hash);
+        ctx.showNotice(`yanked ${target.shortHash}`);
+      }
+    },
     "commits.reset": () =>
       guardHistory(() => {
         const target = deps.selectedCommit();

@@ -12,7 +12,8 @@ import {
 import type { StatusEntry } from "../../core/types";
 import type { AppTheme, HunkDiffFile } from "../../hunkdiff/opentui";
 import { clampIndex } from "../../lib/list";
-import { buildPatchRows, type PatchRow } from "../lib/patchLayout";
+import { buildPatchRows, rangeText, type PatchRow } from "../lib/patchLayout";
+import { copyToClipboard } from "../lib/clipboard";
 import { stagingAlignmentError, stagingRowBounds, stagingViewWidth } from "../lib/stagingView";
 import type { BindingHandlers, ControllerContext } from "./context";
 
@@ -153,10 +154,16 @@ export function useStagingController(
     }
   };
 
+  /** The inclusive row range the cursor/anchor selects — ONE definition shared
+   *  by staging operations and yank so their position semantics cannot drift. */
+  const selectionBounds = (state: StagingState) => ({
+    start: state.anchor === null ? state.cursor : Math.min(state.anchor, state.cursor),
+    end: state.anchor === null ? state.cursor : Math.max(state.anchor, state.cursor),
+  });
+
   /** Selected changed lines, grouped per hunk; whole hunk when cursor sits on a header. */
   const stagingSelections = (state: StagingState): HunkSelection[] => {
-    const start = state.anchor === null ? state.cursor : Math.min(state.anchor, state.cursor);
-    const end = state.anchor === null ? state.cursor : Math.max(state.anchor, state.cursor);
+    const { start, end } = selectionBounds(state);
 
     if (start === end) {
       const row = state.rows[start];
@@ -313,8 +320,45 @@ export function useStagingController(
       current ? { ...current, cursor: clampIndex(target, current.rows.length) } : current,
     );
 
+  const yankStagingSelection = () => {
+    if (!staging) {
+      return;
+    }
+    const { start, end } = selectionBounds(staging);
+    const single = staging.rows[start];
+    let text: string;
+    if (start === end && single?.type === "hunk") {
+      // A lone cursor on a hunk header yanks that hunk's lines (the position
+      // semantics stagingSelections gives space/discard). Hunk rows are
+      // contiguous: everything up to the next header belongs to it.
+      let hunkEnd = start;
+      while (staging.rows[hunkEnd + 1]?.type === "line") {
+        hunkEnd += 1;
+      }
+      text = rangeText(staging.rows, start + 1, hunkEnd);
+    } else {
+      // Ranges yank the LITERAL rows shown — deliberately narrower than
+      // space/discard, which widen a header-crossing range to whole hunks:
+      // copying should never grab lines the selection doesn't visibly cover.
+      text = rangeText(staging.rows, start, end);
+    }
+    // rangeText returns "" only when the range holds no line rows; a lone
+    // blank line legitimately yields "\n" and stays yankable.
+    if (text === "") {
+      ctx.showNotice("nothing to yank");
+      return;
+    }
+    if (!copyToClipboard(text)) {
+      ctx.showNotice("selection too large to copy");
+      return;
+    }
+    const count = text.split("\n").length - 1;
+    ctx.showNotice(`yanked ${count} line${count === 1 ? "" : "s"}`);
+  };
+
   const handlers: BindingHandlers = {
     "staging.back": () => exitStaging(),
+    "staging.yank": () => yankStagingSelection(),
     "staging.apply": () => void applyStagingSelection(),
     "staging.discard": () => discardStagingSelection(),
     "staging.side": () => void toggleStagingSide(),

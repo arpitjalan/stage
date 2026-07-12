@@ -151,6 +151,18 @@ describe("history editing", () => {
     expect(harness.screen()).not.toContain("Amend into commit?");
   });
 
+  test("y yanks the selected commit sha (notice; clipboard is TTY-only)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("y");
+    // The notice names the exact short sha of the selected commit.
+    await harness.waitForText(`yanked ${repo.git("rev-parse --short HEAD").trim()}`);
+  });
+
   test("x opens the reset menu with a marked-destructive hard option", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
@@ -322,6 +334,31 @@ describe("history edits that conflict", () => {
     await harness.waitForGone("REBASING");
     expect(repo.git("log --format=%s")).not.toContain("mid f");
     expect(fs.readFileSync(path.join(repo.root, "f.txt"), "utf8")).toBe("c\n");
+  });
+});
+
+describe("staging yank", () => {
+  test("y copies the v-range and reports the line count", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const original = fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8");
+    repo.write("src/app.ts", original + "const yankOne = 1;\nconst yankTwo = 2;\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    await harness.press("RETURN"); // staging editor
+    await harness.waitForText("Staging: src/app.ts");
+    await harness.press("G"); // last row
+    await harness.press("v"); // anchor
+    await harness.press("k"); // extend up one row
+    await harness.press("y");
+    await harness.waitForText("yanked 2 lines");
+
+    // A lone cursor on the hunk header yanks the whole hunk: 3 context lines
+    // (-U3 over the 8-line fixture) + the 2 added lines = exactly 5.
+    await harness.press("g");
+    await harness.press("y");
+    await harness.waitForText("yanked 5 lines");
   });
 });
 
