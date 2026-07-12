@@ -119,6 +119,7 @@ async function main() {
       initialDiffContext={config.diffContext ?? DEFAULT_DIFF_CONTEXT}
       initialScrollSpeed={config.scrollSpeed ?? DEFAULT_SCROLL_SPEED}
       initialConfirmOnQuit={config.confirmOnQuit ?? false}
+      initialTransparentBackground={config.transparentBackground ?? false}
       keyOverrideCount={Object.keys(config.keys ?? {}).length}
       onQuit={shutdown}
     />,

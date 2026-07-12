@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { languageForPath, loadRawStagedPatch, loadRawUnstagedPatch } from "../../core/diffs";
+import { loadRawStagedPatch, loadRawUnstagedPatch, patchToDiffFiles } from "../../core/diffs";
 import { applyPatch } from "../../core/mutations";
 import {
   buildSelectionPatch,
@@ -10,15 +10,10 @@ import {
   type ParsedPatch,
 } from "../../core/patch";
 import type { StatusEntry } from "../../core/types";
+import type { AppTheme, HunkDiffFile } from "../../hunkdiff/opentui";
 import { clampIndex } from "../../lib/list";
-import {
-  buildPatchRows,
-  patchRowHeight,
-  patchTextWidth,
-  stagingEditorWidth,
-  type PatchRow,
-} from "../lib/patchLayout";
-import { tokenizePatchRows, type CodeToken } from "../lib/highlight";
+import { buildPatchRows, type PatchRow } from "../lib/patchLayout";
+import { stagingAlignmentError, stagingRowBounds, stagingViewWidth } from "../lib/stagingView";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /** State for the hunk/line staging editor occupying the main pane. */
@@ -27,8 +22,8 @@ export interface StagingState {
   side: "unstaged" | "staged";
   parsed: ParsedPatch;
   rows: PatchRow[];
-  /** Per-row syntax tokens; null until the async highlight lands (plain render). */
-  tokens: Array<CodeToken[] | undefined> | null;
+  /** The same patch in hunkdiff's file model — StagingPane renders through it. */
+  file: HunkDiffFile;
   cursor: number;
   anchor: number | null;
 }
@@ -49,8 +44,8 @@ export function useStagingController(
     /** Staging pane width (wrap-aware page strides need row heights). */
     paneWidth: () => number;
     wrap: () => boolean;
-    /** Shiki theme id for syntax-highlighting the editor rows. */
-    themeId: () => string;
+    /** The resolved diff-renderer theme (row heights are theme-keyed upstream). */
+    diffTheme: () => AppTheme;
   },
 ) {
   const [staging, setStaging] = useState<StagingState | null>(null);
@@ -71,42 +66,36 @@ export function useStagingController(
     if (!parsed || parsed.hunks.length === 0 || !parsed.isEditable) {
       return null;
     }
+    // The renderer consumes hunkdiff's file model built from the SAME patch
+    // text (patchToDiffFiles also sets `language`, required for highlighting).
+    // Anything but exactly one file means the patch is not line-editable here.
+    const files = patchToDiffFiles(raw, `staging:${side}:${path}`);
+    const file = files.length === 1 ? files[0] : undefined;
+    if (!file) {
+      return null;
+    }
     const rows = buildPatchRows(parsed);
+    // Load-time proof of the full alignment invariant (kind + line numbers per
+    // row, not just counts): a misaligned file must never OPEN — refusing here
+    // gives a clean notice instead of mounting into the error boundary, and it
+    // makes every later positional read provably safe.
+    const misalignment = stagingAlignmentError(rows, file, deps.diffTheme());
+    if (misalignment) {
+      throw new Error(`staging rows misaligned with renderer — ${misalignment}`);
+    }
     return {
       path,
       side,
       parsed,
       rows,
-      tokens: null,
+      file,
       cursor: clampIndex(previous?.cursor ?? 0, rows.length),
       anchor: null,
     };
   };
 
-  // Highlighting arrives after the rows do (shiki loads lazily). It is kicked
-  // from the row-producing events — open/reload/side-toggle all land here —
-  // not from an effect: rows only ever change through these events. The seq
-  // aborts in-flight tokenization (between hunks) and drops stale results; the
-  // rows-identity check keeps tokens paired with exactly their rows. themeId
-  // is read once per fill — safe because the settings modal (the only live
-  // theme switch) and the staging editor cannot be open at the same time; a
-  // path that changes themes while the editor shows must re-highlight here.
-  const highlightSeqRef = useRef(0);
   const openStagingState = (state: StagingState) => {
     setStaging(state);
-    const seq = (highlightSeqRef.current += 1);
-    const stale = () => highlightSeqRef.current !== seq;
-    void tokenizePatchRows(state.rows, languageForPath(state.path), deps.themeId(), stale)
-      .then((tokens) => {
-        if (tokens && !stale()) {
-          setStaging((current) =>
-            current && current.rows === state.rows ? { ...current, tokens } : current,
-          );
-        }
-      })
-      // Highlighting is strictly cosmetic: any failure means staying plain,
-      // never an unhandledRejection reaching the process crash handler.
-      .catch(() => {});
   };
 
   const enterStaging = async (entry: StatusEntry) => {
@@ -139,7 +128,6 @@ export function useStagingController(
   };
 
   const exitStaging = () => {
-    highlightSeqRef.current += 1; // abort any in-flight highlight
     setStaging(null);
     deps.onExit();
   };
@@ -288,17 +276,33 @@ export function useStagingController(
     if (!deps.wrap()) {
       return cells;
     }
-    const { textWidth } = patchTextWidth(state.rows, stagingEditorWidth(deps.paneWidth()));
+    // Row heights come from the renderer's measured geometry (cache-keyed
+    // upstream, so per-keypress calls are cheap). Misalignment can't reach
+    // here — loadStagingState refuses misaligned files — so the catch exists
+    // only for unforeseen geometry failures; it degrades the stride silently
+    // (reporting per NAV KEYPRESS would spam notices over the real error).
+    let bounds: ReturnType<typeof stagingRowBounds>;
+    try {
+      bounds = stagingRowBounds(
+        state.file,
+        deps.diffTheme(),
+        stagingViewWidth(deps.paneWidth()),
+        deps.wrap(),
+        state.rows.length,
+      );
+    } catch {
+      return cells;
+    }
     let travelled = 0;
     let steps = 0;
     let index = state.cursor;
     while (travelled < cells) {
       index += direction;
-      const row = state.rows[index];
+      const row = bounds[index];
       if (!row) {
         break;
       }
-      travelled += patchRowHeight(row, textWidth);
+      travelled += row.height;
       steps += 1;
     }
     return Math.max(1, steps);

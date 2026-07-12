@@ -10,7 +10,7 @@ export interface ChunkConfig {
   theme?: string;
   /** Read-only diff layout; "auto" (default) picks split when the pane is wide. */
   diffLayout?: DiffLayoutMode;
-  /** Wrap long lines (staging editor rows, commit bodies) instead of clipping. */
+  /** Wrap long lines (diff views, staging editor, commit bodies) instead of clipping. */
   wrap?: boolean;
   /** Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth). */
   sidebarWidth?: number;
@@ -20,6 +20,8 @@ export interface ChunkConfig {
   scrollSpeed?: number;
   /** Ask before quitting on q (ctrl+c always quits immediately). */
   confirmOnQuit?: boolean;
+  /** Stop painting neutral surfaces so terminal transparency shows through. */
+  transparentBackground?: boolean;
   /**
    * Keybinding overrides: binding id → lazygit-style key notation, e.g.
    * {"files.stage": "x", "global.quit": "<c-q>", "files.stash": "<disabled>"}.
@@ -78,6 +80,8 @@ export async function loadConfig(): Promise<ChunkConfig> {
     diffContext: integerInRange(raw.diffContext, 0, DIFF_CONTEXT_MAX),
     scrollSpeed: integerInRange(raw.scrollSpeed, 1, SCROLL_SPEED_MAX),
     confirmOnQuit: typeof raw.confirmOnQuit === "boolean" ? raw.confirmOnQuit : undefined,
+    transparentBackground:
+      typeof raw.transparentBackground === "boolean" ? raw.transparentBackground : undefined,
     keys: parseKeysSection(raw.keys),
   };
 }

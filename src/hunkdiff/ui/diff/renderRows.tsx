@@ -1,0 +1,1357 @@
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// CHUNK: agent note rows, add-note affordances, and copy-selection highlighting excised throughout
+// CHUNK: (inlineNoteTitle/wrapText/CopySelectedRowRange imports and every feature that used them)
+import { memo, type ReactNode } from "react";
+import type { DiffFile } from "../../core/types";
+import type { AppTheme } from "../themes";
+import {
+  resolveSplitCellGeometry,
+  resolveSplitPaneWidths,
+  resolveStackCellGeometry,
+} from "./codeColumns";
+import { gapKey } from "./expandCollapsedRows";
+import type { DiffRow, RenderSpan, SplitLineCell, StackLineCell } from "./pierre";
+import {
+  diffRailMarker,
+  dimRailColor,
+  neutralRailColor,
+  splitCellPalette,
+  splitGutterText,
+  splitLeftRailColor,
+  splitRightRailColor,
+  stackCellPalette,
+  stackGutterText,
+  stackRailColor,
+} from "./rowStyle";
+import { type PlannedReviewRow } from "./reviewRenderPlan";
+import { sanitizeTerminalLine, sanitizeTerminalSpans } from "../../lib/terminalText";
+import { measureTextWidth, padText as padTextByWidth, sliceTextByWidth } from "../lib/text";
+
+/** Clamp a label to one terminal row with an ellipsis. */
+export function fitText(text: string, width: number) {
+  const safeText = sanitizeTerminalLine(text);
+  if (width <= 0) {
+    return "";
+  }
+
+  if (measureTextWidth(safeText) <= width) {
+    return safeText;
+  }
+
+  if (width === 1) {
+    return "…";
+  }
+
+  return `${sliceTextByWidth(safeText, 0, width - 1).text}…`;
+}
+
+/** Append a styled span while preserving color-run coalescing. */
+function appendRenderSpan(target: RenderSpan[], span: RenderSpan) {
+  const previous = target.at(-1);
+  if (previous && previous.fg === span.fg && previous.bg === span.bg) {
+    previous.text += span.text;
+  } else {
+    target.push(span);
+  }
+}
+
+/** Slice styled spans to one visible window while preserving color runs. */
+function sliceSpansWindow(spans: RenderSpan[], offset: number, width: number) {
+  if (width <= 0) {
+    return {
+      spans: [] as RenderSpan[],
+      usedWidth: 0,
+    };
+  }
+
+  const sliced: RenderSpan[] = [];
+  let remainingOffset = Math.max(0, offset);
+  let remaining = width;
+  let usedWidth = 0;
+
+  for (const span of spans) {
+    if (remaining <= 0) {
+      break;
+    }
+
+    const spanWidth = measureTextWidth(span.text);
+    if (spanWidth === 0) {
+      appendRenderSpan(sliced, span);
+      continue;
+    }
+
+    if (remainingOffset >= spanWidth) {
+      remainingOffset -= spanWidth;
+      continue;
+    }
+
+    const visible = sliceTextByWidth(span.text, remainingOffset, remaining);
+    remainingOffset = 0;
+
+    if (visible.text.length === 0) {
+      continue;
+    }
+
+    const nextSpan = {
+      ...span,
+      text: visible.text,
+    };
+
+    appendRenderSpan(sliced, nextSpan);
+
+    remaining -= visible.width;
+    usedWidth += visible.width;
+  }
+
+  return {
+    spans: sliced,
+    usedWidth,
+  };
+}
+
+const marker = diffRailMarker;
+// CHUNK: addNoteBadgeText and wrappedAddNoteReserveWidth excised (add-note affordance removed)
+
+/** Render a fixed-width inline span sequence for one diff cell. */
+// CHUNK: copy-selection highlight blending (selectionTheme/selectionColRange) excised
+// CHUNK: overrideBg added — staging range highlight must flatten every cell background,
+// CHUNK: including word-diff emphasis spans that carry their own bg.
+function renderInlineSpans(
+  spans: RenderSpan[],
+  width: number,
+  fallbackColor: string,
+  fallbackBg: string,
+  keyPrefix: string,
+  horizontalOffset = 0,
+  overrideBg?: string,
+) {
+  const { spans: trimmed, usedWidth } = sliceSpansWindow(
+    sanitizeTerminalSpans(spans),
+    horizontalOffset,
+    width,
+  );
+
+  const elements: ReactNode[] = [];
+  let elementIndex = 0;
+
+  for (const span of trimmed) {
+    elements.push(
+      <span
+        key={`${keyPrefix}:${elementIndex++}`}
+        fg={span.fg ?? fallbackColor}
+        bg={overrideBg ?? span.bg ?? fallbackBg}
+      >
+        {span.text}
+      </span>,
+    );
+  }
+
+  if (width - usedWidth > 0) {
+    elements.push(
+      // CHUNK: padding participates in the staging range highlight override
+      <span key={`${keyPrefix}:pad`} fg={fallbackColor} bg={overrideBg ?? fallbackBg}>
+        {" ".repeat(width - usedWidth)}
+      </span>,
+    );
+  }
+
+  return <>{elements}</>;
+}
+
+interface WrappedCellLine {
+  gutterText: string;
+  spans: RenderSpan[];
+}
+
+interface WrappedCellLayout {
+  gutterWidth: number;
+  contentWidth: number;
+  palette: ReturnType<typeof splitCellPalette> | ReturnType<typeof stackCellPalette>;
+  lines: WrappedCellLine[];
+}
+
+/** Wrap styled spans into visual lines while preserving color runs across splits. */
+function wrapSpans(spans: RenderSpan[], width: number) {
+  if (width <= 0) {
+    return [[]] as RenderSpan[][];
+  }
+
+  const lines: RenderSpan[][] = [[]];
+  let current = lines[0]!;
+  let remaining = width;
+
+  for (const span of sanitizeTerminalSpans(spans)) {
+    const spanWidth = measureTextWidth(span.text);
+    if (spanWidth === 0) {
+      appendRenderSpan(current, span);
+      continue;
+    }
+
+    let offset = 0;
+
+    while (offset < spanWidth) {
+      if (remaining <= 0) {
+        current = [];
+        lines.push(current);
+        remaining = width;
+      }
+
+      const visible = sliceTextByWidth(span.text, offset, remaining);
+      if (visible.width === 0) {
+        // A single wide cluster cannot fit in the remaining cells; continue on the next row.
+        current = [];
+        lines.push(current);
+        remaining = width;
+        const forced = sliceTextByWidth(span.text, offset, width);
+        if (forced.width === 0) {
+          break;
+        }
+        const nextSpan = {
+          ...span,
+          text: forced.text,
+        };
+        current.push(nextSpan);
+        offset += forced.width;
+        remaining = Math.max(0, width - forced.width);
+        continue;
+      }
+
+      const nextSpan = {
+        ...span,
+        text: visible.text,
+      };
+      appendRenderSpan(current, nextSpan);
+
+      offset += visible.width;
+      remaining -= visible.width;
+    }
+  }
+
+  return lines;
+}
+
+/** Build wrapped split-cell gutter/content lines while keeping continuation gutters blank. */
+function buildWrappedSplitCell(
+  cell: SplitLineCell,
+  width: number,
+  lineNumberDigits: number,
+  showLineNumbers: boolean,
+  prefixWidth: number,
+  theme: AppTheme,
+) {
+  const palette = splitCellPalette(cell.kind, theme);
+  const { gutterWidth, contentWidth } = resolveSplitCellGeometry(
+    width,
+    lineNumberDigits,
+    showLineNumbers,
+    prefixWidth,
+  );
+  const firstGutterText = splitGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(
+    gutterWidth,
+  );
+  const wrappedSpans = wrapSpans(cell.spans, contentWidth);
+
+  return {
+    gutterWidth,
+    contentWidth,
+    palette,
+    lines: wrappedSpans.map((spans, index) => ({
+      gutterText: index === 0 ? firstGutterText : " ".repeat(gutterWidth),
+      spans,
+    })),
+  } satisfies WrappedCellLayout;
+}
+
+/** Build wrapped stack-cell gutter/content lines while keeping continuation gutters blank. */
+function buildWrappedStackCell(
+  cell: StackLineCell,
+  width: number,
+  lineNumberDigits: number,
+  showLineNumbers: boolean,
+  prefixWidth: number,
+  theme: AppTheme,
+) {
+  const palette = stackCellPalette(cell.kind, theme);
+  const { gutterWidth, contentWidth } = resolveStackCellGeometry(
+    width,
+    lineNumberDigits,
+    showLineNumbers,
+    prefixWidth,
+  );
+  const firstGutterText = stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(
+    gutterWidth,
+  );
+  const wrappedSpans = wrapSpans(cell.spans, contentWidth);
+
+  return {
+    gutterWidth,
+    contentWidth,
+    palette,
+    lines: wrappedSpans.map((spans, index) => ({
+      gutterText: index === 0 ? firstGutterText : " ".repeat(gutterWidth),
+      spans,
+    })),
+  } satisfies WrappedCellLayout;
+}
+
+/** Convert a list of spans to fixed-width plain text while preserving logical clipping. */
+function spansToPlainText(spans: RenderSpan[], width: number, horizontalOffset = 0) {
+  if (width <= 0) {
+    return "";
+  }
+
+  const visible = sliceTextByWidth(
+    sanitizeTerminalSpans(spans)
+      .map((span) => span.text)
+      .join(""),
+    Math.max(0, horizontalOffset),
+    width,
+  );
+
+  return padTextByWidth(visible.text, Math.max(0, width));
+}
+
+/** Flatten styled spans to their visible text content. */
+function spansText(spans: RenderSpan[]) {
+  return sanitizeTerminalSpans(spans)
+    .map((span) => span.text)
+    .join("");
+}
+
+/** Return one cell's code text without rail, gutter, sign, or line-number decorations. */
+function cellCodeText(spans: RenderSpan[], horizontalOffset = 0) {
+  return sliceTextByWidth(spansText(spans), Math.max(0, horizontalOffset), Number.MAX_SAFE_INTEGER)
+    .text;
+}
+
+function buildPlainSplitCellLines(
+  cell: SplitLineCell,
+  width: number,
+  lineNumberDigits: number,
+  showLineNumbers: boolean,
+  prefixWidth: number,
+  theme: AppTheme,
+  wrapLines: boolean,
+  codeHorizontalOffset = 0,
+) {
+  if (!wrapLines) {
+    const { gutterWidth, contentWidth } = resolveSplitCellGeometry(
+      width,
+      lineNumberDigits,
+      showLineNumbers,
+      prefixWidth,
+    );
+    const gutterText = splitGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(gutterWidth);
+
+    return [
+      {
+        contentWidth,
+        gutterWidth,
+        spansText: gutterText + spansToPlainText(cell.spans, contentWidth, codeHorizontalOffset),
+      },
+    ];
+  }
+
+  const layout = buildWrappedSplitCell(
+    cell,
+    width,
+    lineNumberDigits,
+    showLineNumbers,
+    prefixWidth,
+    theme,
+  );
+
+  // Mirror the TUI renderer, which does not apply horizontal scrolling to wrapped rows.
+  // Keeping the plain-text path aligned avoids visual/clipboard drift.
+  return layout.lines.map((line) => ({
+    contentWidth: layout.contentWidth,
+    gutterWidth: layout.gutterWidth,
+    spansText: line.gutterText + spansToPlainText(line.spans, layout.contentWidth),
+  }));
+}
+
+function buildPlainStackCellLines(
+  cell: StackLineCell,
+  width: number,
+  lineNumberDigits: number,
+  showLineNumbers: boolean,
+  prefixWidth: number,
+  theme: AppTheme,
+  wrapLines: boolean,
+  codeHorizontalOffset = 0,
+) {
+  if (!wrapLines) {
+    const { gutterWidth, contentWidth } = resolveStackCellGeometry(
+      width,
+      lineNumberDigits,
+      showLineNumbers,
+      prefixWidth,
+    );
+    const gutterText = stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(gutterWidth);
+
+    return [
+      {
+        contentWidth,
+        gutterWidth,
+        spansText: gutterText + spansToPlainText(cell.spans, contentWidth, codeHorizontalOffset),
+      },
+    ];
+  }
+
+  const layout = buildWrappedStackCell(
+    cell,
+    width,
+    lineNumberDigits,
+    showLineNumbers,
+    prefixWidth,
+    theme,
+  );
+
+  // Mirror the TUI renderer, which does not apply horizontal scrolling to wrapped rows.
+  return layout.lines.map((line) => ({
+    contentWidth: layout.contentWidth,
+    gutterWidth: layout.gutterWidth,
+    spansText: line.gutterText + spansToPlainText(line.spans, layout.contentWidth),
+  }));
+}
+
+/** Render the marker + label that hunk-header and collapsed rows share in plain-text form. */
+function renderHeaderRowText(text: string, width: number) {
+  const label = fitText(text, Math.max(0, width - 1));
+  return marker() + padTextByWidth(label, Math.max(0, width - 1));
+}
+
+interface PlannedRowTextOptions {
+  width: number;
+  lineNumberDigits: number;
+  showLineNumbers: boolean;
+  showHunkHeaders: boolean;
+  wrapLines: boolean;
+  codeHorizontalOffset: number;
+  theme: AppTheme;
+  // When set, split-line rows produce text only for this side. Stack rows ignore the filter.
+  side?: "left" | "right";
+}
+
+/** Render one or more decorated plain-text lines for one planned row. */
+export function renderDecoratedPlannedRowText(
+  row: PlannedReviewRow,
+  options: PlannedRowTextOptions,
+) {
+  const {
+    width,
+    lineNumberDigits,
+    showLineNumbers,
+    showHunkHeaders,
+    wrapLines,
+    codeHorizontalOffset,
+    theme,
+    side,
+  } = options;
+
+  if (width <= 0) {
+    return [];
+  }
+
+  // CHUNK: inline-note text rendering branch excised (agent notes feature removed)
+  const preparedRow = row.row;
+
+  if (preparedRow.type === "hunk-header") {
+    return showHunkHeaders ? [renderHeaderRowText(preparedRow.text, width)] : [];
+  }
+
+  if (preparedRow.type === "collapsed") {
+    return [renderHeaderRowText(`··· ${preparedRow.text} ···`, width)];
+  }
+
+  if (preparedRow.type === "split-line") {
+    // CHUNK: note guide rail excised (agent notes feature removed)
+    const leftPrefix = marker();
+    const rightPrefix = "▌";
+    const { leftWidth, rightWidth } = resolveSplitPaneWidths(width);
+    const rightRenderWidth = rightWidth;
+
+    const leftCell = buildPlainSplitCellLines(
+      preparedRow.left,
+      leftWidth,
+      lineNumberDigits,
+      showLineNumbers,
+      leftPrefix.length,
+      theme,
+      wrapLines,
+      codeHorizontalOffset,
+    );
+    const rightCell = buildPlainSplitCellLines(
+      preparedRow.right,
+      rightRenderWidth,
+      lineNumberDigits,
+      showLineNumbers,
+      rightPrefix.length,
+      theme,
+      wrapLines,
+      codeHorizontalOffset,
+    );
+    const visualLineCount = Math.max(leftCell.length, rightCell.length);
+    const leftGutterWidth = leftCell[0]?.gutterWidth ?? 0;
+    const rightGutterWidth = rightCell[0]?.gutterWidth ?? 0;
+    const leftPrefixPad = leftPrefix.length;
+    const rightPrefixPad = rightPrefix.length;
+    const leftContentWidth = resolvePlainContentWidth(leftWidth, leftPrefixPad, leftGutterWidth);
+    const rightContentWidth = resolvePlainContentWidth(
+      rightRenderWidth,
+      rightPrefixPad,
+      rightGutterWidth,
+    );
+
+    return Array.from({ length: visualLineCount }, (_, index) => {
+      const leftLine = leftCell[index] ?? {
+        gutterWidth: leftGutterWidth,
+        contentWidth: leftContentWidth,
+        spansText: " ".repeat(Math.max(0, leftWidth - leftPrefixPad)),
+      };
+      const rightLine = rightCell[index] ?? {
+        gutterWidth: rightGutterWidth,
+        contentWidth: rightContentWidth,
+        spansText: " ".repeat(Math.max(0, rightRenderWidth - rightPrefixPad)),
+      };
+      const normalizedLeft = padTextByWidth(`${leftPrefix}${leftLine.spansText}`, leftWidth);
+      const normalizedRight = padTextByWidth(
+        `${rightPrefix}${rightLine.spansText}`,
+        rightRenderWidth,
+      );
+
+      if (side === "left") {
+        return normalizedLeft;
+      }
+      if (side === "right") {
+        return normalizedRight;
+      }
+
+      return `${normalizedLeft}${normalizedRight}`;
+    });
+  }
+
+  if (preparedRow.type !== "stack-line") {
+    return [];
+  }
+
+  // CHUNK: note guide rail excised (agent notes feature removed)
+  const contentWidth = width;
+  const prefix = marker();
+  const cellLines = buildPlainStackCellLines(
+    preparedRow.cell,
+    contentWidth,
+    lineNumberDigits,
+    showLineNumbers,
+    prefix.length,
+    theme,
+    wrapLines,
+    codeHorizontalOffset,
+  );
+
+  return cellLines.map((line) => {
+    const visibleLine = `${prefix}${line.spansText}`;
+    return padTextByWidth(visibleLine, Math.max(1, contentWidth + prefix.length));
+  });
+}
+
+/**
+ * Render only code content for one planned row, excluding gutters, headers, notes, and filenames.
+ *
+ * Split context rows (left.text === right.text) are deduplicated to a single line because both
+ * sides of an unchanged context row carry identical text and shipping it twice in the clipboard
+ * would be noise. If the renderer ever distinguishes left/right context via styling that bleeds
+ * into the span text itself, this dedupe should be revisited.
+ */
+export function renderCodeOnlyPlannedRowText(
+  row: PlannedReviewRow,
+  options: PlannedRowTextOptions,
+) {
+  const { width, lineNumberDigits, showLineNumbers, wrapLines, codeHorizontalOffset, theme, side } =
+    options;
+
+  // CHUNK: inline-note kind check dropped — PlannedReviewRow is diff-row only now
+  if (width <= 0) {
+    return [];
+  }
+
+  const preparedRow = row.row;
+  if (preparedRow.type === "hunk-header" || preparedRow.type === "collapsed") {
+    return [];
+  }
+
+  if (preparedRow.type === "stack-line") {
+    if (!wrapLines) {
+      return [cellCodeText(preparedRow.cell.spans, codeHorizontalOffset)].filter(Boolean);
+    }
+
+    return buildWrappedStackCell(
+      preparedRow.cell,
+      width,
+      lineNumberDigits,
+      showLineNumbers,
+      marker().length,
+      theme,
+    )
+      .lines.map((line) => spansText(line.spans))
+      .filter(Boolean);
+  }
+
+  if (preparedRow.type !== "split-line") {
+    return [];
+  }
+
+  if (!wrapLines) {
+    const leftText =
+      preparedRow.left.kind === "empty"
+        ? ""
+        : cellCodeText(preparedRow.left.spans, codeHorizontalOffset);
+    const rightText =
+      preparedRow.right.kind === "empty"
+        ? ""
+        : cellCodeText(preparedRow.right.spans, codeHorizontalOffset);
+
+    if (side === "left") {
+      return [leftText].filter(Boolean);
+    }
+    if (side === "right") {
+      return [rightText].filter(Boolean);
+    }
+
+    if (leftText && rightText && leftText === rightText) {
+      return [leftText];
+    }
+
+    return [leftText, rightText].filter(Boolean);
+  }
+
+  const { leftWidth, rightWidth } = resolveSplitPaneWidths(width);
+  const leftLayout = buildWrappedSplitCell(
+    preparedRow.left,
+    leftWidth,
+    lineNumberDigits,
+    showLineNumbers,
+    marker().length,
+    theme,
+  );
+  const rightLayout = buildWrappedSplitCell(
+    preparedRow.right,
+    rightWidth,
+    lineNumberDigits,
+    showLineNumbers,
+    1,
+    theme,
+  );
+  const visualLineCount = Math.max(leftLayout.lines.length, rightLayout.lines.length);
+  const lines: string[] = [];
+
+  for (let index = 0; index < visualLineCount; index += 1) {
+    const leftText =
+      preparedRow.left.kind === "empty" ? "" : spansText(leftLayout.lines[index]?.spans ?? []);
+    const rightText =
+      preparedRow.right.kind === "empty" ? "" : spansText(rightLayout.lines[index]?.spans ?? []);
+
+    if (side === "left") {
+      if (leftText) {
+        lines.push(leftText);
+      }
+      continue;
+    }
+    if (side === "right") {
+      if (rightText) {
+        lines.push(rightText);
+      }
+      continue;
+    }
+
+    if (leftText && rightText && leftText === rightText) {
+      lines.push(leftText);
+    } else {
+      if (leftText) {
+        lines.push(leftText);
+      }
+      if (rightText) {
+        lines.push(rightText);
+      }
+    }
+  }
+
+  return lines;
+}
+
+/** Resolve the code content width after fixed rail and gutter columns. */
+function resolvePlainContentWidth(totalWidth: number, prefixWidth: number, gutterWidth: number) {
+  return Math.max(0, totalWidth - prefixWidth - gutterWidth);
+}
+
+// CHUNK: applySelectionPalette/applySelectionPrefix excised (copy-selection highlighting removed)
+
+/** Render one split-view cell as prefix + gutter + content spans. */
+// CHUNK: selected/selectionColRange/paneOffset parameters excised (copy-selection highlighting removed)
+function renderSplitCell(
+  cell: SplitLineCell,
+  width: number,
+  lineNumberDigits: number,
+  showLineNumbers: boolean,
+  theme: AppTheme,
+  keyPrefix: string,
+  contentOffset = 0,
+  prefix?: {
+    text: string;
+    fg: string;
+    bg: string;
+  },
+) {
+  const palette = splitCellPalette(cell.kind, theme, cell.moveKind);
+  const prefixWidth = prefix?.text.length ?? 0;
+  const { gutterWidth, contentWidth } = resolveSplitCellGeometry(
+    width,
+    lineNumberDigits,
+    showLineNumbers,
+    prefixWidth,
+  );
+  const gutterText = splitGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(gutterWidth);
+
+  return (
+    <>
+      {prefix ? (
+        <span key={`${keyPrefix}:prefix`} fg={prefix.fg} bg={prefix.bg}>
+          {prefix.text}
+        </span>
+      ) : null}
+      <span key={`${keyPrefix}:gutter`} fg={palette.numberColor} bg={palette.gutterBg}>
+        {gutterText}
+      </span>
+      {renderInlineSpans(
+        cell.spans,
+        contentWidth,
+        theme.syntaxColors.default,
+        palette.contentBg,
+        `${keyPrefix}:content`,
+        contentOffset,
+      )}
+    </>
+  );
+}
+
+/** Render one stack-view cell as prefix + combined gutter + content spans. */
+// CHUNK: selected/selectionColRange parameters excised (copy-selection highlighting removed)
+// CHUNK: overrideBg added — staging range highlight repaints gutter + content backgrounds
+function renderStackCell(
+  cell: StackLineCell,
+  width: number,
+  lineNumberDigits: number,
+  showLineNumbers: boolean,
+  theme: AppTheme,
+  keyPrefix: string,
+  contentOffset = 0,
+  prefix?: {
+    text: string;
+    fg: string;
+    bg: string;
+  },
+  overrideBg?: string,
+) {
+  const palette = stackCellPalette(cell.kind, theme, cell.moveKind);
+  const prefixWidth = prefix?.text.length ?? 0;
+  const { gutterWidth, contentWidth } = resolveStackCellGeometry(
+    width,
+    lineNumberDigits,
+    showLineNumbers,
+    prefixWidth,
+  );
+
+  return (
+    <>
+      {prefix ? (
+        <span key={`${keyPrefix}:prefix`} fg={prefix.fg} bg={prefix.bg}>
+          {prefix.text}
+        </span>
+      ) : null}
+      <span
+        key={`${keyPrefix}:gutter`}
+        fg={palette.numberColor}
+        bg={overrideBg ?? palette.gutterBg}
+      >
+        {stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(gutterWidth)}
+      </span>
+      {renderInlineSpans(
+        cell.spans,
+        contentWidth,
+        theme.syntaxColors.default,
+        palette.contentBg,
+        `${keyPrefix}:content`,
+        contentOffset,
+        overrideBg,
+      )}
+    </>
+  );
+}
+
+/** Render one already-wrapped split cell line with its persistent rail/separator prefix. */
+// CHUNK: selected/selectionColRange/paneOffset parameters excised (copy-selection highlighting removed)
+function renderWrappedSplitCellLine(
+  line: WrappedCellLine,
+  palette: ReturnType<typeof splitCellPalette>,
+  contentWidth: number,
+  theme: AppTheme,
+  keyPrefix: string,
+  prefix: {
+    text: string;
+    fg: string;
+    bg: string;
+  },
+) {
+  return (
+    <>
+      <span key={`${keyPrefix}:prefix`} fg={prefix.fg} bg={prefix.bg}>
+        {prefix.text}
+      </span>
+      <span key={`${keyPrefix}:gutter`} fg={palette.numberColor} bg={palette.gutterBg}>
+        {line.gutterText}
+      </span>
+      {renderInlineSpans(
+        line.spans,
+        contentWidth,
+        theme.syntaxColors.default,
+        palette.contentBg,
+        `${keyPrefix}:content`,
+        0,
+      )}
+    </>
+  );
+}
+
+/** Render one already-wrapped stack cell line with its persistent rail prefix. */
+// CHUNK: selected/selectionColRange parameters excised (copy-selection highlighting removed)
+// CHUNK: overrideBg added — staging range highlight covers wrapped continuation lines too
+function renderWrappedStackCellLine(
+  line: WrappedCellLine,
+  palette: ReturnType<typeof stackCellPalette>,
+  contentWidth: number,
+  theme: AppTheme,
+  keyPrefix: string,
+  prefix: {
+    text: string;
+    fg: string;
+    bg: string;
+  },
+  overrideBg?: string,
+) {
+  return (
+    <>
+      <span key={`${keyPrefix}:prefix`} fg={prefix.fg} bg={prefix.bg}>
+        {prefix.text}
+      </span>
+      <span
+        key={`${keyPrefix}:gutter`}
+        fg={palette.numberColor}
+        bg={overrideBg ?? palette.gutterBg}
+      >
+        {line.gutterText}
+      </span>
+      {renderInlineSpans(
+        line.spans,
+        contentWidth,
+        theme.syntaxColors.default,
+        palette.contentBg,
+        `${keyPrefix}:content`,
+        0,
+        overrideBg,
+      )}
+    </>
+  );
+}
+
+/** Explain why a file still appears in the review stream even when it has no textual hunks. */
+export function diffMessage(file: DiffFile) {
+  if (file.metadata.type === "rename-pure") {
+    return "No textual hunks. This change only renames the file.";
+  }
+
+  if (file.isBinary) {
+    return "Binary file skipped";
+  }
+
+  if (file.isTooLarge) {
+    return "File too large to render automatically.";
+  }
+
+  if (file.metadata.type === "new") {
+    return "No textual hunks. The file is marked as new.";
+  }
+
+  if (file.metadata.type === "deleted") {
+    return "No textual hunks. The file is marked as deleted.";
+  }
+
+  return "No textual hunks to render for this file.";
+}
+
+/** Build the rendered label text for one collapsed gap row. */
+function collapsedRowLabel(text: string, expandable: boolean) {
+  if (!expandable) {
+    return `··· ${text} ···`;
+  }
+
+  // The leading chevron hints that the row is interactive on terminals that
+  // render Unicode glyphs. The label still reads naturally on plain VT100.
+  return `▾ ${text}`;
+}
+
+/** Render collapsed and hunk-header rows. */
+// CHUNK: add-note badge machinery excised (agent/user notes feature removed)
+// CHUNK: lineCursorColor/lineRangeBg added — the staging cursor can sit on hunk headers
+function renderHeaderRow(
+  row: Extract<DiffRow, { type: "collapsed" | "hunk-header" }>,
+  width: number,
+  theme: AppTheme,
+  selected: boolean,
+  anchorId?: string,
+  onHoverRow?: (rowKey: string) => void,
+  onToggleGap?: (gapKey: string) => void,
+  lineCursorColor?: string,
+  lineRangeBg?: string,
+) {
+  const collapsedExpandable = row.type === "collapsed" && Boolean(onToggleGap);
+  const labelText =
+    row.type === "collapsed" ? collapsedRowLabel(row.text, collapsedExpandable) : row.text;
+  const label = fitText(labelText, Math.max(0, width - 1));
+  const handleCollapsedClick =
+    row.type === "collapsed" && onToggleGap
+      ? () => onToggleGap(gapKey(row.position, row.hunkIndex))
+      : undefined;
+  // CHUNK: staging range highlight replaces the header surface color
+  const rowBg = lineRangeBg ?? theme.panelAlt;
+  // CHUNK: staging cursor rail wins over the selected/dimmed rail states
+  const railColor =
+    lineCursorColor ??
+    (selected ? neutralRailColor(theme) : dimRailColor(neutralRailColor(theme), theme));
+
+  return (
+    <box
+      key={row.key}
+      id={anchorId}
+      style={{
+        width,
+        height: 1,
+        backgroundColor: rowBg,
+      }}
+      onMouseMove={() => onHoverRow?.(row.key)}
+      onMouseOver={() => onHoverRow?.(row.key)}
+      onMouseUp={handleCollapsedClick}
+    >
+      <text>
+        <span fg={railColor} bg={rowBg}>
+          {marker()}
+        </span>
+        <span fg={row.type === "collapsed" ? theme.muted : theme.badgeNeutral} bg={rowBg}>
+          {label}
+        </span>
+      </text>
+    </box>
+  );
+}
+
+// CHUNK: renderAddNoteButton/renderAddNoteSpacer excised (add-note affordance removed)
+
+/** Measure how many terminal rows one rendered diff row occupies. */
+// CHUNK: reserveAddNoteColumn parameter and hover-column reservation excised (add-note affordance removed)
+export function measureRenderedRowHeight(
+  row: DiffRow,
+  width: number,
+  lineNumberDigits: number,
+  showLineNumbers: boolean,
+  showHunkHeaders: boolean,
+  wrapLines: boolean,
+  theme: AppTheme,
+) {
+  if (row.type === "hunk-header") {
+    return showHunkHeaders ? 1 : 0;
+  }
+
+  if (row.type === "collapsed") {
+    return 1;
+  }
+
+  if (row.type === "split-line") {
+    if (!wrapLines) {
+      return 1;
+    }
+
+    const markerWidth = 1;
+    const { leftWidth, rightWidth } = resolveSplitPaneWidths(width);
+    const leftLayout = buildWrappedSplitCell(
+      row.left,
+      leftWidth,
+      lineNumberDigits,
+      showLineNumbers,
+      markerWidth,
+      theme,
+    );
+    const rightLayout = buildWrappedSplitCell(
+      row.right,
+      rightWidth,
+      lineNumberDigits,
+      showLineNumbers,
+      markerWidth,
+      theme,
+    );
+
+    return Math.max(leftLayout.lines.length, rightLayout.lines.length);
+  }
+
+  if (row.type !== "stack-line") {
+    return 1;
+  }
+
+  if (!wrapLines) {
+    return 1;
+  }
+
+  const layout = buildWrappedStackCell(
+    row.cell,
+    width,
+    lineNumberDigits,
+    showLineNumbers,
+    marker().length,
+    theme,
+  );
+  return layout.lines.length;
+}
+
+/** Render one diff row. */
+// CHUNK: copy-selection props, note guides, and add-note badges excised from row rendering
+// CHUNK: lineCursorColor/lineRangeBg added for the staging cursor (stack + header rows;
+// CHUNK: split rows deliberately ignore them — staging renders the stack layout only)
+function renderRow(
+  row: DiffRow,
+  width: number,
+  lineNumberDigits: number,
+  showLineNumbers: boolean,
+  showHunkHeaders: boolean,
+  wrapLines: boolean,
+  codeHorizontalOffset: number,
+  theme: AppTheme,
+  selected: boolean,
+  anchorId?: string,
+  onHoverRow?: (rowKey: string) => void,
+  onToggleGap?: (gapKey: string) => void,
+  lineCursorColor?: string,
+  lineRangeBg?: string,
+) {
+  let baseRow: ReactNode;
+
+  if (row.type === "collapsed") {
+    baseRow = renderHeaderRow(
+      row,
+      width,
+      theme,
+      selected,
+      anchorId,
+      onHoverRow,
+      onToggleGap,
+      lineCursorColor,
+      lineRangeBg,
+    );
+  } else if (row.type === "hunk-header") {
+    baseRow = showHunkHeaders
+      ? renderHeaderRow(
+          row,
+          width,
+          theme,
+          selected,
+          anchorId,
+          onHoverRow,
+          undefined,
+          lineCursorColor,
+          lineRangeBg,
+        )
+      : null;
+  } else if (row.type === "split-line") {
+    const { leftWidth, rightWidth } = resolveSplitPaneWidths(width);
+    const leftPrefix = {
+      text: marker(),
+      fg: splitLeftRailColor(row.left.kind, theme, selected),
+      bg: theme.panel,
+    };
+    const rightPrefix = {
+      text: "▌",
+      fg: splitRightRailColor(row.right.kind, theme, selected),
+      bg: theme.panel,
+    };
+
+    if (!wrapLines) {
+      baseRow = (
+        <box
+          id={anchorId}
+          style={{ width: "100%", height: 1, flexDirection: "row" }}
+          onMouseMove={() => onHoverRow?.(row.key)}
+        >
+          <box style={{ width: "100%", height: 1 }}>
+            <text>
+              {renderSplitCell(
+                row.left,
+                leftWidth,
+                lineNumberDigits,
+                showLineNumbers,
+                theme,
+                `${row.key}:left`,
+                codeHorizontalOffset,
+                leftPrefix,
+              )}
+              {renderSplitCell(
+                row.right,
+                rightWidth,
+                lineNumberDigits,
+                showLineNumbers,
+                theme,
+                `${row.key}:right`,
+                codeHorizontalOffset,
+                rightPrefix,
+              )}
+            </text>
+          </box>
+        </box>
+      );
+    } else {
+      const leftLayout = buildWrappedSplitCell(
+        row.left,
+        leftWidth,
+        lineNumberDigits,
+        showLineNumbers,
+        leftPrefix.text.length,
+        theme,
+      );
+      const rightLayout = buildWrappedSplitCell(
+        row.right,
+        rightWidth,
+        lineNumberDigits,
+        showLineNumbers,
+        rightPrefix.text.length,
+        theme,
+      );
+      const leftContentWidth = Math.max(
+        0,
+        leftWidth - leftPrefix.text.length - leftLayout.gutterWidth,
+      );
+      const rightContentWidth = Math.max(
+        0,
+        rightWidth - rightPrefix.text.length - rightLayout.gutterWidth,
+      );
+      const visualLineCount = Math.max(leftLayout.lines.length, rightLayout.lines.length);
+
+      baseRow = (
+        <box id={anchorId} style={{ width: "100%", flexDirection: "column" }}>
+          {Array.from({ length: visualLineCount }, (_, index) => {
+            const leftLine = leftLayout.lines[index] ?? {
+              gutterText: " ".repeat(leftLayout.gutterWidth),
+              spans: [],
+            };
+            const rightLine = rightLayout.lines[index] ?? {
+              gutterText: " ".repeat(rightLayout.gutterWidth),
+              spans: [],
+            };
+
+            return (
+              <box
+                key={`${row.key}:wrap:${index}`}
+                style={{ width: "100%", height: 1, flexDirection: "row" }}
+                onMouseMove={() => onHoverRow?.(row.key)}
+              >
+                <box style={{ width: "100%", height: 1 }}>
+                  <text>
+                    {renderWrappedSplitCellLine(
+                      leftLine,
+                      leftLayout.palette,
+                      leftContentWidth,
+                      theme,
+                      `${row.key}:left:${index}`,
+                      leftPrefix,
+                    )}
+                    {renderWrappedSplitCellLine(
+                      rightLine,
+                      rightLayout.palette,
+                      rightContentWidth,
+                      theme,
+                      `${row.key}:right:${index}`,
+                      rightPrefix,
+                    )}
+                  </text>
+                </box>
+              </box>
+            );
+          })}
+        </box>
+      );
+    }
+  } else if (row.type === "stack-line") {
+    const contentWidth = width;
+    // CHUNK: staging cursor rail overrides the kind rail color; range bg repaints the rail cell too
+    const prefix = {
+      text: marker(),
+      fg: lineCursorColor ?? stackRailColor(row.cell.kind, theme, selected),
+      bg: lineRangeBg ?? theme.panel,
+    };
+
+    if (!wrapLines) {
+      baseRow = (
+        <box
+          id={anchorId}
+          style={{ width: "100%", height: 1, flexDirection: "row" }}
+          onMouseMove={() => onHoverRow?.(row.key)}
+        >
+          <box style={{ width: "100%", height: 1 }}>
+            <text>
+              {renderStackCell(
+                row.cell,
+                contentWidth,
+                lineNumberDigits,
+                showLineNumbers,
+                theme,
+                `${row.key}:stack`,
+                codeHorizontalOffset,
+                prefix,
+                lineRangeBg,
+              )}
+            </text>
+          </box>
+        </box>
+      );
+    } else {
+      const layout = buildWrappedStackCell(
+        row.cell,
+        contentWidth,
+        lineNumberDigits,
+        showLineNumbers,
+        prefix.text.length,
+        theme,
+      );
+      const wrappedContentWidth = Math.max(
+        0,
+        contentWidth - prefix.text.length - layout.gutterWidth,
+      );
+
+      baseRow = (
+        <box id={anchorId} style={{ width: "100%", flexDirection: "column" }}>
+          {layout.lines.map((line, index) => (
+            <box
+              key={`${row.key}:wrap:${index}`}
+              style={{ width: "100%", height: 1, flexDirection: "row" }}
+              onMouseMove={() => onHoverRow?.(row.key)}
+            >
+              <box style={{ width: "100%", height: 1 }}>
+                <text>
+                  {renderWrappedStackCellLine(
+                    line,
+                    layout.palette,
+                    wrappedContentWidth,
+                    theme,
+                    `${row.key}:stack:${index}`,
+                    prefix,
+                    // CHUNK: cursor rail + range bg span the row's full wrapped height
+                    lineRangeBg,
+                  )}
+                </text>
+              </box>
+            </box>
+          ))}
+        </box>
+      );
+    }
+  } else {
+    baseRow = (
+      <box style={{ width: "100%", height: 1 }}>
+        <text fg={theme.muted}>Unsupported row.</text>
+      </box>
+    );
+  }
+
+  return baseRow;
+}
+
+// CHUNK: copy-selection and note-related props excised from DiffRowViewProps
+// CHUNK: lineCursorColor/lineRangeBg added — per-row staging cursor rail and range background
+export interface DiffRowViewProps {
+  row: DiffRow;
+  width: number;
+  lineNumberDigits: number;
+  showLineNumbers: boolean;
+  showHunkHeaders: boolean;
+  wrapLines: boolean;
+  codeHorizontalOffset: number;
+  theme: AppTheme;
+  selected: boolean;
+  anchorId?: string;
+  onHoverRow?: (rowKey: string) => void;
+  onToggleGap?: (gapKey: string) => void;
+  /** CHUNK: when set, this row is the staging cursor row — the leading rail cell is painted
+   *  in this color across the row's full (possibly wrapped) height. Stack + header rows only. */
+  lineCursorColor?: string;
+  /** CHUNK: when set, overrides the row's background — all cells including the line-number
+   *  gutter and wrapped continuation lines. Stack + header rows only. */
+  lineRangeBg?: string;
+}
+
+/**
+ * Render one diff row, memoized to avoid unnecessary rerenders.
+ *
+ * The comparator checks every handler by reference, so callers (PierreDiffView) must pass
+ * identity-stable callbacks — e.g. one shared onHoverRow that receives the row key — or the memo
+ * silently degrades to re-rendering every visible row per parent render.
+ */
+export const DiffRowView = memo(
+  function DiffRowViewComponent({
+    row,
+    width,
+    lineNumberDigits,
+    showLineNumbers,
+    showHunkHeaders,
+    wrapLines,
+    codeHorizontalOffset,
+    theme,
+    selected,
+    anchorId,
+    onHoverRow,
+    onToggleGap,
+    // CHUNK: staging cursor/range props threaded through
+    lineCursorColor,
+    lineRangeBg,
+  }: DiffRowViewProps) {
+    return renderRow(
+      row,
+      width,
+      lineNumberDigits,
+      showLineNumbers,
+      showHunkHeaders,
+      wrapLines,
+      codeHorizontalOffset,
+      theme,
+      selected,
+      anchorId,
+      onHoverRow,
+      onToggleGap,
+      lineCursorColor,
+      lineRangeBg,
+    );
+  },
+  (previous, next) => {
+    return (
+      previous.row === next.row &&
+      previous.width === next.width &&
+      previous.lineNumberDigits === next.lineNumberDigits &&
+      previous.showLineNumbers === next.showLineNumbers &&
+      previous.showHunkHeaders === next.showHunkHeaders &&
+      previous.wrapLines === next.wrapLines &&
+      previous.codeHorizontalOffset === next.codeHorizontalOffset &&
+      previous.theme === next.theme &&
+      previous.selected === next.selected &&
+      previous.anchorId === next.anchorId &&
+      previous.onHoverRow === next.onHoverRow &&
+      previous.onToggleGap === next.onToggleGap &&
+      // CHUNK: staging cursor/range props participate in the exhaustive comparator
+      previous.lineCursorColor === next.lineCursorColor &&
+      previous.lineRangeBg === next.lineRangeBg
+    );
+  },
+);

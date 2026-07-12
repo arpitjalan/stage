@@ -1,5 +1,5 @@
 import { getFiletypeFromFileName } from "@pierre/diffs";
-import { createHunkDiffFilesFromPatch, type HunkDiffFile } from "hunkdiff/opentui";
+import { createHunkDiffFilesFromPatch, type HunkDiffFile } from "../hunkdiff/opentui";
 import { DIFF_PREFIX_ARGS, runGitText } from "./gitRunner";
 import type { StatusEntry } from "./types";
 

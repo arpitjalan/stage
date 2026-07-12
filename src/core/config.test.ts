@@ -74,11 +74,17 @@ describe("config", () => {
   });
 
   test("diffContext / scrollSpeed / confirmOnQuit round-trip and validate", async () => {
-    await saveConfig({ diffContext: 0, scrollSpeed: 5, confirmOnQuit: true });
+    await saveConfig({
+      diffContext: 0,
+      scrollSpeed: 5,
+      confirmOnQuit: true,
+      transparentBackground: true,
+    });
     const loaded = await loadConfig();
     expect(loaded.diffContext).toBe(0); // 0 is a valid value, not "missing"
     expect(loaded.scrollSpeed).toBe(5);
     expect(loaded.confirmOnQuit).toBe(true);
+    expect(loaded.transparentBackground).toBe(true);
     // Non-integers, out-of-range, and wrong types all fall back to defaults.
     fs.writeFileSync(
       configPath(),

@@ -185,6 +185,28 @@ test("scroll speed changes how far j scrolls the diff pane", async () => {
   expect(harness.screen()).toContain("line009");
 });
 
+test("transparency toggles and persists", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("Transparency");
+  for (let i = 0; i < 7; i += 1) {
+    await harness.press("j"); // down to the Transparency row
+  }
+  await harness.press("l"); // off → on
+  await harness.waitForText("on");
+  expect(JSON.parse(fs.readFileSync(configPath(), "utf8")).transparentBackground).toBe(true);
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  // The app still renders (chrome now paints nothing behind panels); content
+  // colors are invisible to char frames, so persistence + liveness is the
+  // assertable surface here.
+  await harness.waitForText("[2] Files");
+});
+
 test("theme cycling applies live and persists the id", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);

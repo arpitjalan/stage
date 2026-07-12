@@ -1,5 +1,5 @@
 import { PANEL_DEFS } from "../panels";
-import type { HunkDiffFile } from "hunkdiff/opentui";
+import type { HunkDiffFile } from "../../hunkdiff/opentui";
 import { loadCommitDetails, loadCommits } from "../../core/commits";
 import {
   loadCommitPatch,

@@ -17,6 +17,7 @@ export type SettingsRowId =
   | "diffContext"
   | "scrollSpeed"
   | "confirmOnQuit"
+  | "transparentBackground"
   | "keybinds";
 
 export interface SettingsRow {
@@ -51,6 +52,7 @@ export interface InitialSettings {
   diffContext: number;
   scrollSpeed: number;
   confirmOnQuit: boolean;
+  transparentBackground: boolean;
 }
 
 /**
@@ -71,6 +73,7 @@ export function useSettings(
   const diffContext = useSettingState(initial.diffContext);
   const scrollSpeed = useSettingState(initial.scrollSpeed);
   const confirmOnQuit = useSettingState(initial.confirmOnQuit);
+  const transparentBackground = useSettingState(initial.transparentBackground);
 
   // The single source for the settings rows this render: the modal renders
   // it, the keyboard gate derives its row count from it, and cycle() switches
@@ -104,6 +107,12 @@ export function useSettings(
       cyclable: true,
     },
     {
+      id: "transparentBackground",
+      label: "Transparency",
+      value: transparentBackground.value ? "on" : "off",
+      cyclable: true,
+    },
+    {
       id: "keybinds",
       label: "Keybinds",
       value:
@@ -124,8 +133,8 @@ export function useSettings(
       const index = Math.max(0, ids.indexOf(theme.ref.current.id));
       const nextId = ids[(index + direction + ids.length) % ids.length]!;
       theme.set(resolveChunkTheme(nextId));
-      // Staging can't be open while settings is (staging isolates the keymap);
-      // if that ever changes, re-highlight the open editor here.
+      // The renderer re-highlights reactively from its theme prop, so a
+      // theme switch needs no manual re-highlight anywhere.
       void saveConfig({ theme: nextId }).catch(onSaveError);
     } else if (row.id === "diffLayout") {
       const index = DIFF_LAYOUTS.indexOf(diffLayout.ref.current);
@@ -166,6 +175,10 @@ export function useSettings(
       const next = !confirmOnQuit.ref.current;
       confirmOnQuit.set(next);
       void saveConfig({ confirmOnQuit: next }).catch(onSaveError);
+    } else if (row.id === "transparentBackground") {
+      const next = !transparentBackground.ref.current;
+      transparentBackground.set(next);
+      void saveConfig({ transparentBackground: next }).catch(onSaveError);
     }
   };
 
@@ -177,6 +190,7 @@ export function useSettings(
     diffContext,
     scrollSpeed,
     confirmOnQuit,
+    transparentBackground,
     rows,
     cycle,
   };

@@ -81,6 +81,7 @@ Press `?` in the app for the always-current reference. Highlights:
   "diffContext": 3,
   "scrollSpeed": 2,
   "confirmOnQuit": false,
+  "transparentBackground": false,
   "keys": {
     "files.stage": "x",
     "global.quit": "<c-q>",
@@ -92,9 +93,9 @@ Press `?` in the app for the always-current reference. Highlights:
 
 Press `,` in the app for the settings modal: switch the theme (applies live,
 previewing each one), the diff layout, line wrapping, the sidebar width, diff
-context, scroll speed, and quit confirmation — all persisted back to
-config.json. `wrap` folds long lines onto continuation rows in the staging
-editor and commit bodies instead of clipping them (on by default; set it to
+context, scroll speed, quit confirmation, and background transparency — all
+persisted back to config.json. `wrap` folds long lines onto continuation rows everywhere — diff views,
+the staging editor, and commit bodies — instead of clipping them (on by default; set it to
 false for lazygit-style clipping).
 `diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
 or `"stack"`. `sidebarWidth` is a fraction of the terminal width (lazygit's
@@ -104,7 +105,10 @@ presets, hand-edited values in between are kept. `diffContext` (0–12, default
 staging editor always uses git's default, since its patches feed `git apply`.
 `scrollSpeed` (1–10, default 2) is how many rows `j`/`k` scrolls the diff pane.
 `confirmOnQuit` gates `q` behind a confirm (ctrl+c always quits immediately).
-`XDG_CONFIG_HOME` is honored for the config location.
+`transparentBackground` stops painting the chrome's neutral surfaces so your
+terminal's own background (and its opacity/blur) shows through — diff row
+tints, selection highlights, and modals stay opaque for readability. `XDG_CONFIG_HOME` is honored for the
+config location.
 
 `--theme <id>` on the command line takes precedence. Any of the ~60 bundled theme ids
 work (`github-dark-default` is the default): `github-{dark,light}-default`,
@@ -135,7 +139,8 @@ src/ui     App orchestrator, keymap table, theme derivation, panels,
 src/lib    color math and terminal-cell text helpers
 ```
 
-Diff rendering is hunk's, embedded via its public `hunkdiff/opentui` components.
+Diff rendering is hunk's, vendored into `src/hunkdiff` (MIT, attribution in
+file headers) so chunk can extend it — first use: full background transparency.
 Everything that *mutates* a repo shells out to the git binary through one serialized
 queue; partial staging works by building minimal unified diffs and piping them to
 `git apply --cached [--reverse]`.

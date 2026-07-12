@@ -75,7 +75,7 @@ export function ModalFrame({
           zIndex: 60,
           border: true,
           borderColor,
-          backgroundColor: theme.panel,
+          backgroundColor: theme.surface,
           flexDirection: "column",
           paddingLeft: 1,
           paddingRight: 1,

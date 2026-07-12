@@ -1,0 +1,44 @@
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+export { parseDiffFromFile, parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
+export { HUNK_DIFF_THEME_NAMES, type HunkDiffThemeName } from "./themes";
+// CHUNK: expose theme resolution so the host app can pass modified theme
+// objects (transparent surfaces) through the components' theme prop.
+export { resolveTheme, withTransparentSurfaces } from "../ui/themes";
+export type { AppTheme } from "../ui/themes/types";
+export { HunkDiffBody } from "./HunkDiffBody";
+export { HunkDiffFileHeader } from "./HunkDiffFileHeader";
+export { HunkDiffView } from "./HunkDiffView";
+export { HunkFileNav } from "./HunkFileNav";
+export { HunkReviewStream } from "./HunkReviewStream";
+export { countHunkDiffStats, createHunkDiffFile, createHunkDiffFilesFromPatch } from "./model";
+// CHUNK: staging surface — chunk's staging editor renders through the row primitives
+// directly (cursor on our own PatchRow model), so the pieces below are public here.
+export { toInternalDiffFile } from "./model";
+export { DiffRowView } from "../ui/diff/renderRows";
+export {
+  buildStackRows,
+  type DiffRow,
+  type HighlightedDiffCode,
+  type StackLineCell,
+} from "../ui/diff/pierre";
+export { useHighlightedDiff } from "../ui/diff/useHighlightedDiff";
+export {
+  measureDiffSectionGeometry,
+  type DiffSectionGeometry,
+} from "../ui/diff/diffSectionGeometry";
+export { findMaxLineNumber } from "../ui/diff/codeColumns";
+// The internal review-file model that buildStackRows/measureDiffSectionGeometry consume
+// (produced by toInternalDiffFile), aliased to avoid clashing with consumer DiffFile types.
+export type { DiffFile as InternalDiffFile } from "../core/types";
+export type {
+  HunkDiffBodyProps,
+  HunkDiffFile,
+  HunkDiffFileHeaderProps,
+  HunkDiffFileInput,
+  HunkDiffLayout,
+  HunkDiffSelection,
+  HunkDiffStats,
+  HunkDiffViewProps,
+  HunkFileNavProps,
+  HunkReviewStreamProps,
+} from "./types";

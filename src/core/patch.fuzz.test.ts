@@ -11,6 +11,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DIFF_PREFIX_ARGS, runGit, runGitText } from "./gitRunner";
+import {
+  buildStackRows,
+  createHunkDiffFilesFromPatch,
+  resolveTheme,
+  toInternalDiffFile,
+} from "../hunkdiff/opentui";
+import { buildPatchRows } from "../ui/lib/patchLayout";
 import { buildSelectionPatch, parsePatch, type HunkSelection, type ParsedPatch } from "./patch";
 
 /** Deterministic PRNG so failures reproduce (log the seed on failure). */
@@ -88,11 +95,77 @@ function expectedIndexContent(
   return output.length === 0 ? "" : `${output.join("\n")}\n`;
 }
 
+// One pre-resolved theme shared by every iteration; highlighting is skipped (null) so the
+// alignment check stays cheap enough to run inside the fuzz loop.
+const ROW_MAP_THEME = resolveTheme(undefined, null);
+
+/**
+ * Staging-migration invariant: hunkdiff's buildStackRows for the same patch text, with
+ * `collapsed` gap rows excluded, must align 1:1 with chunk's buildPatchRows — same
+ * hunk indexes, matching line kinds (context/add→addition/del→deletion), and identical
+ * old/new line numbers (absent on their side ↔ null on ours). Collapsed rows are pure
+ * inter-hunk gap markers (see src/hunkdiff/stagingRowMap.test.ts) and are skipped.
+ */
+let alignmentChecks = 0;
+
+function assertStackRowAlignment(iteration: number, patchText: string, parsed: ParsedPatch) {
+  alignmentChecks += 1;
+  const patchRows = buildPatchRows(parsed);
+  const files = createHunkDiffFilesFromPatch(patchText, `fuzz-${iteration}`);
+  if (files.length !== 1) {
+    throw new Error(`iteration ${iteration}: expected 1 renderer file, got ${files.length}`);
+  }
+  const internal = toInternalDiffFile(files[0]!);
+  const aligned = buildStackRows(internal, null, ROW_MAP_THEME).filter(
+    (row) => row.type !== "collapsed",
+  );
+
+  const fail = (index: number, detail: string) => {
+    throw new Error(`iteration ${iteration}: row map divergence at row ${index}: ${detail}`);
+  };
+
+  if (aligned.length !== patchRows.length) {
+    fail(-1, `length ${aligned.length} !== ${patchRows.length}`);
+  }
+  for (const [index, patchRow] of patchRows.entries()) {
+    const diffRow = aligned[index]!;
+    if (patchRow.type === "hunk") {
+      if (diffRow.type !== "hunk-header" || diffRow.hunkIndex !== patchRow.hunkIndex) {
+        fail(index, `expected hunk-header #${patchRow.hunkIndex}, got ${diffRow.type}`);
+      }
+      continue;
+    }
+    if (diffRow.type !== "stack-line") {
+      fail(index, `expected stack-line, got ${diffRow.type}`);
+      continue;
+    }
+    const expectedKind =
+      patchRow.kind === "add" ? "addition" : patchRow.kind === "del" ? "deletion" : "context";
+    if (diffRow.hunkIndex !== patchRow.hunkIndex || diffRow.cell.kind !== expectedKind) {
+      fail(
+        index,
+        `expected ${expectedKind} in hunk ${patchRow.hunkIndex}, got ${diffRow.cell.kind} in hunk ${diffRow.hunkIndex}`,
+      );
+    }
+    if (
+      (diffRow.cell.oldLineNumber ?? null) !== patchRow.oldNo ||
+      (diffRow.cell.newLineNumber ?? null) !== patchRow.newNo
+    ) {
+      fail(
+        index,
+        `line numbers ${diffRow.cell.oldLineNumber}/${diffRow.cell.newLineNumber} !== ${patchRow.oldNo}/${patchRow.newNo}`,
+      );
+    }
+  }
+}
+
 function randomFile(rand: () => number, lineCount: number) {
   return (
     Array.from(
       { length: lineCount },
-      (_, index) => `line-${index}-${Math.floor(rand() * 1000)}`,
+      // ~1 in 7 lines is blank: parsePatch has a dedicated empty-context
+      // branch and Pierre parses blank lines too — the row map must agree.
+      (_, index) => (rand() < 0.15 ? "" : `line-${index}-${Math.floor(rand() * 1000)}`),
     ).join("\n") + "\n"
   );
 }
@@ -107,7 +180,8 @@ function mutate(rand: () => number, content: string): string {
     if (kind < 0.4 && lines.length > 2) {
       lines.splice(at, 1); // delete
     } else if (kind < 0.7) {
-      lines.splice(at, 0, `inserted-${Math.floor(rand() * 1000)}`); // insert
+      // Occasionally insert a blank line (same empty-line parser concern).
+      lines.splice(at, 0, rand() < 0.15 ? "" : `inserted-${Math.floor(rand() * 1000)}`); // insert
     } else {
       lines[at] = `changed-${Math.floor(rand() * 1000)}`; // modify
     }
@@ -137,6 +211,9 @@ describe("patch engine fuzz (seeded)", () => {
       if (!parsed || parsed.hunks.length === 0) {
         continue; // mutation happened to be a no-op
       }
+
+      // Staging-migration row-map invariant, checked on every fuzz-generated patch.
+      assertStackRowAlignment(iteration, raw, parsed);
 
       // Random subset of changed lines across all hunks.
       const selections: HunkSelection[] = parsed.hunks.map((hunk, hunkIndex) => ({
@@ -174,6 +251,8 @@ describe("patch engine fuzz (seeded)", () => {
       // Reset for the next iteration.
       await git(["reset", "-q", "--hard", "HEAD"]);
     }
-    expect(true).toBe(true);
+    // The loop can `continue` past no-op mutations; a green run must still
+    // prove the row-map invariant was actually exercised.
+    expect(alignmentChecks).toBeGreaterThan(10);
   });
 });

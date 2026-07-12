@@ -2,7 +2,11 @@
 // license), src/ui/themes.ts. chunk keeps the same theme ids as hunkdiff/opentui so the
 // app chrome and the embedded diff renderer always agree on colors.
 
-import type { HunkDiffThemeName } from "hunkdiff/opentui";
+import {
+  resolveTheme as resolveHunkTheme,
+  withTransparentSurfaces as hunkTransparentSurfaces,
+  type AppTheme,
+} from "../hunkdiff/opentui";
 import { blendHex, contrastRatio, relativeLuminance } from "../lib/color";
 import {
   BUNDLED_SHIKI_THEME_BACKGROUNDS,
@@ -25,10 +29,11 @@ const FALLBACK_DIFF_COLORS = {
 /** Everything chunk's own chrome (panels, lists, footer, modals) needs from a theme. */
 export interface ChunkTheme {
   id: BundledShikiThemeId;
-  /** Theme id handed to hunkdiff/opentui components. */
-  diffTheme: HunkDiffThemeName;
   background: string;
   panel: string;
+  /** Always-opaque panel color: overlays (modals) must never be see-through,
+   *  even when transparentBackground clears `panel` itself. */
+  surface: string;
   panelAlt: string;
   border: string;
   accent: string;
@@ -144,9 +149,9 @@ function buildTheme(themeId: BundledShikiThemeId): ChunkTheme {
 
   return {
     id: themeId,
-    diffTheme: themeId,
     background,
     panel,
+    surface: panel,
     panelAlt,
     border,
     accent: modified,
@@ -175,6 +180,28 @@ export function resolveChunkTheme(requested?: string): ChunkTheme {
     THEME_CACHE.set(themeId, theme);
   }
   return theme;
+}
+
+/**
+ * The hunk treatment for translucent terminals: neutral surfaces stop being
+ * painted so the terminal background (and its opacity) shows through, while
+ * everything SEMANTIC stays: diff row tints (addedBg/removedBg/cursorBg),
+ * selection highlight (panelAlt), and the opaque modal surface. Foregrounds
+ * are untouched — the user picks a base theme that suits their terminal.
+ */
+export function withTransparentSurfaces(theme: ChunkTheme): ChunkTheme {
+  return { ...theme, background: "transparent", panel: "transparent" };
+}
+
+/**
+ * The theme object handed to the vendored diff renderer. Resolved from the
+ * same id as the chrome theme so they can never disagree; `transparent`
+ * applies hunk's own surface swap so the main-pane diffs match the chrome's
+ * transparency.
+ */
+export function resolveDiffTheme(themeId: BundledShikiThemeId, transparent: boolean): AppTheme {
+  const resolved = resolveHunkTheme(themeId, null);
+  return transparent ? hunkTransparentSurfaces(resolved) : resolved;
 }
 
 export function availableThemeIds(): readonly string[] {

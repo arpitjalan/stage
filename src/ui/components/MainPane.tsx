@@ -1,5 +1,5 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { HunkReviewStream } from "hunkdiff/opentui";
+import { HunkReviewStream, type AppTheme } from "../../hunkdiff/opentui";
 import { memo, useEffect, useMemo, type RefObject } from "react";
 import { fitText, padText, wrapText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
@@ -53,6 +53,7 @@ function SectionLabel({
 function MainPaneComponent({
   content,
   diffLayout,
+  diffTheme,
   focused,
   scrollRef,
   theme,
@@ -62,11 +63,13 @@ function MainPaneComponent({
 }: {
   content: BrowseContent;
   diffLayout: "split" | "stack";
+  /** Resolved hunkdiff theme object (transparency already applied). */
+  diffTheme: AppTheme;
   focused: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   theme: ChunkTheme;
   width: number;
-  /** Wrap prose (commit bodies) instead of clipping. */
+  /** Wrap long lines (diff rows via the renderer, commit bodies here). */
   wrap?: boolean;
   onFocus: () => void;
 }) {
@@ -116,11 +119,12 @@ function MainPaneComponent({
                   files={section.files}
                   layout={diffLayout}
                   width={contentWidth}
-                  theme={theme.diffTheme}
+                  theme={diffTheme}
                   showFileHeaders={true}
                   showFileSeparators={true}
                   showLineNumbers={true}
                   showHunkHeaders={true}
+                  wrapLines={wrap}
                 />
               </box>
             ))
@@ -159,11 +163,12 @@ function MainPaneComponent({
               files={content.files}
               layout={diffLayout}
               width={contentWidth}
-              theme={theme.diffTheme}
+              theme={diffTheme}
               showFileHeaders={true}
               showFileSeparators={true}
               showLineNumbers={true}
               showHunkHeaders={true}
+              wrapLines={wrap}
             />
           </>
         ) : null}

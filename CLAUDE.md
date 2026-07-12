@@ -68,21 +68,23 @@ Three layers; the boundary rules matter more than the file list:
     renderer (SidePanels), a `buildMainContent` case, and its own key rows if
     it has panel-specific actions.
   - `components/` are **presentation-only** (never import mutations). All modals
-    render inside the shared `ModalFrame`; read-only diffs render through hunk's
-    published `hunkdiff/opentui` components; the staging editor (`PatchEditor`) is
-    custom because those components are read-only; the four list panels are thin
-    wrappers (row renderer only) around the registry-driven `ListPanel`.
-    `PaneErrorBoundary` (the one class component — boundaries have no hook form)
-    wraps the sidebar, the main slot, and the modal group in App.tsx so a
-    render/effect crash degrades to an inline fallback (both phases proven in
-    test/errorBoundary.test.tsx); `resetKey` retries on content change, the
-    keyboard keeps working (dispatch lives outside every boundary — including
-    the gate-level escape that closes a CRASHED commit/input modal whose inline
-    handlers are gone), and the process-level crash handler in main.tsx remains
-    for everything else (the Footer is deliberately unwrapped: it renders the
-    error surface itself).
+    render inside the shared `ModalFrame`. ALL diffs — read views and the
+    staging editor (`StagingPane`) — render through `src/hunkdiff`; the staging
+    cursor/selection map positionally onto its row stream (see the invariant
+    below). The four list panels are thin wrappers (row renderer only) around
+    the registry-driven `ListPanel`. `PaneErrorBoundary` (the one class
+    component) wraps the sidebar, main slot, and modal group: crashes degrade
+    to an inline fallback, `resetKey` retries on content change, and keyboard
+    dispatch lives outside every boundary (the modal gate's escape closes a
+    crashed commit/input modal). The Footer is unwrapped — it renders the
+    error surface itself.
   Modals are one discriminated-union slot (`ActiveModal` in `controllers/context.ts`)
   — two modals at once is unrepresentable, and the keyboard has exactly one gate.
+- **`src/hunkdiff`** — the diff renderer, vendored from hunk @059dd13 (MIT;
+  attribution header on every file, local changes marked `// CHUNK:`, upstream
+  layout preserved, their tests run in our suite). Sits outside the
+  three-layer rule: core/diffs.ts uses its patch parsing, src/ui renders its
+  components.
 - **`src/lib`** — pure helpers (color math, terminal-cell text measurement).
 
 ## Invariants that span files
@@ -116,10 +118,15 @@ Three layers; the boundary rules matter more than the file list:
   input), and all panel actions operate on the NARROWED lists. Shifted letters are `{ char, shift: true }`;
   matchKeySpec keeps them distinct from their plain twins. Modal-local keys
   (confirm y/n, help close) stay fixed matchers by design.
-- **Set `language` on every `HunkDiffFile`** (`patchToDiffFiles` does); hunkdiff
-  doesn't infer it. The staging editor highlights through the same
-  `languageForPath` (→ `tokenizePatchRows` in ui/lib/highlight.ts) and silently
-  falls back to plain text when the language is unknown.
+- **Set `language` on every `HunkDiffFile`** (`patchToDiffFiles` does); the
+  renderer doesn't infer it. All highlighting — read views and the staging
+  editor — happens inside the vendored renderer's async `useHighlightedDiff`
+  hook, silently falling back to plain text when the language is unknown.
+- **Staging row alignment**: the staging cursor operates on `PatchRow[]`
+  (ui/lib/patchLayout.ts), mapped positionally onto `buildStackRows` with
+  `collapsed` rows filtered. Enforced by stagingRowMap.test.ts, fuzzer
+  assertions, and a load-time check in ui/lib/stagingView.ts — never bypass
+  the guarded mapping.
 - Theme ids are hunkdiff's Shiki ids; the chrome palette derives in `theme.ts`
   from `themeData.ts` tables ported from hunk (MIT — keep the attribution
   comments).

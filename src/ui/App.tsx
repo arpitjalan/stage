@@ -41,7 +41,7 @@ import { HelpModal } from "./components/HelpModal";
 import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
 import { CommitModal, ConfirmModal, InputModal, MenuModal } from "./components/Modals";
-import { StagingPane } from "./components/PatchEditor";
+import { StagingPane } from "./components/StagingPane";
 import { SettingsModal } from "./components/SettingsModal";
 import {
   BranchesPanel,
@@ -77,7 +77,7 @@ import {
   type KeySpec,
   type PanelId,
 } from "./keys";
-import type { ChunkTheme } from "./theme";
+import { resolveDiffTheme, withTransparentSurfaces, type ChunkTheme } from "./theme";
 
 // Settings modal-local cycle keys, fixed by design (like confirm y/n).
 const SETTINGS_PREV: KeySpec[] = [{ char: "h" }, { special: "left" }];
@@ -134,6 +134,7 @@ export function App({
   initialDiffContext = DEFAULT_DIFF_CONTEXT,
   initialScrollSpeed = DEFAULT_SCROLL_SPEED,
   initialConfirmOnQuit = false,
+  initialTransparentBackground = false,
   keyOverrideCount = 0,
   onQuit,
 }: {
@@ -150,6 +151,8 @@ export function App({
   initialScrollSpeed?: number;
   /** Ask before quitting on q (ctrl+c always quits immediately). */
   initialConfirmOnQuit?: boolean;
+  /** Stop painting neutral surfaces (terminal transparency shows through). */
+  initialTransparentBackground?: boolean;
   keyOverrideCount?: number;
   onQuit: () => void;
 }) {
@@ -228,11 +231,26 @@ export function App({
       diffContext: initialDiffContext,
       scrollSpeed: initialScrollSpeed,
       confirmOnQuit: initialConfirmOnQuit,
+      transparentBackground: initialTransparentBackground,
     },
     keyOverrideCount,
     reportError,
   );
-  const theme = settings.theme.value;
+  // The DISPLAYED theme: the transparency toggle is a view over the resolved
+  // theme, never baked into it — the cached theme objects stay pristine and
+  // the toggle applies live without re-resolving.
+  const theme = useMemo(
+    () =>
+      settings.transparentBackground.value
+        ? withTransparentSurfaces(settings.theme.value)
+        : settings.theme.value,
+    [settings.theme.value, settings.transparentBackground.value],
+  );
+  // Same id, same transparency, for the vendored diff renderer.
+  const diffTheme = useMemo(
+    () => resolveDiffTheme(settings.theme.value.id, settings.transparentBackground.value),
+    [settings.theme.value.id, settings.transparentBackground.value],
+  );
   const diffLayoutMode = settings.diffLayout.value;
   const wrapLines = settings.wrap.value;
   const diffContext = settings.diffContext.value;
@@ -387,7 +405,8 @@ export function App({
     viewportHeight: () => Math.max(1, stagingScrollRef.current?.viewport.height ?? 20),
     paneWidth: () => mainWidth,
     wrap: () => settings.wrap.ref.current,
-    themeId: () => settings.theme.ref.current.id,
+    diffTheme: () =>
+      resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
   });
 
   const commitCtl = useCommitController(ctx, {
@@ -1015,12 +1034,13 @@ export function App({
               cursor={staging.staging.cursor}
               anchor={staging.staging.anchor}
               path={staging.staging.path}
-              rows={staging.staging.rows}
-              tokens={staging.staging.tokens}
+              file={staging.staging.file}
+              rowCount={staging.staging.rows.length}
               wrap={wrapLines}
               scrollRef={stagingScrollRef}
               side={staging.staging.side}
               theme={theme}
+              diffTheme={diffTheme}
               width={mainWidth}
             />
           ) : mainContent.kind === "log" ? (
@@ -1038,6 +1058,7 @@ export function App({
             <MainPane
               content={mainContent}
               diffLayout={diffLayout}
+              diffTheme={diffTheme}
               wrap={wrapLines}
               focused={focus === "main"}
               scrollRef={mainScrollRef}
