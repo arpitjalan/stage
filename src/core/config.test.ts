@@ -10,7 +10,7 @@ let configDir: string;
 let previousXdg: string | undefined;
 
 beforeEach(() => {
-  configDir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-config-"));
+  configDir = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-config-"));
   previousXdg = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = configDir;
 });

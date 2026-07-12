@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, type RefObject } from "react";
 import { fitText, padText, wrapText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
 import { PaneShell } from "./PaneShell";
-import type { StageTheme } from "../theme";
+import type { ChunkTheme } from "../theme";
 
 /**
  * The content variants MainPane itself renders. The log variant is excluded at
@@ -35,7 +35,7 @@ function SectionLabel({
   width,
 }: {
   label: string;
-  theme: StageTheme;
+  theme: ChunkTheme;
   width: number;
 }) {
   return (
@@ -64,7 +64,7 @@ function MainPaneComponent({
   diffLayout: "split" | "stack";
   focused: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
-  theme: StageTheme;
+  theme: ChunkTheme;
   width: number;
   /** Wrap prose (commit bodies) instead of clipping. */
   wrap?: boolean;

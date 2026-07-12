@@ -84,6 +84,27 @@ test("enter keeps the filter; actions target the narrowed list; esc clears after
   await app.waitForText(".? notes.txt");
 });
 
+test("d (discard) under a filter can only destroy the visible file", async () => {
+  const app = await launchDirtyRepo();
+  await app.press("/");
+  await app.waitForText("enter apply");
+  await app.type("app");
+  await app.waitForGone(".? notes.txt");
+  await app.press("RETURN");
+  await app.waitForText("space stage/unstage");
+
+  // The destructive key targets the narrowed selection — this is the
+  // data-loss-shaped invariant, so it gets its own test.
+  await app.press("d");
+  await app.waitForText("Discard unstaged changes?");
+  await app.press("y");
+  await app.waitForText("discarded src/app.ts");
+  expect(app.repo.git("status --porcelain")).not.toContain("src/app.ts");
+  // The filtered-out untracked file survives untouched.
+  expect(app.repo.git("status --porcelain")).toContain("?? notes.txt");
+  expect(fs.existsSync(path.join(app.repo.root, "notes.txt"))).toBe(true);
+});
+
 test("a (toggle all) stages only the narrowed files, never hidden ones", async () => {
   const app = await launchDirtyRepo();
   await app.press("/");

@@ -1,7 +1,7 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
 import type { ReactNode, RefObject } from "react";
 import { scrollboxChrome } from "../lib/scroll";
-import type { StageTheme } from "../theme";
+import type { ChunkTheme } from "../theme";
 
 /**
  * The chrome every main-slot pane shares (MainPane, LogPane, StagingPane):
@@ -19,7 +19,7 @@ export function PaneShell({
   borderColor: string;
   header: ReactNode;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
-  theme: StageTheme;
+  theme: ChunkTheme;
   children: ReactNode;
   onMouseDown?: () => void;
 }) {

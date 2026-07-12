@@ -1,13 +1,58 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { memo, type RefObject } from "react";
 import type { Commit } from "../../core/types";
-import { fitText, padText } from "../../lib/text";
+import { fitText, measureTextWidth, padText } from "../../lib/text";
 import { useScrollRowIntoView } from "../lib/scroll";
 import { PaneShell } from "./PaneShell";
-import type { StageTheme } from "../theme";
+import type { ChunkTheme } from "../theme";
 
 /** Log-row cells outside the subject: selection marker + hash gap + date gap + margin. */
 const LOG_ROW_CHROME_W = 4;
+
+/** One commit row, memoized like ListRow: a cursor move repaints only the two
+ *  rows whose `selected` flag flipped, not the whole log. */
+const LogRow = memo(function LogRow({
+  commit,
+  contentWidth,
+  selected,
+  theme,
+}: {
+  commit: Commit;
+  contentWidth: number;
+  selected: boolean;
+  theme: ChunkTheme;
+}) {
+  // Cell measurement, not .length — width math must not assume ASCII (the
+  // rest of the codebase measures via measureTextWidth for the same reason).
+  const hashWidth = measureTextWidth(commit.shortHash);
+  const dateWidth = Math.min(16, measureTextWidth(commit.date));
+  const subjectWidth = Math.max(1, contentWidth - hashWidth - dateWidth - LOG_ROW_CHROME_W);
+  return (
+    <box
+      style={{
+        width: "100%",
+        height: 1,
+        flexDirection: "row",
+        backgroundColor: selected ? theme.panelAlt : theme.panel,
+      }}
+    >
+      <box
+        style={{
+          width: 1,
+          height: 1,
+          backgroundColor: selected ? theme.accent : theme.panel,
+        }}
+      />
+      <text>
+        <span fg={theme.modified}>{commit.shortHash}</span>
+        <span
+          fg={theme.text}
+        >{` ${padText(fitText(commit.subject, subjectWidth), subjectWidth)}`}</span>
+        <span fg={theme.muted}>{` ${fitText(commit.date, dateWidth)}`}</span>
+      </text>
+    </box>
+  );
+});
 
 /**
  * The branch-log view in the main-pane slot: a navigable commit list where
@@ -29,7 +74,7 @@ function LogPaneComponent({
   cursor: number;
   focused: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
-  theme: StageTheme;
+  theme: ChunkTheme;
   title: string;
   width: number;
   onFocus: () => void;
@@ -54,40 +99,15 @@ function LogPaneComponent({
       }
     >
       <box style={{ width: "100%", flexDirection: "column" }}>
-        {commits.map((commit, index) => {
-          const selected = focused && index === cursor;
-          const dateWidth = Math.min(16, commit.date.length);
-          const subjectWidth = Math.max(
-            1,
-            contentWidth - commit.shortHash.length - dateWidth - LOG_ROW_CHROME_W,
-          );
-          return (
-            <box
-              key={commit.hash}
-              style={{
-                width: "100%",
-                height: 1,
-                flexDirection: "row",
-                backgroundColor: selected ? theme.panelAlt : theme.panel,
-              }}
-            >
-              <box
-                style={{
-                  width: 1,
-                  height: 1,
-                  backgroundColor: selected ? theme.accent : theme.panel,
-                }}
-              />
-              <text>
-                <span fg={theme.modified}>{commit.shortHash}</span>
-                <span
-                  fg={theme.text}
-                >{` ${padText(fitText(commit.subject, subjectWidth), subjectWidth)}`}</span>
-                <span fg={theme.muted}>{` ${fitText(commit.date, dateWidth)}`}</span>
-              </text>
-            </box>
-          );
-        })}
+        {commits.map((commit, index) => (
+          <LogRow
+            key={commit.hash}
+            commit={commit}
+            contentWidth={contentWidth}
+            selected={focused && index === cursor}
+            theme={theme}
+          />
+        ))}
       </box>
     </PaneShell>
   );

@@ -11,7 +11,7 @@ import {
 import { detectRepo } from "./core/repo";
 import { App } from "./ui/App";
 import { setKeyOverrides } from "./ui/keys";
-import { availableThemeIds, resolveStageTheme } from "./ui/theme";
+import { availableThemeIds, resolveChunkTheme } from "./ui/theme";
 
 function parseArgs(argv: string[]) {
   const args = { theme: undefined as string | undefined, help: false };
@@ -27,10 +27,10 @@ function parseArgs(argv: string[]) {
   return args;
 }
 
-const HELP_TEXT = `stage — a lazygit-style git TUI with hunk's diff rendering
+const HELP_TEXT = `chunk — a lazygit-style git TUI with hunk's diff rendering
 
 Usage:
-  stage [--theme <id>]
+  chunk [--theme <id>]
 
 Options:
   --theme, -t <id>   Any hunkdiff theme id (default: github-dark-default)
@@ -48,19 +48,19 @@ async function main() {
 
   const repo = await detectRepo(process.cwd());
   if (!repo) {
-    process.stderr.write("stage: not a git repository (run inside a work tree)\n");
+    process.stderr.write("chunk: not a git repository (run inside a work tree)\n");
     process.exit(1);
   }
 
   const config = await loadConfig();
-  const theme = resolveStageTheme(args.theme ?? config.theme);
+  const theme = resolveChunkTheme(args.theme ?? config.theme);
 
   // A silently misapplied keymap is worse than not starting: refuse to run
   // with a key config we don't understand (lazygit does the same).
   const keyErrors = setKeyOverrides(config.keys ?? {});
   if (keyErrors.length > 0) {
     process.stderr.write(
-      `stage: invalid "keys" in config.json\n${keyErrors.map((error) => `  - ${error}`).join("\n")}\n`,
+      `chunk: invalid "keys" in config.json\n${keyErrors.map((error) => `  - ${error}`).join("\n")}\n`,
     );
     process.exit(1);
   }
@@ -102,7 +102,7 @@ async function main() {
       // Already broken; exiting is all that matters now.
     }
     process.stderr.write(
-      `stage crashed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+      `chunk crashed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
     );
     process.exit(1);
   };
@@ -126,6 +126,6 @@ async function main() {
 }
 
 await main().catch((error) => {
-  process.stderr.write(`stage: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.stderr.write(`chunk: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exit(1);
 });

@@ -1,6 +1,5 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
-import { statusCounts } from "../../core/status";
 import type {
   Branch,
   Commit,
@@ -10,7 +9,7 @@ import type {
   StatusModel,
 } from "../../core/types";
 import { PANEL_DEFS, panelHotkey, type ListPanelId, type PanelItems } from "../panels";
-import type { StageTheme } from "../theme";
+import type { ChunkTheme } from "../theme";
 import { Panel, PanelMessage, SelectableList } from "./Panel";
 
 interface ListPanelProps<T> {
@@ -21,7 +20,7 @@ interface ListPanelProps<T> {
   filterQuery: string;
   filterEditing: boolean;
   onFilterInput: (value: string) => void;
-  theme: StageTheme;
+  theme: ChunkTheme;
   width: number;
   onFocus: () => void;
   onSelect: (index: number) => void;
@@ -54,7 +53,7 @@ function trackGlyphs(track: Branch["track"]) {
 }
 
 /** Status color for one porcelain letter code, mirroring hunk's file badges. */
-function statusCharColor(char: string, theme: StageTheme) {
+function statusCharColor(char: string, theme: ChunkTheme) {
   switch (char) {
     case "A":
     case "?":
@@ -73,6 +72,7 @@ function statusCharColor(char: string, theme: StageTheme) {
 /** [1] Status — branch, upstream, and repo activity summary. */
 function StatusPanelComponent({
   activity,
+  counts,
   focused,
   status,
   theme,
@@ -80,9 +80,11 @@ function StatusPanelComponent({
   onFocus,
 }: {
   activity: RepoActivity;
+  /** Shell-computed statusCounts — presentation must not re-derive from core. */
+  counts: { staged: number; unstaged: number; untracked: number };
   focused: boolean;
   status: StatusModel | null;
-  theme: StageTheme;
+  theme: ChunkTheme;
   width: number;
   onFocus: () => void;
 }) {
@@ -91,7 +93,7 @@ function StatusPanelComponent({
   const ahead = branch?.ahead ?? 0;
   const behind = branch?.behind ?? 0;
 
-  const { staged, unstaged, untracked } = statusCounts(status?.entries ?? []);
+  const { staged, unstaged, untracked } = counts;
 
   return (
     <Panel
@@ -163,7 +165,7 @@ function ListPanelComponent<Id extends ListPanelId>({
   filterQuery: string;
   filterEditing: boolean;
   onFilterInput: (value: string) => void;
-  theme: StageTheme;
+  theme: ChunkTheme;
   width: number;
   onFocus: () => void;
   onSelect: (index: number) => void;
@@ -241,13 +243,15 @@ function FilesPanelComponent({
         minus: stats.deletions > 0 ? `-${stats.deletions}` : "",
       };
     });
-    const width = Math.max(
+    // NOT named `width`: shadowing the panel-width prop here is a trap for
+    // the next edit that needs it inside this memo.
+    const widest = Math.max(
       0,
       ...texts.map(({ plus, minus }) =>
         plus || minus ? plus.length + (plus && minus ? 1 : 0) + minus.length : 0,
       ),
     );
-    return { statsTexts: texts, statsWidth: width };
+    return { statsTexts: texts, statsWidth: widest };
   }, [items, status]);
 
   const renderFileRow = useCallback(

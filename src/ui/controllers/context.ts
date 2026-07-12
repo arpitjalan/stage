@@ -2,9 +2,9 @@ import type { MenuItem } from "../components/Modals";
 import type { RepoInfo } from "../../core/types";
 
 /**
- * The single modal slot. A discriminated union (rather than five independent
- * state atoms) makes "two modals open at once" unrepresentable and gives the
- * keyboard dispatcher one gate instead of five.
+ * The single modal slot. A discriminated union (rather than one state atom
+ * per modal kind) makes "two modals open at once" unrepresentable and gives
+ * the keyboard dispatcher exactly one gate.
  */
 export type ActiveModal =
   | { kind: "help" }

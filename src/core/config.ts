@@ -5,7 +5,7 @@ import path from "node:path";
 export type DiffLayoutMode = "auto" | "split" | "stack";
 
 /** User preferences from config.json (all optional). */
-export interface StageConfig {
+export interface ChunkConfig {
   /** Any hunkdiff theme id, e.g. "github-dark-default", "catppuccin-mocha". */
   theme?: string;
   /** Read-only diff layout; "auto" (default) picks split when the pane is wide. */
@@ -34,7 +34,7 @@ export function configPath() {
   // XDG_CONFIG_HOME is the platform convention on Linux (and a clean override
   // everywhere); fall back to ~/.config.
   const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-  return path.join(base, "stage", "config.json");
+  return path.join(base, "chunk", "config.json");
 }
 
 export const DIFF_LAYOUTS: readonly DiffLayoutMode[] = ["auto", "split", "stack"];
@@ -60,7 +60,7 @@ function integerInRange(value: unknown, min: number, max: number): number | unde
 }
 
 /** Load the config file; malformed or missing files fall back to defaults. */
-export async function loadConfig(): Promise<StageConfig> {
+export async function loadConfig(): Promise<ChunkConfig> {
   const raw = await readRawConfig();
   return {
     theme: typeof raw.theme === "string" ? raw.theme : undefined,
@@ -91,7 +91,7 @@ let saveChain: Promise<unknown> = Promise.resolve();
  * Merge updates into config.json, preserving keys this version doesn't know
  * about (forward compatibility) and creating the file/directory on first save.
  */
-export function saveConfig(updates: Partial<Omit<StageConfig, "keys">>) {
+export function saveConfig(updates: Partial<Omit<ChunkConfig, "keys">>) {
   const next = saveChain.then(async () => {
     const raw = await readRawConfig();
     const merged = { ...raw, ...updates };

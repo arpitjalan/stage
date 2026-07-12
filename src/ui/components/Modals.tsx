@@ -2,7 +2,7 @@ import type { TextareaRenderable } from "@opentui/core";
 import { useRef, useState, type ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
 import { isEscapeKey } from "../keys";
-import type { StageTheme } from "../theme";
+import type { ChunkTheme } from "../theme";
 
 function modalGeometry(
   terminalWidth: number,
@@ -49,7 +49,7 @@ export function ModalFrame({
   height: number;
   terminalHeight: number;
   terminalWidth: number;
-  theme: StageTheme;
+  theme: ChunkTheme;
   width: number;
   onDismiss: () => void;
 }) {
@@ -91,7 +91,7 @@ export function ModalFrame({
 interface ModalProps {
   terminalHeight: number;
   terminalWidth: number;
-  theme: StageTheme;
+  theme: ChunkTheme;
   onCancel: () => void;
 }
 

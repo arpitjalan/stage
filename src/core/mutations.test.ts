@@ -3,7 +3,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isBranchMerged, isPushRejection, push } from "./mutations";
+import { commitMessage, isBranchMerged, isPushRejection, push } from "./mutations";
 
 let dir: string;
 let root: string;
@@ -17,7 +17,7 @@ function commit(message: string, cwd = root) {
 }
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-mutations-test-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-mutations-test-"));
   root = path.join(dir, "work");
   remote = path.join(dir, "remote.git");
   fs.mkdirSync(root);
@@ -65,6 +65,15 @@ describe("push against a real remote", () => {
     git("fetch -q origin");
     await push(root, "main", { hasUpstream: true, forceWithLease: true });
     expect(git("log --format=%s -1", remote)).toContain("local work");
+  });
+});
+
+describe("commitMessage error contract", () => {
+  test("missing ref (unborn HEAD) is an empty prefill; real messages round-trip", async () => {
+    // Fresh repo, no commits: exit 128 is the ONE swallowed case.
+    expect(await commitMessage(root, "HEAD")).toBe("");
+    commit("real subject");
+    expect(await commitMessage(root, "HEAD")).toContain("real subject");
   });
 });
 

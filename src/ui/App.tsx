@@ -20,11 +20,6 @@ import {
   DEFAULT_DIFF_CONTEXT,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
-  DIFF_CONTEXT_MAX,
-  DIFF_LAYOUTS,
-  SCROLL_SPEED_MAX,
-  SIDEBAR_WIDTHS,
-  saveConfig,
   type DiffLayoutMode,
 } from "../core/config";
 import { watchRepo } from "../core/watcher";
@@ -46,7 +41,7 @@ import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
 import { CommitModal, ConfirmModal, InputModal, MenuModal } from "./components/Modals";
 import { StagingPane } from "./components/PatchEditor";
-import { SettingsModal, settingsRows } from "./components/SettingsModal";
+import { SettingsModal } from "./components/SettingsModal";
 import {
   BranchesPanel,
   CommitsPanel,
@@ -60,6 +55,7 @@ import { useBranchActions, useStashActions } from "./controllers/useBranchAction
 import { COMMIT_KIND_META, useCommitController } from "./controllers/useCommitController";
 import { useFileActions } from "./controllers/useFileActions";
 import { useHistoryActions } from "./controllers/useHistoryActions";
+import { useSettings } from "./controllers/useSettings";
 import { useStagingController } from "./controllers/useStagingController";
 import {
   KEY_BINDINGS,
@@ -80,7 +76,7 @@ import {
   type KeySpec,
   type PanelId,
 } from "./keys";
-import { availableThemeIds, resolveStageTheme, type StageTheme } from "./theme";
+import type { ChunkTheme } from "./theme";
 
 // Settings modal-local cycle keys, fixed by design (like confirm y/n).
 const SETTINGS_PREV: KeySpec[] = [{ char: "h" }, { special: "left" }];
@@ -142,7 +138,7 @@ export function App({
 }: {
   repo: RepoInfo;
   /** Resolved startup theme; the settings modal can switch it live. */
-  theme: StageTheme;
+  theme: ChunkTheme;
   initialDiffLayout?: DiffLayoutMode;
   initialWrap?: boolean;
   /** Sidebar width as a fraction of the terminal width. */
@@ -161,24 +157,6 @@ export function App({
   const stagingScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const helpScrollRef = useRef<ScrollBoxRenderable | null>(null);
 
-  // Settings-owned prefs. themeRef mirrors the state so repeated cycle keys
-  // landing in one tick each advance from the previous press (state would
-  // still show the last render); the staging controller reads it too.
-  const [theme, setTheme] = useState(initialTheme);
-  const themeRef = useRef(theme);
-  const [diffLayoutMode, setDiffLayoutMode] = useState<DiffLayoutMode>(initialDiffLayout);
-  const diffLayoutRef = useRef(initialDiffLayout);
-  const [wrapLines, setWrapLines] = useState(initialWrap);
-  const wrapRef = useRef(initialWrap);
-  const [sidebarFraction, setSidebarFraction] = useState(initialSidebarWidth);
-  const sidebarRef = useRef(initialSidebarWidth);
-  const [diffContext, setDiffContext] = useState(initialDiffContext);
-  const diffContextRef = useRef(initialDiffContext);
-  const [scrollSpeed, setScrollSpeed] = useState(initialScrollSpeed);
-  const scrollSpeedRef = useRef(initialScrollSpeed);
-  const [confirmOnQuit, setConfirmOnQuit] = useState(initialConfirmOnQuit);
-  const confirmOnQuitRef = useRef(initialConfirmOnQuit);
-
   // ── data ────────────────────────────────────────────────────────────────────
 
   const [status, setStatus] = useState<StatusModel | null>(null);
@@ -196,7 +174,7 @@ export function App({
 
   const [mainContent, setMainContent] = useState<MainContent>({
     kind: "empty",
-    title: "stage",
+    title: "chunk",
     message: "loading repository…",
   });
   // Cursor inside the branch-log main view (cherry-pick target). See
@@ -237,6 +215,29 @@ export function App({
     showNotice(`✗ ${message}`);
   };
 
+  // Live-cyclable preferences (state+ref pairs, settings rows, cycle dispatch)
+  // live in the controller; the shell reads the values for layout and hands
+  // the refs to consumers that need same-tick reads (staging controller).
+  const settings = useSettings(
+    {
+      theme: initialTheme,
+      diffLayout: initialDiffLayout,
+      wrap: initialWrap,
+      sidebarWidth: initialSidebarWidth,
+      diffContext: initialDiffContext,
+      scrollSpeed: initialScrollSpeed,
+      confirmOnQuit: initialConfirmOnQuit,
+    },
+    keyOverrideCount,
+    reportError,
+  );
+  const theme = settings.theme.value;
+  const diffLayoutMode = settings.diffLayout.value;
+  const wrapLines = settings.wrap.value;
+  const diffContext = settings.diffContext.value;
+  const scrollSpeed = settings.scrollSpeed.value;
+  const confirmOnQuit = settings.confirmOnQuit.value;
+
   const files = useMemo(() => sortStatusEntries(status?.entries ?? []), [status]);
 
   useEffect(() => {
@@ -269,8 +270,11 @@ export function App({
     };
   }, [repo.root, repo.gitDir, refreshToken]);
 
+  // A failed fs.watch (inotify limits on big trees) downgrades to manual
+  // refresh; the message stays in the footer because the condition persists.
+  const [watchWarning, setWatchWarning] = useState<string | null>(null);
   useEffect(() => {
-    return watchRepo(repo.root, repo.gitDir, repo.commonDir, bumpRefresh);
+    return watchRepo(repo.root, repo.gitDir, repo.commonDir, bumpRefresh, setWatchWarning);
   }, [repo.root, repo.gitDir, repo.commonDir, bumpRefresh]);
 
   // After a refresh reshuffles a list, keep the same item selected (identity
@@ -306,7 +310,10 @@ export function App({
   const selectedBranch = visibleItems.branches[selection.branches];
   const selectedCommit = visibleItems.commits[selection.commits];
   const selectedStash = visibleItems.stash[selection.stash];
-  const stagedCount = status ? statusCounts(status.entries).staged : 0;
+  // One pass for the shell and the StatusPanel (which takes these as props —
+  // components never re-derive from core).
+  const counts = useMemo(() => statusCounts(status?.entries ?? []), [status]);
+  const stagedCount = counts.staged;
 
   // ── controller context ──────────────────────────────────────────────────────
 
@@ -378,8 +385,8 @@ export function App({
     onExit: () => setFocus("files"),
     viewportHeight: () => Math.max(1, stagingScrollRef.current?.viewport.height ?? 20),
     paneWidth: () => mainWidth,
-    wrap: () => wrapRef.current,
-    themeId: () => themeRef.current.id,
+    wrap: () => settings.wrap.ref.current,
+    themeId: () => settings.theme.ref.current.id,
   });
 
   const commitCtl = useCommitController(ctx, {
@@ -483,10 +490,10 @@ export function App({
 
   // The keyboard treats staging as an isolated mode; mouse handlers must too,
   // or a stray click mid-hunk-edit desyncs focus/contentSource under the editor.
+  // Plain render-time mirror, not an effect: the ref only needs the latest
+  // committed value when a (render-stable) mouse callback later fires.
   const stagingOpenRef = useRef(false);
-  useEffect(() => {
-    stagingOpenRef.current = staging.staging !== null;
-  }, [staging.staging]);
+  stagingOpenRef.current = staging.staging !== null;
 
   // Stable per-panel callbacks: the memoized side panels only skip re-renders
   // while their props (including these handlers) keep identity across renders.
@@ -605,87 +612,6 @@ export function App({
   const mainScrollBy = (rows: number) => mainScrollRef.current?.scrollBy(rows);
   const mainPage = () => Math.max(1, (mainScrollRef.current?.viewport.height ?? 21) - 1);
 
-  // The single source for the settings rows this render (the gate derives its
-  // row count from it, and cycling switches on row id — adding a row cannot
-  // silently miss a site).
-  const settingsRowList = settingsRows({
-    themeId: theme.id,
-    diffLayout: diffLayoutMode,
-    wrap: wrapLines,
-    sidebarWidth: sidebarFraction,
-    diffContext,
-    scrollSpeed,
-    confirmOnQuit,
-    keyOverrideCount,
-  });
-
-  const cycleSetting = (rowIndex: number, direction: 1 | -1) => {
-    const row = settingsRowList[rowIndex];
-    if (!row?.cyclable) {
-      return;
-    }
-    if (row.id === "theme") {
-      const ids = availableThemeIds();
-      // The ref, not state: two cycle keys in one tick (key repeat) must each
-      // advance from the previous press, not both from the last render.
-      const index = Math.max(0, ids.indexOf(themeRef.current.id));
-      const nextId = ids[(index + direction + ids.length) % ids.length]!;
-      const next = resolveStageTheme(nextId);
-      themeRef.current = next;
-      setTheme(next);
-      // Staging can't be open while settings is (staging isolates the keymap);
-      // if that ever changes, re-highlight the open editor here.
-      void saveConfig({ theme: nextId }).catch(reportError);
-    } else if (row.id === "diffLayout") {
-      // Refs, like the theme: repeated cycle keys in one tick must each
-      // advance from the previous press, not all from the last render.
-      const index = DIFF_LAYOUTS.indexOf(diffLayoutRef.current);
-      const next = DIFF_LAYOUTS[(index + direction + DIFF_LAYOUTS.length) % DIFF_LAYOUTS.length]!;
-      diffLayoutRef.current = next;
-      setDiffLayoutMode(next);
-      void saveConfig({ diffLayout: next }).catch(reportError);
-    } else if (row.id === "wrap") {
-      const next = !wrapRef.current;
-      wrapRef.current = next;
-      setWrapLines(next);
-      void saveConfig({ wrap: next }).catch(reportError);
-    } else if (row.id === "sidebarWidth") {
-      // A hand-edited off-preset value (e.g. 0.33) enters the cycle at the
-      // nearest preset rather than snapping to the list's start.
-      const index = SIDEBAR_WIDTHS.reduce(
-        (best, width, i) =>
-          Math.abs(width - sidebarRef.current) <
-          Math.abs(SIDEBAR_WIDTHS[best]! - sidebarRef.current)
-            ? i
-            : best,
-        0,
-      );
-      const next =
-        SIDEBAR_WIDTHS[(index + direction + SIDEBAR_WIDTHS.length) % SIDEBAR_WIDTHS.length]!;
-      sidebarRef.current = next;
-      setSidebarFraction(next);
-      void saveConfig({ sidebarWidth: next }).catch(reportError);
-    } else if (row.id === "diffContext") {
-      const steps = DIFF_CONTEXT_MAX + 1; // 0..MAX inclusive, wrapping
-      const next = (diffContextRef.current + direction + steps) % steps;
-      diffContextRef.current = next;
-      setDiffContext(next);
-      void saveConfig({ diffContext: next }).catch(reportError);
-    } else if (row.id === "scrollSpeed") {
-      // 1..MAX inclusive, wrapping.
-      const next =
-        ((scrollSpeedRef.current - 1 + direction + SCROLL_SPEED_MAX) % SCROLL_SPEED_MAX) + 1;
-      scrollSpeedRef.current = next;
-      setScrollSpeed(next);
-      void saveConfig({ scrollSpeed: next }).catch(reportError);
-    } else if (row.id === "confirmOnQuit") {
-      const next = !confirmOnQuitRef.current;
-      confirmOnQuitRef.current = next;
-      setConfirmOnQuit(next);
-      void saveConfig({ confirmOnQuit: next }).catch(reportError);
-    }
-  };
-
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {
     ...staging.handlers,
     ...fileActions.handlers,
@@ -790,7 +716,7 @@ export function App({
     "global.quit": (key) => {
       // ctrl+c is the force path and always quits immediately, like lazygit.
       if (confirmOnQuit && !key.ctrl) {
-        ctx.confirm("Quit stage?", "Exit and return to the shell.", () => onQuit());
+        ctx.confirm("Quit chunk?", "Exit and return to the shell.", () => onQuit());
       } else {
         onQuit();
       }
@@ -812,10 +738,7 @@ export function App({
               current?.kind === "settings"
                 ? {
                     ...current,
-                    selectedIndex: clampIndex(
-                      current.selectedIndex + delta,
-                      settingsRowList.length,
-                    ),
+                    selectedIndex: clampIndex(current.selectedIndex + delta, settings.rows.length),
                   }
                 : current,
             );
@@ -824,9 +747,9 @@ export function App({
           } else if (matchesBindingId("list.up", key)) {
             moveRow(-1);
           } else if (SETTINGS_PREV.some((spec) => matchKeySpec(spec, key))) {
-            cycleSetting(modal.selectedIndex, -1);
+            settings.cycle(modal.selectedIndex, -1);
           } else if (SETTINGS_NEXT.some((spec) => matchKeySpec(spec, key))) {
-            cycleSetting(modal.selectedIndex, 1);
+            settings.cycle(modal.selectedIndex, 1);
           } else if (
             isEscapeKey(key) ||
             isQuitKey(key) ||
@@ -951,8 +874,15 @@ export function App({
   // The floor keeps panel chrome (badges, filter rows) intact on small
   // terminals; the configured fraction otherwise wins — no upper cap, the
   // setting would silently lie on wide terminals.
-  const sidebarWidth = Math.max(30, Math.floor(terminal.width * sidebarFraction));
+  const sidebarWidth = Math.max(30, Math.floor(terminal.width * settings.sidebarWidth.value));
   const mainWidth = terminal.width - sidebarWidth - 1;
+  // Derived, not an effect: appears whenever the last status parse dropped
+  // records (files may be missing from the sidebar) and clears on the next
+  // clean refresh.
+  const parseWarning =
+    status && status.droppedRecords > 0
+      ? `⚠ ${status.droppedRecords} unreadable status record${status.droppedRecords === 1 ? "" : "s"} — some files may be missing`
+      : (watchWarning ?? undefined);
   const diffLayout =
     diffLayoutMode === "auto"
       ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
@@ -961,8 +891,8 @@ export function App({
       : diffLayoutMode;
   // Hints come from the same table + context chain that dispatches keys, so the
   // footer always describes exactly what the keys do right now. Memoized on
-  // the four chain inputs: staging cursor moves and data refreshes re-render
-  // App but never change which hints apply.
+  // exactly the chain's inputs: staging cursor moves and data refreshes
+  // re-render App but never change which hints apply.
   const stagingOpen = staging.staging !== null;
   const filterOpen = filterEditing !== null;
   const activeHints = useMemo(
@@ -992,6 +922,7 @@ export function App({
         <box style={{ width: sidebarWidth, height: "100%", flexDirection: "column" }}>
           <StatusPanel
             activity={activity}
+            counts={counts}
             focused={focus === "status"}
             status={status}
             theme={theme}
@@ -1091,14 +1022,14 @@ export function App({
 
       <Footer
         hints={activeHints}
-        notice={notice ?? (loadError ? `git error: ${loadError}` : undefined)}
+        notice={notice ?? (loadError ? `git error: ${loadError}` : parseWarning)}
         theme={theme}
         width={terminal.width}
       />
 
       {activeModal?.kind === "settings" ? (
         <SettingsModal
-          rows={settingsRowList}
+          rows={settings.rows}
           selectedIndex={activeModal.selectedIndex}
           terminalHeight={terminal.height}
           terminalWidth={terminal.width}

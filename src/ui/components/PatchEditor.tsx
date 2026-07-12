@@ -1,12 +1,17 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { memo, useMemo, type RefObject } from "react";
-import type { ParsedPatch } from "../../core/patch";
 import { clampIndex } from "../../lib/list";
 import { fitText, padText, wrapText } from "../../lib/text";
 import { fitTokens, wrapTokens, type CodeToken } from "../lib/highlight";
+import {
+  patchRowHeight,
+  patchTextWidth,
+  stagingEditorWidth,
+  type PatchRow,
+} from "../lib/patchLayout";
 import { useScrollRowIntoView } from "../lib/scroll";
 import { PaneShell } from "./PaneShell";
-import type { StageTheme } from "../theme";
+import type { ChunkTheme } from "../theme";
 
 /** Right-pane chrome for staging mode: title row + scrollbox hosting the editor. */
 export function StagingPane({
@@ -30,7 +35,7 @@ export function StagingPane({
   wrap: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   side: "unstaged" | "staged";
-  theme: StageTheme;
+  theme: ChunkTheme;
   width: number;
 }) {
   const sideLabel = side === "unstaged" ? "UNSTAGED" : "STAGED";
@@ -63,80 +68,6 @@ export function StagingPane({
   );
 }
 
-/** One navigable row in the patch editor: a hunk header or a diff line. */
-export type PatchRow =
-  | { type: "hunk"; hunkIndex: number; label: string }
-  | {
-      type: "line";
-      hunkIndex: number;
-      /** Index into ParsedPatch.hunks[hunkIndex].lines. */
-      lineIndex: number;
-      kind: "context" | "add" | "del";
-      oldNo: number | null;
-      newNo: number | null;
-      text: string;
-    };
-
-/** PatchEditor's width inside StagingPane (one column of pane chrome). */
-export function stagingEditorWidth(paneWidth: number) {
-  return Math.max(20, paneWidth - 1);
-}
-
-/** The content-column width for a given editor width (numbers gutter + sign). */
-export function patchTextWidth(rows: PatchRow[], width: number) {
-  const maxLineNo = rows.reduce(
-    (max, row) => (row.type === "line" ? Math.max(max, row.oldNo ?? 0, row.newNo ?? 0) : max),
-    1,
-  );
-  const numberWidth = String(maxLineNo).length;
-  return { numberWidth, textWidth: Math.max(1, width - (numberWidth * 2 + 5)) };
-}
-
-/**
- * Visual height of one row when wrapping. MUST agree with PatchRowView's
- * rendered line count (both sides derive breaks from wrapText over the same
- * sanitized text; wrapTokens partitions identically) — cursor scrolling and
- * page strides drift otherwise.
- */
-export function patchRowHeight(row: PatchRow, textWidth: number) {
-  return row.type === "hunk" ? 1 : wrapText(row.text, textWidth).length;
-}
-
-/** Flatten a parsed patch into cursor-addressable rows with computed line numbers. */
-export function buildPatchRows(patch: ParsedPatch): PatchRow[] {
-  const rows: PatchRow[] = [];
-
-  patch.hunks.forEach((hunk, hunkIndex) => {
-    rows.push({
-      type: "hunk",
-      hunkIndex,
-      label: `@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@${hunk.heading}`,
-    });
-
-    let oldNo = hunk.oldStart;
-    let newNo = hunk.newStart;
-    hunk.lines.forEach((line, lineIndex) => {
-      rows.push({
-        type: "line",
-        hunkIndex,
-        lineIndex,
-        kind: line.kind,
-        oldNo: line.kind === "add" ? null : oldNo,
-        newNo: line.kind === "del" ? null : newNo,
-        text: line.text,
-      });
-      if (line.kind !== "add") {
-        oldNo += 1;
-      }
-      if (line.kind !== "del") {
-        newNo += 1;
-      }
-    });
-  });
-
-  return rows;
-}
-
 /**
  * Stage's own line-addressable patch view for staging mode. Rendered unified-only
  * (like lazygit's staging panel): hunkdiff's pretty read-only stream stays for
@@ -158,7 +89,7 @@ export function PatchEditor({
   tokens: Array<CodeToken[] | undefined> | null;
   wrap?: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
-  theme: StageTheme;
+  theme: ChunkTheme;
   width: number;
 }) {
   const rangeStart = anchor === null ? cursor : Math.min(anchor, cursor);
@@ -237,7 +168,7 @@ const PatchRowView = memo(function PatchRowView({
   numberWidth: number;
   textWidth: number;
   width: number;
-  theme: StageTheme;
+  theme: ChunkTheme;
 }) {
   if (row.type === "hunk") {
     return (

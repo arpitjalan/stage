@@ -3,7 +3,7 @@ import type { RefObject } from "react";
 import { bindingDisplay, HELP_SECTIONS, KEY_BINDINGS, type KeyHint } from "../keys";
 import { fitText, padText } from "../../lib/text";
 import { scrollboxChrome } from "../lib/scroll";
-import type { StageTheme } from "../theme";
+import type { ChunkTheme } from "../theme";
 import { ModalFrame } from "./Modals";
 
 // Rendered straight from the LIVE dispatch table (config overrides mutate it
@@ -32,7 +32,7 @@ export function HelpModal({
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   terminalHeight: number;
   terminalWidth: number;
-  theme: StageTheme;
+  theme: ChunkTheme;
   onClose: () => void;
 }) {
   const groups = helpGroups();
@@ -53,7 +53,7 @@ export function HelpModal({
     >
       <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
         <text fg={theme.text}>
-          {padText("stage — keyboard reference", Math.max(1, textWidth - 6))}
+          {padText("chunk — keyboard reference", Math.max(1, textWidth - 6))}
         </text>
         <text fg={theme.muted}>[Esc]</text>
       </box>

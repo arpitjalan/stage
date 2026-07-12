@@ -5,7 +5,14 @@
  */
 
 import { testRender } from "@opentui/react/test-utils";
-export { createFixtureRepo, seedBasicRepo, seedMergeConflict, type FixtureRepo } from "./fixtures";
+export {
+  claimTempConfigHome,
+  createFixtureRepo,
+  seedBasicRepo,
+  seedCommit,
+  seedMergeConflict,
+  type FixtureRepo,
+} from "./fixtures";
 import { type FixtureRepo } from "./fixtures";
 import { act } from "react";
 
@@ -20,7 +27,7 @@ console.error = (...args: unknown[]) => {
 };
 import { detectRepo } from "../src/core/repo";
 import { App } from "../src/ui/App";
-import { resolveStageTheme } from "../src/ui/theme";
+import { resolveChunkTheme } from "../src/ui/theme";
 
 export interface AppHarness {
   setup: Awaited<ReturnType<typeof testRender>>;
@@ -52,7 +59,7 @@ export async function launchApp(
     setup = await testRender(
       <App
         repo={info}
-        theme={resolveStageTheme("github-dark-default")}
+        theme={resolveChunkTheme("github-dark-default")}
         onQuit={() => (quit = true)}
       />,
       { width: options.width ?? 120, height: options.height ?? 34 },

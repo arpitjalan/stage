@@ -119,7 +119,7 @@ const SPECIAL_LABELS: Record<SpecialKeyName, string> = {
 };
 
 /** Human-readable form of one spec ("s", "S", "ctrl+s", "esc", "shift+tab"). */
-export function displayKeySpec(spec: KeySpec): string {
+function displayKeySpec(spec: KeySpec): string {
   if ("special" in spec) {
     return spec.shift ? `shift+${SPECIAL_LABELS[spec.special]}` : SPECIAL_LABELS[spec.special];
   }

@@ -17,7 +17,7 @@ export interface FixtureRepo {
 
 /** A throwaway repo with deterministic identity/config for fixtures. */
 export function createFixtureRepo(): FixtureRepo {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-tui-test-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-tui-test-"));
   const git = (args: string) =>
     execSync(`git ${args}`, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git("init -q -b main");
@@ -34,6 +34,31 @@ export function createFixtureRepo(): FixtureRepo {
     git,
     write,
     dispose: () => fs.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+/** One commit writing a file — replaces the copy-pasted write/add/commit blocks. */
+export function seedCommit(repo: FixtureRepo, file: string, content: string, message: string) {
+  repo.write(file, content);
+  repo.git("add -A");
+  repo.git(`commit -qm "${message}"`);
+}
+
+/**
+ * Sandbox XDG_CONFIG_HOME in a fresh temp dir (config reads/writes stay out of
+ * the real ~/.config). Returns the cleanup that restores the previous value.
+ */
+export function claimTempConfigHome(prefix = "chunk-xdg-") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const previous = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = dir;
+  return () => {
+    if (previous === undefined) {
+      delete process.env.XDG_CONFIG_HOME;
+    } else {
+      process.env.XDG_CONFIG_HOME = previous;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
   };
 }
 

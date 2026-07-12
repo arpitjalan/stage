@@ -1,5 +1,5 @@
 // Chrome palette derivation ported from hunk (https://github.com/modem-dev/hunk, MIT
-// license), src/ui/themes.ts. Stage keeps the same theme ids as hunkdiff/opentui so the
+// license), src/ui/themes.ts. chunk keeps the same theme ids as hunkdiff/opentui so the
 // app chrome and the embedded diff renderer always agree on colors.
 
 import type { HunkDiffThemeName } from "hunkdiff/opentui";
@@ -22,10 +22,9 @@ const FALLBACK_DIFF_COLORS = {
   light: { added: "#0dbe4e", removed: "#ff2e3f", modified: "#009fff" },
 } as const;
 
-/** Everything stage's own chrome (panels, lists, footer, modals) needs from a theme. */
-export interface StageTheme {
+/** Everything chunk's own chrome (panels, lists, footer, modals) needs from a theme. */
+export interface ChunkTheme {
   id: BundledShikiThemeId;
-  appearance: "dark" | "light";
   /** Theme id handed to hunkdiff/opentui components. */
   diffTheme: HunkDiffThemeName;
   background: string;
@@ -38,7 +37,7 @@ export interface StageTheme {
   added: string;
   removed: string;
   modified: string;
-  /** Row tints for stage's own patch editor (hunk derives these the same way). */
+  /** Row tints for chunk's own patch editor (hunk derives these the same way). */
   addedBg: string;
   removedBg: string;
   /** Cursor / range-selection row tint in the patch editor. */
@@ -102,9 +101,11 @@ function readableChromeColor(preferred: string, panel: string, panelAlt: string)
   return anchor;
 }
 
-/** Derive one stage chrome theme from one bundled Shiki editor theme. */
-function buildTheme(themeId: BundledShikiThemeId): StageTheme {
-  const background = BUNDLED_SHIKI_THEME_BACKGROUNDS[themeId] ?? "#0d1117";
+/** Derive one chunk chrome theme from one bundled Shiki editor theme. */
+function buildTheme(themeId: BundledShikiThemeId): ChunkTheme {
+  // BACKGROUNDS is a complete Record (unlike the Partial FOREGROUNDS), and
+  // resolveChunkTheme validates the id first — no fallback can ever fire here.
+  const background = BUNDLED_SHIKI_THEME_BACKGROUNDS[themeId];
   const editorForeground = BUNDLED_SHIKI_THEME_FOREGROUNDS[themeId];
   const diffColors = BUNDLED_SHIKI_THEME_DIFF_COLORS[themeId];
   const isLight = relativeLuminance(background) > 0.45;
@@ -143,7 +144,6 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
 
   return {
     id: themeId,
-    appearance: isLight ? "light" : "dark",
     diffTheme: themeId,
     background,
     panel,
@@ -161,10 +161,10 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
   };
 }
 
-const THEME_CACHE = new Map<BundledShikiThemeId, StageTheme>();
+const THEME_CACHE = new Map<BundledShikiThemeId, ChunkTheme>();
 
 /** Resolve a theme id (from --theme or config), falling back to the default. */
-export function resolveStageTheme(requested?: string): StageTheme {
+export function resolveChunkTheme(requested?: string): ChunkTheme {
   const themeId = BUNDLED_SHIKI_THEME_IDS.includes(requested as BundledShikiThemeId)
     ? (requested as BundledShikiThemeId)
     : DEFAULT_THEME_ID;

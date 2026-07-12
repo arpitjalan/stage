@@ -19,7 +19,7 @@ function commitWithMessage(message: string) {
 }
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-commits-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-commits-test-"));
   git("init -q -b main");
   git("config user.email t@t");
   git("config user.name t");

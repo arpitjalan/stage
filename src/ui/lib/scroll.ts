@@ -1,9 +1,9 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { useEffect, type RefObject } from "react";
-import type { StageTheme } from "../theme";
+import type { ChunkTheme } from "../theme";
 
 /** Keep a [top, top+height) cell span visible (wrapped rows are taller than 1). */
-export function scrollSpanIntoView(scrollBox: ScrollBoxRenderable, top: number, height: number) {
+function scrollSpanIntoView(scrollBox: ScrollBoxRenderable, top: number, height: number) {
   const viewportHeight = Math.max(1, scrollBox.viewport.height);
   if (top < scrollBox.scrollTop) {
     scrollBox.scrollTo(top);
@@ -33,10 +33,10 @@ export function useScrollRowIntoView(
 }
 
 /**
- * The chrome every stage scrollbox shares: never focused (the app's keymap
+ * The chrome every chunk scrollbox shares: never focused (the app's keymap
  * drives scrolling), panel background on all four layers, scrollbars hidden.
  */
-export function scrollboxChrome(theme: StageTheme) {
+export function scrollboxChrome(theme: ChunkTheme) {
   return {
     focused: false,
     scrollY: true,

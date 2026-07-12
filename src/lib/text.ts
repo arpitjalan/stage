@@ -1,5 +1,5 @@
 // Terminal-cell text helpers in the spirit of hunk's src/ui/lib/text.ts, but built on
-// Bun.stringWidth so stage carries no extra measurement dependency.
+// Bun.stringWidth so chunk carries no extra measurement dependency.
 
 const graphemeSegmenter =
   typeof Intl !== "undefined" && "Segmenter" in Intl
@@ -32,7 +32,7 @@ function textClusters(text: string) {
 }
 
 /** Slice text to a maximum cell width without splitting wide clusters. */
-export function sliceTextByWidth(text: string, width: number) {
+function sliceTextByWidth(text: string, width: number) {
   const safe = sanitizeLine(text);
   if (width <= 0) {
     return "";

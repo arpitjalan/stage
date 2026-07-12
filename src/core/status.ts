@@ -17,9 +17,14 @@ const EMPTY_BRANCH: BranchHeader = {
 function parseStatusPorcelainV2(raw: string): {
   branch: BranchHeader;
   entries: StatusEntry[];
+  droppedRecords: number;
 } {
   const branch: BranchHeader = { ...EMPTY_BRANCH };
   const entries: StatusEntry[] = [];
+  // A record we cannot parse must not vanish silently: an entry missing from
+  // the sidebar reads as "no changes", and a discard-all could then lose work
+  // the user never saw. The count surfaces as a notice.
+  let droppedRecords = 0;
   const tokens = raw.split("\0");
 
   for (let index = 0; index < tokens.length; index += 1) {
@@ -55,6 +60,8 @@ function parseStatusPorcelainV2(raw: string): {
           isUntracked: false,
           isUnmerged: false,
         });
+      } else {
+        droppedRecords += 1;
       }
     } else if (kind === "2") {
       // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path> NUL <origPath>
@@ -70,6 +77,8 @@ function parseStatusPorcelainV2(raw: string): {
           isUntracked: false,
           isUnmerged: false,
         });
+      } else {
+        droppedRecords += 1;
       }
     } else if (kind === "u") {
       // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
@@ -82,6 +91,8 @@ function parseStatusPorcelainV2(raw: string): {
           isUntracked: false,
           isUnmerged: true,
         });
+      } else {
+        droppedRecords += 1;
       }
     } else if (kind === "?") {
       entries.push({
@@ -95,7 +106,7 @@ function parseStatusPorcelainV2(raw: string): {
     // "!" (ignored) entries are not requested and not shown.
   }
 
-  return { branch, entries };
+  return { branch, entries, droppedRecords };
 }
 
 /** Split one status record into its first `count` space-separated fields plus the path rest. */
@@ -136,8 +147,13 @@ function parseNumstat(raw: string, into: Map<string, FileStats>) {
     if (!path) {
       continue;
     }
-    const additions = adds === "-" ? 0 : Number(adds);
-    const deletions = dels === "-" ? 0 : Number(dels);
+    // "-" marks binary files; anything else must be a clean integer — one NaN
+    // would poison the running total via += below.
+    const additions = adds === "-" ? 0 : Number.parseInt(adds, 10);
+    const deletions = dels === "-" ? 0 : Number.parseInt(dels, 10);
+    if (Number.isNaN(additions) || Number.isNaN(deletions)) {
+      continue;
+    }
     const existing = into.get(path);
     if (existing) {
       existing.additions += additions;
@@ -161,7 +177,7 @@ export async function loadStatus(root: string): Promise<StatusModel> {
     }),
   ]);
 
-  const { branch, entries } = parseStatusPorcelainV2(statusRaw);
+  const { branch, entries, droppedRecords } = parseStatusPorcelainV2(statusRaw);
   const statsByPath = new Map<string, FileStats>();
   parseNumstat(unstagedNumstat, statsByPath);
   parseNumstat(stagedNumstat, statsByPath);
@@ -171,24 +187,28 @@ export async function loadStatus(root: string): Promise<StatusModel> {
   pruneUntrackedLineCache(
     new Set(entries.filter((entry) => entry.isUntracked).map((entry) => `${root}/${entry.path}`)),
   );
-  await Promise.all(
-    entries
-      .filter((entry) => entry.isUntracked && !statsByPath.has(entry.path))
-      .map(async (entry) => {
+  const uncounted = entries.filter((entry) => entry.isUntracked && !statsByPath.has(entry.path));
+  // Chunked: a huge untracked tree must not fan out thousands of concurrent
+  // fs.stat calls per watcher refresh (EMFILE / event-loop stall).
+  for (let start = 0; start < uncounted.length; start += UNTRACKED_COUNT_CONCURRENCY) {
+    await Promise.all(
+      uncounted.slice(start, start + UNTRACKED_COUNT_CONCURRENCY).map(async (entry) => {
         const lines = await countUntrackedLines(`${root}/${entry.path}`);
         if (lines !== null) {
           statsByPath.set(entry.path, { additions: lines, deletions: 0 });
         }
       }),
-  );
+    );
+  }
 
-  return { branch, entries, statsByPath };
+  return { branch, entries, statsByPath, droppedRecords };
 }
 
 // Refreshes fire on every save; unchanged untracked files must not be re-read
 // and re-counted each time. Keyed by absolute path, validated by size+mtime.
 const untrackedLineCache = new Map<string, { size: number; mtimeMs: number; lines: number }>();
 const MAX_COUNTED_FILE_SIZE = 1024 * 1024;
+const UNTRACKED_COUNT_CONCURRENCY = 64;
 
 /** Evict entries for paths no longer untracked so the cache tracks the live set. */
 function pruneUntrackedLineCache(liveAbsolutePaths: Set<string>) {

@@ -75,17 +75,30 @@ const MAX_SYNTHESIZED_PATCH_BYTES = 1024 * 1024;
  * subprocess per untracked file per refresh, which fans out badly.
  * The output matches git's format closely enough for @pierre/diffs.
  */
+// The synthesized headers are line-oriented: a path carrying a newline (legal
+// in git) would split them and corrupt the patch the renderer parses. Such
+// paths render as the binary-style placeholder instead of garbage.
+const headerBreaksLine = (filePath: string) => /[\n\r]/.test(filePath);
+
+const addedFileHeader = (filePath: string) =>
+  `diff --git a/${filePath} b/${filePath}\nnew file mode 100644\n--- /dev/null\n+++ b/${filePath}\n`;
+
+const binaryPlaceholder = (filePath: string) =>
+  `diff --git a/${filePath} b/${filePath}\nnew file mode 100644\nBinary files /dev/null and b/${filePath} differ\n`;
+
 export async function synthesizeAddedFilePatch(root: string, filePath: string) {
-  const header = `diff --git a/${filePath} b/${filePath}\nnew file mode 100644\n--- /dev/null\n+++ b/${filePath}\n`;
+  if (headerBreaksLine(filePath)) {
+    return binaryPlaceholder(filePath.replaceAll("\n", "␤").replaceAll("\r", ""));
+  }
   let bytes: Uint8Array;
   try {
     const file = Bun.file(`${root}/${filePath}`);
     if (file.size === 0) {
-      return header; // Empty new file: headers only, like git.
+      return addedFileHeader(filePath); // Empty new file: headers only, like git.
     }
     if (file.size > MAX_SYNTHESIZED_PATCH_BYTES) {
       // Too large to inline; render the binary-style placeholder.
-      return `diff --git a/${filePath} b/${filePath}\nnew file mode 100644\nBinary files /dev/null and b/${filePath} differ\n`;
+      return binaryPlaceholder(filePath);
     }
     bytes = new Uint8Array(await file.arrayBuffer());
   } catch {
@@ -95,7 +108,7 @@ export async function synthesizeAddedFilePatch(root: string, filePath: string) {
   // git's binary heuristic: a NUL in the first 8000 bytes.
   const probe = bytes.subarray(0, 8000);
   if (probe.includes(0)) {
-    return `diff --git a/${filePath} b/${filePath}\nnew file mode 100644\nBinary files /dev/null and b/${filePath} differ\n`;
+    return binaryPlaceholder(filePath);
   }
 
   const text = new TextDecoder().decode(bytes);
@@ -103,7 +116,7 @@ export async function synthesizeAddedFilePatch(root: string, filePath: string) {
   const lines = endsWithNewline ? text.slice(0, -1).split("\n") : text.split("\n");
   const body = lines.map((line) => `+${line}`).join("\n");
   const marker = endsWithNewline ? "" : "\n\\ No newline at end of file";
-  return `${header}@@ -0,0 +1,${lines.length} @@\n${body}${marker}\n`;
+  return `${addedFileHeader(filePath)}@@ -0,0 +1,${lines.length} @@\n${body}${marker}\n`;
 }
 
 /** Render one untracked file like an added file (hunk does the same). */

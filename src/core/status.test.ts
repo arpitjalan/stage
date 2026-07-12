@@ -9,7 +9,7 @@ let root: string;
 const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-status-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-status-test-"));
   git("init -q -b main");
   git("config user.email t@t");
   git("config user.name t");
@@ -37,6 +37,9 @@ describe("loadStatus against real git", () => {
     expect(status.statsByPath.get("a.txt")).toMatchObject({ additions: 1 });
     expect(status.statsByPath.get("c.txt")).toMatchObject({ additions: 2 }); // line count
     expect(status.branch.head).toBe("main");
+    // Real git output must never drop records; nonzero here means the parser
+    // and git's porcelain v2 disagree about a record shape.
+    expect(status.droppedRecords).toBe(0);
   });
 
   test("filenames containing a tab keep their sidebar stats (numstat split fix)", async () => {
@@ -71,6 +74,7 @@ describe("loadStatus against real git", () => {
     const sorted = sortStatusEntries(status.entries);
     expect(sorted[0]).toMatchObject({ path: "f.txt", isUnmerged: true });
     expect(sorted[sorted.length - 1]).toMatchObject({ path: "zz.txt", isUntracked: true });
+    expect(status.droppedRecords).toBe(0); // unmerged "u" records parse clean
   });
 
   test("empty repository yields a sane model", async () => {

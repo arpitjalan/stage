@@ -1,75 +1,7 @@
 import { fitText, padText } from "../../lib/text";
-import type { DiffLayoutMode } from "../../core/config";
-import type { StageTheme } from "../theme";
+import type { SettingsRow } from "../controllers/useSettings";
+import type { ChunkTheme } from "../theme";
 import { ModalFrame, modalTextWidth } from "./Modals";
-
-export type SettingsRowId =
-  | "theme"
-  | "diffLayout"
-  | "wrap"
-  | "sidebarWidth"
-  | "diffContext"
-  | "scrollSpeed"
-  | "confirmOnQuit"
-  | "keybinds";
-
-export interface SettingsRow {
-  id: SettingsRowId;
-  label: string;
-  value: string;
-  /** false = informational row (no ‹ › affordance). */
-  cyclable: boolean;
-}
-
-export function settingsRows(state: {
-  themeId: string;
-  diffLayout: DiffLayoutMode;
-  wrap: boolean;
-  sidebarWidth: number;
-  diffContext: number;
-  scrollSpeed: number;
-  confirmOnQuit: boolean;
-  keyOverrideCount: number;
-}): SettingsRow[] {
-  return [
-    { id: "theme", label: "Theme", value: state.themeId, cyclable: true },
-    { id: "diffLayout", label: "Diff layout", value: state.diffLayout, cyclable: true },
-    { id: "wrap", label: "Wrap lines", value: state.wrap ? "on" : "off", cyclable: true },
-    {
-      id: "sidebarWidth",
-      label: "Sidebar width",
-      value: `${Math.round(state.sidebarWidth * 100)}%`,
-      cyclable: true,
-    },
-    {
-      id: "diffContext",
-      label: "Diff context",
-      value: `${state.diffContext} line${state.diffContext === 1 ? "" : "s"}`,
-      cyclable: true,
-    },
-    {
-      id: "scrollSpeed",
-      label: "Scroll speed",
-      value: `${state.scrollSpeed} row${state.scrollSpeed === 1 ? "" : "s"}`,
-      cyclable: true,
-    },
-    {
-      id: "confirmOnQuit",
-      label: "Confirm quit",
-      value: state.confirmOnQuit ? "on" : "off",
-      cyclable: true,
-    },
-    {
-      id: "keybinds",
-      label: "Keybinds",
-      value:
-        state.keyOverrideCount === 0
-          ? "defaults (edit in config.json)"
-          : `${state.keyOverrideCount} override${state.keyOverrideCount === 1 ? "" : "s"} (config.json)`,
-      cyclable: false,
-    },
-  ];
-}
 
 const WIDTH = 62;
 
@@ -89,7 +21,7 @@ export function SettingsModal({
   selectedIndex: number;
   terminalHeight: number;
   terminalWidth: number;
-  theme: StageTheme;
+  theme: ChunkTheme;
   onClose: () => void;
 }) {
   const textWidth = modalTextWidth(WIDTH, terminalWidth);

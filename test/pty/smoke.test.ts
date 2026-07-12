@@ -25,12 +25,12 @@ let binaryPath: string;
 beforeAll(async () => {
   driver = await TerminalControl.make();
   // Compile into the OS temp dir so test runs never touch dist/.
-  binaryDir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-bin-"));
-  binaryPath = path.join(binaryDir, "stage");
+  binaryDir = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-bin-"));
+  binaryPath = path.join(binaryDir, "chunk");
   const build = Bun.spawnSync(
     // Same flags as the package.json `build` script — this suite guards the
     // shipped artifact, so the two must not drift. (No --bytecode: measured
-    // ~0 startup gain for +22 MB — parse time is a tiny slice of stage's boot.)
+    // ~0 startup gain for +22 MB — parse time is a tiny slice of chunk's boot.)
     [BUN, "build", "--compile", "--minify", "--sourcemap", ENTRYPOINT, "--outfile", binaryPath],
     { cwd: REPO_ROOT, stderr: "pipe" },
   );
@@ -87,7 +87,7 @@ async function launchStage(
   });
 }
 
-describe("stage in a real pseudo-terminal", () => {
+describe("chunk in a real pseudo-terminal", () => {
   test("boots, enters the alternate screen, and renders the panels", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
@@ -155,7 +155,7 @@ describe("stage in a real pseudo-terminal", () => {
       const exit = await waitForProcessExit(session, 10000);
       expect(exit.code).not.toBe(0);
       const logs = await session.logs.text();
-      expect(logs).toContain("stage crashed");
+      expect(logs).toContain("chunk crashed");
     } finally {
       await session.stop();
       repo.dispose();

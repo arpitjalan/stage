@@ -5,30 +5,27 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { configPath } from "../src/core/config";
-import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
+import {
+  claimTempConfigHome,
+  createFixtureRepo,
+  launchApp,
+  seedBasicRepo,
+  type AppHarness,
+} from "./harness";
 
 let harness: AppHarness | null = null;
-let configDir: string;
-let previousXdg: string | undefined;
+let restoreConfigHome: () => void;
 
 beforeEach(() => {
-  configDir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-settings-"));
-  previousXdg = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = configDir;
+  restoreConfigHome = claimTempConfigHome("chunk-settings-");
 });
 
 afterEach(() => {
   harness?.dispose();
   harness = null;
-  if (previousXdg === undefined) {
-    delete process.env.XDG_CONFIG_HOME;
-  } else {
-    process.env.XDG_CONFIG_HOME = previousXdg;
-  }
-  fs.rmSync(configDir, { recursive: true, force: true });
+  restoreConfigHome();
 });
 
 test("comma opens settings; cycling diff layout applies and persists", async () => {
@@ -144,15 +141,48 @@ test("confirm-on-quit gates q behind a confirm modal", async () => {
   expect(JSON.parse(fs.readFileSync(configPath(), "utf8")).confirmOnQuit).toBe(true);
 
   await harness.press("q");
-  await harness.waitForText("Quit stage?");
+  await harness.waitForText("Quit chunk?");
   await harness.press("ESCAPE"); // n/esc stays
-  await harness.waitForGone("Quit stage?");
+  await harness.waitForGone("Quit chunk?");
   expect(harness.quitCalled()).toBe(false);
 
   await harness.press("q");
-  await harness.waitForText("Quit stage?");
+  await harness.waitForText("Quit chunk?");
   await harness.press("y");
   expect(harness.quitCalled()).toBe(true);
+});
+
+test("scroll speed changes how far j scrolls the diff pane", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  // A tall untracked file so the diff overflows the viewport.
+  repo.write(
+    "big.txt",
+    Array.from({ length: 60 }, (_, i) => `line${String(i + 1).padStart(3, "0")}`).join("\n") + "\n",
+  );
+  harness = await launchApp(repo, { width: 110, height: 30 }); // stack layout
+  await harness.waitForText("big.txt");
+
+  await harness.press(",");
+  await harness.waitForText("Scroll speed");
+  for (let i = 0; i < 5; i += 1) {
+    await harness.press("j"); // down to the Scroll speed row
+  }
+  for (let i = 0; i < 6; i += 1) {
+    await harness.press("l"); // 2 → 8 rows
+  }
+  await harness.waitForText("8 rows");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  expect(JSON.parse(fs.readFileSync(configPath(), "utf8")).scrollSpeed).toBe(8);
+
+  // "l", not enter: in the files panel enter is files.editHunks (a no-op on
+  // an untracked file), while l is list.open's unshadowed alias.
+  await harness.press("l");
+  await harness.waitForText("line001");
+  await harness.press("j"); // ONE press must scroll 8 rows, not the default 2
+  await harness.waitForGone("line003"); // still visible under a 2-row scroll
+  expect(harness.screen()).toContain("line009");
 });
 
 test("theme cycling applies live and persists the id", async () => {
@@ -164,10 +194,11 @@ test("theme cycling applies live and persists the id", async () => {
   await harness.press(",");
   await harness.waitForText("Settings");
   await harness.press("l"); // cycle theme forward on the first row
-  // Whatever id it lands on must be persisted and shown in the modal.
-  let saved = "";
-  await harness.waitForText("Theme"); // settle a frame
-  saved = (JSON.parse(fs.readFileSync(configPath(), "utf8")) as { theme: string }).theme;
+  await harness.waitForGone("‹ github-dark-default ›"); // the row left the default
+  const saved = (JSON.parse(fs.readFileSync(configPath(), "utf8")) as { theme: string }).theme;
+  // Cycling must actually ADVANCE — persisting the launch default back would
+  // mean "l" stopped cycling while this test stayed green.
+  expect(saved).not.toBe("github-dark-default");
   expect(saved.length).toBeGreaterThan(0);
   expect(harness.screen()).toContain(saved);
 

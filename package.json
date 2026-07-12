@@ -1,16 +1,16 @@
 {
-  "name": "stage",
+  "name": "chunk",
   "version": "0.1.0",
   "private": true,
   "description": "A lazygit-style git TUI with hunk's review-grade diff rendering.",
   "bin": {
-    "stage": "./src/main.tsx"
+    "chunk": "./src/main.tsx"
   },
   "type": "module",
   "scripts": {
     "start": "bun run src/main.tsx",
     "dev": "bun --watch src/main.tsx",
-    "build": "bun build --compile --minify --sourcemap src/main.tsx --outfile dist/stage",
+    "build": "bun build --compile --minify --sourcemap src/main.tsx --outfile dist/chunk",
     "lint": "oxlint --type-aware --type-check --report-unused-disable-directives",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",

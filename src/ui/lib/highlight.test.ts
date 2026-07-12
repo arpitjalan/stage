@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildPatchRows } from "../components/PatchEditor";
+import { buildPatchRows } from "./patchLayout";
 import { parsePatch } from "../../core/patch";
 import { fitTokens, tokenizePatchRows, wrapTokens } from "./highlight";
 

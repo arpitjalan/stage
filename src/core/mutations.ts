@@ -5,6 +5,7 @@ import {
   amendRebaseTodo,
   planAmendRebase,
   planCommitRebase,
+  PlanError,
   runTodoRebase,
   type HistoryAction,
 } from "./rebase";
@@ -166,7 +167,7 @@ function historyEdit(root: string, sha: string, action: HistoryAction, message?:
   return enqueue(async () => {
     const plan = await planCommitRebase(root, sha, action);
     if ("error" in plan) {
-      throw new GitError(["rebase"], 1, plan.error);
+      throw new PlanError(plan.error);
     }
     return runTodoRebase(root, plan, message !== undefined ? { message } : {});
   });
@@ -205,7 +206,7 @@ export function amendIntoCommit(root: string, sha: string) {
   return enqueue(async () => {
     const plan = await planAmendRebase(root, sha);
     if ("error" in plan) {
-      throw new GitError(["rebase"], 1, plan.error);
+      throw new PlanError(plan.error);
     }
     // --no-verify: this commit is internal plumbing the rebase consumes, and
     // hook side effects (auto-format + re-stage) would fold content the user
@@ -273,8 +274,14 @@ export async function commitMessage(root: string, ref: string) {
   try {
     const result = await runGit(["log", "-1", "--format=%B", ref], { cwd: root });
     return result.stdout.trimEnd();
-  } catch {
-    return "";
+  } catch (error) {
+    // Exit 128 = the ref doesn't exist (unborn HEAD): an empty prefill is the
+    // honest value. Anything else must throw — a silently blank prefill on a
+    // transient failure invites the user to overwrite the real message.
+    if (error instanceof GitError && error.exitCode === 128) {
+      return "";
+    }
+    throw error;
   }
 }
 

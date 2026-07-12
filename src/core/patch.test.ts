@@ -4,12 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import { DIFF_PREFIX_ARGS, runGit, runGitText } from "./gitRunner";
 import {
-  buildHunkPatch,
   buildSelectionPatch,
   parsePatch,
   transformFor,
   wholeHunkSelection,
+  type ParsedPatch,
+  type PatchTransform,
 } from "./patch";
+
+/** Whole-hunk patch via the two production primitives (no app-code wrapper). */
+function buildHunkPatch(patch: ParsedPatch, hunkIndex: number, transform: PatchTransform) {
+  return buildSelectionPatch(patch, [wholeHunkSelection(patch, hunkIndex)], transform);
+}
 
 let root: string;
 
@@ -50,7 +56,7 @@ function worktreeContent(file: string) {
 }
 
 beforeEach(async () => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-patch-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-patch-test-"));
   await git(["init", "-q", "-b", "main"]);
   await git(["config", "user.email", "test@example.com"]);
   await git(["config", "user.name", "Test"]);

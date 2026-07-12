@@ -1,5 +1,5 @@
 /**
- * Non-interactive interactive-rebase: stage computes the todo list itself and
+ * Non-interactive interactive-rebase: chunk computes the todo list itself and
  * injects it through GIT_SEQUENCE_EDITOR (the same trick lazygit uses). The
  * "editor" is `cp <our-todo-file>` — git invokes it as `<editor> <todo-path>`,
  * so cp overwrites git's generated todo with ours. GIT_EDITOR is either `true`
@@ -13,6 +13,13 @@ import path from "node:path";
 import { runGit, runGitText, type GitResult } from "./gitRunner";
 
 export type HistoryAction = "reword" | "squash" | "fixup" | "drop";
+
+/**
+ * A planner refusal ("cannot edit a merge commit", …) — a domain rule, not a
+ * git process failure. Distinct from GitError so nothing that inspects
+ * argv/exitCode/stderr can mistake a refused plan for a failed spawn.
+ */
+export class PlanError extends Error {}
 
 export interface RebasePlan {
   /** Either ["<base-sha>"] or ["--root"]. */
@@ -182,7 +189,7 @@ export async function runTodoRebase(
   plan: RebasePlan,
   options: { message?: string } = {},
 ): Promise<GitResult> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "stage-rebase-"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "chunk-rebase-"));
   const todoPath = path.join(dir, "todo");
   await fs.writeFile(todoPath, plan.todo);
 

@@ -9,7 +9,7 @@ let root: string;
 let dispose: (() => void) | null = null;
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-watcher-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-watcher-test-"));
   execSync("git init -q", { cwd: root });
 });
 
@@ -55,6 +55,28 @@ describe("watchRepo behavior", () => {
     fired = 0;
     fs.writeFileSync(path.join(root, "node_modules", "pkg", "index.js"), "x\n");
     fs.writeFileSync(path.join(root, "node_modules", "pkg", "other.js"), "y\n");
+    await Bun.sleep(600); // > debounce window
+    expect(fired).toBe(0);
+  });
+
+  test("a NESTED build dir is not noise — tracked packages/x/build sources must refresh", async () => {
+    let fired = 0;
+    fs.mkdirSync(path.join(root, "packages", "x", "build"), { recursive: true });
+    dispose = watchRepo(root, gitDir(), gitDir(), () => (fired += 1));
+    await Bun.sleep(400);
+    fired = 0;
+    fs.writeFileSync(path.join(root, "packages", "x", "build", "main.ts"), "x\n");
+    await waitFor(() => fired >= 1);
+    expect(fired).toBeGreaterThanOrEqual(1);
+  });
+
+  test("a TOP-LEVEL build dir stays noise", async () => {
+    let fired = 0;
+    fs.mkdirSync(path.join(root, "build"), { recursive: true });
+    dispose = watchRepo(root, gitDir(), gitDir(), () => (fired += 1));
+    await Bun.sleep(400);
+    fired = 0;
+    fs.writeFileSync(path.join(root, "build", "artifact.js"), "x\n");
     await Bun.sleep(600); // > debounce window
     expect(fired).toBe(0);
   });

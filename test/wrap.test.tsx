@@ -5,30 +5,27 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
+import {
+  claimTempConfigHome,
+  createFixtureRepo,
+  launchApp,
+  seedBasicRepo,
+  type AppHarness,
+} from "./harness";
 
 let harness: AppHarness | null = null;
-let configDir: string;
-let previousXdg: string | undefined;
+let restoreConfigHome: () => void;
 
 beforeEach(() => {
   // Toggling wrap persists config; XDG keeps it away from the real ~/.config.
-  configDir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-wrap-"));
-  previousXdg = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = configDir;
+  restoreConfigHome = claimTempConfigHome("chunk-wrap-");
 });
 
 afterEach(() => {
   harness?.dispose();
   harness = null;
-  if (previousXdg === undefined) {
-    delete process.env.XDG_CONFIG_HOME;
-  } else {
-    process.env.XDG_CONFIG_HOME = previousXdg;
-  }
-  fs.rmSync(configDir, { recursive: true, force: true });
+  restoreConfigHome();
 });
 
 const LONG_LINE = `const filler = "${"wrap ".repeat(40)}"; // WRAPTAIL`;

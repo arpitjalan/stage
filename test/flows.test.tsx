@@ -12,6 +12,7 @@ import {
   createFixtureRepo,
   launchApp,
   seedBasicRepo,
+  seedCommit,
   seedMergeConflict,
   type AppHarness,
 } from "./harness";
@@ -97,9 +98,7 @@ describe("history editing", () => {
   test("d drops the selected commit after confirmation", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
-    repo.write("second.txt", "x\n");
-    repo.git("add -A");
-    repo.git('commit -qm "droppable"');
+    seedCommit(repo, "second.txt", "x\n", "droppable");
     harness = await launchApp(repo);
     await harness.waitForText("droppable");
 
@@ -116,9 +115,7 @@ describe("history editing", () => {
   test("A amends the staged changes into an older commit", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo); // "initial commit" with src/app.ts
-    repo.write("later.txt", "later\n");
-    repo.git("add -A");
-    repo.git('commit -qm "later commit"');
+    seedCommit(repo, "later.txt", "later\n", "later commit");
     // Stage a change that belongs in the initial commit.
     repo.write("src/app.ts", "const amended = 1;\n");
     repo.git("add src/app.ts");
@@ -267,6 +264,65 @@ describe("conflict continue", () => {
   });
 });
 
+describe("history edits that conflict", () => {
+  test("a conflicting amend shows the fixup-aware notice; abort keeps the fixup commit", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "c.txt", "one\n", "c one");
+    seedCommit(repo, "c.txt", "two\n", "c two");
+    repo.write("c.txt", "three\n");
+    repo.git("add c.txt");
+    harness = await launchApp(repo);
+    await harness.waitForText("c two");
+
+    await harness.press("4");
+    await harness.press("g");
+    await harness.press("j"); // newest-first: c two → c one
+    await harness.type("A");
+    await harness.waitForText("Amend into commit?");
+    await harness.press("y");
+    // The three→two change cannot replay onto "one": the amend-specific
+    // conflict notice must appear (not the generic one).
+    await harness.waitForText("x abort keeps your change");
+    await harness.waitForText("REBASING");
+
+    await harness.press("x");
+    await harness.waitForText("Abort rebasing?");
+    await harness.press("y");
+    await harness.waitForText("aborted rebasing");
+    // Documented behavior: the staged changes survive as a fixup! commit.
+    expect(repo.git("log -1 --format=%s")).toContain("fixup!");
+  });
+
+  test("a conflicting drop resolves through C continue", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "f.txt", "a\n", "base f");
+    seedCommit(repo, "f.txt", "b\n", "mid f");
+    seedCommit(repo, "f.txt", "c\n", "top f");
+    harness = await launchApp(repo);
+    await harness.waitForText("top f");
+
+    await harness.press("4");
+    await harness.press("g");
+    await harness.press("j"); // top f → mid f
+    await harness.press("d");
+    await harness.waitForText("Drop commit?");
+    await harness.press("y");
+    // Replaying "top f" (b→c) onto "base f" (a) conflicts.
+    await harness.waitForText("conflict — resolve files");
+    await harness.waitForText("REBASING");
+
+    repo.write("f.txt", "c\n");
+    repo.git("add f.txt");
+    await harness.type("C");
+    await harness.waitForText("rebasing continued");
+    await harness.waitForGone("REBASING");
+    expect(repo.git("log --format=%s")).not.toContain("mid f");
+    expect(fs.readFileSync(path.join(repo.root, "f.txt"), "utf8")).toBe("c\n");
+  });
+});
+
 describe("cherry-pick from the branch log", () => {
   // Navigate the branches panel until `branch`'s log previews, then enter it.
   // Each candidate row gets a short waitForText window before moving on —
@@ -276,9 +332,11 @@ describe("cherry-pick from the branch log", () => {
     const title = `${branch} — recent commits`;
     await app.press("3");
     await app.press("g");
+    // 20 attempts (~600ms) per row: a tighter budget times out under heavy
+    // machine load and the catch would then advance PAST the target branch.
     for (let presses = 0; presses < 3; presses += 1) {
       try {
-        await app.waitForText(title, 8);
+        await app.waitForText(title, 20);
         break;
       } catch {
         await app.press("j");
@@ -293,9 +351,7 @@ describe("cherry-pick from the branch log", () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     repo.git("checkout -qb picksource");
-    repo.write("picked.txt", "cherry\n");
-    repo.git("add -A");
-    repo.git('commit -qm "pickable commit"');
+    seedCommit(repo, "picked.txt", "cherry\n", "pickable commit");
     repo.git("checkout -q main");
     harness = await launchApp(repo);
     await harness.waitForText("picksource");
@@ -323,15 +379,11 @@ describe("cherry-pick from the branch log", () => {
     // branch "top-target" gets one distinct commit that sits at row 0.
     repo.git("checkout -qb deep");
     for (const n of [1, 2]) {
-      repo.write(`deep-${n}.txt`, `${n}\n`);
-      repo.git("add -A");
-      repo.git(`commit -qm "deep commit ${n}"`);
+      seedCommit(repo, `deep-${n}.txt`, `${n}\n`, `deep commit ${n}`);
     }
     repo.git("checkout -q main");
     repo.git("checkout -qb top-target");
-    repo.write("top.txt", "top\n");
-    repo.git("add -A");
-    repo.git('commit -qm "top target commit"');
+    seedCommit(repo, "top.txt", "top\n", "top target commit");
     repo.git("checkout -q main");
     harness = await launchApp(repo);
     await harness.waitForText("top-target");
@@ -357,12 +409,8 @@ describe("cherry-pick from the branch log", () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     repo.git("checkout -qb picksource");
-    repo.write("one.txt", "1\n");
-    repo.git("add -A");
-    repo.git('commit -qm "pickable one"');
-    repo.write("two.txt", "2\n");
-    repo.git("add -A");
-    repo.git('commit -qm "pickable two"');
+    seedCommit(repo, "one.txt", "1\n", "pickable one");
+    seedCommit(repo, "two.txt", "2\n", "pickable two");
     repo.git("checkout -q main");
     harness = await launchApp(repo);
     await harness.waitForText("picksource");

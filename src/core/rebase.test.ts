@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { runGit, runGitText } from "./gitRunner";
 import { amendIntoCommit } from "./mutations";
-import { planCommitRebase, runTodoRebase } from "./rebase";
+import { PlanError, planCommitRebase, runTodoRebase } from "./rebase";
 
 let root: string;
 
@@ -25,7 +25,7 @@ async function subjects() {
 }
 
 beforeEach(async () => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-rebase-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-rebase-test-"));
   await git(["init", "-q", "-b", "main"]);
   await git(["config", "user.email", "test@example.com"]);
   await git(["config", "user.name", "Test"]);
@@ -262,7 +262,8 @@ describe("amend staged changes into an arbitrary commit", () => {
       () => null,
       (thrown: unknown) => thrown,
     );
-    expect(error).toBeInstanceOf(Error);
+    // A refused plan is a PlanError (domain rule), never a fabricated GitError.
+    expect(error).toBeInstanceOf(PlanError);
     expect((error as Error).message).toContain("merge");
 
     // No fixup commit created, staged changes still staged.

@@ -2,6 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DEBOUNCE_MS = 300;
+// A continuous event stream (builds, installers) keeps postponing the trailing
+// debounce; the max-wait guarantees a refresh at least this often regardless.
+const DEBOUNCE_MAX_WAIT_MS = 2000;
 
 // .git churns constantly (FETCH_HEAD, object writes, lock files); only these paths
 // represent state the panels actually display.
@@ -20,12 +23,11 @@ const GIT_SIGNAL_PREFIXES = ["refs/", "rebase-merge/", "rebase-apply/", "logs/re
 // without this, a dev server turns the 300ms debounce into a permanent refresh
 // loop. Trade-off: a repo that TRACKS one of these won't auto-refresh on edits
 // inside it (r still works). A gitignore-aware matcher is the eventual fix (TODO).
-const NOISY_SEGMENTS = new Set([
+// Two tiers: tool caches are noise at ANY depth (monorepo node_modules), but
+// the commonly-TRACKED names (dist, build, out, target) are skipped only at
+// the top level — `packages/x/build/main.ts` may well be source.
+const NOISY_ANYWHERE = new Set([
   "node_modules",
-  "dist",
-  "build",
-  "out",
-  "target",
   "coverage",
   ".next",
   ".turbo",
@@ -33,9 +35,14 @@ const NOISY_SEGMENTS = new Set([
   ".venv",
   "__pycache__",
 ]);
+const NOISY_TOP_LEVEL = new Set(["dist", "build", "out", "target"]);
 
 function isNoisyPath(relativePath: string) {
-  return relativePath.split("/").some((segment) => NOISY_SEGMENTS.has(segment));
+  const segments = relativePath.split("/");
+  if (segments[0] !== undefined && NOISY_TOP_LEVEL.has(segments[0])) {
+    return true;
+  }
+  return segments.some((segment) => NOISY_ANYWHERE.has(segment));
 }
 
 function isSignalGitPath(relativeGitPath: string) {
@@ -58,50 +65,77 @@ function isInside(parent: string, child: string) {
  * get their own watchers — fs.watch(root) would never see them. Returns a
  * dispose function.
  */
-export function watchRepo(root: string, gitDir: string, commonDir: string, onChange: () => void) {
+export function watchRepo(
+  root: string,
+  gitDir: string,
+  commonDir: string,
+  onChange: () => void,
+  /** Called once when a watcher cannot be created (auto-refresh degraded). */
+  onDegraded?: (message: string) => void,
+) {
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let firstScheduledAt: number | null = null;
   let disposed = false;
+
+  const fire = () => {
+    timer = null;
+    firstScheduledAt = null;
+    // Re-check: the timer may have fired and queued this callback right
+    // before dispose() ran; a stale onChange must not reach the consumer.
+    if (!disposed) {
+      onChange();
+    }
+  };
 
   const schedule = () => {
     if (disposed) {
       return;
     }
+    const now = Date.now();
+    firstScheduledAt ??= now;
     if (timer) {
+      // Max-wait: a continuous event burst must not postpone forever.
+      if (now - firstScheduledAt >= DEBOUNCE_MAX_WAIT_MS) {
+        return; // the pending timer is about to hit the cap; let it run
+      }
       clearTimeout(timer);
     }
-    timer = setTimeout(() => {
-      timer = null;
-      // Re-check: the timer may have fired and queued this callback right
-      // before dispose() ran; a stale onChange must not reach the consumer.
-      if (!disposed) {
-        onChange();
-      }
-    }, DEBOUNCE_MS);
+    const remainingCap = firstScheduledAt + DEBOUNCE_MAX_WAIT_MS - now;
+    timer = setTimeout(fire, Math.min(DEBOUNCE_MS, Math.max(0, remainingCap)));
   };
 
   const watchers: fs.FSWatcher[] = [];
+  // fs.watch can fail outright (inotify watch limit / ENOSPC on large Linux
+  // trees). The app must degrade to manual refresh (`r`), not crash at boot.
+  const tryWatch = (target: string, listener: fs.WatchListener<string>) => {
+    try {
+      watchers.push(fs.watch(target, { recursive: true }, listener));
+    } catch (error) {
+      onDegraded?.(
+        `auto-refresh disabled (${error instanceof Error ? error.message.split("\n")[0] : "watch failed"}) — r refreshes`,
+      );
+    }
+  };
 
   const gitPrefix = isInside(root, gitDir) ? path.relative(root, gitDir) : null;
-  watchers.push(
-    fs.watch(root, { recursive: true }, (_event, filename) => {
-      if (!filename) {
-        schedule();
-        return;
-      }
-      const normalized = filename.toString();
-      if (gitPrefix && normalized.startsWith(`${gitPrefix}/`)) {
-        const inGit = normalized.slice(gitPrefix.length + 1);
-        if (isSignalGitPath(inGit)) {
-          schedule();
-        }
-        return;
-      }
-      if (isNoisyPath(normalized)) {
-        return;
-      }
+  tryWatch(root, (_event, filename) => {
+    if (!filename) {
       schedule();
-    }),
-  );
+      return;
+    }
+    const normalized = filename.toString();
+    if (gitPrefix && normalized.startsWith(`${gitPrefix}/`)) {
+      const inGit = normalized.slice(gitPrefix.length + 1);
+      if (isSignalGitPath(inGit)) {
+        schedule();
+      }
+      return;
+    }
+    if (isNoisyPath(normalized)) {
+      return;
+    }
+    schedule();
+  });
 
   // External git dirs (linked worktrees): watch them directly, filtered to
   // signal paths so object/pack churn doesn't cause refresh storms.
@@ -109,13 +143,11 @@ export function watchRepo(root: string, gitDir: string, commonDir: string, onCha
     (dir, index, dirs) => !isInside(root, dir) && dir !== root && dirs.indexOf(dir) === index,
   );
   for (const dir of externalGitDirs) {
-    watchers.push(
-      fs.watch(dir, { recursive: true }, (_event, filename) => {
-        if (!filename || isSignalGitPath(filename.toString())) {
-          schedule();
-        }
-      }),
-    );
+    tryWatch(dir, (_event, filename) => {
+      if (!filename || isSignalGitPath(filename.toString())) {
+        schedule();
+      }
+    });
   }
 
   return () => {

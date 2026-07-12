@@ -7,7 +7,7 @@ import { patchToDiffFiles, synthesizeAddedFilePatch } from "./diffs";
 let root: string;
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-diffs-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-diffs-test-"));
 });
 
 afterEach(() => {
@@ -41,6 +41,17 @@ describe("synthesizeAddedFilePatch", () => {
     const patch = await synthesizeAddedFilePatch(root, "empty.txt");
     expect(patch).toContain("new file mode");
     expect(patch).not.toContain("@@");
+    expect(patchToDiffFiles(patch, "test")).toHaveLength(1);
+  });
+
+  test("a newline in the filename cannot split the header lines", async () => {
+    const evil = "evil\nname.txt";
+    fs.writeFileSync(path.join(root, evil), "content\n");
+    const patch = await synthesizeAddedFilePatch(root, evil);
+    // Renders as the binary-style placeholder with the newline made visible —
+    // never a header whose line count depends on the filename.
+    expect(patch).toContain("Binary files");
+    expect(patch).not.toContain("evil\nname");
     expect(patchToDiffFiles(patch, "test")).toHaveLength(1);
   });
 

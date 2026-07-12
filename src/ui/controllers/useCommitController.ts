@@ -45,6 +45,10 @@ export function useCommitController(
     try {
       const initial = amend ? await headCommitMessage(ctx.repo.root) : "";
       ctx.openModal({ kind: "commit", mode: amend ? "amend" : "commit", initial });
+    } catch (error) {
+      // Prefill failed (commitMessage throws on non-missing-ref errors): a
+      // notice, not a BLANK editor that invites overwriting the real message.
+      ctx.reportError(error);
     } finally {
       openBusyRef.current = false;
     }
@@ -58,6 +62,8 @@ export function useCommitController(
     try {
       const initial = await commitMessage(ctx.repo.root, target.hash);
       ctx.openModal({ kind: "commit", mode: "reword", sha: target.hash, initial });
+    } catch (error) {
+      ctx.reportError(error);
     } finally {
       openBusyRef.current = false;
     }

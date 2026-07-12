@@ -269,12 +269,3 @@ export function buildSelectionPatch(
 
   return `${header}\n${hunkTexts.join("\n")}\n`;
 }
-
-/** Convenience wrapper: build the patch for one whole hunk. */
-export function buildHunkPatch(
-  patch: ParsedPatch,
-  hunkIndex: number,
-  transform: PatchTransform,
-): string | null {
-  return buildSelectionPatch(patch, [wholeHunkSelection(patch, hunkIndex)], transform);
-}

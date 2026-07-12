@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 bun start                  # run the TUI (must be inside a git repository)
 bun run dev                # watch mode
 bun run lint               # oxlint: lint rules + full type checking (replaces tsc --noEmit)
-bun run build              # standalone binary → dist/stage
+bun run build              # standalone binary → dist/chunk
 bun run fmt                # oxfmt --write (fmt:check to verify; config in .oxfmtrc.json)
 bun test                   # all tests
 # git commit runs .husky/pre-commit: lint (incl. type check) + oxfmt on staged files

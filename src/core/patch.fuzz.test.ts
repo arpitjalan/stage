@@ -29,7 +29,7 @@ let root: string;
 const git = (args: string[]) => runGit(args, { cwd: root });
 
 beforeAll(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-fuzz-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-fuzz-"));
   execSync("git init -q -b main && git config user.email t@t && git config user.name t", {
     cwd: root,
   });

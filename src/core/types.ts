@@ -50,6 +50,8 @@ export interface StatusModel {
   entries: StatusEntry[];
   /** Combined staged+unstaged numstat per path, for hunk-style sidebar stats. */
   statsByPath: Map<string, FileStats>;
+  /** Status records the parser could not read — nonzero must be surfaced. */
+  droppedRecords: number;
 }
 
 export interface Branch {

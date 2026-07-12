@@ -17,7 +17,7 @@ import {
   patchTextWidth,
   stagingEditorWidth,
   type PatchRow,
-} from "../components/PatchEditor";
+} from "../lib/patchLayout";
 import { tokenizePatchRows, type CodeToken } from "../lib/highlight";
 import type { BindingHandlers, ControllerContext } from "./context";
 
@@ -88,8 +88,9 @@ export function useStagingController(
   // not from an effect: rows only ever change through these events. The seq
   // aborts in-flight tokenization (between hunks) and drops stale results; the
   // rows-identity check keeps tokens paired with exactly their rows. themeId
-  // is read once per fill — the theme is fixed for the session (no runtime
-  // switch exists); if one ever lands, re-highlight on theme change.
+  // is read once per fill — safe because the settings modal (the only live
+  // theme switch) and the staging editor cannot be open at the same time; a
+  // path that changes themes while the editor shows must re-highlight here.
   const highlightSeqRef = useRef(0);
   const openStagingState = (state: StagingState) => {
     setStaging(state);
