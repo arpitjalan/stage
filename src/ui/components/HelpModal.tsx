@@ -1,6 +1,12 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
 import type { RefObject } from "react";
-import { bindingDisplay, HELP_SECTIONS, KEY_BINDINGS, type KeyHint } from "../keys";
+import {
+  bindingDisplay,
+  bindingDisplayById,
+  HELP_SECTIONS,
+  KEY_BINDINGS,
+  type KeyHint,
+} from "../keys";
 import { fitText, padText } from "../../lib/text";
 import { scrollboxChrome } from "../lib/scroll";
 import type { ChunkTheme } from "../theme";
@@ -37,9 +43,16 @@ export function HelpModal({
 }) {
   const groups = helpGroups();
   const contentRows = groups.reduce((sum, group) => sum + group.hints.length + 2, 0);
-  const height = Math.min(contentRows + 3, Math.max(6, terminalHeight - 2));
+  const maxHeight = Math.max(6, terminalHeight - 2);
+  const height = Math.min(contentRows + 3, maxHeight);
+  // Advertise scrolling only when there IS something below the fold — a
+  // hint on a fully-visible reference would lie.
+  const clipped = contentRows + 3 > maxHeight;
   const width = Math.min(52, Math.max(30, terminalWidth - 4));
   const textWidth = Math.max(1, width - 4);
+  // The gate scrolls via the LIVE list bindings, so the hint must read the
+  // same table (an override would otherwise make "j/k" a lie).
+  const scrollKeys = bindingDisplayById("list.down") || "j/k";
 
   return (
     <ModalFrame
@@ -62,6 +75,9 @@ export function HelpModal({
         width="100%"
         style={{ flexGrow: 1, flexBasis: 0 }}
         {...scrollboxChrome(theme)}
+        // Unlike the panes (which hide it), the reference SHOWS its scrollbar:
+        // it is the ambient signal that there is more below the fold.
+        verticalScrollbarOptions={{ visible: clipped }}
       >
         <box style={{ width: "100%", flexDirection: "column" }}>
           {groups.map((group) => (
@@ -78,6 +94,17 @@ export function HelpModal({
           ))}
         </box>
       </scrollbox>
+      {clipped ? (
+        <>
+          <text> </text>
+          <text>
+            <span fg={theme.accent}>{scrollKeys}</span>
+            <span fg={theme.muted}> scroll </span>
+            <span fg={theme.accent}>esc</span>
+            <span fg={theme.muted}> close</span>
+          </text>
+        </>
+      ) : null}
     </ModalFrame>
   );
 }
