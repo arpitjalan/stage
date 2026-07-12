@@ -48,14 +48,14 @@ test("overridden stage key drives dispatch, footer, and disabled hints end to en
   expect(harness.screen()).not.toContain("Stash all changes");
 });
 
-test("the settings keys tab lists overrides with their live displays", async () => {
+test("the settings keys tab shows override state with live displays", async () => {
   expect(setKeyOverrides({ "files.stage": "x", "files.stash": "<disabled>" })).toEqual([]);
 
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
   harness = await launchApp(repo, {
     width: 170,
-    keyOverrideIds: ["files.stage", "files.stash"],
+    keyOverrides: { "files.stage": "x", "files.stash": "<disabled>" },
   });
   await harness.waitForText("[2] Files");
 
@@ -63,16 +63,22 @@ test("the settings keys tab lists overrides with their live displays", async () 
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.press("TAB"); // theme → options → keys
-  const frame = await harness.waitForText("[ keys ]");
-  expect(frame).toContain("files.stage");
+  await harness.waitForText("[ keys ]");
+
+  // 77 bindings window past one screen; the filter narrows to the two rows.
+  await harness.type("/files.sta");
+  const frame = await harness.waitForText("files.stage");
+  expect(frame).toContain("custom"); // the override marker
   expect(frame).toContain("x"); // the LIVE display, not the default "space"
   expect(frame).toContain("files.stash");
   expect(frame).toContain("disabled");
-  expect(frame).not.toContain("no overrides");
 
-  await harness.press("G"); // list.last works on the keys tab too
+  await harness.press("RETURN"); // keep the filter
+  await harness.press("G"); // list.last inside the narrowed rows
   await harness.waitForText("▌ files.stash");
 
+  await harness.press("ESCAPE"); // clears the kept filter
+  await harness.waitForGone("/files.sta"); // settle: back-to-back escapes merge
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
 });

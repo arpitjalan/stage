@@ -20,7 +20,9 @@ import {
   DEFAULT_DIFF_CONTEXT,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
+  flushConfigWrites,
   loadConfig,
+  saveKeyOverrides,
   type DiffLayoutMode,
 } from "../core/config";
 import { configFileIsParseable, openConfigInEditor } from "./lib/configEditor";
@@ -60,6 +62,7 @@ import { COMMIT_KIND_META, useCommitController } from "./controllers/useCommitCo
 import { useFileActions } from "./controllers/useFileActions";
 import { useHistoryActions } from "./controllers/useHistoryActions";
 import {
+  filterKeysRows,
   filterThemeIds,
   SETTINGS_TABS,
   useSettings,
@@ -76,6 +79,9 @@ import {
   isEscapeKey,
   isHelpKey,
   isQuitKey,
+  bindingsMatchingKey,
+  defaultSpecsForBinding,
+  keyEventToNotation,
   setKeyOverrides,
   matchesBindingId,
   matchesKey,
@@ -149,7 +155,7 @@ export function App({
   initialScrollSpeed = DEFAULT_SCROLL_SPEED,
   initialConfirmOnQuit = false,
   initialTransparentBackground = false,
-  keyOverrideIds = [],
+  keyOverrides: initialKeyOverrides = {},
   onQuit,
 }: {
   repo: RepoInfo;
@@ -167,8 +173,8 @@ export function App({
   initialConfirmOnQuit?: boolean;
   /** Stop painting neutral surfaces (terminal transparency shows through). */
   initialTransparentBackground?: boolean;
-  /** Binding ids overridden in config.json (the settings keys tab lists them). */
-  keyOverrideIds?: readonly string[];
+  /** Validated key overrides from config.json (the recorder edits them live). */
+  keyOverrides?: Record<string, string>;
   onQuit: () => void;
 }) {
   const terminal = useTerminalDimensions();
@@ -248,10 +254,21 @@ export function App({
   };
 
   // Which binding ids carry config overrides: state, not the prop, because a
-  // config-in-$EDITOR reload can change the set mid-session. hintsVersion
-  // bumps alongside — KEY_BINDINGS mutates in place, so memoized hint
-  // derivations (the footer) need an explicit reason to recompute.
-  const [overrideIds, setOverrideIds] = useState<readonly string[]>(keyOverrideIds);
+  // config-in-$EDITOR reload or the recorder can change it mid-session.
+  // hintsVersion bumps alongside — KEY_BINDINGS is module state outside
+  // React, so memoized hint derivations need an explicit recompute signal.
+  // The LIVE override map (state+ref lockstep: recorder actions batched into
+  // one tick must build on the previous write). Object.keys feeds the keys
+  // tab; the whole map is what setKeyOverrides re-validates on every change.
+  // (hintsVersion below is the render-world signal that the module-level
+  // binding table was rebuilt.)
+  const [keyOverrides, setKeyOverridesState] =
+    useState<Record<string, string>>(initialKeyOverrides);
+  const keyOverridesRef = useRef(keyOverrides);
+  const applyKeyOverridesState = (next: Record<string, string>) => {
+    keyOverridesRef.current = next;
+    setKeyOverridesState(next);
+  };
   const [hintsVersion, setHintsVersion] = useState(0);
   const editingConfigRef = useRef(false);
 
@@ -269,7 +286,7 @@ export function App({
       confirmOnQuit: initialConfirmOnQuit,
       transparentBackground: initialTransparentBackground,
     },
-    overrideIds,
+    Object.keys(keyOverrides),
     reportError,
   );
   // The theme-tab preview is DERIVED from the modal cursor, never stored:
@@ -392,10 +409,16 @@ export function App({
     tab,
     filter: "",
     filterEditing: false,
+    recording: false,
     // Entering the theme tab puts the cursor on the committed theme.
     selectedIndex:
       tab === "theme" ? Math.max(0, filterThemeIds("").indexOf(settings.theme.ref.current.id)) : 0,
   });
+  /** The binding under the keys-tab cursor, respecting the active filter. */
+  const selectedKeysRowId = (modal: SettingsModalState): string | null => {
+    const rows = filterKeysRows(settings.keysRows, modal.filter);
+    return rows[clampIndex(modal.selectedIndex, rows.length)]?.id ?? null;
+  };
   const settingsSelectTab = (tab: SettingsTab) =>
     applyModal((current) =>
       current?.kind === "settings" ? settingsTabState(current, tab) : current,
@@ -405,12 +428,16 @@ export function App({
       ? filterThemeIds(modal.filter).length
       : modal.tab === "options"
         ? settings.optionsRows.length
-        : settings.keysRows.length;
+        : filterKeysRows(settings.keysRows, modal.filter).length;
   /** Click: first click selects (previewing on the theme tab), a click on the
    *  already-selected row activates it (commit theme / cycle option). */
   const settingsRowClick = (index: number) => {
     const current = activeModalRef.current;
     if (current?.kind !== "settings") {
+      return;
+    }
+    // Recording owns the input: a click must not retarget the capture row.
+    if (current.recording) {
       return;
     }
     if (index !== current.selectedIndex) {
@@ -428,9 +455,92 @@ export function App({
     } else if (current.tab === "options") {
       settings.cycle(index, 1);
     } else {
-      // The keys tab's rows all mean the same thing: the config file.
-      void editConfigInEditor();
+      // Activating a keys row records its next keypress (enter does the same).
+      applyModal((modal) => (modal?.kind === "settings" ? { ...modal, recording: true } : modal));
     }
+  };
+
+  // ── keybinding recorder (keys tab) ──────────────────────────────────────────
+  /** One table+file+hints change; setKeyOverrides is all-or-nothing, so a
+   *  refused map (unreachable via the serializer) leaves everything intact. */
+  const applyBindingChange = (
+    nextMap: Record<string, string>,
+    persist: Record<string, string | null>,
+    notice: string,
+  ) => {
+    const previous = keyOverridesRef.current;
+    const errors = setKeyOverrides(nextMap);
+    if (errors.length > 0) {
+      showNotice(`✗ ${errors[0]}`);
+      return false;
+    }
+    applyKeyOverridesState(nextMap);
+    void saveKeyOverrides(persist).catch(() => {
+      // Disk refused (read-only config dir, disk full): REVERT the live
+      // table so this session never diverges from what the next launch
+      // will read — a binding that silently evaporates on restart is worse
+      // than one that never applied.
+      setKeyOverrides(previous);
+      applyKeyOverridesState(previous);
+      setHintsVersion((version) => version + 1);
+      showNotice("✗ could not write config.json — binding reverted");
+    });
+    setHintsVersion((version) => version + 1);
+    showNotice(notice);
+    return true;
+  };
+
+  /** Returns false to KEEP recording (the event has no notation spelling). */
+  const recordBindingKey = (id: string, key: KeyEvent) => {
+    const notation = keyEventToNotation(key);
+    if (!notation) {
+      showNotice("✗ that key cannot be recorded — press another, esc cancels");
+      return false;
+    }
+    // Recording a key the DEFAULT already covers restores the default (an
+    // override would read "custom" and silently drop the other aliases).
+    if (defaultSpecsForBinding(id).some((spec) => matchKeySpec(spec, key))) {
+      if (id in keyOverridesRef.current) {
+        const rest = { ...keyOverridesRef.current };
+        delete rest[id];
+        return applyBindingChange(rest, { [id]: null }, `${id} = ${notation} (default restored)`);
+      }
+      showNotice(`${id} already uses ${notation} by default`);
+      return true;
+    }
+    const conflicts = bindingsMatchingKey(key, id);
+    const suffix = conflicts.length > 0 ? ` — also bound: ${conflicts.join(", ")}` : "";
+    return applyBindingChange(
+      { ...keyOverridesRef.current, [id]: notation },
+      { [id]: notation },
+      `${id} = ${notation}${suffix}`,
+    );
+  };
+
+  const disableBinding = (id: string) => {
+    // The one in-app lockout: `,` is the settings modal's only opener and
+    // the `e` config escape hatch lives INSIDE the modal — disabling this
+    // binding would strand the user with hand-editing as the only way back.
+    // (config.json can still disable it; that is a deliberate outside edit.)
+    if (id === "global.settings") {
+      showNotice("✗ global.settings cannot be disabled from here — remap it instead");
+      return;
+    }
+    applyBindingChange(
+      { ...keyOverridesRef.current, [id]: "<disabled>" },
+      { [id]: "<disabled>" },
+      `${id} disabled`,
+    );
+  };
+
+  const resetBinding = (id: string) => {
+    if (!(id in keyOverridesRef.current)) {
+      showNotice(`${id} already uses its default`);
+      return;
+    }
+    const rest = { ...keyOverridesRef.current };
+    delete rest[id];
+    applyBindingChange(rest, { [id]: null }, `${id} reset to default`);
   };
   /**
    * The lazygit open-config trick, reachable from every settings tab: suspend
@@ -460,6 +570,9 @@ export function App({
   };
 
   const runConfigEditSession = async () => {
+    // A recorder write may still be queued; it must land before the editor
+    // reads the file (and before the reload re-reads it).
+    await flushConfigWrites().catch(() => {});
     // suspend/resume can throw on exotic terminals; the editor result decides
     // the reload, but a resume failure must never leave the app wedged.
     try {
@@ -491,7 +604,8 @@ export function App({
     if (keyErrors.length > 0) {
       showNotice(`✗ invalid "keys" in config.json — kept previous keybindings`);
     } else {
-      setOverrideIds(Object.keys(config.keys ?? {}));
+      // setKeyOverrides accepted, so every value is a valid notation string.
+      applyKeyOverridesState((config.keys ?? {}) as Record<string, string>);
       showNotice("config.json applied");
     }
     settings.applyLoadedConfig(config);
@@ -508,6 +622,9 @@ export function App({
   const settingsScroll = (delta: 1 | -1) => {
     const current = activeModalRef.current;
     if (current?.kind !== "settings") {
+      return;
+    }
+    if (current.recording) {
       return;
     }
     const rowCount = settingsRowCount(current);
@@ -921,6 +1038,7 @@ export function App({
         selectedIndex: Math.max(0, filterThemeIds("").indexOf(settings.theme.ref.current.id)),
         filter: "",
         filterEditing: false,
+        recording: false,
       }),
     "global.help": () => openModal({ kind: "help" }),
     "global.quit": (key) => {
@@ -953,8 +1071,20 @@ export function App({
               current?.kind === "settings" ? { ...current, ...patch(current) } : current,
             );
           // Where the cursor lands when the filtered list changes: stick to
-          // the previewed theme if it survived the narrowing, else the top.
+          // the row it sat on if it survived the narrowing, else the top.
           const refilter = (current: SettingsModalState, filter: string) => {
+            if (current.tab === "keys") {
+              const before = filterKeysRows(settings.keysRows, current.filter);
+              const selected = before[clampIndex(current.selectedIndex, before.length)]?.id;
+              const after = filterKeysRows(settings.keysRows, filter);
+              return {
+                filter,
+                selectedIndex: Math.max(
+                  0,
+                  after.findIndex((row) => row.id === selected),
+                ),
+              };
+            }
             const before = filterThemeIds(current.filter);
             const previewed = before[clampIndex(current.selectedIndex, before.length)];
             const after = filterThemeIds(filter);
@@ -964,9 +1094,24 @@ export function App({
             };
           };
 
-          // Theme-tab filter editing: printable keys belong to the query
+          // RECORDING owns the keyboard outright: the next keypress becomes
+          // the selected binding's key. Only esc / ctrl+c escape (and are
+          // therefore not recordable themselves — lazygit has the same rule).
+          if (modal.tab === "keys" && modal.recording) {
+            if (isEscapeKey(key) || (key.ctrl && isQuitKey(key))) {
+              update(() => ({ recording: false }));
+              return;
+            }
+            const id = selectedKeysRowId(modal);
+            if (!id || recordBindingKey(id, key)) {
+              update(() => ({ recording: false }));
+            }
+            return;
+          }
+
+          // Theme/keys-tab filter editing: printable keys belong to the query
           // (same isolation rule as the panel `/` filter).
-          if (modal.tab === "theme" && modal.filterEditing) {
+          if (modal.tab !== "options" && modal.filterEditing) {
             if (isEnterKey(key)) {
               update(() => ({ filterEditing: false }));
             } else if (isEscapeKey(key)) {
@@ -976,7 +1121,13 @@ export function App({
               // is filter text); like everywhere else it force-closes.
               closeModal();
             } else if (key.name === "backspace") {
-              update((current) => refilter(current, current.filter.slice(0, -1)));
+              // Backspace past an empty query dismisses the filter, exactly
+              // like the panel filter bars.
+              update((current) =>
+                current.filter === ""
+                  ? { filterEditing: false }
+                  : refilter(current, current.filter.slice(0, -1)),
+              );
             } else if (
               key.sequence &&
               key.sequence.length === 1 &&
@@ -1081,8 +1232,26 @@ export function App({
           ) {
             settings.cycle(modal.selectedIndex, 1);
           } else if (modal.tab === "keys" && isEnterKey(key)) {
-            // Every keys row means the config file; enter opens it.
-            void editConfigInEditor();
+            // No-op on an empty filtered list: recording would be invisible
+            // (the capture indicator lives on the selected row).
+            if (settingsRowCount(modal) > 0) {
+              update(() => ({ recording: true }));
+            }
+          } else if (modal.tab === "keys" && matchKeySpec({ char: "d" }, key)) {
+            const id = selectedKeysRowId(modal);
+            if (id) {
+              disableBinding(id);
+            }
+          } else if (modal.tab === "keys" && matchKeySpec({ char: "u" }, key)) {
+            const id = selectedKeysRowId(modal);
+            if (id) {
+              resetBinding(id);
+            }
+          } else if (modal.tab === "keys" && key.sequence === "/") {
+            update(() => ({ filterEditing: true }));
+          } else if (modal.tab === "keys" && isEscapeKey(key) && modal.filter !== "") {
+            // First esc clears a kept filter; the next one closes.
+            update((current) => refilter(current, ""));
           } else if (
             isEscapeKey(key) ||
             isQuitKey(key) ||
@@ -1246,7 +1415,7 @@ export function App({
           filterEditing: filterOpen,
         }),
       ),
-    // hintsVersion: KEY_BINDINGS mutates IN PLACE on a config reload — the
+    // hintsVersion: KEY_BINDINGS is module state rebuilt outside React — the
     // bump is the only signal that the same chain now yields different hints.
     [stagingOpen, filterOpen, focus, mainIsLog, inConflict, hintsVersion],
   );
@@ -1413,6 +1582,7 @@ export function App({
             selectedIndex={activeModal.selectedIndex}
             filter={activeModal.filter}
             filterEditing={activeModal.filterEditing}
+            recording={activeModal.recording}
             optionsRows={settings.optionsRows}
             keysRows={settings.keysRows}
             activeThemeId={settings.theme.value.id}

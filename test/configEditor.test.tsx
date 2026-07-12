@@ -76,8 +76,13 @@ EOF`,
   expect(harness.screen()).toContain("‹ off ›");
 
   await harness.press("TAB");
-  await harness.waitForText("files.stage");
+  await harness.waitForText("[ keys ]");
+  await harness.type("/files.stage");
+  const keysFrame = await harness.waitForText("custom"); // the reloaded override
+  expect(keysFrame).toContain("files.stage");
 
+  await harness.press("ESCAPE"); // clears the filter (still editing)
+  await harness.waitForGone("/files.stage"); // settle: back-to-back escapes merge
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
   // The footer recomputed from the mutated table (the hintsVersion bump).

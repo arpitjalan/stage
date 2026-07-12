@@ -47,7 +47,7 @@ export interface AppHarness {
 /** Render the real App against a fixture repo inside the test renderer. */
 export async function launchApp(
   repo: FixtureRepo,
-  options: { width?: number; height?: number; keyOverrideIds?: string[] } = {},
+  options: { width?: number; height?: number; keyOverrides?: Record<string, string> } = {},
 ): Promise<AppHarness> {
   const info = await detectRepo(repo.root);
   if (!info) {
@@ -60,7 +60,7 @@ export async function launchApp(
       <App
         repo={info}
         theme={resolveChunkTheme("github-dark-default")}
-        keyOverrideIds={options.keyOverrideIds}
+        keyOverrides={options.keyOverrides}
         onQuit={() => (quit = true)}
       />,
       { width: options.width ?? 120, height: options.height ?? 34 },

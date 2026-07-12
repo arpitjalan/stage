@@ -11,7 +11,7 @@ import {
   type ChunkConfig,
   type DiffLayoutMode,
 } from "../../core/config";
-import { bindingDisplayById } from "../keys";
+import { allBindingIds, bindingDisplayById } from "../keys";
 import { availableThemeIds, resolveChunkTheme, type ChunkTheme } from "../theme";
 
 /** The settings modal's sections; tab/[/] cycle through them in this order. */
@@ -40,10 +40,18 @@ export interface SettingsRow {
   value: string;
 }
 
-/** One keys-tab row: a config override (or the defaults placeholder). */
+/** One keys-tab row: a binding with its LIVE keys and override state. */
 export interface KeysRow {
-  label: string;
-  value: string;
+  id: string;
+  /** Live display ("" while disabled). */
+  display: string;
+  state: "default" | "custom" | "disabled";
+}
+
+/** Keys-tab rows matching a narrowing filter (case-insensitive substring). */
+export function filterKeysRows(rows: KeysRow[], filter: string): KeysRow[] {
+  const query = filter.trim().toLowerCase();
+  return query === "" ? rows : rows.filter((row) => row.id.toLowerCase().includes(query));
 }
 
 /**
@@ -160,16 +168,18 @@ export function useSettings(
     },
   ];
 
-  // Keys-tab rows: the config overrides with their LIVE display strings (via
-  // bindingDisplayById, so a hint here can never disagree with dispatch).
-  // Activating any row opens config.json in $EDITOR (the shell owns that).
-  const keysRows: KeysRow[] =
-    keyOverrideIds.length === 0
-      ? [{ label: "defaults", value: "no overrides — edit keys in config.json" }]
-      : keyOverrideIds.map((id) => ({
-          label: id,
-          value: bindingDisplayById(id) || "disabled",
-        }));
+  // Keys-tab rows: EVERY binding with its LIVE display (bindingDisplayById —
+  // a row here can never disagree with dispatch) and its override state.
+  // The shell owns the actions (record/disable/reset live in App).
+  const overridden = new Set(keyOverrideIds);
+  const keysRows: KeysRow[] = allBindingIds().map((id) => {
+    const display = bindingDisplayById(id);
+    return {
+      id,
+      display,
+      state: overridden.has(id) ? (display === "" ? "disabled" : "custom") : "default",
+    };
+  });
 
   const cycle = (rowIndex: number, direction: 1 | -1) => {
     const row = optionsRows[rowIndex];

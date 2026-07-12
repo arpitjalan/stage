@@ -108,6 +108,46 @@ export function saveConfig(updates: Partial<Omit<ChunkConfig, "keys">>) {
   return next;
 }
 
+/**
+ * Merge keybinding overrides into config.json's "keys" section (null removes
+ * one — reset to default). Kept separate from saveConfig, which deliberately
+ * cannot touch "keys": settings rows and the key recorder are different
+ * write paths with different validation owners.
+ */
+export function saveKeyOverrides(updates: Record<string, string | null>) {
+  const next = saveChain.then(async () => {
+    const raw = await readRawConfig();
+    const existing =
+      typeof raw.keys === "object" && raw.keys !== null && !Array.isArray(raw.keys)
+        ? (raw.keys as Record<string, unknown>)
+        : {};
+    const keys: Record<string, unknown> = { ...existing };
+    for (const [id, value] of Object.entries(updates)) {
+      if (value === null) {
+        delete keys[id];
+      } else {
+        keys[id] = value;
+      }
+    }
+    const merged: Record<string, unknown> = { ...raw, keys };
+    if (Object.keys(keys).length === 0) {
+      delete merged.keys;
+    }
+    const file = configPath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    await Bun.write(file, `${JSON.stringify(merged, null, 2)}\n`);
+  });
+  saveChain = next.catch(() => {});
+  return next;
+}
+
+/** Wait for every queued config write to land (tests drain this before
+ *  tearing down a temp XDG home — a straggler would write into the NEXT
+ *  test's sandbox or the real ~/.config). */
+export function flushConfigWrites(): Promise<unknown> {
+  return saveChain;
+}
+
 async function readRawConfig(): Promise<Record<string, unknown>> {
   try {
     const file = Bun.file(configPath());

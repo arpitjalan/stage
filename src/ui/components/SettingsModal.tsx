@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
 import {
   SETTINGS_TABS,
+  filterKeysRows,
   filterThemeIds,
   type KeysRow,
   type SettingsRow,
@@ -10,7 +11,7 @@ import {
 import type { ChunkTheme } from "../theme";
 import { ModalFrame, modalTextWidth } from "./Modals";
 
-const WIDTH = 62;
+const WIDTH = 70;
 
 /**
  * List rows visible at once. The modal's size is FIXED per terminal: every
@@ -21,7 +22,7 @@ const WIDTH = 62;
  * one more list row and the FOOTER is what gets clipped.
  */
 function tabListHeight(terminalHeight: number) {
-  return Math.max(3, Math.min(14, terminalHeight - 10, filterThemeIds("").length));
+  return Math.max(3, Math.min(20, terminalHeight - 10, filterThemeIds("").length));
 }
 
 /** Window `rowCount` rows around the cursor; returns the slice start. */
@@ -96,17 +97,19 @@ function FooterHints({ hints, theme }: { hints: [string, string][]; theme: Chunk
  * on the tab bar to switch. Theme tab: j/k (or the wheel) previews LIVE,
  * enter commits + persists, / filters, leaving without enter reverts.
  * Options tab: j/k picks a row, h/l cycles its value — changes apply live
- * and persist immediately. Keys tab: the override list; activating a row
- * opens config.json. `e` (or the tab-bar affordance) opens config.json in
- * $EDITOR from ANY tab, reloading it on return. Mouse: click selects a row,
- * clicking the selected row activates it (commit theme / cycle option /
- * edit config).
+ * and persist immediately. Keys tab: EVERY binding — enter (or clicking the
+ * selected row) RECORDS the next keypress as its key, d disables, u resets
+ * to default, / filters. `e` (or the tab-bar affordance) opens config.json
+ * in $EDITOR from ANY tab, reloading it on return. Mouse: click selects a
+ * row, clicking the selected row activates it (commit theme / cycle option /
+ * record key); the wheel moves the cursor.
  */
 export function SettingsModal({
   tab,
   selectedIndex,
   filter,
   filterEditing,
+  recording,
   optionsRows,
   keysRows,
   activeThemeId,
@@ -123,6 +126,8 @@ export function SettingsModal({
   selectedIndex: number;
   filter: string;
   filterEditing: boolean;
+  /** Keys tab: the next keypress is being captured for the selected row. */
+  recording: boolean;
   optionsRows: SettingsRow[];
   keysRows: KeysRow[];
   /** The COMMITTED theme id (checkmark); the cursor previews without moving it. */
@@ -157,6 +162,22 @@ export function SettingsModal({
     </box>
   );
 
+  const filterRow = (count: number, cursor: number) => {
+    const position = count === 0 ? "0/0" : `${cursor + 1}/${count}`;
+    const filterLabel =
+      filterEditing || filter !== "" ? `/${filter}${filterEditing ? "▎" : ""}` : "";
+    return (
+      <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
+        <text>
+          <span fg={filterEditing ? theme.accent : theme.muted}>
+            {padText(filterLabel, Math.max(1, textWidth - position.length - 1))}
+          </span>
+          <span fg={theme.muted}> {position}</span>
+        </text>
+      </box>
+    );
+  };
+
   let body: ReactNode;
   let hints: [string, string][];
 
@@ -165,20 +186,9 @@ export function SettingsModal({
     const cursor = Math.min(selectedIndex, Math.max(0, ids.length - 1));
     const start = windowStart(cursor, listHeight, ids.length);
     const visible = ids.slice(start, start + listHeight);
-    const position = ids.length === 0 ? "0/0" : `${cursor + 1}/${ids.length}`;
-    const filterLabel =
-      filterEditing || filter !== "" ? `/${filter}${filterEditing ? "▎" : ""}` : "";
-
     body = (
       <>
-        <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
-          <text>
-            <span fg={filterEditing ? theme.accent : theme.muted}>
-              {padText(filterLabel, Math.max(1, textWidth - position.length - 1))}
-            </span>
-            <span fg={theme.muted}> {position}</span>
-          </text>
-        </box>
+        {filterRow(ids.length, cursor)}
         {ids.length === 0 ? (
           <text fg={theme.muted}> no matching themes</text>
         ) : (
@@ -245,37 +255,67 @@ export function SettingsModal({
       ["esc", "close"],
     ];
   } else {
-    const labelWidth = Math.min(
-      24,
-      keysRows.reduce((max, row) => Math.max(max, row.label.length), 8) + 2,
-    );
-    const start = windowStart(selectedIndex, listHeight, keysRows.length);
-    const visible = keysRows.slice(start, start + listHeight);
+    const rows = filterKeysRows(keysRows, filter);
+    const cursor = Math.min(selectedIndex, Math.max(0, rows.length - 1));
+    const start = windowStart(cursor, listHeight, rows.length);
+    const visible = rows.slice(start, start + listHeight);
+    const idWidth = 22; // longest id ("commits.amendInto") + breathing room
+    const keysWidth = 14;
+    const stateWidth = Math.max(1, textWidth - idWidth - keysWidth - 2);
     body = (
       <>
-        {visible.map((row, offset) => {
-          const index = start + offset;
-          return rowShell(
-            index,
-            row.label,
-            <text>
-              <span fg={index === selectedIndex ? theme.accent : theme.muted}>
-                {index === selectedIndex ? "▌ " : "  "}
-              </span>
-              <span fg={theme.text}>{padText(fitText(row.label, labelWidth), labelWidth)}</span>
-              <span fg={theme.modified}>
-                {fitText(row.value, Math.max(1, textWidth - labelWidth - 2))}
-              </span>
-            </text>,
-          );
-        })}
+        {filterRow(rows.length, cursor)}
+        {rows.length === 0 ? (
+          <text fg={theme.muted}> no matching bindings</text>
+        ) : (
+          visible.map((row, offset) => {
+            const index = start + offset;
+            const selected = index === cursor;
+            const capture = recording && selected;
+            return rowShell(
+              index,
+              row.id,
+              <text>
+                <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
+                <span fg={theme.text}>{padText(fitText(row.id, idWidth), idWidth)}</span>
+                {capture ? (
+                  <span fg={theme.accent}>
+                    {fitText("press a key… (esc cancels)", keysWidth + stateWidth)}
+                  </span>
+                ) : (
+                  <>
+                    <span fg={row.state === "disabled" ? theme.removed : theme.modified}>
+                      {padText(
+                        fitText(row.state === "disabled" ? "—" : row.display, keysWidth),
+                        keysWidth,
+                      )}
+                    </span>
+                    <span fg={row.state === "disabled" ? theme.removed : theme.muted}>
+                      {fitText(row.state === "default" ? "" : row.state, stateWidth)}
+                    </span>
+                  </>
+                )}
+              </text>,
+            );
+          })
+        )}
       </>
     );
-    hints = [
-      ["e/enter", "edit config.json"],
-      ["tab", "section"],
-      ["esc", "close"],
-    ];
+    hints = recording
+      ? [["esc", "cancel — the next key becomes the binding"]]
+      : filterEditing
+        ? [
+            ["enter", "keep filter"],
+            ["esc", "clear"],
+          ]
+        : [
+            ["enter", "record"],
+            ["d", "disable"],
+            ["u", "default"],
+            ["/", "filter"],
+            ["tab", "section"],
+            ["esc", filter === "" ? "close" : "clear filter"],
+          ];
   }
 
   return (

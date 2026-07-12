@@ -14,10 +14,12 @@ export type ActiveModal =
       tab: SettingsTab;
       /** Cursor within the ACTIVE tab's rows (theme tab: the filtered list). */
       selectedIndex: number;
-      /** Theme-tab narrowing filter; survives enter (kept) until esc clears it. */
+      /** Theme/keys-tab narrowing filter; survives enter (kept) until esc clears it. */
       filter: string;
       /** True while `/` routes printable keys into the filter query. */
       filterEditing: boolean;
+      /** Keys tab: the NEXT keypress is captured as the selected binding's key. */
+      recording: boolean;
     }
   | { kind: "confirm"; title: string; message: string; action: () => void | Promise<void> }
   | { kind: "commit"; mode: "commit" | "amend" | "reword"; sha?: string; initial: string }

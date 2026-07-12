@@ -439,6 +439,84 @@ export function parseKeyNotation(value: string): KeySpec[] | "disabled" | null {
   return specs;
 }
 
+// Canonical notation token per special (NOTATION_SPECIALS holds parse-side
+// aliases; this is the write side, so it picks one spelling per key).
+const SPECIAL_NOTATION: Record<SpecialKeyName, string> = {
+  enter: "enter",
+  escape: "esc",
+  space: "space",
+  tab: "tab",
+  backspace: "backspace",
+  delete: "delete",
+  up: "up",
+  down: "down",
+  left: "left",
+  right: "right",
+  pageup: "pgup",
+  pagedown: "pgdn",
+};
+
+/** The special key this event reports, mirroring matchKeySpec's name checks. */
+function eventSpecial(key: KeyEvent): SpecialKeyName | null {
+  if (isEnterKey(key)) {
+    return "enter";
+  }
+  if (isEscapeKey(key)) {
+    return "escape";
+  }
+  if (key.name === "space" || key.sequence === " ") {
+    return "space";
+  }
+  const name = key.name as SpecialKeyName;
+  return name in SPECIAL_NOTATION ? name : null;
+}
+
+/**
+ * Serialize one key event into the SAME lazygit notation parseKeyNotation
+ * reads — the in-app recorder writes config.json entries with it. Returns
+ * null for events the notation cannot express (meta/option chords, ctrl on
+ * specials or aliased letters, multi-byte input); recording must refuse
+ * those rather than write a token that will fail validation at startup.
+ * Round-trip law (tested): parseKeyNotation(keyEventToNotation(e)) yields a
+ * spec that matchKeySpec-matches e.
+ */
+export function keyEventToNotation(key: KeyEvent): string | null {
+  if (key.meta || key.option) {
+    return null;
+  }
+  const special = eventSpecial(key);
+  if (special) {
+    if (key.ctrl) {
+      return null;
+    }
+    const token = SPECIAL_NOTATION[special];
+    return key.shift ? `<s-${token}>` : `<${token}>`;
+  }
+  if (key.ctrl) {
+    const name = key.name ?? "";
+    return LOWER_LETTER.test(name) && !CTRL_ALIASED.has(name) ? `<c-${name}>` : null;
+  }
+  const sequence = key.sequence ?? "";
+  if (/^[A-Z]$/.test(sequence)) {
+    return sequence;
+  }
+  if (key.shift && LOWER_LETTER.test(key.name ?? "")) {
+    return key.name!.toUpperCase();
+  }
+  if (sequence === ",") {
+    return "<comma>"; // bare comma is the alias separator
+  }
+  if (/^[!-~]$/.test(sequence)) {
+    // A shifted report with a lowercase sequence contradicts itself; the
+    // plain-letter matcher would never fire for it.
+    if (/^[a-z]$/.test(sequence) && key.shift) {
+      return null;
+    }
+    return sequence;
+  }
+  return null;
+}
+
 /**
  * Apply `{"keys": {...}}` overrides from the config file to the live table.
  * All-or-nothing: any error leaves the defaults untouched and is returned for
@@ -508,13 +586,91 @@ export function matchesBindingId(id: string, key: KeyEvent): boolean {
 }
 
 /**
+ * Some ids repeat across contexts with NARROWED keys (global.quit exists in
+ * `filter` as ctrl+c only, so typing q stays text). Display and listing must
+ * use the FULLEST definition — first-match would call quit "ctrl+c" and file
+ * it among the filter rows. Primacy is decided ONCE from the pristine
+ * defaults: an override rewrites every copy to the same keys, so judging
+ * richness on the LIVE table would teleport a just-recorded binding to its
+ * first-context position. Dispatch (bindingById) is untouched.
+ */
+const DEFAULT_BINDINGS = buildKeyBindings();
+
+const PRIMARY_CONTEXT: ReadonlyMap<string, KeyContext> = (() => {
+  const best = new Map<string, { context: KeyContext; keys: number }>();
+  for (const context of Object.keys(DEFAULT_BINDINGS) as KeyContext[]) {
+    for (const binding of DEFAULT_BINDINGS[context]) {
+      const current = best.get(binding.id);
+      if (!current || binding.keys.length > current.keys) {
+        best.set(binding.id, { context, keys: binding.keys.length });
+      }
+    }
+  }
+  return new Map([...best].map(([id, value]) => [id, value.context]));
+})();
+
+/** A binding's DEFAULT specs (union across contexts) — the recorder treats
+ *  re-recording one of these as "restore the default", not a custom override
+ *  (which would also silently drop the other default aliases). */
+export function defaultSpecsForBinding(id: string): KeySpec[] {
+  const specs: KeySpec[] = [];
+  for (const context of Object.keys(DEFAULT_BINDINGS) as KeyContext[]) {
+    for (const binding of DEFAULT_BINDINGS[context]) {
+      if (binding.id === id) {
+        specs.push(...binding.keys);
+      }
+    }
+  }
+  return specs;
+}
+
+function primaryBindingById(id: string): KeyBinding | undefined {
+  const context = PRIMARY_CONTEXT.get(id);
+  const primary = context ? KEY_BINDINGS[context].find((binding) => binding.id === id) : undefined;
+  return primary ?? bindingById(id);
+}
+
+/**
  * Display string for one live binding id ("" when unknown or disabled) — for
  * hint text outside the footer/help derivations (e.g. the crash fallback), so
  * config overrides can never make a hint lie.
  */
 export function bindingDisplayById(id: string): string {
-  const binding = bindingById(id);
+  const binding = primaryBindingById(id);
   return binding ? bindingDisplay(binding) : "";
+}
+
+/** Every binding id, deduped, each at its PRIMARY (default-table) position —
+ *  stable across overrides, so recording never re-sorts the keys tab. */
+export function allBindingIds(): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const context of ALL_CONTEXTS) {
+    for (const binding of KEY_BINDINGS[context]) {
+      if (!seen.has(binding.id) && PRIMARY_CONTEXT.get(binding.id) === context) {
+        seen.add(binding.id);
+        ids.push(binding.id);
+      }
+    }
+  }
+  return ids;
+}
+
+/**
+ * OTHER live bindings this event would also fire (the recorder's conflict
+ * warning). Context overlap is not modeled — a same-key binding in a context
+ * that never coexists is still reported, which errs toward telling the user.
+ */
+export function bindingsMatchingKey(key: KeyEvent, excludeId: string): string[] {
+  const ids = new Set<string>();
+  for (const context of ALL_CONTEXTS) {
+    for (const binding of KEY_BINDINGS[context]) {
+      if (binding.id !== excludeId && matchesKey(binding, key)) {
+        ids.add(binding.id);
+      }
+    }
+  }
+  return [...ids];
 }
 
 // ── standalone matchers (modal-local keys, outside table dispatch) ────────────

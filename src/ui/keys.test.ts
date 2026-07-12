@@ -4,13 +4,18 @@ import path from "node:path";
 import type { KeyEvent } from "@opentui/core";
 import {
   KEY_BINDINGS,
+  allBindingIds,
   bindingDisplay,
+  bindingDisplayById,
   contextChain,
   footerHints,
+  keyEventToNotation,
   matchesKey,
+  matchKeySpec,
   panelJumpTarget,
   parseKeyNotation,
   setKeyOverrides,
+  type KeySpec,
 } from "./keys";
 
 /** Minimal parsed-key factory matching what the terminal parser emits. */
@@ -285,5 +290,97 @@ describe("footerHints (the footer can never lie)", () => {
     );
     expect(hints.filter((hint) => hint.keys === "space")).toHaveLength(1);
     expect(hints.find((hint) => hint.keys === "space")!.label).toBe("stage/unstage");
+  });
+});
+
+describe("keyEventToNotation", () => {
+  /** The law the recorder depends on: what we write, the parser reads back
+   *  as a spec that matches the original event. */
+  function roundTrips(event: KeyEvent) {
+    const notation = keyEventToNotation(event);
+    expect(notation).not.toBeNull();
+    const specs = parseKeyNotation(notation!);
+    expect(specs).not.toBeNull();
+    expect(specs).not.toBe("disabled");
+    expect((specs as KeySpec[]).length).toBe(1);
+    expect(matchKeySpec((specs as KeySpec[])[0]!, event)).toBe(true);
+    return notation!;
+  }
+
+  test("plain letters, digits, and punctuation round-trip as bare atoms", () => {
+    for (let code = 0x21; code <= 0x7e; code += 1) {
+      const char = String.fromCharCode(code);
+      if (/^[A-Z]$/.test(char) || char === ",") {
+        continue; // covered below with their own spellings
+      }
+      const notation = roundTrips(key({ name: char.toLowerCase(), sequence: char }));
+      expect(notation).toBe(char);
+    }
+  });
+
+  test("shifted letters round-trip as uppercase atoms", () => {
+    expect(roundTrips(key({ name: "x", sequence: "X", shift: true }))).toBe("X");
+    // Some terminals report only the uppercase sequence without the flag.
+    expect(roundTrips(key({ name: "x", sequence: "X" }))).toBe("X");
+  });
+
+  test("comma needs its angle spelling (bare comma is the alias separator)", () => {
+    expect(roundTrips(key({ name: ",", sequence: "," }))).toBe("<comma>");
+  });
+
+  test("ctrl+letter round-trips; terminal-aliased ctrl combos are refused", () => {
+    expect(roundTrips(key({ name: "s", ctrl: true }))).toBe("<c-s>");
+    for (const aliased of ["i", "m", "h", "j"]) {
+      expect(keyEventToNotation(key({ name: aliased, ctrl: true }))).toBeNull();
+    }
+  });
+
+  test("specials and shifted specials round-trip", () => {
+    expect(roundTrips(key({ name: "tab", sequence: "\t" }))).toBe("<tab>");
+    expect(roundTrips(key({ name: "tab", sequence: "\t", shift: true }))).toBe("<s-tab>");
+    expect(roundTrips(key({ name: "space", sequence: " " }))).toBe("<space>");
+    expect(roundTrips(key({ name: "return", sequence: "\r" }))).toBe("<enter>");
+    expect(roundTrips(key({ name: "pageup" }))).toBe("<pgup>");
+    expect(roundTrips(key({ name: "pagedown" }))).toBe("<pgdn>");
+    for (const arrow of ["up", "down", "left", "right"]) {
+      expect(roundTrips(key({ name: arrow }))).toBe(`<${arrow}>`);
+    }
+  });
+
+  test("inexpressible events are refused, never mis-serialized", () => {
+    expect(keyEventToNotation(key({ name: "x", meta: true }))).toBeNull();
+    expect(keyEventToNotation(key({ name: "x", option: true }))).toBeNull();
+    expect(keyEventToNotation(key({ name: "tab", sequence: "\t", ctrl: true }))).toBeNull();
+    expect(keyEventToNotation(key({ name: "é", sequence: "é" }))).toBeNull();
+    expect(keyEventToNotation(key({ name: "f1", sequence: "" }))).toBeNull();
+  });
+});
+
+describe("primary binding selection (multi-context ids)", () => {
+  test("global.quit displays its FULL definition, not the filter context's ctrl+c copy", () => {
+    // The filter context narrows global.quit to ctrl+c so plain q stays
+    // typeable; the keys tab and hints must still call quit "q".
+    expect(bindingDisplayById("global.quit")).toBe("q");
+  });
+
+  test("allBindingIds files multi-context ids at their primary row, deduped", () => {
+    const ids = allBindingIds();
+    expect(new Set(ids).size).toBe(ids.length);
+    // global.quit lists among the global rows, not among the filter rows.
+    expect(ids.indexOf("global.quit")).toBeGreaterThan(ids.indexOf("global.settings"));
+    expect(ids.indexOf("global.quit")).toBeGreaterThan(ids.indexOf("filter.dismiss"));
+  });
+
+  test("recording an override never re-sorts the list or migrates the display", () => {
+    const before = allBindingIds();
+    // An override rewrites EVERY copy of the id to the same keys — the tie
+    // must not let the narrowed filter-context copy become primary.
+    expect(setKeyOverrides({ "global.quit": "Z" })).toEqual([]);
+    try {
+      expect(allBindingIds()).toEqual(before);
+      expect(bindingDisplayById("global.quit")).toBe("Z");
+    } finally {
+      expect(setKeyOverrides({})).toEqual([]);
+    }
   });
 });
