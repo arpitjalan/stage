@@ -11,9 +11,24 @@ import {
   loadUnstagedFileDiff,
   loadUntrackedFileDiff,
 } from "../../core/diffs";
-import type { Branch, Commit, StashEntry, StatusEntry } from "../../core/types";
-import type { DiffSection, MainContent } from "../components/MainPane";
+import type { Branch, Commit, CommitDetails, StashEntry, StatusEntry } from "../../core/types";
 import type { PanelId } from "../keys";
+
+/** One labeled group of diff files (e.g. "Unstaged changes" vs "Staged changes"). */
+export interface DiffSection {
+  label?: string;
+  files: HunkDiffFile[];
+}
+
+/**
+ * Everything the main-pane slot can display, driven by the focused side panel.
+ * The log variant renders in LogPane (it carries a cursor); the rest in MainPane.
+ */
+export type MainContent =
+  | { kind: "empty"; title: string; message: string }
+  | { kind: "diff"; title: string; sections: DiffSection[] }
+  | { kind: "commit"; title: string; details: CommitDetails; files: HunkDiffFile[] }
+  | { kind: "log"; title: string; commits: Commit[] };
 
 /** Cap synthesized untracked-file patches in the whole-tree overview. */
 const MAX_UNTRACKED_OVERVIEW_FILES = 50;

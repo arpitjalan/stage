@@ -32,7 +32,8 @@ import {
 } from "./panels";
 import { Footer } from "./components/Footer";
 import { HelpModal } from "./components/HelpModal";
-import { MainPane, type MainContent } from "./components/MainPane";
+import { LogPane } from "./components/LogPane";
+import { MainPane } from "./components/MainPane";
 import { CommitModal, ConfirmModal, InputModal, MenuModal } from "./components/Modals";
 import { StagingPane } from "./components/PatchEditor";
 import { SettingsModal, settingsRows } from "./components/SettingsModal";
@@ -44,7 +45,7 @@ import {
   StatusPanel,
 } from "./components/SidePanels";
 import type { ActiveModal, ControllerContext } from "./controllers/context";
-import { buildMainContent } from "./controllers/mainContent";
+import { buildMainContent, type MainContent } from "./controllers/mainContent";
 import { useBranchActions, useStashActions } from "./controllers/useBranchActions";
 import { COMMIT_KIND_META, useCommitController } from "./controllers/useCommitController";
 import { useFileActions } from "./controllers/useFileActions";
@@ -85,6 +86,32 @@ const MIN_TERMINAL_HEIGHT = 14;
 /** Above this many columns of diff area, render side-by-side like hunk's auto mode. */
 const SPLIT_LAYOUT_MIN_WIDTH = 100;
 const NOTICE_TIMEOUT_MS = 3000;
+
+/**
+ * The branch-log cursor, tagged with the log it was set in (title) and the
+ * commit it sits on (hash). Both resolve at read time — no reset effect:
+ * another log reads as 0, and a same-log reload re-finds the commit so
+ * prepended rows can't silently shift the cherry-pick target.
+ */
+interface LogCursor {
+  title: string | null;
+  hash: string | null;
+  index: number;
+}
+
+const NO_LOG_CURSOR: LogCursor = { title: null, hash: null, index: 0 };
+
+/** The row this cursor means in the given content (0 for any other log). */
+function resolveLogCursor(cursor: LogCursor, content: MainContent): number {
+  if (content.kind !== "log" || cursor.title !== content.title) {
+    return 0;
+  }
+  const byHash = cursor.hash
+    ? content.commits.findIndex((commit) => commit.hash === cursor.hash)
+    : -1;
+  // The tagged commit can vanish (rebase, drop): fall back to the clamped row.
+  return byHash >= 0 ? byHash : clampIndex(cursor.index, content.commits.length);
+}
 
 /**
  * The app shell. Domain logic lives in src/ui/controllers/*; this component
@@ -142,8 +169,13 @@ export function App({
     title: "stage",
     message: "loading repository…",
   });
-  /** Cursor inside the branch-log main view (cherry-pick target). */
-  const [logCursor, setLogCursor] = useState(0);
+  // Cursor inside the branch-log main view (cherry-pick target). See
+  // LogCursor: reads resolve against the current content, so there is no
+  // reset effect to keep in sync. The ref mirrors the state (settings-cycle
+  // idiom) so handlers batched into one tick read what the previous handler
+  // set, not this render's value.
+  const [logCursorState, setLogCursorState] = useState(NO_LOG_CURSOR);
+  const logCursorRef = useRef(logCursorState);
 
   const [activeModal, setActiveModal] = useState<ActiveModal | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -399,19 +431,6 @@ export function App({
     selectedStash?.ref,
   ]);
 
-  // New context: cursor to top. Same-title reload (watcher refresh of the same
-  // branch log): clamp so a shrunken list can't strand the cursor.
-  const previousLogTitleRef = useRef<string | null>(null);
-  useEffect(() => {
-    const isSameTitle = previousLogTitleRef.current === mainContent.title;
-    previousLogTitleRef.current = mainContent.title;
-    if (!isSameTitle) {
-      setLogCursor(0);
-    } else if (mainContent.kind === "log") {
-      setLogCursor((current) => clampIndex(current, mainContent.commits.length));
-    }
-  }, [mainContent]);
-
   // ── focus / navigation ──────────────────────────────────────────────────────
 
   const focusPanel = useCallback((panel: PanelId) => {
@@ -420,6 +439,11 @@ export function App({
     // Moving focus (keys or mouse) closes an open filter input, keeping its
     // query — the "apply" semantics, so no half-edited input lingers offscreen.
     setFilterEditing(null);
+    // Leaving the log forgets its cursor: every path out of the log view runs
+    // through here (log.back included), so any re-entry — keyboard enter or a
+    // mouse click on the pane — starts at the top.
+    logCursorRef.current = NO_LOG_CURSOR;
+    setLogCursorState(NO_LOG_CURSOR);
   }, []);
 
   const focusMain = useCallback(() => setFocus("main"), []);
@@ -526,10 +550,23 @@ export function App({
   const mainIsLog = mainContent.kind === "log";
   const inConflict = activity !== "normal";
 
-  const moveLogCursor = (target: number) => {
-    if (mainContent.kind === "log") {
-      setLogCursor(clampIndex(target, mainContent.commits.length));
+  /** This render's cursor row; LogPane highlights it, log.pick targets it. */
+  const logCursor = resolveLogCursor(logCursorState, mainContent);
+
+  // Computed from the ref, not this render's state: two moves landing in one
+  // tick (key repeat, pasted input) must each advance from the previous one —
+  // same rule as the settings cycle refs.
+  const moveLogCursor = (move: number | "first" | "last") => {
+    if (mainContent.kind !== "log") {
+      return;
     }
+    const { title, commits } = mainContent;
+    const current = resolveLogCursor(logCursorRef.current, mainContent);
+    const target = move === "first" ? 0 : move === "last" ? commits.length - 1 : current + move;
+    const index = clampIndex(target, commits.length);
+    const next: LogCursor = { title, hash: commits[index]?.hash ?? null, index };
+    logCursorRef.current = next;
+    setLogCursorState(next);
   };
 
   const mainScrollBy = (rows: number) => mainScrollRef.current?.scrollBy(rows);
@@ -594,7 +631,9 @@ export function App({
     },
     "log.pick": () => {
       if (mainContent.kind === "log") {
-        const target = mainContent.commits[logCursor];
+        // The ref, not the render-derived row: a move batched into the same
+        // tick (key repeat "j space") must shift the pick target with it.
+        const target = mainContent.commits[resolveLogCursor(logCursorRef.current, mainContent)];
         if (target) {
           historyActions.cherryPickCommit(target, status?.branch.head ?? "HEAD");
         }
@@ -604,11 +643,12 @@ export function App({
     "op.continue": () => continueCurrentOperation(),
     "op.abort": () => abortCurrentOperation(),
 
-    "log.down": () => moveLogCursor(logCursor + 1),
-    "log.up": () => moveLogCursor(logCursor - 1),
-    "log.first": () => moveLogCursor(0),
-    "log.last": () => mainContent.kind === "log" && moveLogCursor(mainContent.commits.length - 1),
-    "log.back": () => setFocus(contentSource),
+    "log.down": () => moveLogCursor(1),
+    "log.up": () => moveLogCursor(-1),
+    "log.first": () => moveLogCursor("first"),
+    "log.last": () => moveLogCursor("last"),
+    // Through focusPanel, not a bare setFocus: leaving must forget the cursor.
+    "log.back": () => focusPanel(contentSource),
 
     "main.back": () => setFocus(contentSource),
     "main.down": () => mainScrollBy(2),
@@ -624,10 +664,9 @@ export function App({
     "list.up": () => focus !== "main" && moveSelection(focus, -1),
     "list.first": () => focus !== "main" && moveSelection(focus, "first"),
     "list.last": () => focus !== "main" && moveSelection(focus, "last"),
-    "list.open": () => {
-      setLogCursor(0);
-      setFocus("main");
-    },
+    // No cursor reset here: reaching a panel (the only place list.open fires)
+    // already cleared the log cursor in focusPanel.
+    "list.open": () => setFocus("main"),
     "list.filter": () => {
       if (focus !== "main" && focus !== "status") {
         setFilterEditing(focus);
@@ -944,13 +983,23 @@ export function App({
             theme={theme}
             width={mainWidth}
           />
+        ) : mainContent.kind === "log" ? (
+          <LogPane
+            commits={mainContent.commits}
+            cursor={logCursor}
+            focused={focus === "main"}
+            scrollRef={mainScrollRef}
+            theme={theme}
+            title={mainContent.title}
+            width={mainWidth}
+            onFocus={focusMain}
+          />
         ) : (
           <MainPane
             content={mainContent}
             diffLayout={diffLayout}
             wrap={wrapLines}
             focused={focus === "main"}
-            logCursor={logCursor}
             scrollRef={mainScrollRef}
             theme={theme}
             width={mainWidth}

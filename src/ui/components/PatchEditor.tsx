@@ -4,7 +4,8 @@ import type { ParsedPatch } from "../../core/patch";
 import { clampIndex } from "../../lib/list";
 import { fitText, padText, wrapText } from "../../lib/text";
 import { fitTokens, wrapTokens, type CodeToken } from "../lib/highlight";
-import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
+import { useScrollRowIntoView } from "../lib/scroll";
+import { PaneShell } from "./PaneShell";
 import type { StageTheme } from "../theme";
 
 /** Right-pane chrome for staging mode: title row + scrollbox hosting the editor. */
@@ -37,40 +38,28 @@ export function StagingPane({
   const titleWidth = Math.max(1, width - 2 - sideLabel.length - 3);
 
   return (
-    <box
-      style={{
-        flexGrow: 1,
-        flexBasis: 0,
-        height: "100%",
-        flexDirection: "column",
-        backgroundColor: theme.panel,
-        border: ["top"],
-        borderColor: theme.accent,
-      }}
+    <PaneShell
+      borderColor={theme.accent}
+      theme={theme}
+      scrollRef={scrollRef}
+      header={
+        <>
+          <text fg={theme.text}>{padText(`Staging: ${path}`, titleWidth)}</text>
+          <text fg={sideColor}>{`  ${sideLabel} `}</text>
+        </>
+      }
     >
-      <box style={{ width: "100%", height: 1, paddingLeft: 1, flexDirection: "row" }}>
-        <text fg={theme.text}>{padText(`Staging: ${path}`, titleWidth)}</text>
-        <text fg={sideColor}>{`  ${sideLabel} `}</text>
-      </box>
-      <scrollbox
-        ref={scrollRef}
-        width="100%"
-        style={{ flexGrow: 1, flexBasis: 0 }}
-        viewportCulling={true}
-        {...scrollboxChrome(theme)}
-      >
-        <PatchEditor
-          cursor={cursor}
-          anchor={anchor}
-          rows={rows}
-          tokens={tokens}
-          wrap={wrap}
-          scrollRef={scrollRef}
-          theme={theme}
-          width={stagingEditorWidth(width)}
-        />
-      </scrollbox>
-    </box>
+      <PatchEditor
+        cursor={cursor}
+        anchor={anchor}
+        rows={rows}
+        tokens={tokens}
+        wrap={wrap}
+        scrollRef={scrollRef}
+        theme={theme}
+        width={stagingEditorWidth(width)}
+      />
+    </PaneShell>
   );
 }
 

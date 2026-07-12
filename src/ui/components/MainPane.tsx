@@ -1,28 +1,18 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { HunkReviewStream, type HunkDiffFile } from "hunkdiff/opentui";
+import { HunkReviewStream } from "hunkdiff/opentui";
 import { memo, useEffect, useMemo, type RefObject } from "react";
-import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
 import { fitText, padText, wrapText } from "../../lib/text";
-import type { Commit, CommitDetails } from "../../core/types";
+import type { MainContent } from "../controllers/mainContent";
+import { PaneShell } from "./PaneShell";
 import type { StageTheme } from "../theme";
 
-/** One labeled group of diff files (e.g. "Unstaged changes" vs "Staged changes"). */
-export interface DiffSection {
-  label?: string;
-  files: HunkDiffFile[];
-}
+/**
+ * The content variants MainPane itself renders. The log variant is excluded at
+ * the type level: it carries an interactive cursor and renders in LogPane.
+ */
+type BrowseContent = Exclude<MainContent, { kind: "log" }>;
 
-/** Everything the main pane can display, driven by the focused side panel. */
-export type MainContent =
-  | { kind: "empty"; title: string; message: string }
-  | { kind: "diff"; title: string; sections: DiffSection[] }
-  | { kind: "commit"; title: string; details: CommitDetails; files: HunkDiffFile[] }
-  | { kind: "log"; title: string; commits: Commit[] };
-
-/** Log-row cells outside the subject: selection marker + hash gap + date gap + margin. */
-const LOG_ROW_CHROME_W = 4;
-
-function contentStats(content: MainContent) {
+function contentStats(content: BrowseContent) {
   const files =
     content.kind === "diff"
       ? content.sections.flatMap((section) => section.files)
@@ -57,25 +47,22 @@ function SectionLabel({
 
 /**
  * The right-hand review pane: a hunk-style header line plus a scrollbox that hosts
- * hunkdiff's review stream (or commit/log text views). Scrolling is imperative via
+ * hunkdiff's review stream (or commit text views). Scrolling is imperative via
  * scrollRef so the App's keymap can drive it, exactly like hunk's DiffPane.
  */
 function MainPaneComponent({
   content,
   diffLayout,
   focused,
-  logCursor = 0,
   scrollRef,
   theme,
   width,
   wrap = false,
   onFocus,
 }: {
-  content: MainContent;
+  content: BrowseContent;
   diffLayout: "split" | "stack";
   focused: boolean;
-  /** Cursor row in the log view; drives the cherry-pick selection highlight. */
-  logCursor?: number;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   theme: StageTheme;
   width: number;
@@ -94,153 +81,94 @@ function MainPaneComponent({
     scrollRef.current?.scrollTo(0);
   }, [content.title, scrollRef]);
 
-  // In the log view, keep the cherry-pick cursor row visible (rows are 1 cell high
-  // starting at the top of the scroll content).
-  useScrollRowIntoView(scrollRef, logCursor, { enabled: content.kind === "log" });
-
   return (
-    <box
-      style={{
-        flexGrow: 1,
-        flexBasis: 0,
-        height: "100%",
-        flexDirection: "column",
-        backgroundColor: theme.panel,
-        border: ["top"],
-        borderColor: focused ? theme.accent : theme.border,
-      }}
+    <PaneShell
+      borderColor={focused ? theme.accent : theme.border}
+      theme={theme}
+      scrollRef={scrollRef}
       onMouseDown={onFocus}
+      header={
+        <>
+          <text fg={focused ? theme.text : theme.muted}>{padText(content.title, titleWidth)}</text>
+          {statsText ? (
+            <text>
+              <span fg={theme.added}>{` +${stats.additions}`}</span>
+              <span fg={theme.removed}>{`  -${stats.deletions}`}</span>
+            </text>
+          ) : null}
+        </>
+      }
     >
-      <box style={{ width: "100%", height: 1, paddingLeft: 1, flexDirection: "row" }}>
-        <text fg={focused ? theme.text : theme.muted}>{padText(content.title, titleWidth)}</text>
-        {statsText ? (
-          <text>
-            <span fg={theme.added}>{` +${stats.additions}`}</span>
-            <span fg={theme.removed}>{`  -${stats.deletions}`}</span>
-          </text>
+      <box style={{ width: "100%", flexDirection: "column" }}>
+        {content.kind === "empty" ? (
+          <box style={{ width: "100%", paddingLeft: 1, paddingTop: 1 }}>
+            <text fg={theme.muted}>{fitText(content.message, contentWidth)}</text>
+          </box>
+        ) : null}
+
+        {content.kind === "diff"
+          ? content.sections.map((section, index) => (
+              <box key={section.label ?? index} style={{ width: "100%", flexDirection: "column" }}>
+                {section.label ? (
+                  <SectionLabel label={section.label} theme={theme} width={width} />
+                ) : null}
+                <HunkReviewStream
+                  files={section.files}
+                  layout={diffLayout}
+                  width={contentWidth}
+                  theme={theme.diffTheme}
+                  showFileHeaders={true}
+                  showFileSeparators={true}
+                  showLineNumbers={true}
+                  showHunkHeaders={true}
+                />
+              </box>
+            ))
+          : null}
+
+        {content.kind === "commit" ? (
+          <>
+            <box
+              style={{ width: "100%", flexDirection: "column", paddingLeft: 1, paddingBottom: 1 }}
+            >
+              <text fg={theme.modified}>
+                {fitText(`commit ${content.details.hash}`, contentWidth)}
+              </text>
+              <text fg={theme.text}>
+                {fitText(
+                  `Author: ${content.details.author} <${content.details.email}>`,
+                  contentWidth,
+                )}
+              </text>
+              <text fg={theme.text}>
+                {fitText(`Date:   ${content.details.date}`, contentWidth)}
+              </text>
+              <text> </text>
+              {content.details.body
+                .split("\n")
+                .flatMap((line) =>
+                  wrap ? wrapText(line, Math.max(1, contentWidth - 2), { words: true }) : [line],
+                )
+                .map((line, index) => (
+                  <text key={index} fg={theme.text}>
+                    {`  ${fitText(line, Math.max(1, contentWidth - 2))}`}
+                  </text>
+                ))}
+            </box>
+            <HunkReviewStream
+              files={content.files}
+              layout={diffLayout}
+              width={contentWidth}
+              theme={theme.diffTheme}
+              showFileHeaders={true}
+              showFileSeparators={true}
+              showLineNumbers={true}
+              showHunkHeaders={true}
+            />
+          </>
         ) : null}
       </box>
-
-      <scrollbox
-        ref={scrollRef}
-        width="100%"
-        style={{ flexGrow: 1, flexBasis: 0 }}
-        viewportCulling={true}
-        {...scrollboxChrome(theme)}
-      >
-        <box style={{ width: "100%", flexDirection: "column" }}>
-          {content.kind === "empty" ? (
-            <box style={{ width: "100%", paddingLeft: 1, paddingTop: 1 }}>
-              <text fg={theme.muted}>{fitText(content.message, contentWidth)}</text>
-            </box>
-          ) : null}
-
-          {content.kind === "diff"
-            ? content.sections.map((section, index) => (
-                <box
-                  key={section.label ?? index}
-                  style={{ width: "100%", flexDirection: "column" }}
-                >
-                  {section.label ? (
-                    <SectionLabel label={section.label} theme={theme} width={width} />
-                  ) : null}
-                  <HunkReviewStream
-                    files={section.files}
-                    layout={diffLayout}
-                    width={contentWidth}
-                    theme={theme.diffTheme}
-                    showFileHeaders={true}
-                    showFileSeparators={true}
-                    showLineNumbers={true}
-                    showHunkHeaders={true}
-                  />
-                </box>
-              ))
-            : null}
-
-          {content.kind === "commit" ? (
-            <>
-              <box
-                style={{ width: "100%", flexDirection: "column", paddingLeft: 1, paddingBottom: 1 }}
-              >
-                <text fg={theme.modified}>
-                  {fitText(`commit ${content.details.hash}`, contentWidth)}
-                </text>
-                <text fg={theme.text}>
-                  {fitText(
-                    `Author: ${content.details.author} <${content.details.email}>`,
-                    contentWidth,
-                  )}
-                </text>
-                <text fg={theme.text}>
-                  {fitText(`Date:   ${content.details.date}`, contentWidth)}
-                </text>
-                <text> </text>
-                {content.details.body
-                  .split("\n")
-                  .flatMap((line) =>
-                    wrap ? wrapText(line, Math.max(1, contentWidth - 2), { words: true }) : [line],
-                  )
-                  .map((line, index) => (
-                    <text key={index} fg={theme.text}>
-                      {`  ${fitText(line, Math.max(1, contentWidth - 2))}`}
-                    </text>
-                  ))}
-              </box>
-              <HunkReviewStream
-                files={content.files}
-                layout={diffLayout}
-                width={contentWidth}
-                theme={theme.diffTheme}
-                showFileHeaders={true}
-                showFileSeparators={true}
-                showLineNumbers={true}
-                showHunkHeaders={true}
-              />
-            </>
-          ) : null}
-
-          {content.kind === "log" ? (
-            <box style={{ width: "100%", flexDirection: "column" }}>
-              {content.commits.map((commit, index) => {
-                const selected = focused && index === logCursor;
-                const dateWidth = Math.min(16, commit.date.length);
-                const subjectWidth = Math.max(
-                  1,
-                  contentWidth - commit.shortHash.length - dateWidth - LOG_ROW_CHROME_W,
-                );
-                return (
-                  <box
-                    key={commit.hash}
-                    style={{
-                      width: "100%",
-                      height: 1,
-                      flexDirection: "row",
-                      backgroundColor: selected ? theme.panelAlt : theme.panel,
-                    }}
-                  >
-                    <box
-                      style={{
-                        width: 1,
-                        height: 1,
-                        backgroundColor: selected ? theme.accent : theme.panel,
-                      }}
-                    />
-                    <text>
-                      <span fg={theme.modified}>{commit.shortHash}</span>
-                      <span
-                        fg={theme.text}
-                      >{` ${padText(fitText(commit.subject, subjectWidth), subjectWidth)}`}</span>
-                      <span fg={theme.muted}>{` ${fitText(commit.date, dateWidth)}`}</span>
-                    </text>
-                  </box>
-                );
-              })}
-            </box>
-          ) : null}
-        </box>
-      </scrollbox>
-    </box>
+    </PaneShell>
   );
 }
 

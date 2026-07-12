@@ -229,6 +229,27 @@ describe("conflict continue", () => {
 });
 
 describe("cherry-pick from the branch log", () => {
+  // Navigate the branches panel until `branch`'s log previews, then enter it.
+  // Each candidate row gets a short waitForText window before moving on —
+  // previews build async, so a bare screen poll would overshoot the row.
+  const openLog = async (branch: string) => {
+    const app = harness!;
+    const title = `${branch} — recent commits`;
+    await app.press("3");
+    await app.press("g");
+    for (let presses = 0; presses < 3; presses += 1) {
+      try {
+        await app.waitForText(title, 8);
+        break;
+      } catch {
+        await app.press("j");
+      }
+    }
+    await app.waitForText(title);
+    await app.press("RETURN");
+    await app.waitForText("cherry-pick"); // log footer hint
+  };
+
   test("space in the log view applies the commit onto the current branch", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
@@ -254,5 +275,74 @@ describe("cherry-pick from the branch log", () => {
     await harness.waitForText("cherry-picked");
     expect(repo.git("log -1 --format=%s")).toContain("pickable commit");
     expect(fs.existsSync(path.join(repo.root, "picked.txt"))).toBe(true);
+  });
+
+  test("the cursor resets to the top when entering another branch's log", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // Branch "deep" gets extra commits so its log has rows below the top;
+    // branch "top-target" gets one distinct commit that sits at row 0.
+    repo.git("checkout -qb deep");
+    for (const n of [1, 2]) {
+      repo.write(`deep-${n}.txt`, `${n}\n`);
+      repo.git("add -A");
+      repo.git(`commit -qm "deep commit ${n}"`);
+    }
+    repo.git("checkout -q main");
+    repo.git("checkout -qb top-target");
+    repo.write("top.txt", "top\n");
+    repo.git("add -A");
+    repo.git('commit -qm "top target commit"');
+    repo.git("checkout -q main");
+    harness = await launchApp(repo);
+    await harness.waitForText("top-target");
+
+    // Walk the cursor down inside deep's log, leave, then enter the other log:
+    // a stale cursor would cherry-pick the wrong row there.
+    await openLog("deep");
+    await harness.press("j");
+    await harness.press("j");
+    await harness.press("ESCAPE");
+    // A lone ESC is parse-ambiguous: the next key sent too soon merges into an
+    // alt+ combo and both drop. Wait for the log footer to clear first.
+    await harness.waitForGone("cherry-pick");
+    await openLog("top-target");
+    await harness.press(" ");
+    await harness.waitForText("Cherry-pick commit?");
+    await harness.press("y");
+    await harness.waitForText("cherry-picked");
+    expect(repo.git("log -1 --format=%s")).toContain("top target commit");
+  });
+
+  test("the cursor follows its commit when a refresh prepends rows to the same log", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb picksource");
+    repo.write("one.txt", "1\n");
+    repo.git("add -A");
+    repo.git('commit -qm "pickable one"');
+    repo.write("two.txt", "2\n");
+    repo.git("add -A");
+    repo.git('commit -qm "pickable two"');
+    repo.git("checkout -q main");
+    harness = await launchApp(repo);
+    await harness.waitForText("picksource");
+
+    await openLog("picksource");
+    await harness.press("j"); // row 1 = "pickable one" (row 0 is "pickable two")
+    // Advance picksource behind the app's back (commit-tree needs no checkout),
+    // then refresh: the log gains a row at the top. The cursor must stay on
+    // "pickable one" — a raw row index would now target "pickable two".
+    const grown = repo
+      .git('commit-tree "picksource^{tree}" -p picksource -m "pickable three"')
+      .trim();
+    repo.git(`update-ref refs/heads/picksource ${grown}`);
+    await harness.press("r");
+    await harness.waitForText("pickable three");
+    await harness.press(" ");
+    await harness.waitForText("Cherry-pick commit?");
+    await harness.press("y");
+    await harness.waitForText("cherry-picked");
+    expect(repo.git("log -1 --format=%s")).toContain("pickable one");
   });
 });
