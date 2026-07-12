@@ -77,6 +77,10 @@ Press `?` in the app for the always-current reference. Highlights:
   "theme": "catppuccin-latte",
   "diffLayout": "auto",
   "wrap": true,
+  "sidebarWidth": 0.3,
+  "diffContext": 3,
+  "scrollSpeed": 2,
+  "confirmOnQuit": false,
   "keys": {
     "files.stage": "x",
     "global.quit": "<c-q>",
@@ -87,12 +91,20 @@ Press `?` in the app for the always-current reference. Highlights:
 ```
 
 Press `,` in the app for the settings modal: switch the theme (applies live,
-previewing each one), the diff layout, and line wrapping — all persisted back
-to config.json. `wrap` folds long lines onto continuation rows in the staging
+previewing each one), the diff layout, line wrapping, the sidebar width, diff
+context, scroll speed, and quit confirmation — all persisted back to
+config.json. `wrap` folds long lines onto continuation rows in the staging
 editor and commit bodies instead of clipping them (on by default; set it to
 false for lazygit-style clipping).
 `diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
-or `"stack"`. `XDG_CONFIG_HOME` is honored for the config location.
+or `"stack"`. `sidebarWidth` is a fraction of the terminal width (lazygit's
+`sidePanelWidth`), 0.15–0.5, default 0.3; the settings modal cycles 20–40%
+presets, hand-edited values in between are kept. `diffContext` (0–12, default
+3) sets the context lines around hunks in the read-only diff views — the
+staging editor always uses git's default, since its patches feed `git apply`.
+`scrollSpeed` (1–10, default 2) is how many rows `j`/`k` scrolls the diff pane.
+`confirmOnQuit` gates `q` behind a confirm (ctrl+c always quits immediately).
+`XDG_CONFIG_HOME` is honored for the config location.
 
 `--theme <id>` on the command line takes precedence. Any of the ~60 bundled theme ids
 work (`github-dark-default` is the default): `github-{dark,light}-default`,

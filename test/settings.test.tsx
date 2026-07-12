@@ -56,6 +56,105 @@ test("comma opens settings; cycling diff layout applies and persists", async () 
   await harness.waitForGone("Settings");
 });
 
+test("sidebar width cycles live and persists as a fraction", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  // Commit details render only in the main pane, so "Author:" anchors the
+  // pane's left edge; its column proves the layout actually moved.
+  await harness.press("4");
+  await harness.waitForText("Author:");
+  const anchorColumn = () => {
+    const line = harness!
+      .screen()
+      .split("\n")
+      .find((row) => row.includes("Author:"));
+    return line ? line.indexOf("Author:") : -1;
+  };
+  const before = anchorColumn();
+  expect(before).toBeGreaterThan(0);
+
+  await harness.press(",");
+  await harness.waitForText("Sidebar width");
+  expect(harness.screen()).toContain("30%");
+  await harness.press("j");
+  await harness.press("j");
+  await harness.press("j"); // theme → diff layout → wrap → sidebar width
+  await harness.press("l"); // 30% → 35%
+  await harness.waitForText("35%");
+  const raw = JSON.parse(fs.readFileSync(configPath(), "utf8"));
+  expect(raw.sidebarWidth).toBe(0.35);
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  // 35% of 170 vs 30% of 170: the sidebar gained ~8 columns live.
+  expect(anchorColumn()).toBeGreaterThan(before);
+});
+
+test("diff context applies live: 0 lines hides the context rows", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  // Change one middle line; with default -U3 the diff shows "bravo" as
+  // context above it, with 0 lines of context it must disappear. ("charlie"
+  // would be a bad probe: git quotes it in the @@ hunk heading even at -U0.)
+  repo.write(
+    "src/app.ts",
+    fs
+      .readFileSync(path.join(repo.root, "src", "app.ts"), "utf8")
+      .replace("const delta = 1;", "const delta = 2;"),
+  );
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("src/app.ts");
+  await harness.waitForText("bravo"); // default context visible in the diff
+
+  await harness.press(",");
+  await harness.waitForText("Diff context");
+  for (let i = 0; i < 4; i += 1) {
+    await harness.press("j"); // theme → layout → wrap → sidebar → diff context
+  }
+  await harness.press("h");
+  await harness.press("h");
+  await harness.press("h"); // 3 → 2 → 1 → 0 lines
+  await harness.waitForText("0 lines");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+
+  // The content effect refetches with -U0: changed line stays, context goes.
+  await harness.waitForGone("bravo");
+  expect(harness.screen()).toContain("delta");
+  expect(JSON.parse(fs.readFileSync(configPath(), "utf8")).diffContext).toBe(0);
+});
+
+test("confirm-on-quit gates q behind a confirm modal", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("Confirm quit");
+  for (let i = 0; i < 6; i += 1) {
+    await harness.press("j"); // down to the Confirm quit row
+  }
+  await harness.press("l"); // off → on
+  await harness.waitForText("on");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  expect(JSON.parse(fs.readFileSync(configPath(), "utf8")).confirmOnQuit).toBe(true);
+
+  await harness.press("q");
+  await harness.waitForText("Quit stage?");
+  await harness.press("ESCAPE"); // n/esc stays
+  await harness.waitForGone("Quit stage?");
+  expect(harness.quitCalled()).toBe(false);
+
+  await harness.press("q");
+  await harness.waitForText("Quit stage?");
+  await harness.press("y");
+  expect(harness.quitCalled()).toBe(true);
+});
+
 test("theme cycling applies live and persists the id", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);

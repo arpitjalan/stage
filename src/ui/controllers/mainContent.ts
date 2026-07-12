@@ -36,6 +36,8 @@ const MAX_UNTRACKED_OVERVIEW_FILES = 50;
 export interface MainContentInputs {
   files: StatusEntry[];
   statusLoaded: boolean;
+  /** Context lines for view diffs (never the staging editor's patches). */
+  diffContext?: number;
   selectedFile?: StatusEntry;
   selectedBranch?: Branch;
   selectedCommit?: Commit;
@@ -58,8 +60,8 @@ export async function buildMainContent(
         .filter((entry) => entry.isUntracked)
         .slice(0, MAX_UNTRACKED_OVERVIEW_FILES);
       const [unstaged, staged, untrackedLists, conflictedLists] = await Promise.all([
-        loadFullUnstagedDiff(root),
-        loadFullStagedDiff(root),
+        loadFullUnstagedDiff(root, inputs.diffContext),
+        loadFullStagedDiff(root, inputs.diffContext),
         Promise.all(untrackedEntries.map((entry) => loadUntrackedFileDiff(root, entry))),
         Promise.all(
           inputs.files
@@ -115,9 +117,11 @@ export async function buildMainContent(
       }
       const [unstagedFiles, stagedFiles] = await Promise.all([
         entry.worktree !== "."
-          ? loadUnstagedFileDiff(root, entry)
+          ? loadUnstagedFileDiff(root, entry, inputs.diffContext)
           : Promise.resolve<HunkDiffFile[]>([]),
-        entry.index !== "." ? loadStagedFileDiff(root, entry) : Promise.resolve<HunkDiffFile[]>([]),
+        entry.index !== "."
+          ? loadStagedFileDiff(root, entry, inputs.diffContext)
+          : Promise.resolve<HunkDiffFile[]>([]),
       ]);
       const sections: DiffSection[] = [];
       if (unstagedFiles.length > 0) {
@@ -147,7 +151,7 @@ export async function buildMainContent(
       }
       const [details, patchFiles] = await Promise.all([
         loadCommitDetails(root, commit.hash),
-        loadCommitPatch(root, commit.hash),
+        loadCommitPatch(root, commit.hash, inputs.diffContext),
       ]);
       return {
         kind: "commit",
@@ -162,7 +166,7 @@ export async function buildMainContent(
       if (!stash) {
         return { kind: "empty", title: "Stash", message: PANEL_DEFS.stash.emptyText };
       }
-      const stashFiles = await loadStashPatch(root, stash.ref);
+      const stashFiles = await loadStashPatch(root, stash.ref, inputs.diffContext);
       return {
         kind: "diff",
         title: `${stash.ref}: ${stash.summary}`,

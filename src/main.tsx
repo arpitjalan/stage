@@ -2,7 +2,12 @@
 
 import { createCliRenderer } from "@opentui/core";
 import { createRoot } from "@opentui/react";
-import { loadConfig } from "./core/config";
+import {
+  DEFAULT_DIFF_CONTEXT,
+  DEFAULT_SCROLL_SPEED,
+  DEFAULT_SIDEBAR_WIDTH,
+  loadConfig,
+} from "./core/config";
 import { detectRepo } from "./core/repo";
 import { App } from "./ui/App";
 import { setKeyOverrides } from "./ui/keys";
@@ -110,6 +115,10 @@ async function main() {
       theme={theme}
       initialDiffLayout={config.diffLayout ?? "auto"}
       initialWrap={config.wrap ?? true}
+      initialSidebarWidth={config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH}
+      initialDiffContext={config.diffContext ?? DEFAULT_DIFF_CONTEXT}
+      initialScrollSpeed={config.scrollSpeed ?? DEFAULT_SCROLL_SPEED}
+      initialConfirmOnQuit={config.confirmOnQuit ?? false}
       keyOverrideCount={Object.keys(config.keys ?? {}).length}
       onQuit={shutdown}
     />,

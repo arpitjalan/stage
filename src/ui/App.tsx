@@ -16,7 +16,17 @@ import type {
   StashEntry,
   StatusModel,
 } from "../core/types";
-import { DIFF_LAYOUTS, saveConfig, type DiffLayoutMode } from "../core/config";
+import {
+  DEFAULT_DIFF_CONTEXT,
+  DEFAULT_SCROLL_SPEED,
+  DEFAULT_SIDEBAR_WIDTH,
+  DIFF_CONTEXT_MAX,
+  DIFF_LAYOUTS,
+  SCROLL_SPEED_MAX,
+  SIDEBAR_WIDTHS,
+  saveConfig,
+  type DiffLayoutMode,
+} from "../core/config";
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
 import {
@@ -123,6 +133,10 @@ export function App({
   theme: initialTheme,
   initialDiffLayout = "auto",
   initialWrap = true,
+  initialSidebarWidth = DEFAULT_SIDEBAR_WIDTH,
+  initialDiffContext = DEFAULT_DIFF_CONTEXT,
+  initialScrollSpeed = DEFAULT_SCROLL_SPEED,
+  initialConfirmOnQuit = false,
   keyOverrideCount = 0,
   onQuit,
 }: {
@@ -131,6 +145,14 @@ export function App({
   theme: StageTheme;
   initialDiffLayout?: DiffLayoutMode;
   initialWrap?: boolean;
+  /** Sidebar width as a fraction of the terminal width. */
+  initialSidebarWidth?: number;
+  /** Context lines around view-diff hunks. */
+  initialDiffContext?: number;
+  /** Rows one j/k scrolls the main diff pane. */
+  initialScrollSpeed?: number;
+  /** Ask before quitting on q (ctrl+c always quits immediately). */
+  initialConfirmOnQuit?: boolean;
   keyOverrideCount?: number;
   onQuit: () => void;
 }) {
@@ -148,6 +170,14 @@ export function App({
   const diffLayoutRef = useRef(initialDiffLayout);
   const [wrapLines, setWrapLines] = useState(initialWrap);
   const wrapRef = useRef(initialWrap);
+  const [sidebarFraction, setSidebarFraction] = useState(initialSidebarWidth);
+  const sidebarRef = useRef(initialSidebarWidth);
+  const [diffContext, setDiffContext] = useState(initialDiffContext);
+  const diffContextRef = useRef(initialDiffContext);
+  const [scrollSpeed, setScrollSpeed] = useState(initialScrollSpeed);
+  const scrollSpeedRef = useRef(initialScrollSpeed);
+  const [confirmOnQuit, setConfirmOnQuit] = useState(initialConfirmOnQuit);
+  const confirmOnQuitRef = useRef(initialConfirmOnQuit);
 
   // ── data ────────────────────────────────────────────────────────────────────
 
@@ -397,6 +427,7 @@ export function App({
         const content = await buildMainContent(repo.root, contentSource, {
           files,
           statusLoaded: status !== null,
+          diffContext,
           selectedFile,
           selectedBranch,
           selectedCommit,
@@ -422,6 +453,7 @@ export function App({
     staging.staging,
     filterEditing,
     files,
+    diffContext,
     status === null,
     selectedFile?.path,
     selectedFile?.index,
@@ -579,6 +611,10 @@ export function App({
     themeId: theme.id,
     diffLayout: diffLayoutMode,
     wrap: wrapLines,
+    sidebarWidth: sidebarFraction,
+    diffContext,
+    scrollSpeed,
+    confirmOnQuit,
     keyOverrideCount,
   });
 
@@ -612,6 +648,40 @@ export function App({
       wrapRef.current = next;
       setWrapLines(next);
       void saveConfig({ wrap: next }).catch(reportError);
+    } else if (row.id === "sidebarWidth") {
+      // A hand-edited off-preset value (e.g. 0.33) enters the cycle at the
+      // nearest preset rather than snapping to the list's start.
+      const index = SIDEBAR_WIDTHS.reduce(
+        (best, width, i) =>
+          Math.abs(width - sidebarRef.current) <
+          Math.abs(SIDEBAR_WIDTHS[best]! - sidebarRef.current)
+            ? i
+            : best,
+        0,
+      );
+      const next =
+        SIDEBAR_WIDTHS[(index + direction + SIDEBAR_WIDTHS.length) % SIDEBAR_WIDTHS.length]!;
+      sidebarRef.current = next;
+      setSidebarFraction(next);
+      void saveConfig({ sidebarWidth: next }).catch(reportError);
+    } else if (row.id === "diffContext") {
+      const steps = DIFF_CONTEXT_MAX + 1; // 0..MAX inclusive, wrapping
+      const next = (diffContextRef.current + direction + steps) % steps;
+      diffContextRef.current = next;
+      setDiffContext(next);
+      void saveConfig({ diffContext: next }).catch(reportError);
+    } else if (row.id === "scrollSpeed") {
+      // 1..MAX inclusive, wrapping.
+      const next =
+        ((scrollSpeedRef.current - 1 + direction + SCROLL_SPEED_MAX) % SCROLL_SPEED_MAX) + 1;
+      scrollSpeedRef.current = next;
+      setScrollSpeed(next);
+      void saveConfig({ scrollSpeed: next }).catch(reportError);
+    } else if (row.id === "confirmOnQuit") {
+      const next = !confirmOnQuitRef.current;
+      confirmOnQuitRef.current = next;
+      setConfirmOnQuit(next);
+      void saveConfig({ confirmOnQuit: next }).catch(reportError);
     }
   };
 
@@ -651,8 +721,8 @@ export function App({
     "log.back": () => focusPanel(contentSource),
 
     "main.back": () => setFocus(contentSource),
-    "main.down": () => mainScrollBy(2),
-    "main.up": () => mainScrollBy(-2),
+    "main.down": () => mainScrollBy(scrollSpeed),
+    "main.up": () => mainScrollBy(-scrollSpeed),
     "main.halfDown": () => mainScrollBy(Math.ceil(mainPage() / 2)),
     "main.halfUp": () => mainScrollBy(-Math.ceil(mainPage() / 2)),
     "main.pageDown": () => mainScrollBy(mainPage()),
@@ -716,7 +786,14 @@ export function App({
     "global.refresh": () => bumpRefresh(),
     "global.settings": () => openModal({ kind: "settings", selectedIndex: 0 }),
     "global.help": () => openModal({ kind: "help" }),
-    "global.quit": () => onQuit(),
+    "global.quit": (key) => {
+      // ctrl+c is the force path and always quits immediately, like lazygit.
+      if (confirmOnQuit && !key.ctrl) {
+        ctx.confirm("Quit stage?", "Exit and return to the shell.", () => onQuit());
+      } else {
+        onQuit();
+      }
+    },
   };
 
   useKeyboard((key) => {
@@ -870,7 +947,10 @@ export function App({
     );
   }
 
-  const sidebarWidth = Math.min(44, Math.max(30, Math.floor(terminal.width * 0.3)));
+  // The floor keeps panel chrome (badges, filter rows) intact on small
+  // terminals; the configured fraction otherwise wins — no upper cap, the
+  // setting would silently lie on wide terminals.
+  const sidebarWidth = Math.max(30, Math.floor(terminal.width * sidebarFraction));
   const mainWidth = terminal.width - sidebarWidth - 1;
   const diffLayout =
     diffLayoutMode === "auto"

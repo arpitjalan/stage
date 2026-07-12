@@ -60,4 +60,33 @@ describe("config", () => {
     fs.writeFileSync(configPath(), JSON.stringify({ diffLayout: "sideways" }));
     expect((await loadConfig()).diffLayout).toBeUndefined();
   });
+
+  test("sidebarWidth round-trips; out-of-bounds and non-numeric values are dropped", async () => {
+    await saveConfig({ sidebarWidth: 0.35 });
+    expect((await loadConfig()).sidebarWidth).toBe(0.35);
+    // Hand-edited off-preset values inside the bounds are kept as-is.
+    fs.writeFileSync(configPath(), JSON.stringify({ sidebarWidth: 0.33 }));
+    expect((await loadConfig()).sidebarWidth).toBe(0.33);
+    for (const bad of [0.05, 0.9, "wide", null]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ sidebarWidth: bad }));
+      expect((await loadConfig()).sidebarWidth).toBeUndefined();
+    }
+  });
+
+  test("diffContext / scrollSpeed / confirmOnQuit round-trip and validate", async () => {
+    await saveConfig({ diffContext: 0, scrollSpeed: 5, confirmOnQuit: true });
+    const loaded = await loadConfig();
+    expect(loaded.diffContext).toBe(0); // 0 is a valid value, not "missing"
+    expect(loaded.scrollSpeed).toBe(5);
+    expect(loaded.confirmOnQuit).toBe(true);
+    // Non-integers, out-of-range, and wrong types all fall back to defaults.
+    fs.writeFileSync(
+      configPath(),
+      JSON.stringify({ diffContext: 2.5, scrollSpeed: 0, confirmOnQuit: "yes" }),
+    );
+    const invalid = await loadConfig();
+    expect(invalid.diffContext).toBeUndefined();
+    expect(invalid.scrollSpeed).toBeUndefined();
+    expect(invalid.confirmOnQuit).toBeUndefined();
+  });
 });

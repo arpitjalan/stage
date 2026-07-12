@@ -12,6 +12,14 @@ export interface StageConfig {
   diffLayout?: DiffLayoutMode;
   /** Wrap long lines (staging editor rows, commit bodies) instead of clipping. */
   wrap?: boolean;
+  /** Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth). */
+  sidebarWidth?: number;
+  /** Context lines around view-diff hunks (lazygit's diffContextSize). */
+  diffContext?: number;
+  /** Rows one j/k scrolls the main diff pane (lazygit's scrollHeight). */
+  scrollSpeed?: number;
+  /** Ask before quitting on q (ctrl+c always quits immediately). */
+  confirmOnQuit?: boolean;
   /**
    * Keybinding overrides: binding id → lazygit-style key notation, e.g.
    * {"files.stage": "x", "global.quit": "<c-q>", "files.stash": "<disabled>"}.
@@ -31,6 +39,26 @@ export function configPath() {
 
 export const DIFF_LAYOUTS: readonly DiffLayoutMode[] = ["auto", "split", "stack"];
 
+/** Settings-modal presets; hand-edited values anywhere in the bounds are kept. */
+export const SIDEBAR_WIDTHS: readonly number[] = [0.2, 0.25, 0.3, 0.35, 0.4];
+export const DEFAULT_SIDEBAR_WIDTH = 0.3;
+// Below 0.15 the panels can't fit their chrome on small terminals; above 0.5
+// the main pane loses the room the diff renderer needs.
+const SIDEBAR_WIDTH_MIN = 0.15;
+const SIDEBAR_WIDTH_MAX = 0.5;
+
+export const DEFAULT_DIFF_CONTEXT = 3; // git's own -U default
+export const DIFF_CONTEXT_MAX = 12;
+export const DEFAULT_SCROLL_SPEED = 2;
+export const SCROLL_SPEED_MAX = 10;
+
+/** An integer in [min, max], or undefined (bad values fall back to defaults). */
+function integerInRange(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max
+    ? value
+    : undefined;
+}
+
 /** Load the config file; malformed or missing files fall back to defaults. */
 export async function loadConfig(): Promise<StageConfig> {
   const raw = await readRawConfig();
@@ -40,6 +68,16 @@ export async function loadConfig(): Promise<StageConfig> {
       ? (raw.diffLayout as DiffLayoutMode)
       : undefined,
     wrap: typeof raw.wrap === "boolean" ? raw.wrap : undefined,
+    sidebarWidth:
+      typeof raw.sidebarWidth === "number" &&
+      Number.isFinite(raw.sidebarWidth) &&
+      raw.sidebarWidth >= SIDEBAR_WIDTH_MIN &&
+      raw.sidebarWidth <= SIDEBAR_WIDTH_MAX
+        ? raw.sidebarWidth
+        : undefined,
+    diffContext: integerInRange(raw.diffContext, 0, DIFF_CONTEXT_MAX),
+    scrollSpeed: integerInRange(raw.scrollSpeed, 1, SCROLL_SPEED_MAX),
+    confirmOnQuit: typeof raw.confirmOnQuit === "boolean" ? raw.confirmOnQuit : undefined,
     keys: parseKeysSection(raw.keys),
   };
 }
@@ -53,7 +91,7 @@ let saveChain: Promise<unknown> = Promise.resolve();
  * Merge updates into config.json, preserving keys this version doesn't know
  * about (forward compatibility) and creating the file/directory on first save.
  */
-export function saveConfig(updates: Partial<Pick<StageConfig, "theme" | "diffLayout" | "wrap">>) {
+export function saveConfig(updates: Partial<Omit<StageConfig, "keys">>) {
   const next = saveChain.then(async () => {
     const raw = await readRawConfig();
     const merged = { ...raw, ...updates };

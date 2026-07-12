@@ -27,28 +27,43 @@ export function languageForPath(path: string | undefined) {
 
 const DIFF_BASE_ARGS = ["diff", "--no-ext-diff", "--no-color", "--find-renames"];
 
-/** Raw unstaged patch text for one file (feeds both rendering and the patch engine). */
-export function loadRawUnstagedPatch(root: string, path: string) {
-  return runGitText([...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, "--", path], { cwd: root });
-}
+/**
+ * `-U<n>` for view diffs; omitted = git's default. The staging editor MUST
+ * load without it: the patch engine's hunk math is golden-tested against the
+ * default context, and selections are built from those hunks.
+ */
+const contextArgs = (context?: number) => (context === undefined ? [] : [`-U${context}`]);
 
-/** Raw staged patch text for one file. */
-export function loadRawStagedPatch(root: string, path: string, origPath?: string) {
-  const paths = origPath ? [path, origPath] : [path];
-  return runGitText([...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, "--staged", "--", ...paths], {
+/** Raw unstaged patch text for one file (feeds both rendering and the patch engine). */
+export function loadRawUnstagedPatch(root: string, path: string, context?: number) {
+  return runGitText([...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--", path], {
     cwd: root,
   });
 }
 
+/** Raw staged patch text for one file. */
+export function loadRawStagedPatch(
+  root: string,
+  path: string,
+  origPath?: string,
+  context?: number,
+) {
+  const paths = origPath ? [path, origPath] : [path];
+  return runGitText(
+    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--staged", "--", ...paths],
+    { cwd: root },
+  );
+}
+
 /** Load the unstaged patch for one tracked file. */
-export async function loadUnstagedFileDiff(root: string, entry: StatusEntry) {
-  const patch = await loadRawUnstagedPatch(root, entry.path);
+export async function loadUnstagedFileDiff(root: string, entry: StatusEntry, context?: number) {
+  const patch = await loadRawUnstagedPatch(root, entry.path, context);
   return patchToDiffFiles(patch, `unstaged:${entry.path}`);
 }
 
 /** Load the staged patch for one file (includes both rename sides when needed). */
-export async function loadStagedFileDiff(root: string, entry: StatusEntry) {
-  const patch = await loadRawStagedPatch(root, entry.path, entry.origPath);
+export async function loadStagedFileDiff(root: string, entry: StatusEntry, context?: number) {
+  const patch = await loadRawStagedPatch(root, entry.path, entry.origPath, context);
   return patchToDiffFiles(patch, `staged:${entry.path}`);
 }
 
@@ -109,25 +124,27 @@ export async function loadConflictedFileDiff(root: string, entry: StatusEntry) {
 }
 
 /** Load the unstaged patch for the entire working tree (status-panel overview). */
-export async function loadFullUnstagedDiff(root: string) {
+export async function loadFullUnstagedDiff(root: string, context?: number) {
   // --diff-filter=u excludes unmerged paths: their combined `diff --cc` output
   // would mis-parse; the caller renders conflicts via loadConflictedFileDiff.
-  const patch = await runGitText([...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, "--diff-filter=u"], {
-    cwd: root,
-  });
+  const patch = await runGitText(
+    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--diff-filter=u"],
+    { cwd: root },
+  );
   return patchToDiffFiles(patch, "worktree:unstaged");
 }
 
 /** Load the staged patch for the entire working tree (status-panel overview). */
-export async function loadFullStagedDiff(root: string) {
-  const patch = await runGitText([...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, "--staged"], {
-    cwd: root,
-  });
+export async function loadFullStagedDiff(root: string, context?: number) {
+  const patch = await runGitText(
+    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--staged"],
+    { cwd: root },
+  );
   return patchToDiffFiles(patch, "worktree:staged");
 }
 
 /** Load the full patch of one commit for the commit view. */
-export async function loadCommitPatch(root: string, hash: string) {
+export async function loadCommitPatch(root: string, hash: string, context?: number) {
   const patch = await runGitText(
     [
       ...DIFF_PREFIX_ARGS,
@@ -136,6 +153,7 @@ export async function loadCommitPatch(root: string, hash: string) {
       "--no-ext-diff",
       "--no-color",
       "--find-renames",
+      ...contextArgs(context),
       hash,
     ],
     { cwd: root },
@@ -144,9 +162,18 @@ export async function loadCommitPatch(root: string, hash: string) {
 }
 
 /** Load the patch of one stash entry for the stash view. */
-export async function loadStashPatch(root: string, ref: string) {
+export async function loadStashPatch(root: string, ref: string, context?: number) {
   const patch = await runGitText(
-    [...DIFF_PREFIX_ARGS, "stash", "show", "-p", "--no-color", "--include-untracked", ref],
+    [
+      ...DIFF_PREFIX_ARGS,
+      "stash",
+      "show",
+      "-p",
+      "--no-color",
+      "--include-untracked",
+      ...contextArgs(context),
+      ref,
+    ],
     { cwd: root },
   );
   return patchToDiffFiles(patch, `stash:${ref}`);
