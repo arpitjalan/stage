@@ -64,8 +64,11 @@ test("many medium untracked files share ONE view budget (per-call caps re-create
 }, 30000);
 
 test("the staging editor refuses an oversized file with guidance", async () => {
-  const repo = seedHugeDiff(2200); // ~4.4k body rows: viewable, but not editable
-  harness = await launchApp(repo, { width: 170 });
+  const repo = seedHugeDiff(2050); // just past the 4k-row budget
+  // Small terminal: every frame poll re-paints the truncated view, and slow
+  // CI runners took 100ms+ PER PAINT at full size — the width is not what
+  // this test is about.
+  harness = await launchApp(repo, { width: 100, height: 24 });
   await harness.waitForText("big.ts");
 
   await harness.press("RETURN"); // files panel: enter = edit hunks
@@ -73,9 +76,15 @@ test("the staging editor refuses an oversized file with guidance", async () => {
   expect(harness.screen()).toContain("space stages it whole");
   expect(harness.screen()).not.toContain("Staging: big.ts");
 
-  // Whole-file staging still works. Generous budget: staging the file also
-  // rebuilds and re-renders the truncated view, slow on loaded CI runners.
+  // Whole-file staging still works — verified against GIT STATE, not the
+  // frame: polling frames re-renders the giant view on every attempt.
   await harness.press(" ");
-  await harness.waitForText("staged big.ts", 300);
-  expect(harness.repo.git("diff --cached --numstat")).toContain("big.ts");
+  let staged = false;
+  for (let attempt = 0; attempt < 200 && !staged; attempt += 1) {
+    staged = harness.repo.git("diff --cached --numstat").includes("big.ts");
+    if (!staged) {
+      await Bun.sleep(50);
+    }
+  }
+  expect(staged).toBe(true);
 }, 30000);
