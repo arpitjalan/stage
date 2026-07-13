@@ -1,7 +1,12 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { HunkReviewStream, type AppTheme } from "../../hunkdiff/opentui";
+import {
+  HunkReviewStream,
+  measureReviewStreamGeometry,
+  type AppTheme,
+} from "../../hunkdiff/opentui";
 import { memo, useEffect, useMemo, type RefObject } from "react";
 import type { DiffViewTruncation } from "../../core/diffs";
+import { useScrollViewport } from "../lib/scrollViewport";
 import { fitText, padText, wrapText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
 import { PaneShell } from "./PaneShell";
@@ -56,6 +61,19 @@ function contentStats(content: BrowseContent) {
     }),
     { additions: 0, deletions: 0 },
   );
+}
+
+/** First-paint viewport guess before the scrollbox reports real geometry. */
+const ASSUMED_FIRST_VIEWPORT_ROWS = 200;
+
+/** The commit view's wrapped body lines — the JSX and the row-offset math
+ *  for windowing must count the SAME lines, so this is the single source. */
+function commitBodyLines(body: string, wrap: boolean, contentWidth: number): string[] {
+  return body
+    .split("\n")
+    .flatMap((line) =>
+      wrap ? wrapText(line, Math.max(1, contentWidth - 2), { words: true }) : [line],
+    );
 }
 
 /** Section label row rendered above each diff group, hunk-file-header adjacent. */
@@ -122,6 +140,41 @@ function MainPaneComponent({
     scrollRef.current?.scrollTo(0);
   }, [content.title, scrollRef]);
 
+  // Row windowing: mirror the scrollbox viewport into state, and compute
+  // each stream's starting row within the scroll content so file bodies can
+  // slice to visible rows. Before the first real viewport read (height 0),
+  // assume a generous viewport instead of mounting EVERYTHING — the whole
+  // point is that a giant first paint is fatal.
+  const scrollViewport = useScrollViewport(scrollRef, content.title);
+  const viewport =
+    scrollViewport.height > 0 ? scrollViewport : { top: 0, height: ASSUMED_FIRST_VIEWPORT_ROWS };
+  const streamOffsets = useMemo(() => {
+    if (content.kind !== "diff" && content.kind !== "commit") {
+      return [];
+    }
+    const options = {
+      layout: diffLayout,
+      width: contentWidth,
+      theme: diffTheme,
+      wrapLines: wrap,
+    };
+    let cursor = content.truncation !== undefined ? 1 : 0; // banner row
+    if (content.kind === "commit") {
+      // Meta box: 3 header lines + 1 blank + body lines + its bottom padding.
+      cursor += 4 + commitBodyLines(content.details.body, wrap === true, contentWidth).length + 1;
+      return [cursor];
+    }
+    const offsets: number[] = [];
+    for (const section of content.sections) {
+      if (section.label) {
+        cursor += 1;
+      }
+      offsets.push(cursor);
+      cursor += measureReviewStreamGeometry(section.files, options).totalHeight;
+    }
+    return offsets;
+  }, [content, diffLayout, contentWidth, diffTheme, wrap]);
+
   return (
     <PaneShell
       borderColor={focused ? theme.accent : theme.border}
@@ -167,6 +220,8 @@ function MainPaneComponent({
                   showLineNumbers={true}
                   showHunkHeaders={true}
                   wrapLines={wrap}
+                  viewport={viewport}
+                  contentOffset={streamOffsets[index] ?? 0}
                 />
               </box>
             ))
@@ -190,16 +245,13 @@ function MainPaneComponent({
                 {fitText(`Date:   ${content.details.date}`, contentWidth)}
               </text>
               <text> </text>
-              {content.details.body
-                .split("\n")
-                .flatMap((line) =>
-                  wrap ? wrapText(line, Math.max(1, contentWidth - 2), { words: true }) : [line],
-                )
-                .map((line, index) => (
+              {commitBodyLines(content.details.body, wrap === true, contentWidth).map(
+                (line, index) => (
                   <text key={index} fg={theme.text}>
                     {`  ${fitText(line, Math.max(1, contentWidth - 2))}`}
                   </text>
-                ))}
+                ),
+              )}
             </box>
             <HunkReviewStream
               files={content.files}
@@ -211,6 +263,8 @@ function MainPaneComponent({
               showLineNumbers={true}
               showHunkHeaders={true}
               wrapLines={wrap}
+              viewport={viewport}
+              contentOffset={streamOffsets[0] ?? 0}
             />
           </>
         ) : null}

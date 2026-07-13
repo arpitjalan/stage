@@ -38,6 +38,12 @@ export interface HunkDiffSelection {
 }
 
 /** Public props shared by single-file diff body and view components. */
+// CHUNK: row windowing — one visible interval in body-local row units.
+export interface DiffViewportBounds {
+  top: number;
+  height: number;
+}
+
 export interface HunkDiffBodyProps {
   file?: HunkDiffFileInput;
   layout?: HunkDiffLayout;
@@ -49,6 +55,9 @@ export interface HunkDiffBodyProps {
   horizontalOffset?: number;
   highlight?: boolean;
   selectedHunkIndex?: number;
+  // CHUNK: when set, only rows intersecting this body-local interval mount;
+  // the skipped height renders as spacer boxes (row windowing).
+  visibleBodyBounds?: DiffViewportBounds;
 }
 
 /** Public props for the reusable OpenTUI diff convenience component. */
@@ -78,6 +87,12 @@ export interface HunkReviewStreamProps {
   horizontalOffset?: number;
   highlight?: boolean;
   onSelectionChange?: (selection: HunkDiffSelection) => void;
+  // CHUNK: row windowing — the scrollbox viewport (content coordinates) and
+  // this stream's own starting row within that content. When present, each
+  // file body mounts only its visible rows and offscreen files collapse to
+  // spacers; highlight loading is gated to near-viewport files.
+  viewport?: DiffViewportBounds;
+  contentOffset?: number;
 }
 
 export interface HunkFileNavProps {

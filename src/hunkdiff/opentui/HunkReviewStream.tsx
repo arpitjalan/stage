@@ -1,8 +1,16 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+import { useMemo } from "react";
 import { resolveTheme } from "../ui/themes";
 import { HunkDiffBody } from "./HunkDiffBody";
 import { HunkDiffFileHeader } from "./HunkDiffFileHeader";
+import { measureReviewStreamGeometry } from "./streamGeometry";
 import type { HunkDiffFileInput, HunkDiffSelection, HunkReviewStreamProps } from "./types";
+
+// CHUNK: row-windowing tuning. Overscan keeps a margin of mounted rows so
+// key-repeat scrolling hits ready rows; the highlight prefetch is wider so
+// syntax colors are usually loaded by the time a file scrolls into view.
+const WINDOW_OVERSCAN_ROWS = 30;
+const HIGHLIGHT_PREFETCH_ROWS = 300;
 
 /** Resolve the active selection, defaulting to the first file and first hunk. */
 function resolveSelection(files: HunkDiffFileInput[], selection: HunkDiffSelection | undefined) {
@@ -29,9 +37,42 @@ export function HunkReviewStream({
   horizontalOffset = 0,
   highlight = true,
   onSelectionChange,
+  viewport,
+  contentOffset = 0,
 }: HunkReviewStreamProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const activeSelection = resolveSelection(files, selection);
+
+  // CHUNK: row windowing — where each section sits within this stream, in
+  // the same units the scrollbox scrolls. Skipped when no viewport is given
+  // (small views render whole, exactly the old behavior).
+  const streamGeometry = useMemo(
+    () =>
+      viewport
+        ? measureReviewStreamGeometry(files, {
+            layout,
+            width,
+            theme,
+            showFileHeaders,
+            showFileSeparators,
+            showLineNumbers,
+            showHunkHeaders,
+            wrapLines,
+          })
+        : null,
+    [
+      viewport ? 1 : 0,
+      files,
+      layout,
+      width,
+      theme,
+      showFileHeaders,
+      showFileSeparators,
+      showLineNumbers,
+      showHunkHeaders,
+      wrapLines,
+    ],
+  );
 
   if (files.length === 0) {
     return (
@@ -46,6 +87,25 @@ export function HunkReviewStream({
       {files.map((file, index) => {
         const selectedHunkIndex =
           activeSelection?.fileId === file.id ? activeSelection.hunkIndex : -1;
+
+        // CHUNK: translate the scrollbox viewport into this file's
+        // body-local interval; a file entirely outside it mounts as pure
+        // spacer (the windower returns an empty slice with full spacers).
+        const section = streamGeometry?.sections[index];
+        const visibleBodyBounds =
+          viewport && section
+            ? {
+                top: viewport.top - contentOffset - section.bodyTop - WINDOW_OVERSCAN_ROWS,
+                height: viewport.height + 2 * WINDOW_OVERSCAN_ROWS,
+              }
+            : undefined;
+        const nearViewport =
+          !viewport ||
+          !section ||
+          (section.bodyTop + section.bodyHeight >
+            viewport.top - contentOffset - HIGHLIGHT_PREFETCH_ROWS &&
+            section.bodyTop <
+              viewport.top - contentOffset + viewport.height + HIGHLIGHT_PREFETCH_ROWS);
 
         return (
           <box
@@ -78,8 +138,9 @@ export function HunkReviewStream({
               showHunkHeaders={showHunkHeaders}
               wrapLines={wrapLines}
               horizontalOffset={horizontalOffset}
-              highlight={highlight}
+              highlight={highlight && nearViewport}
               selectedHunkIndex={selectedHunkIndex}
+              visibleBodyBounds={visibleBodyBounds}
             />
           </box>
         );

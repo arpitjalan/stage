@@ -1,9 +1,12 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
 import { useMemo } from "react";
 import { findMaxLineNumber } from "../ui/diff/codeColumns";
+// CHUNK: geometry + windower imported for the row-windowed render path.
+import { measureDiffSectionGeometry } from "../ui/diff/diffSectionGeometry";
 import { buildSplitRows, buildStackRows } from "../ui/diff/pierre";
 import { diffMessage, DiffRowView, fitText } from "../ui/diff/renderRows";
-import { useHighlightedDiff } from "../ui/diff/useHighlightedDiff";
+import { resolveVisiblePlannedRowWindow } from "../ui/diff/rowWindowing";
+import { fileWithinHighlightBudget, useHighlightedDiff } from "../ui/diff/useHighlightedDiff";
 import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
 import type { HunkDiffBodyProps } from "./types";
@@ -20,13 +23,16 @@ export function HunkDiffBody({
   horizontalOffset = 0,
   highlight = true,
   selectedHunkIndex = 0,
+  visibleBodyBounds,
 }: HunkDiffBodyProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
+  // CHUNK: giant files render plain — row windowing bounds what MOUNTS,
+  // not what shiki builds (see fileWithinHighlightBudget).
   const resolvedHighlighted = useHighlightedDiff({
     file: internalFile,
     theme: resolvedTheme,
-    shouldLoadHighlight: highlight,
+    shouldLoadHighlight: highlight && fileWithinHighlightBudget(internalFile),
   });
   const rows = useMemo(
     () =>
@@ -41,6 +47,44 @@ export function HunkDiffBody({
     () => String(internalFile ? findMaxLineNumber(internalFile) : 1).length,
     [internalFile],
   );
+
+  // CHUNK: row windowing. The geometry measures EXACTLY what DiffRowView
+  // mounts (same inputs feed both), and its rowBounds align positionally
+  // with the built rows — the windower itself falls back to a full render
+  // on any count mismatch, so misalignment degrades to the old behavior
+  // instead of showing wrong rows. Highlight changes row heights never
+  // (colors only), so the geometry stays valid across highlight arrival.
+  const window = useMemo(() => {
+    if (!visibleBodyBounds || !internalFile || internalFile.metadata.hunks.length === 0) {
+      return null;
+    }
+    const geometry = measureDiffSectionGeometry(
+      internalFile,
+      // Mirror the row builder above: anything that is not "split" renders
+      // the stack rows, so it must MEASURE the stack rows too.
+      layout === "split" ? "split" : "stack",
+      showHunkHeaders,
+      resolvedTheme,
+      width,
+      showLineNumbers,
+      wrapLines,
+    );
+    return resolveVisiblePlannedRowWindow({
+      plannedRows: rows,
+      sectionGeometry: geometry,
+      visibleBodyBounds,
+    });
+  }, [
+    visibleBodyBounds,
+    internalFile,
+    layout,
+    showHunkHeaders,
+    resolvedTheme,
+    width,
+    showLineNumbers,
+    wrapLines,
+    rows,
+  ]);
 
   if (!internalFile) {
     return (
@@ -60,9 +104,16 @@ export function HunkDiffBody({
     );
   }
 
+  // CHUNK: with a window, mount only the visible slice and stand in for the
+  // skipped rows with fixed-height spacers so scroll geometry is unchanged.
+  const mountedRows = window ? window.plannedRows : rows;
+
   return (
     <box style={{ width: "100%", flexDirection: "column" }}>
-      {rows.map((row) => (
+      {window && window.topSpacerHeight > 0 ? (
+        <box style={{ width: "100%", height: window.topSpacerHeight }} />
+      ) : null}
+      {mountedRows.map((row) => (
         <box key={row.key} style={{ width: "100%", flexDirection: "column" }}>
           <DiffRowView
             row={row}
@@ -77,6 +128,9 @@ export function HunkDiffBody({
           />
         </box>
       ))}
+      {window && window.bottomSpacerHeight > 0 ? (
+        <box style={{ width: "100%", height: window.bottomSpacerHeight }} />
+      ) : null}
     </box>
   );
 }

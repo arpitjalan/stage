@@ -146,6 +146,22 @@ function ensureHighlightedDiffLoaded(
   return pending;
 }
 
+// CHUNK: whole-file highlight budget. Highlighting builds HAST trees for
+// every line regardless of what mounts (a 20k-line file measured ~800MB RSS
+// and hogged the event loop); files past this render plain, like the
+// retired tokenizer's caps. Context lines count on both sides — the cap
+// only fires a little early, which is the safe direction.
+export const HIGHLIGHT_MAX_ROWS = 5000;
+
+export function fileWithinHighlightBudget(file: DiffFile | undefined): boolean {
+  if (!file) {
+    return true;
+  }
+  const lineCount =
+    (file.metadata.deletionLines?.length ?? 0) + (file.metadata.additionLines?.length ?? 0);
+  return lineCount <= HIGHLIGHT_MAX_ROWS;
+}
+
 /** Queue syntax highlighting for one file without mounting its diff rows first. */
 export function prefetchHighlightedDiff({ file, theme }: { file: DiffFile; theme: AppTheme }) {
   return ensureHighlightedDiffLoaded(file, theme);

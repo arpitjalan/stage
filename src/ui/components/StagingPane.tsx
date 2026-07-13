@@ -6,6 +6,9 @@ import {
   type AppTheme,
   type HunkDiffFile,
 } from "../../hunkdiff/opentui";
+import { fileWithinHighlightBudget } from "../../hunkdiff/ui/diff/useHighlightedDiff";
+import { resolveVisiblePlannedRowWindow } from "../../hunkdiff/ui/diff/rowWindowing";
+import { useScrollViewport } from "../lib/scrollViewport";
 import { clampIndex } from "../../lib/list";
 import { padText } from "../../lib/text";
 import { useScrollRowIntoView } from "../lib/scroll";
@@ -18,6 +21,9 @@ import {
 } from "../lib/stagingView";
 import { PaneShell } from "./PaneShell";
 import type { ChunkTheme } from "../theme";
+
+/** Rows kept mounted beyond the staging viewport (cursor jumps land ready). */
+const STAGING_OVERSCAN_ROWS = 40;
 
 /** Right-pane chrome for staging mode: title row + scrollbox hosting the editor. */
 export function StagingPane({
@@ -110,7 +116,9 @@ function StagingView({
   const highlight = useHighlightedDiff({
     file: internal,
     theme: diffTheme,
-    shouldLoadHighlight: true,
+    // Same whole-file budget as the read views: HAST for a giant file costs
+    // memory and event-loop time regardless of what mounts.
+    shouldLoadHighlight: fileWithinHighlightBudget(internal),
   });
   // Invariant for a given patch: rows only change when the file or the async
   // highlight lands, never on cursor moves — DiffRowView's memo depends on it.
@@ -131,35 +139,108 @@ function StagingView({
   const cursorBounds = bounds[safeCursor];
   useScrollRowIntoView(scrollRef, cursorBounds?.top ?? 0, { height: cursorBounds?.height ?? 1 });
 
+  const rangeStart = anchor === null ? cursor : Math.min(anchor, cursor);
+  const rangeEnd = anchor === null ? cursor : Math.max(anchor, cursor);
+
+  // Row windowing: mount the rows near the VIEWPORT and the rows near the
+  // CURSOR as (up to) two disjoint slices. The cursor slice means a G-jump
+  // shows its destination in the same render that moves the cursor — the
+  // viewport state only catches up a frame later. They must stay SEPARATE
+  // windows: spanning viewport-to-cursor would mount everything between
+  // them, which on a 40k-row file is the exact crash windowing prevents.
+  // Before the first real viewport read, assume a generous height instead
+  // of mounting a possibly-giant file whole.
+  const scrollViewport = useScrollViewport(scrollRef, file.id);
+  const viewportHeight = scrollViewport.height > 0 ? scrollViewport.height : 200;
+  const lastBound = bounds[bounds.length - 1];
+  const bodyHeight = lastBound ? lastBound.top + lastBound.height : 0;
+  const cursorTop = cursorBounds?.top ?? 0;
+  const intervals: Array<{ top: number; height: number }> = [
+    {
+      top: scrollViewport.top - STAGING_OVERSCAN_ROWS,
+      height: viewportHeight + 2 * STAGING_OVERSCAN_ROWS,
+    },
+    {
+      top: cursorTop - STAGING_OVERSCAN_ROWS,
+      height: (cursorBounds?.height ?? 1) + 2 * STAGING_OVERSCAN_ROWS,
+    },
+  ].sort((a, b) => a.top - b.top);
+  const mergedIntervals =
+    intervals[0]!.top + intervals[0]!.height >= intervals[1]!.top
+      ? [
+          {
+            top: intervals[0]!.top,
+            height:
+              Math.max(
+                intervals[0]!.top + intervals[0]!.height,
+                intervals[1]!.top + intervals[1]!.height,
+              ) - intervals[0]!.top,
+          },
+        ]
+      : intervals;
+  const windows = mergedIntervals
+    .map((interval) =>
+      resolveVisiblePlannedRowWindow({
+        plannedRows: rows,
+        sectionGeometry: { rowBounds: bounds, bodyHeight },
+        visibleBodyBounds: interval,
+      }),
+    )
+    .filter((slice) => slice.plannedRows.length > 0);
+
   // A renderer row stream of a different length would put the cursor on the
   // wrong lines; refuse to render (the boundary shows a contained fallback).
+  // AFTER every hook: a conditional throw above a hook breaks the Rules of
+  // Hooks on the exact transient render this guard exists to catch.
   if (rows.length !== rowCount) {
     throw new Error(
       `staging renderer rows out of sync for ${file.path ?? file.id}: rendered ${rows.length}, patch editor expects ${rowCount}`,
     );
   }
 
-  const rangeStart = anchor === null ? cursor : Math.min(anchor, cursor);
-  const rangeEnd = anchor === null ? cursor : Math.max(anchor, cursor);
+  // Stitch the slices with exact spacers: [top gap][slice][middle gap][slice]
+  // [bottom gap]; every gap height comes from the same bounds the scrollbox
+  // scrolls against, so total content height is unchanged.
+  const sliceEnd = (slice: (typeof windows)[number]) => {
+    const last = bounds[slice.startIndex + slice.plannedRows.length - 1];
+    return last ? last.top + last.height : 0;
+  };
+  let previousEnd = 0;
+  const segments = windows.map((slice) => {
+    const sliceTop = bounds[slice.startIndex]?.top ?? 0;
+    const gapBefore = Math.max(0, sliceTop - previousEnd);
+    previousEnd = sliceEnd(slice);
+    return { slice, gapBefore };
+  });
+  const trailingGap = Math.max(0, bodyHeight - previousEnd);
 
   return (
     <box style={{ width: "100%", flexDirection: "column" }}>
-      {rows.map((row, index) => (
-        <DiffRowView
-          key={row.key}
-          row={row}
-          width={width}
-          lineNumberDigits={lineNumberDigits}
-          showLineNumbers={true}
-          showHunkHeaders={true}
-          wrapLines={wrap}
-          codeHorizontalOffset={0}
-          theme={diffTheme}
-          selected={false}
-          lineCursorColor={index === cursor ? theme.accent : undefined}
-          lineRangeBg={index >= rangeStart && index <= rangeEnd ? theme.cursorBg : undefined}
-        />
+      {segments.map(({ slice, gapBefore }) => (
+        <box key={`window:${slice.startIndex}`} style={{ width: "100%", flexDirection: "column" }}>
+          {gapBefore > 0 ? <box style={{ width: "100%", height: gapBefore }} /> : null}
+          {slice.plannedRows.map((row, offset) => {
+            const index = slice.startIndex + offset;
+            return (
+              <DiffRowView
+                key={row.key}
+                row={row}
+                width={width}
+                lineNumberDigits={lineNumberDigits}
+                showLineNumbers={true}
+                showHunkHeaders={true}
+                wrapLines={wrap}
+                codeHorizontalOffset={0}
+                theme={diffTheme}
+                selected={false}
+                lineCursorColor={index === cursor ? theme.accent : undefined}
+                lineRangeBg={index >= rangeStart && index <= rangeEnd ? theme.cursorBg : undefined}
+              />
+            );
+          })}
+        </box>
       ))}
+      {trailingGap > 0 ? <box style={{ width: "100%", height: trailingGap }} /> : null}
     </box>
   );
 }

@@ -10,6 +10,9 @@ export { HunkDiffFileHeader } from "./HunkDiffFileHeader";
 export { HunkDiffView } from "./HunkDiffView";
 export { HunkFileNav } from "./HunkFileNav";
 export { HunkReviewStream } from "./HunkReviewStream";
+// CHUNK: row-windowing surface (stream offsets for the shell's scroll math).
+export { measureReviewStreamGeometry } from "./streamGeometry";
+export type { DiffViewportBounds } from "./types";
 export { countHunkDiffStats, createHunkDiffFile, createHunkDiffFilesFromPatch } from "./model";
 // CHUNK: staging surface — chunk's staging editor renders through the row primitives
 // directly (cursor on our own PatchRow model), so the pieces below are public here.

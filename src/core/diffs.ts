@@ -4,13 +4,14 @@ import { DIFF_PREFIX_ARGS, runGitText } from "./gitRunner";
 import type { StatusEntry } from "./types";
 
 /**
- * Hunk-body rows a single view will render. Past ~8k rows the renderer takes
- * seconds; past ~20k opentui's native TextBuffer allocation fails and the
- * whole app dies. Until real row windowing lands, display views TRUNCATE at
- * this budget (with a banner) and the staging editor refuses to open — an
- * availability guard, not a feature.
+ * CIRCUIT BREAKER, not a working limit. Row windowing mounts only visible
+ * rows, so ordinary giant diffs render fine (50k rows: ~0.4s load, instant
+ * scroll) — but the JS-side row/geometry data is still whole-file, so a
+ * pathological patch (hundreds of thousands of rows, ~megabytes per row of
+ * minified text) could still exhaust memory. Views truncate with a banner
+ * only past this bound; before windowing it sat at 4,000.
  */
-export const MAX_DIFF_VIEW_LINES = 4000;
+export const MAX_DIFF_VIEW_LINES = 100_000;
 
 /**
  * One VIEW's shared row budget. A single main-pane view can aggregate many
