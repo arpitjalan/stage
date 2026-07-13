@@ -1,13 +1,12 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; substantially rewritten
+// by chunk: only the diff-model and theme-config types remain (CustomThemeConfig keeps its note-*
+// fields — part of upstream's theme shape, not the excised agent-notes feature); agent/comment,
+// CLI, and session plumbing types are excised. Inline change markers are not maintained in this
+// file — diff against upstream @059dd13 for exact provenance.
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { FileSourceFetcher } from "./fileSource";
 
 export type LayoutMode = "auto" | "split" | "stack";
-
-// CHUNK: agent/comment types (AgentAnnotation, AgentFileContext, AgentContext, ReviewNoteSource,
-// CHUNK: SessionCommentListType, UserNoteLineTarget) and CLI/session plumbing types (CommonOptions,
-// CHUNK: Changeset, PersistedViewPreferences, *CommandInput, CliInput, ParsedCliInput, AppBootstrap,
-// CHUNK: VcsMode, TerminalThemeMode) excised — nothing in the vendored diff renderer references them.
 
 export interface DiffFile {
   id: string;
@@ -21,7 +20,6 @@ export interface DiffFile {
   };
   metadata: FileDiffMetadata;
   lineMoveKinds?: DiffLineMoveKinds;
-  // CHUNK: agent: AgentFileContext | null field excised (agent notes feature removed)
   isUntracked?: boolean;
   isBinary?: boolean;
   isTooLarge?: boolean;

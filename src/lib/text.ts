@@ -1,57 +1,25 @@
-// Terminal-cell text helpers in the spirit of hunk's src/ui/lib/text.ts, but built on
-// Bun.stringWidth so chunk carries no extra measurement dependency.
+// Terminal-cell text helpers for chunk's chrome (panel rows, footer, modals).
+// Measurement, slicing, and truncation delegate to the vendored renderer's
+// modules — the single source of width truth, so panel math can never drift
+// from diff math. This module adds chunk's single-line policy on top: tabs
+// expand to two spaces (panel rows never render real tabs) and control
+// sequences are stripped the way the renderer strips them.
 
-const graphemeSegmenter =
-  typeof Intl !== "undefined" && "Segmenter" in Intl
-    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-    : null;
+import { sanitizeTerminalLine } from "../hunkdiff/lib/terminalText";
+import {
+  fitText as fitSanitizedText,
+  measureTextWidth as measureSanitizedWidth,
+  sliceTextByWidth,
+} from "../hunkdiff/ui/lib/text";
 
-const printableAsciiRegex = /^[ -~]*$/;
-
-/** Replace control characters so a single row can never corrupt the terminal grid. */
+/** Replace control sequences so a single row can never corrupt the terminal grid. */
 export function sanitizeLine(text: string) {
-  // oxlint-disable-next-line no-control-regex -- stripping control chars is the point
-  return text.replaceAll("\t", "  ").replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+  return sanitizeTerminalLine(text).replaceAll("\t", "  ");
 }
 
 /** Measure text in terminal cells, treating CJK and emoji clusters as wide. */
 export function measureTextWidth(text: string) {
-  const safe = sanitizeLine(text);
-  if (printableAsciiRegex.test(safe)) {
-    return safe.length;
-  }
-  return Bun.stringWidth(safe);
-}
-
-/** Iterate user-visible clusters so wide and combining characters stay together. */
-function textClusters(text: string) {
-  if (!graphemeSegmenter) {
-    return Array.from(text);
-  }
-  return Array.from(graphemeSegmenter.segment(text), (segment) => segment.segment);
-}
-
-/** Slice text to a maximum cell width without splitting wide clusters. */
-function sliceTextByWidth(text: string, width: number) {
-  const safe = sanitizeLine(text);
-  if (width <= 0) {
-    return "";
-  }
-  if (printableAsciiRegex.test(safe)) {
-    return safe.slice(0, width);
-  }
-
-  let used = 0;
-  let visible = "";
-  for (const cluster of textClusters(safe)) {
-    const clusterWidth = measureTextWidth(cluster);
-    if (used + clusterWidth > width) {
-      break;
-    }
-    visible += cluster;
-    used += clusterWidth;
-  }
-  return visible;
+  return measureSanitizedWidth(sanitizeLine(text));
 }
 
 /**
@@ -67,7 +35,9 @@ export function wrapText(text: string, width: number, options: { words?: boolean
   const lines: string[] = [];
   let rest = safe;
   while (measureTextWidth(rest) > width) {
-    let head = sliceTextByWidth(rest, width);
+    // Offset 0 keeps the slice a literal prefix of `rest`, so the UTF-16
+    // `rest.slice(head.length)` advance below stays exact.
+    let head = sliceTextByWidth(rest, 0, width).text;
     if (head.length === 0) {
       break; // width narrower than one cluster; emit the rest oversized
     }
@@ -91,17 +61,7 @@ export function wrapText(text: string, width: number, options: { words?: boolean
 
 /** Clamp text to a fixed width using hunk's plain-dot truncation marker. */
 export function fitText(text: string, width: number) {
-  const safe = sanitizeLine(text);
-  if (width <= 0) {
-    return "";
-  }
-  if (measureTextWidth(safe) <= width) {
-    return safe;
-  }
-  if (width === 1) {
-    return ".";
-  }
-  return `${sliceTextByWidth(safe, width - 1)}.`;
+  return fitSanitizedText(sanitizeLine(text), width);
 }
 
 /** Clamp and then right-pad text to an exact cell width. */

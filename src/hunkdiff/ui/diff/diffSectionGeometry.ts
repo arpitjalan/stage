@@ -1,6 +1,8 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; substantially rewritten
+// by chunk: agent-note measurement and cache slots excised; the file-view style participates in
+// geometry and cache keys. Inline change markers are not maintained in this file — diff against
+// upstream @059dd13 for exact provenance.
 import type { DiffFile, LayoutMode } from "../../core/types";
-// CHUNK: inline-note measurement and VisibleAgentNote imports excised (agent notes feature removed)
 import type { SectionGeometry, VerticalBounds } from "../lib/diffSpatial";
 import { reviewRowId } from "../lib/ids";
 import type { AppTheme } from "../themes";
@@ -51,8 +53,6 @@ function sourceTextFingerprint(text: string) {
   return `${text.length}:${(hash >>> 0).toString(36)}`;
 }
 
-// CHUNK: notesCacheKey excised (agent notes feature removed)
-
 /** Stable suffix that captures expansion state for the geometry cache key. */
 function expansionCacheKey(
   expandedKeys: ReadonlySet<string>,
@@ -79,15 +79,12 @@ interface SectionGeometryCacheEntry {
 
 interface SectionGeometryCacheSlots {
   base?: SectionGeometryCacheEntry;
-  // CHUNK: note-aware "notes" cache slot excised (agent notes feature removed)
 }
 
 // Cache geometry by immutable DiffFile object so hunk navigation can survive parent re-renders
 // without rebuilding every file section. Replaced file objects naturally drop from the WeakMap.
 // Large row-bounds arrays from old terminal widths are replaced on resize.
 const SECTION_GEOMETRY_CACHE = new WeakMap<DiffFile, SectionGeometryCacheSlots>();
-
-// CHUNK: sectionGeometryCacheSlot excised — only the base slot remains (agent notes feature removed)
 
 /** Read one cached geometry entry when the exact active variant is still retained. */
 function getCachedSectionGeometry(
@@ -111,7 +108,6 @@ function setCachedSectionGeometry(
   SECTION_GEOMETRY_CACHE.set(file, cachedByFile);
 }
 
-// CHUNK: reserveAddNoteColumn option and inline-note measurement excised (agent notes feature removed)
 interface DiffSectionRowHeightOptions {
   layout: Exclude<LayoutMode, "auto">;
   lineNumberDigits: number;
@@ -169,7 +165,6 @@ function measurePlannedDiffSectionRowHeight(
 }
 
 /** Measure one file section from the same render plan used by PierreDiffView. */
-// CHUNK: visibleAgentNotes and reserveAddNoteColumn parameters excised (agent notes feature removed)
 export function measureDiffSectionGeometry(
   file: DiffFile,
   layout: Exclude<LayoutMode, "auto">,
@@ -179,9 +174,8 @@ export function measureDiffSectionGeometry(
   showLineNumbers = true,
   wrapLines = false,
   expandedKeys: ReadonlySet<string> = EMPTY_EXPANDED_GAP_KEYS,
-  // CHUNK: `= undefined` default replaced with `?` to satisfy chunk lint (no-useless-default-assignment)
   sourceStatus?: FileSourceStatus,
-  // CHUNK: chunk's file-view presentation; participates in the cache key
+  // chunk's file-view presentation; participates in the cache key
   // (it changes row COUNT and gutter width, both height-relevant).
   fileViewStyle?: FileViewStyle,
 ): DiffSectionGeometry {
@@ -212,7 +206,6 @@ export function measureDiffSectionGeometry(
     theme.lineNumberBg,
     theme.lineNumberFg,
   ].join(":");
-  // CHUNK: reserveAddNoteColumn and note fingerprints dropped from the cache key (agent notes feature removed)
   const cacheKey = `${file.id}:${layout}:${showHunkHeaders ? 1 : 0}:${themeCacheKey}:${width}:${showLineNumbers ? 1 : 0}:${wrapLines ? 1 : 0}:${fileViewStyle ?? "diff"}${expansionCacheKey(expandedKeys, sourceStatus)}`;
   const cacheSlot = "base";
   const cached = getCachedSectionGeometry(file, cacheSlot, cacheKey);
@@ -247,7 +240,6 @@ export function measureDiffSectionGeometry(
   let bodyHeight = 0;
 
   for (const row of plannedRows) {
-    // CHUNK: row.kind === "diff-row" guards dropped — inline-note rows no longer exist
     if (row.anchorId && !hunkAnchorRows.has(row.hunkIndex)) {
       hunkAnchorRows.set(row.hunkIndex, bodyHeight);
     }

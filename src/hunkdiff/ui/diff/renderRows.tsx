@@ -1,6 +1,7 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
-// CHUNK: agent note rows, add-note affordances, and copy-selection highlighting excised throughout
-// CHUNK: (inlineNoteTitle/wrapText/CopySelectedRowRange imports and every feature that used them)
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; substantially rewritten
+// by chunk: agent notes, add-note affordances, and copy-selection highlighting excised throughout;
+// staging cursor/range rendering and the file-view gutter added. Inline change markers are not
+// maintained in this file — diff against upstream @059dd13 for exact provenance.
 import { memo, type ReactNode } from "react";
 import type { DiffFile } from "../../core/types";
 import type { AppTheme } from "../themes";
@@ -111,12 +112,10 @@ function sliceSpansWindow(spans: RenderSpan[], offset: number, width: number) {
 }
 
 const marker = diffRailMarker;
-// CHUNK: addNoteBadgeText and wrappedAddNoteReserveWidth excised (add-note affordance removed)
 
 /** Render a fixed-width inline span sequence for one diff cell. */
-// CHUNK: copy-selection highlight blending (selectionTheme/selectionColRange) excised
-// CHUNK: overrideBg added — staging range highlight must flatten every cell background,
-// CHUNK: including word-diff emphasis spans that carry their own bg.
+// overrideBg added — staging range highlight must flatten every cell background,
+// including word-diff emphasis spans that carry their own bg.
 function renderInlineSpans(
   spans: RenderSpan[],
   width: number,
@@ -149,7 +148,7 @@ function renderInlineSpans(
 
   if (width - usedWidth > 0) {
     elements.push(
-      // CHUNK: padding participates in the staging range highlight override
+      // padding participates in the staging range highlight override
       <span key={`${keyPrefix}:pad`} fg={fallbackColor} bg={overrideBg ?? fallbackBg}>
         {" ".repeat(width - usedWidth)}
       </span>,
@@ -169,7 +168,7 @@ interface WrappedCellLayout {
   contentWidth: number;
   palette: ReturnType<typeof splitCellPalette> | ReturnType<typeof stackCellPalette>;
   lines: WrappedCellLine[];
-  // CHUNK: stack cells only — where the sign sits, so the wrapped renderer
+  // stack cells only — where the sign sits, so the wrapped renderer
   // can color it with palette.signColor (see renderStackCell).
   signIndex?: number;
 }
@@ -460,7 +459,6 @@ export function renderDecoratedPlannedRowText(
     return [];
   }
 
-  // CHUNK: inline-note text rendering branch excised (agent notes feature removed)
   const preparedRow = row.row;
 
   if (preparedRow.type === "hunk-header") {
@@ -472,7 +470,6 @@ export function renderDecoratedPlannedRowText(
   }
 
   if (preparedRow.type === "split-line") {
-    // CHUNK: note guide rail excised (agent notes feature removed)
     const leftPrefix = marker();
     const rightPrefix = "▌";
     const { leftWidth, rightWidth } = resolveSplitPaneWidths(width);
@@ -542,7 +539,6 @@ export function renderDecoratedPlannedRowText(
     return [];
   }
 
-  // CHUNK: note guide rail excised (agent notes feature removed)
   const contentWidth = width;
   const prefix = marker();
   const cellLines = buildPlainStackCellLines(
@@ -577,7 +573,6 @@ export function renderCodeOnlyPlannedRowText(
   const { width, lineNumberDigits, showLineNumbers, wrapLines, codeHorizontalOffset, theme, side } =
     options;
 
-  // CHUNK: inline-note kind check dropped — PlannedReviewRow is diff-row only now
   if (width <= 0) {
     return [];
   }
@@ -691,10 +686,7 @@ function resolvePlainContentWidth(totalWidth: number, prefixWidth: number, gutte
   return Math.max(0, totalWidth - prefixWidth - gutterWidth);
 }
 
-// CHUNK: applySelectionPalette/applySelectionPrefix excised (copy-selection highlighting removed)
-
 /** Render one split-view cell as prefix + gutter + content spans. */
-// CHUNK: selected/selectionColRange/paneOffset parameters excised (copy-selection highlighting removed)
 function renderSplitCell(
   cell: SplitLineCell,
   width: number,
@@ -742,8 +734,7 @@ function renderSplitCell(
 }
 
 /** Render one stack-view cell as prefix + combined gutter + content spans. */
-// CHUNK: selected/selectionColRange parameters excised (copy-selection highlighting removed)
-// CHUNK: overrideBg added — staging range highlight repaints gutter + content backgrounds
+// overrideBg added — staging range highlight repaints gutter + content backgrounds
 function renderStackCell(
   cell: StackLineCell,
   width: number,
@@ -777,7 +768,7 @@ function renderStackCell(
         </span>
       ) : null}
       {(() => {
-        // CHUNK: the sign gets palette.signColor — drawn in one numberColor
+        // the sign gets palette.signColor — drawn in one numberColor
         // span it silently loses its color, and for hint cells (plain
         // backgrounds) the sign color is the entire signal.
         const gutterText = stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(
@@ -817,7 +808,6 @@ function renderStackCell(
 }
 
 /** Render one already-wrapped split cell line with its persistent rail/separator prefix. */
-// CHUNK: selected/selectionColRange/paneOffset parameters excised (copy-selection highlighting removed)
 function renderWrappedSplitCellLine(
   line: WrappedCellLine,
   palette: ReturnType<typeof splitCellPalette>,
@@ -851,8 +841,7 @@ function renderWrappedSplitCellLine(
 }
 
 /** Render one already-wrapped stack cell line with its persistent rail prefix. */
-// CHUNK: selected/selectionColRange parameters excised (copy-selection highlighting removed)
-// CHUNK: overrideBg added — staging range highlight covers wrapped continuation lines too
+// overrideBg added — staging range highlight covers wrapped continuation lines too
 function renderWrappedStackCellLine(
   line: WrappedCellLine,
   palette: ReturnType<typeof stackCellPalette>,
@@ -864,7 +853,7 @@ function renderWrappedStackCellLine(
     fg: string;
     bg: string;
   },
-  // CHUNK: sign position for signColor (see renderStackCell).
+  // sign position for signColor (see renderStackCell).
   signIndex: number,
   overrideBg?: string,
 ) {
@@ -937,8 +926,7 @@ function collapsedRowLabel(text: string, expandable: boolean) {
 }
 
 /** Render collapsed and hunk-header rows. */
-// CHUNK: add-note badge machinery excised (agent/user notes feature removed)
-// CHUNK: lineCursorColor/lineRangeBg added — the staging cursor can sit on hunk headers
+// lineCursorColor/lineRangeBg added — the staging cursor can sit on hunk headers
 function renderHeaderRow(
   row: Extract<DiffRow, { type: "collapsed" | "hunk-header" }>,
   width: number,
@@ -958,9 +946,9 @@ function renderHeaderRow(
     row.type === "collapsed" && onToggleGap
       ? () => onToggleGap(gapKey(row.position, row.hunkIndex))
       : undefined;
-  // CHUNK: staging range highlight replaces the header surface color
+  // staging range highlight replaces the header surface color
   const rowBg = lineRangeBg ?? theme.panelAlt;
-  // CHUNK: staging cursor rail wins over the selected/dimmed rail states
+  // staging cursor rail wins over the selected/dimmed rail states
   const railColor =
     lineCursorColor ??
     (selected ? neutralRailColor(theme) : dimRailColor(neutralRailColor(theme), theme));
@@ -990,10 +978,7 @@ function renderHeaderRow(
   );
 }
 
-// CHUNK: renderAddNoteButton/renderAddNoteSpacer excised (add-note affordance removed)
-
 /** Measure how many terminal rows one rendered diff row occupies. */
-// CHUNK: reserveAddNoteColumn parameter and hover-column reservation excised (add-note affordance removed)
 export function measureRenderedRowHeight(
   row: DiffRow,
   width: number,
@@ -1058,9 +1043,8 @@ export function measureRenderedRowHeight(
 }
 
 /** Render one diff row. */
-// CHUNK: copy-selection props, note guides, and add-note badges excised from row rendering
-// CHUNK: lineCursorColor/lineRangeBg added for the staging cursor (stack + header rows;
-// CHUNK: split rows deliberately ignore them — staging renders the stack layout only)
+// lineCursorColor/lineRangeBg added for the staging cursor (stack + header rows;
+// split rows deliberately ignore them — staging renders the stack layout only)
 function renderRow(
   row: DiffRow,
   width: number,
@@ -1224,7 +1208,7 @@ function renderRow(
     }
   } else if (row.type === "stack-line") {
     const contentWidth = width;
-    // CHUNK: staging cursor rail overrides the kind rail color; range bg repaints the rail cell too
+    // staging cursor rail overrides the kind rail color; range bg repaints the rail cell too
     const prefix = {
       text: marker(),
       fg: lineCursorColor ?? stackRailColor(row.cell.kind, theme, selected),
@@ -1287,7 +1271,7 @@ function renderRow(
                     `${row.key}:stack:${index}`,
                     prefix,
                     layout.signIndex ?? 0,
-                    // CHUNK: cursor rail + range bg span the row's full wrapped height
+                    // cursor rail + range bg span the row's full wrapped height
                     lineRangeBg,
                   )}
                 </text>
@@ -1308,8 +1292,7 @@ function renderRow(
   return baseRow;
 }
 
-// CHUNK: copy-selection and note-related props excised from DiffRowViewProps
-// CHUNK: lineCursorColor/lineRangeBg added — per-row staging cursor rail and range background
+// lineCursorColor/lineRangeBg added — per-row staging cursor rail and range background
 export interface DiffRowViewProps {
   row: DiffRow;
   width: number;
@@ -1323,10 +1306,10 @@ export interface DiffRowViewProps {
   anchorId?: string;
   onHoverRow?: (rowKey: string) => void;
   onToggleGap?: (gapKey: string) => void;
-  /** CHUNK: when set, this row is the staging cursor row — the leading rail cell is painted
+  /** when set, this row is the staging cursor row — the leading rail cell is painted
    *  in this color across the row's full (possibly wrapped) height. Stack + header rows only. */
   lineCursorColor?: string;
-  /** CHUNK: when set, overrides the row's background — all cells including the line-number
+  /** when set, overrides the row's background — all cells including the line-number
    *  gutter and wrapped continuation lines. Stack + header rows only. */
   lineRangeBg?: string;
 }
@@ -1352,7 +1335,6 @@ export const DiffRowView = memo(
     anchorId,
     onHoverRow,
     onToggleGap,
-    // CHUNK: staging cursor/range props threaded through
     lineCursorColor,
     lineRangeBg,
   }: DiffRowViewProps) {
@@ -1387,7 +1369,6 @@ export const DiffRowView = memo(
       previous.anchorId === next.anchorId &&
       previous.onHoverRow === next.onHoverRow &&
       previous.onToggleGap === next.onToggleGap &&
-      // CHUNK: staging cursor/range props participate in the exhaustive comparator
       previous.lineCursorColor === next.lineCursorColor &&
       previous.lineRangeBg === next.lineRangeBg
     );

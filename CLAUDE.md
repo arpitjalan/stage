@@ -81,11 +81,15 @@ Three layers; the boundary rules matter more than the file list:
   Modals are one discriminated-union slot (`ActiveModal` in `controllers/context.ts`)
   — two modals at once is unrepresentable, and the keyboard has exactly one gate.
 - **`src/hunkdiff`** — the diff renderer, vendored from hunk @059dd13 (MIT;
-  attribution header on every file, local changes marked `// CHUNK:`, upstream
-  layout preserved, their tests run in our suite). Sits outside the
+  attribution header on every file, local changes marked `// CHUNK:` except in
+  substantially rewritten files, whose headers say so and carry provenance
+  alone; upstream layout preserved, their tests run in our suite). Sits outside the
   three-layer rule: core/diffs.ts uses its patch parsing, src/ui renders its
   components.
-- **`src/lib`** — pure helpers (color math, terminal-cell text measurement).
+- **`src/lib`** — pure helpers. The terminal-cell text and color modules
+  delegate to the vendored renderer's implementations (single source of width
+  and color truth); `src/lib` adds chunk's single-line policy (tab expansion)
+  on top. Dependency direction is `src/lib → src/hunkdiff`, never the reverse.
 
 ## Invariants that span files
 

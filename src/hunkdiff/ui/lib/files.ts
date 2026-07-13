@@ -1,8 +1,9 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; substantially rewritten
+// by chunk: every agent-notes field, badge, and merge helper is excised. Inline change markers are
+// not maintained in this file — diff against upstream @059dd13 for exact provenance.
 import { basename, dirname } from "node:path/posix";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { normalizeDiffPath } from "../../core/diffPaths";
-// CHUNK: AgentAnnotation import excised (agent notes feature removed)
 import type { DiffFile } from "../../core/types";
 import { sanitizeTerminalLine } from "../../lib/terminalText";
 
@@ -10,7 +11,6 @@ export interface FileListEntry {
   kind: "file";
   id: string;
   name: string;
-  // CHUNK: agentCommentsText field excised (agent notes feature removed)
   additionsText: string | null;
   deletionsText: string | null;
   changeType: FileDiffMetadata["type"];
@@ -47,7 +47,6 @@ function formatSidebarStat(prefix: "+" | "-", value: number, truncated = false) 
 }
 
 /** Build the visible stats badges for one sidebar row. */
-// CHUNK: agent-comment badge kind excised (agent notes feature removed)
 export function sidebarEntryStats(entry: Pick<FileListEntry, "additionsText" | "deletionsText">) {
   const stats: Array<{ kind: "addition" | "deletion"; text: string }> = [];
 
@@ -72,8 +71,6 @@ export function sidebarEntryStatsWidth(
   );
 }
 
-// CHUNK: mergeFileAnnotationsByFileId excised (agent notes feature removed)
-
 /** Apply the app's file filter query to the visible review stream. */
 export function filterReviewFiles(files: DiffFile[], query: string): DiffFile[] {
   const trimmedQuery = query.trim().toLowerCase();
@@ -82,7 +79,6 @@ export function filterReviewFiles(files: DiffFile[], query: string): DiffFile[] 
   }
 
   return files.filter((file) => {
-    // CHUNK: agent summary excised from the filter haystack (agent notes feature removed)
     const haystack = [normalizeDiffPath(file.path), normalizeDiffPath(file.previousPath)]
       .filter(Boolean)
       .join(" ")
@@ -112,7 +108,6 @@ export function buildSidebarEntries(files: DiffFile[]): SidebarEntry[] {
       }
     }
 
-    // CHUNK: agent comment count badge excised (agent notes feature removed)
     entries.push({
       kind: "file",
       id: file.id,

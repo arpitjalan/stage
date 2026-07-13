@@ -3,10 +3,17 @@ import { fitText, measureTextWidth, padText, sanitizeLine, wrapText } from "./te
 
 describe("sanitizeLine", () => {
   test("strips C0 and C1 control bytes that could corrupt the terminal grid", () => {
-    expect(sanitizeLine("ab")).toBe("ab"); // BEL
-    expect(sanitizeLine("ab")).toBe("ab"); // ESC
-    expect(sanitizeLine("ab")).toBe("ab"); // CSI (C1) — the review fix
-    expect(sanitizeLine("ab")).toBe("ab"); // NEL (C1)
+    expect(sanitizeLine("a\u0007b")).toBe("ab"); // BEL
+    expect(sanitizeLine("a\u001bb")).toBe("ab"); // bare ESC (no sequence follows)
+    expect(sanitizeLine("a\u0085b")).toBe("ab"); // NEL (C1)
+  });
+
+  test("strips whole ANSI sequences, not just the introducer byte", () => {
+    // The renderer's sanitizer (now shared) consumes the full sequence: a
+    // C1 CSI treats the following byte as its final byte, exactly as a
+    // terminal would — so the `b` belongs to the sequence, not the text.
+    expect(sanitizeLine("a\u001b[31mred")).toBe("ared");
+    expect(sanitizeLine("a\u009bb")).toBe("a");
   });
 
   test("expands tabs and keeps printable unicode", () => {
