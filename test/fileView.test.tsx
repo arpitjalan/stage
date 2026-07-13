@@ -1,10 +1,11 @@
 /**
- * The `v` file view: a sticky MODE on the files panel showing the WHOLE
- * file with its changes rendered in place (the HEAD→worktree diff at
- * full-file context — VS Code's inline view). j/k browses files once
- * toggled; v/esc leave. Untracked files render all-added; files with no
- * text diff (unborn HEAD, chmod-only) fall back to plain content with a
- * note; binary and oversized files degrade to messages.
+ * The `v` cycle on the files panel: compact diff → HINTS file view (whole
+ * file, deletions hidden behind gutter decorations — VS Code editor style)
+ * → IN-PLACE file view (whole file, changes rendered as diff rows) → back.
+ * esc returns to the compact diff. Untracked files render all-added; files
+ * with no text diff fall back to plain content with a note; binary and
+ * oversized files degrade to messages; a fully deleted file forces the
+ * in-place style (hints would hide every row).
  */
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -46,7 +47,7 @@ function seedEditedRepo() {
   return repo;
 }
 
-test("v toggles the file view: whole content, sticky across j/k, truthful footer", async () => {
+test("v cycles diff → hints → in-place → diff, sticky across j/k, truthful footer", async () => {
   const repo = seedEditedRepo();
   repo.write("README.md", "# fixture edited\n");
   harness = await launchApp(repo, { width: 170 });
@@ -59,20 +60,29 @@ test("v toggles the file view: whole content, sticky across j/k, truthful footer
   expect(diffFrame).not.toContain("const hotel"); // outside the diff context
   expect(diffFrame).toContain("v view file");
 
+  // v #1: HINTS — the whole file as an editor; the deleted line is GONE,
+  // the changed line carries a gutter bar instead of a diff row.
   await harness.press("v");
-  const fileFrame = await harness.waitForText("src/app.ts (file)");
-  expect(fileFrame).toContain("const hotel = 1;"); // the WHOLE file…
-  expect(fileFrame).toContain("const alpha = 1;"); // …WITH the change in place:
-  expect(fileFrame).toContain("const alpha = 2;"); // old and new line both render
-  expect(fileFrame).not.toContain("@@"); // hunk chrome hidden
-  expect(fileFrame).toContain("v view diff"); // the footer flips with the mode
+  const hints = await harness.waitForText("src/app.ts (file)");
+  expect(hints).toContain("const hotel = 1;"); // the WHOLE file
+  expect(hints).toContain("const alpha = 2;");
+  expect(hints).not.toContain("const alpha = 1;"); // deletions hidden
+  expect(hints).toContain("▎"); // the gutter decoration
+  expect(hints).not.toContain("@@");
+  expect(hints).toContain("v view changes"); // footer names the NEXT state
+
+  // v #2: IN-PLACE — old and new line both render as diff rows.
+  await harness.press("v");
+  const inPlace = await harness.waitForText("const alpha = 1;");
+  expect(inPlace).toContain("const alpha = 2;");
+  expect(inPlace).toContain("v view diff");
 
   // Sticky: moving the cursor keeps the mode for the next file.
   await harness.press("k");
   await harness.waitForText("README.md (file)");
   await harness.waitForText("# fixture edited");
 
-  // v again: back to the diff (title drops the marker).
+  // v #3: back to the compact diff (title drops the marker).
   await harness.press("v");
   await harness.waitForGone("README.md (file)");
   await harness.waitForText("v view file");
@@ -100,16 +110,17 @@ test("deleted, binary, and staged-only files render truthfully in file view", as
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("bin.dat");
 
-  await harness.press("v");
+  await harness.press("v"); // hints — but a DELETED file forces in-place
   // Rows sort tracked first: README.md (deleted), src/app.ts, then bin.dat.
   await harness.waitForText("README.md (file)");
   await harness.waitForText("# fixture"); // the full deletion, rendered in place
 
   await harness.press("j");
   await harness.waitForText("src/app.ts (file)");
-  // HEAD→worktree merges staged AND unstaged edits into one view, each once.
+  // HEAD→worktree merges staged AND unstaged edits into one view; in hints
+  // the removed line hides behind its gutter mark.
   const merged = await harness.waitForText("const alpha = 9;");
-  expect(merged).toContain("const alpha = 1;"); // the removed line
+  expect(merged).not.toContain("const alpha = 1;"); // hidden in hints
   expect(merged).toContain("const zulu = 1;"); // the unstaged addition
 
   await harness.press("j");
@@ -118,6 +129,50 @@ test("deleted, binary, and staged-only files render truthfully in file view", as
   // blob fallback answers — with the size, which the diff badge lacks.
   // (A TRACKED binary renders hunkdiff's "Binary file skipped" row instead.)
   await harness.waitForText("binary file (3 B)");
+});
+
+test("a file emptied to zero bytes forces in-place (hints would render a blank pane)", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("src/app.ts", ""); // tracked, emptied: diffs as MODIFIED, all deletions
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText(".M src/app.ts");
+
+  await harness.press("v"); // hints — but nothing would survive the transform
+  await harness.waitForText("src/app.ts (file)");
+  // The deletions render in place instead of an empty pane.
+  await harness.waitForText("const alpha = 1;");
+  await harness.waitForText("const hotel = 1;");
+});
+
+test("hint gutter signs carry their own colors (added green, wedge red)", async () => {
+  const repo = seedEditedRepo();
+  repo.write(
+    "src/app.ts",
+    ["const alpha = 1;", "const added = 9;", "const bravo = 1;", "const charlie = 1;"]
+      .concat(["const delta = 1;", "const echo = 1;", "const foxtrot = 1;", "const hotel = 1;"])
+      .join("\n") + "\n",
+  ); // pure ADDITION line 2 + golf deleted → a green bar and a red wedge
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText(".M src/app.ts");
+
+  await harness.press("v");
+  await harness.waitForText("src/app.ts (file)"); // hints view landed…
+  await harness.waitForText("▎"); // …with its gutter decoration painted
+  const frame = harness.setup.captureSpans();
+  const signSpans = frame.lines.flatMap((line) =>
+    line.spans.filter((span) => span.text.includes("▎") || span.text.includes("◂")),
+  );
+  expect(signSpans.length).toBeGreaterThan(0);
+  for (const span of signSpans) {
+    const [r, g, b] = span.fg.toInts();
+    if (span.text.includes("▎")) {
+      expect(g).toBeGreaterThan(r); // green-ish added bar, not gutter grey
+    } else {
+      expect(r).toBeGreaterThan(g); // red-ish deletion wedge
+    }
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeGreaterThan(30); // not grey
+  }
 });
 
 test("unborn HEAD: file view falls back to plain content with a note", async () => {

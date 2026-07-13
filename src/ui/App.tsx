@@ -431,10 +431,10 @@ export function App({
   // a status refresh can never desync the tree. An active `/` filter flattens
   // the rows — dir rows never meet a query.
   const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(() => new Set());
-  // The `v` toggle: file rows show CONTENT instead of the diff. A sticky
-  // MODE (session-only), so j/k browses file contents once toggled; dir
-  // rows keep their aggregate diff either way.
-  const [filesViewMode, setFilesViewMode] = useState<"diff" | "file">("diff");
+  // The `v` cycle: compact diff → gutter-hints file view → changes-in-place
+  // file view. A sticky MODE (session-only), so j/k browses files once
+  // cycled; dir rows keep their aggregate diff throughout.
+  const [filesViewMode, setFilesViewMode] = useState<"diff" | "hints" | "inplace">("diff");
   /** Collapse folds the row's path; expand clears EVERY path the row
    *  represents (a compressed row may be folded via a stale prefix from an
    *  earlier tree shape — deleting only the final path would leave the fold
@@ -493,8 +493,9 @@ export function App({
     },
     [],
   );
-  // Explorer main-pane default is file view; v flips a changed file to diff.
-  const [explorerViewMode, setExplorerViewMode] = useState<"file" | "diff">("file");
+  // Explorer default is the gutter-hints file view (read-only VS Code);
+  // v cycles hints → in-place → compact diff.
+  const [explorerViewMode, setExplorerViewMode] = useState<"hints" | "inplace" | "diff">("hints");
   // The revision lens: the explorer pinned to a commit or branch tree.
   // base undefined = a commit lens (decorate what the commit touched);
   // base "HEAD" = a branch lens (decorate divergence from the checkout).
@@ -550,7 +551,7 @@ export function App({
   const activeRevListing = explorerRev && revListing?.rev === explorerRev.rev ? revListing : null;
   const openRevLens = (lens: { rev: string; label: string; base?: string }) => {
     setExplorerRev(lens);
-    setExplorerViewMode("file"); // predictable landing, whatever v did before
+    setExplorerViewMode("hints"); // predictable landing, whatever v did before
     focusPanel("explorer");
   };
   // The stats the explorer decorates with: worktree numstat normally, the
@@ -1280,7 +1281,10 @@ export function App({
       }
     },
     "files.toggleTree": () => settings.toggleFileTree(),
-    "files.viewFile": () => setFilesViewMode((mode) => (mode === "file" ? "diff" : "file")),
+    "files.viewFile": () =>
+      setFilesViewMode((mode) =>
+        mode === "diff" ? "hints" : mode === "hints" ? "inplace" : "diff",
+      ),
     "explorer.open": () => {
       if (selectedExplorerDir) {
         toggleExplorerDir(selectedExplorerDir);
@@ -1288,7 +1292,10 @@ export function App({
         setFocus("main"); // read the file: scroll keys move the pane
       }
     },
-    "explorer.viewFile": () => setExplorerViewMode((mode) => (mode === "file" ? "diff" : "file")),
+    "explorer.viewFile": () =>
+      setExplorerViewMode((mode) =>
+        mode === "hints" ? "inplace" : mode === "inplace" ? "diff" : "hints",
+      ),
     "commits.tree": () => {
       if (selectedCommit) {
         openRevLens({ rev: selectedCommit.hash, label: selectedCommit.shortHash });
@@ -1376,10 +1383,10 @@ export function App({
       // With no filter to clear, esc peels the panel back one layer: files
       // out of file view; the explorer out of diff view, THEN out of a
       // revision lens back to the worktree.
-      if (focus === "files" && filesViewMode === "file") {
+      if (focus === "files" && filesViewMode !== "diff") {
         setFilesViewMode("diff");
-      } else if (focus === "explorer" && explorerViewMode === "diff") {
-        setExplorerViewMode("file");
+      } else if (focus === "explorer" && explorerViewMode !== "hints") {
+        setExplorerViewMode("hints");
       } else if (focus === "explorer" && explorerRev) {
         setExplorerRev(null);
       }
@@ -1823,13 +1830,28 @@ export function App({
         }),
         // files.viewFile is a MODE toggle: the static table label would lie
         // half the time, so rewrite it from the live mode.
-      ).map((hint) =>
-        hint.id === "files.viewFile" && filesViewMode === "file"
-          ? { ...hint, label: "view diff" }
-          : hint.id === "explorer.viewFile" && explorerViewMode === "diff"
-            ? { ...hint, label: "view file" }
-            : hint,
-      ),
+      ).map((hint) => {
+        // Cycle toggles: the label names the NEXT state.
+        if (hint.id === "files.viewFile") {
+          const label =
+            filesViewMode === "diff"
+              ? "view file"
+              : filesViewMode === "hints"
+                ? "view changes"
+                : "view diff";
+          return { ...hint, label };
+        }
+        if (hint.id === "explorer.viewFile") {
+          const label =
+            explorerViewMode === "hints"
+              ? "view changes"
+              : explorerViewMode === "inplace"
+                ? "view diff"
+                : "view file";
+          return { ...hint, label };
+        }
+        return hint;
+      }),
     // hintsVersion: KEY_BINDINGS is module state rebuilt outside React — the
     // bump is the only signal that the same chain now yields different hints.
     [

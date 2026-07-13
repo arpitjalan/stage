@@ -20,6 +20,7 @@ import {
   splitLeftRailColor,
   splitRightRailColor,
   stackCellPalette,
+  stackGutterSignIndex,
   stackGutterText,
   stackRailColor,
 } from "./rowStyle";
@@ -168,6 +169,9 @@ interface WrappedCellLayout {
   contentWidth: number;
   palette: ReturnType<typeof splitCellPalette> | ReturnType<typeof stackCellPalette>;
   lines: WrappedCellLine[];
+  // CHUNK: stack cells only — where the sign sits, so the wrapped renderer
+  // can color it with palette.signColor (see renderStackCell).
+  signIndex?: number;
 }
 
 /** Wrap styled spans into visual lines while preserving color runs across splits. */
@@ -271,12 +275,13 @@ function buildWrappedStackCell(
   prefixWidth: number,
   theme: AppTheme,
 ) {
-  const palette = stackCellPalette(cell.kind, theme);
+  const palette = stackCellPalette(cell.kind, theme, undefined, cell.hint);
   const { gutterWidth, contentWidth } = resolveStackCellGeometry(
     width,
     lineNumberDigits,
     showLineNumbers,
     prefixWidth,
+    cell.singleGutter === true,
   );
   const firstGutterText = stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(
     gutterWidth,
@@ -287,6 +292,7 @@ function buildWrappedStackCell(
     gutterWidth,
     contentWidth,
     palette,
+    signIndex: stackGutterSignIndex(cell, lineNumberDigits, showLineNumbers),
     lines: wrappedSpans.map((spans, index) => ({
       gutterText: index === 0 ? firstGutterText : " ".repeat(gutterWidth),
       spans,
@@ -386,6 +392,7 @@ function buildPlainStackCellLines(
       lineNumberDigits,
       showLineNumbers,
       prefixWidth,
+      cell.singleGutter === true,
     );
     const gutterText = stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(gutterWidth);
 
@@ -752,13 +759,14 @@ function renderStackCell(
   },
   overrideBg?: string,
 ) {
-  const palette = stackCellPalette(cell.kind, theme, cell.moveKind);
+  const palette = stackCellPalette(cell.kind, theme, cell.moveKind, cell.hint);
   const prefixWidth = prefix?.text.length ?? 0;
   const { gutterWidth, contentWidth } = resolveStackCellGeometry(
     width,
     lineNumberDigits,
     showLineNumbers,
     prefixWidth,
+    cell.singleGutter === true,
   );
 
   return (
@@ -768,13 +776,33 @@ function renderStackCell(
           {prefix.text}
         </span>
       ) : null}
-      <span
-        key={`${keyPrefix}:gutter`}
-        fg={palette.numberColor}
-        bg={overrideBg ?? palette.gutterBg}
-      >
-        {stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(gutterWidth)}
-      </span>
+      {(() => {
+        // CHUNK: the sign gets palette.signColor — drawn in one numberColor
+        // span it silently loses its color, and for hint cells (plain
+        // backgrounds) the sign color is the entire signal.
+        const gutterText = stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(
+          gutterWidth,
+        );
+        const signIndex = stackGutterSignIndex(cell, lineNumberDigits, showLineNumbers);
+        return (
+          <>
+            <span
+              key={`${keyPrefix}:gutter`}
+              fg={palette.numberColor}
+              bg={overrideBg ?? palette.gutterBg}
+            >
+              {gutterText.slice(0, signIndex)}
+            </span>
+            <span
+              key={`${keyPrefix}:gutter-sign`}
+              fg={palette.signColor}
+              bg={overrideBg ?? palette.gutterBg}
+            >
+              {gutterText.slice(signIndex)}
+            </span>
+          </>
+        );
+      })()}
       {renderInlineSpans(
         cell.spans,
         contentWidth,
@@ -836,6 +864,8 @@ function renderWrappedStackCellLine(
     fg: string;
     bg: string;
   },
+  // CHUNK: sign position for signColor (see renderStackCell).
+  signIndex: number,
   overrideBg?: string,
 ) {
   return (
@@ -848,7 +878,14 @@ function renderWrappedStackCellLine(
         fg={palette.numberColor}
         bg={overrideBg ?? palette.gutterBg}
       >
-        {line.gutterText}
+        {line.gutterText.slice(0, signIndex)}
+      </span>
+      <span
+        key={`${keyPrefix}:gutter-sign`}
+        fg={palette.signColor}
+        bg={overrideBg ?? palette.gutterBg}
+      >
+        {line.gutterText.slice(signIndex)}
       </span>
       {renderInlineSpans(
         line.spans,
@@ -1249,6 +1286,7 @@ function renderRow(
                     theme,
                     `${row.key}:stack:${index}`,
                     prefix,
+                    layout.signIndex ?? 0,
                     // CHUNK: cursor rail + range bg span the row's full wrapped height
                     lineRangeBg,
                   )}

@@ -51,19 +51,22 @@ test("t on a commit pins the explorer to that rev; esc peels back to the worktre
   expect(lens).toContain(`Explorer @ ${firstShort}`);
   expect(lens).not.toContain("new.txt");
 
-  // a.txt at that rev, DEFAULT view: the rev's change rendered in place
-  // (the root commit added it — all-added, fileView chrome so no @@).
+  // a.txt at that rev, DEFAULT (hints) view: the root commit added it, so
+  // the whole file shows with added-line gutter bars, no hunk chrome.
   await harness.press("j"); // rows: sub/(0), a.txt(1), stay.txt(2)
   await harness.waitForText(`a.txt @ ${firstShort}`);
-  const inPlace = await harness.waitForText("one");
-  expect(inPlace).not.toContain("two"); // the second commit's edit
-  expect(inPlace).not.toContain("@@"); // changes-in-place, not a hunk view
+  const hintsView = await harness.waitForText("one");
+  expect(hintsView).not.toContain("two"); // the second commit's edit
+  expect(hintsView).not.toContain("@@"); // file view, not a hunk view
+  expect(hintsView).toContain("▎"); // added-by-this-commit decoration
 
-  // v: the compact diff slice (hunk chrome visible).
+  // v twice: in-place, then the compact diff slice (hunk chrome visible).
+  await harness.press("v");
+  await harness.waitForText("v view diff", 150); // footer confirms in-place
   await harness.press("v");
   await harness.waitForText("@@ -0,0 +1 @@");
 
-  // esc peels: diff slice → file view → lens off (worktree explorer).
+  // esc peels: back to hints → lens off (worktree explorer).
   await harness.press("ESCAPE");
   await harness.waitForGone("@@ -0,0 +1 @@");
   await harness.press("ESCAPE");

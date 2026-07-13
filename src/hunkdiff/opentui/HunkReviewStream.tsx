@@ -39,6 +39,7 @@ export function HunkReviewStream({
   onSelectionChange,
   viewport,
   contentOffset = 0,
+  fileViewStyle,
 }: HunkReviewStreamProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const activeSelection = resolveSelection(files, selection);
@@ -58,6 +59,7 @@ export function HunkReviewStream({
             showLineNumbers,
             showHunkHeaders,
             wrapLines,
+            fileViewStyle,
           })
         : null,
     [
@@ -71,6 +73,7 @@ export function HunkReviewStream({
       showLineNumbers,
       showHunkHeaders,
       wrapLines,
+      fileViewStyle,
     ],
   );
 
@@ -141,6 +144,7 @@ export function HunkReviewStream({
               highlight={highlight && nearViewport}
               selectedHunkIndex={selectedHunkIndex}
               visibleBodyBounds={visibleBodyBounds}
+              fileViewStyle={fileViewStyle}
             />
           </box>
         );

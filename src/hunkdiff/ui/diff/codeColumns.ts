@@ -115,9 +115,16 @@ export function resolveStackCellGeometry(
   lineNumberDigits: number,
   showLineNumbers: boolean,
   prefixWidth = DIFF_RAIL_PREFIX_WIDTH,
+  // CHUNK: file views stamp cells with singleGutter; callers pass it here so
+  // wrap math and the rendered gutter can never disagree.
+  singleGutter = false,
 ) {
   const availableWidth = Math.max(0, width - prefixWidth);
-  const gutterWidth = Math.min(availableWidth, showLineNumbers ? lineNumberDigits * 2 + 5 : 2);
+  // CHUNK: singleGutter = one number column (file views), like the split cell.
+  const gutterWidth = Math.min(
+    availableWidth,
+    showLineNumbers ? (singleGutter ? lineNumberDigits + 4 : lineNumberDigits * 2 + 5) : 2,
+  );
 
   return {
     gutterWidth,

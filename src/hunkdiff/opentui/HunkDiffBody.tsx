@@ -24,6 +24,7 @@ export function HunkDiffBody({
   highlight = true,
   selectedHunkIndex = 0,
   visibleBodyBounds,
+  fileViewStyle,
 }: HunkDiffBodyProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
@@ -39,9 +40,9 @@ export function HunkDiffBody({
       internalFile
         ? layout === "split"
           ? buildSplitRows(internalFile, resolvedHighlighted, resolvedTheme)
-          : buildStackRows(internalFile, resolvedHighlighted, resolvedTheme)
+          : buildStackRows(internalFile, resolvedHighlighted, resolvedTheme, fileViewStyle)
         : [],
-    [internalFile, layout, resolvedHighlighted, resolvedTheme],
+    [internalFile, layout, resolvedHighlighted, resolvedTheme, fileViewStyle],
   );
   const lineNumberDigits = useMemo(
     () => String(internalFile ? findMaxLineNumber(internalFile) : 1).length,
@@ -68,6 +69,9 @@ export function HunkDiffBody({
       width,
       showLineNumbers,
       wrapLines,
+      undefined,
+      undefined,
+      fileViewStyle,
     );
     return resolveVisiblePlannedRowWindow({
       plannedRows: rows,
@@ -84,6 +88,7 @@ export function HunkDiffBody({
     showLineNumbers,
     wrapLines,
     rows,
+    fileViewStyle,
   ]);
 
   if (!internalFile) {

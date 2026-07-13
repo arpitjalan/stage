@@ -6,6 +6,7 @@ import { reviewRowId } from "../lib/ids";
 import type { AppTheme } from "../themes";
 import { findMaxLineNumber } from "./codeColumns";
 import { buildDiffSectionRowPlan, type DiffSectionRowPlan } from "./diffSectionRowPlan";
+import type { FileViewStyle } from "./pierre";
 import { type FileSourceStatus } from "./expandCollapsedRows";
 import {
   plannedReviewRowContributesToHunkBounds,
@@ -180,6 +181,9 @@ export function measureDiffSectionGeometry(
   expandedKeys: ReadonlySet<string> = EMPTY_EXPANDED_GAP_KEYS,
   // CHUNK: `= undefined` default replaced with `?` to satisfy chunk lint (no-useless-default-assignment)
   sourceStatus?: FileSourceStatus,
+  // CHUNK: chunk's file-view presentation; participates in the cache key
+  // (it changes row COUNT and gutter width, both height-relevant).
+  fileViewStyle?: FileViewStyle,
 ): DiffSectionGeometry {
   if (file.metadata.hunks.length === 0) {
     return {
@@ -209,7 +213,7 @@ export function measureDiffSectionGeometry(
     theme.lineNumberFg,
   ].join(":");
   // CHUNK: reserveAddNoteColumn and note fingerprints dropped from the cache key (agent notes feature removed)
-  const cacheKey = `${file.id}:${layout}:${showHunkHeaders ? 1 : 0}:${themeCacheKey}:${width}:${showLineNumbers ? 1 : 0}:${wrapLines ? 1 : 0}${expansionCacheKey(expandedKeys, sourceStatus)}`;
+  const cacheKey = `${file.id}:${layout}:${showHunkHeaders ? 1 : 0}:${themeCacheKey}:${width}:${showLineNumbers ? 1 : 0}:${wrapLines ? 1 : 0}:${fileViewStyle ?? "diff"}${expansionCacheKey(expandedKeys, sourceStatus)}`;
   const cacheSlot = "base";
   const cached = getCachedSectionGeometry(file, cacheSlot, cacheKey);
   if (cached) {
@@ -223,6 +227,7 @@ export function measureDiffSectionGeometry(
     showHunkHeaders,
     sourceStatus,
     theme,
+    fileViewStyle,
   });
   const { plannedRows } = sectionRowPlan;
   const hunkAnchorRows = new Map<number, number>();

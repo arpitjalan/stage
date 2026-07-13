@@ -7,6 +7,7 @@ import { expandCollapsedRows, type FileSourceStatus } from "./expandCollapsedRow
 import {
   buildSplitRows,
   buildStackRows,
+  type FileViewStyle,
   type HighlightedDiffCode,
   type RenderSpan,
 } from "./pierre";
@@ -29,7 +30,8 @@ export interface BuildDiffSectionRowPlanOptions {
   sourceLineSpans?: (line: string | undefined, sourceLineNumber: number) => RenderSpan[];
   sourceStatus?: FileSourceStatus | undefined;
   theme: AppTheme;
-  // CHUNK: visibleAgentNotes option excised (agent notes feature removed)
+  // CHUNK: chunk's file-view presentation (single gutter / gutter hints).
+  fileViewStyle?: FileViewStyle;
 }
 
 /** Build Pierre rows for one file using the selected terminal diff layout. */
@@ -38,10 +40,12 @@ function buildBaseRows(
   layout: Exclude<LayoutMode, "auto">,
   highlightedDiff: HighlightedDiffCode | null | undefined,
   theme: AppTheme,
+  // CHUNK: stack-only — file views force the stack layout.
+  fileViewStyle?: FileViewStyle,
 ) {
   return layout === "split"
     ? buildSplitRows(file, highlightedDiff ?? null, theme)
-    : buildStackRows(file, highlightedDiff ?? null, theme);
+    : buildStackRows(file, highlightedDiff ?? null, theme, fileViewStyle);
 }
 
 /** Build the shared file-level diff plan consumed by rendering and geometry measurement. */
@@ -54,6 +58,7 @@ export function buildDiffSectionRowPlan({
   sourceLineSpans,
   sourceStatus,
   theme,
+  fileViewStyle,
 }: BuildDiffSectionRowPlanOptions): DiffSectionRowPlan {
   if (!file) {
     return {
@@ -62,7 +67,7 @@ export function buildDiffSectionRowPlan({
     };
   }
 
-  const baseRows = buildBaseRows(file, layout, highlightedDiff, theme);
+  const baseRows = buildBaseRows(file, layout, highlightedDiff, theme, fileViewStyle);
   const expansionSide = file.metadata.type === "deleted" ? "old" : "new";
   const rows = expandCollapsedRows(baseRows, {
     layout,

@@ -39,9 +39,9 @@ test("6 swaps the sidebar to the full-height explorer; 2 swaps back", async () =
   // Top-level dirs start COLLAPSED; root files show; changed files decorated.
   expect(explorer).toContain("▸  src/");
   expect(explorer).toContain("   README.md"); // clean: no status codes
-  // The footer names the way back and the view toggle.
+  // The footer names the way back and the view cycle's NEXT state.
   expect(explorer).toContain("1-5 git panels");
-  expect(explorer).toContain("v view diff");
+  expect(explorer).toContain("v view changes");
 
   // The CLEAN README (last row) shows its content, without the fallback note.
   await harness.press("G");
@@ -68,19 +68,25 @@ test("enter expands/collapses dirs; a changed file shows changes in place; v fli
   const expanded = await harness.waitForText(".M app.ts"); // decorated, basename
   expect(expanded).toContain("▸  docs/"); // sibling stays folded
 
-  // Select app.ts: file view shows the WHOLE file with the change in place.
+  // Select app.ts: HINTS by default — this fixture's worktree file IS one
+  // line (the other seven are deletions), so hints shows exactly that line,
+  // decorated; the deleted lines hide behind the gutter mark.
   await harness.press("j");
   await harness.waitForText("src/app.ts (file)");
-  const fileView = await harness.waitForText("const alpha = 2;");
-  expect(fileView).toContain("const alpha = 1;"); // removed line, in place
-  expect(fileView).toContain("const hotel = 1;"); // untouched tail visible
+  const hintsView = await harness.waitForText("const alpha = 2;");
+  expect(hintsView).not.toContain("const alpha = 1;"); // hidden in hints
+  expect(hintsView).not.toContain("const hotel = 1;"); // deleted → hidden too
+  expect(hintsView).toContain("▎");
 
-  // v flips to the compact diff (title drops the marker, footer flips back).
+  // v: IN-PLACE — the deleted lines render as red rows.
+  await harness.press("v");
+  await harness.waitForText("const alpha = 1;");
+  expect(harness.screen()).toContain("const hotel = 1;");
   await harness.press("v");
   await harness.waitForGone("src/app.ts (file)");
   const diff = await harness.waitForText("UNSTAGED CHANGES");
   expect(diff).toContain("v view file");
-  await harness.press("v");
+  await harness.press("v"); // full cycle: back to hints
   await harness.waitForText("src/app.ts (file)");
 
   // Enter on the expanded src/ folds it again.

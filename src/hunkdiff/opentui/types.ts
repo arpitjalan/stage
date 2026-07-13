@@ -1,5 +1,6 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
 import type { FileDiffMetadata } from "@pierre/diffs";
+import type { FileViewStyle } from "../ui/diff/pierre";
 import type { HunkDiffThemeName } from "./themes";
 // CHUNK: theme props also accept a pre-resolved AppTheme (transparency etc.).
 import type { AppTheme } from "../ui/themes/types";
@@ -58,6 +59,8 @@ export interface HunkDiffBodyProps {
   // CHUNK: when set, only rows intersecting this body-local interval mount;
   // the skipped height renders as spacer boxes (row windowing).
   visibleBodyBounds?: DiffViewportBounds;
+  // CHUNK: chunk's file-view presentation (single gutter / gutter hints).
+  fileViewStyle?: FileViewStyle;
 }
 
 /** Public props for the reusable OpenTUI diff convenience component. */
@@ -93,6 +96,8 @@ export interface HunkReviewStreamProps {
   // spacers; highlight loading is gated to near-viewport files.
   viewport?: DiffViewportBounds;
   contentOffset?: number;
+  // CHUNK: chunk's file-view presentation (single gutter / gutter hints).
+  fileViewStyle?: FileViewStyle;
 }
 
 export interface HunkFileNavProps {

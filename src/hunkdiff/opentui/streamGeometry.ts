@@ -3,6 +3,7 @@
 // arithmetic lives in exactly one place. Geometry calls hit the shared
 // measure cache, making repeated calls per render cheap.
 import { measureDiffSectionGeometry } from "../ui/diff/diffSectionGeometry";
+import type { FileViewStyle } from "../ui/diff/pierre";
 import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
 import type { AppTheme } from "../ui/themes";
@@ -24,6 +25,8 @@ export interface StreamGeometry {
 
 export interface StreamGeometryOptions {
   layout?: HunkDiffLayout;
+  /** CHUNK: chunk's file-view presentation (changes row heights). */
+  fileViewStyle?: FileViewStyle;
   width: number;
   theme?: HunkDiffThemeName | AppTheme;
   showFileHeaders?: boolean;
@@ -50,6 +53,7 @@ export function measureReviewStreamGeometry(
     showLineNumbers = true,
     showHunkHeaders = true,
     wrapLines = false,
+    fileViewStyle,
   }: StreamGeometryOptions,
 ): StreamGeometry {
   const resolvedTheme = resolveTheme(theme, null);
@@ -81,6 +85,9 @@ export function measureReviewStreamGeometry(
             width,
             showLineNumbers,
             wrapLines,
+            undefined,
+            undefined,
+            fileViewStyle,
           ).bodyHeight;
     cursor += bodyHeight;
     sections.push({ top, bodyTop, bodyHeight });

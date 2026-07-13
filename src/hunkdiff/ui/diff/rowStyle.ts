@@ -113,7 +113,26 @@ export function stackCellPalette(
   kind: StackLineCell["kind"],
   theme: AppTheme,
   moveKind?: StackLineCell["moveKind"],
+  // CHUNK: hint cells render PLAIN row backgrounds — the gutter sign is the
+  // whole signal (▎ added/modified, ◂ deletion point), VS Code editor style.
+  hint?: StackLineCell["hint"],
 ) {
+  if (hint) {
+    return {
+      gutterBg: theme.lineNumberBg,
+      contentBg: theme.contextBg,
+      signColor:
+        hint === "added"
+          ? theme.addedSignColor
+          : hint === "modified"
+            ? // accent IS the editor-background-tuned modified color;
+              // fileModified is tuned for the PANEL surfaces and can lose
+              // contrast on the editor background the bar actually sits on.
+              theme.accent
+            : theme.removedSignColor,
+      numberColor: theme.lineNumberFg,
+    };
+  }
   if (kind === "addition") {
     return {
       gutterBg: moveKind ? theme.movedAddedBg : theme.addedBg,
@@ -155,9 +174,30 @@ export function stackGutterText(
     return `${cell.sign} `;
   }
 
+  // CHUNK: file views use a single editor-style gutter — the file's own
+  // (new-side) numbers; rows without one (deletions in the in-place style,
+  // no-newline markers) get a blank cell.
+  if (cell.singleGutter) {
+    return `${diffLineNumberText(cell.newLineNumber, lineNumberDigits)} ${cell.sign}`;
+  }
+
   const oldNumber = diffLineNumberText(cell.oldLineNumber, lineNumberDigits);
   const newNumber = diffLineNumberText(cell.newLineNumber, lineNumberDigits);
   return `${oldNumber} ${newNumber} ${cell.sign}`;
+}
+
+/** CHUNK: where the one-char sign sits inside the stack gutter text, so the
+ *  renderer can color it with palette.signColor separately from the numbers
+ *  (hint cells have plain backgrounds — the sign color IS the signal). */
+export function stackGutterSignIndex(
+  cell: StackLineCell,
+  lineNumberDigits: number,
+  showLineNumbers: boolean,
+) {
+  if (!showLineNumbers) {
+    return 0;
+  }
+  return cell.singleGutter ? lineNumberDigits + 1 : lineNumberDigits * 2 + 2;
 }
 
 /** Build the split-view gutter text shared by the TUI and clipboard renderers. */

@@ -128,6 +128,13 @@ export interface StackLineCell {
   newLineNumber?: number;
   moveKind?: DiffLineMoveKind;
   spans: RenderSpan[];
+  // CHUNK: file-view presentation, stamped by buildStackRows so every
+  // render/measure site derives the mode from the CELL instead of threading
+  // a prop through each layer.
+  /** Single editor-style gutter: new-side line number only. */
+  singleGutter?: true;
+  /** VS Code-style gutter decoration; hint cells render PLAIN backgrounds. */
+  hint?: "added" | "modified" | "deleted-above";
 }
 
 export type CollapsedGapPosition = "before" | "trailing";
@@ -896,10 +903,77 @@ export function buildSplitRows(
 }
 
 /** Expand Pierre metadata into the flat stack-view row stream consumed by the renderer. */
+// CHUNK: file-view presentation styles (chunk's v-cycle). Both use the
+// single editor-style gutter; "hints" additionally REWRITES the row stream:
+// deletion rows disappear and gutter decorations mark the changes, VS Code
+// editor style. Living inside the builder keeps render and geometry in
+// agreement by construction — both consume the same rows.
+export type FileViewStyle = "hints" | "inplace";
+
+/**
+ * CHUNK: the hints transform. Deletion rows are dropped; within each change
+ * segment additions PAIRED with dropped deletions mark "modified" (a change
+ * in place), excess additions mark "added", and a deletion run with no
+ * paired additions puts a "deleted-above" wedge on the next surviving line
+ * (or the previous one at EOF). Hint cells render plain backgrounds — the
+ * gutter carries the signal.
+ */
+function applyHintTransform(rows: DiffRow[]): DiffRow[] {
+  const out: DiffRow[] = [];
+  let pendingDeletions = 0;
+  const lastStackLine = () => {
+    for (let index = out.length - 1; index >= 0; index -= 1) {
+      const candidate = out[index]!;
+      if (candidate.type === "stack-line") {
+        return candidate;
+      }
+    }
+    return undefined;
+  };
+  for (const row of rows) {
+    if (row.type !== "stack-line") {
+      out.push(row);
+      continue;
+    }
+    if (row.cell.kind === "deletion") {
+      pendingDeletions += 1;
+      continue;
+    }
+    if (row.cell.kind === "addition") {
+      const hint = pendingDeletions > 0 ? "modified" : "added";
+      if (pendingDeletions > 0) {
+        pendingDeletions -= 1;
+      }
+      out.push({ ...row, cell: { ...row.cell, hint, sign: "▎" } });
+      continue;
+    }
+    // Context: a surviving deletion run with no paired addition marks here.
+    if (pendingDeletions > 0) {
+      pendingDeletions = 0;
+      out.push({ ...row, cell: { ...row.cell, hint: "deleted-above", sign: "◂" } });
+      continue;
+    }
+    out.push(row);
+  }
+  if (pendingDeletions > 0) {
+    // Deletions at EOF: attach the wedge below the last surviving line. An
+    // already-hinted last line (a modified/added row that consumed part of
+    // the run) deliberately keeps its own mark — the area is flagged as
+    // changed either way, and one cell can carry one sign.
+    const last = lastStackLine();
+    if (last && !last.cell.hint) {
+      last.cell = { ...last.cell, hint: "deleted-above", sign: "◂" };
+    }
+  }
+  return out;
+}
+
 export function buildStackRows(
   file: DiffFile,
   highlighted: HighlightedDiffCode | null,
   theme: AppTheme,
+  // CHUNK: see FileViewStyle above.
+  fileViewStyle?: FileViewStyle,
 ): DiffRow[] {
   const rows: DiffRow[] = [];
   const deletionLines = highlighted?.deletionLines ?? [];
@@ -1012,6 +1086,17 @@ export function buildStackRows(
       position: "trailing",
       ...trailingCollapsedRanges(lastHunk, trailingLines),
     });
+  }
+
+  // CHUNK: file-view presentation — stamp the single gutter on every cell
+  // (render/measure sites read the CELL), then apply the hints rewrite.
+  if (fileViewStyle) {
+    const stamped = rows.map((row) =>
+      row.type === "stack-line"
+        ? { ...row, cell: { ...row.cell, singleGutter: true as const } }
+        : row,
+    );
+    return fileViewStyle === "hints" ? applyHintTransform(stamped) : stamped;
   }
 
   return rows;

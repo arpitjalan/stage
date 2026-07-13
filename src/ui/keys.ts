@@ -290,9 +290,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "files.discard", keys: [ch("d")], label: "discard" },
       { id: "files.stash", keys: [ch("s")], label: "stash" },
       { id: "files.editHunks", keys: [sp("enter")], label: "edit hunks" },
-      // The shell rewrites this label to "view diff" while file view is on
-      // (the table is static; the footer must stay truthful about a toggle).
-      { id: "files.viewFile", keys: [ch("v")], label: "view file" },
+      // The FOOTER label is rewritten live to name the cycle's next state;
+      // this static label is what the help modal shows, so it must describe
+      // the whole 3-state cycle, not one transition.
+      { id: "files.viewFile", keys: [ch("v")], label: "cycle file view" },
       // lazygit's toggle key. Enter doubles as expand/collapse on directory
       // rows (the shell branches on the selected row's kind).
       { id: "files.toggleTree", keys: [ch("`")], label: "tree view", footer: false },
@@ -336,9 +337,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Enter opens: expand/collapse on a dir row, focus the main pane on a
       // file row (the shell branches on the selected row's kind).
       { id: "explorer.open", keys: [sp("enter")], label: "open" },
-      // The shell rewrites this label while the explorer shows the compact
-      // diff ("view file") — same live-toggle treatment as files.viewFile.
-      { id: "explorer.viewFile", keys: [ch("v")], label: "view diff" },
+      // Footer label rewritten live per state; the static label (help modal)
+      // describes the whole cycle.
+      { id: "explorer.viewFile", keys: [ch("v")], label: "cycle view" },
       // Dispatch-wise global.jump already covers these keys; this row exists
       // so the footer TELLS you the way back while the git panels (and their
       // jump badges) are off screen. Same handler behavior.

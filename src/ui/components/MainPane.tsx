@@ -17,10 +17,14 @@ function TruncationBanner({
   truncation,
   theme,
   width,
+  hintsView = false,
 }: {
   truncation: DiffViewTruncation | undefined;
   theme: ChunkTheme;
   width: number;
+  /** Hints hides deletion rows, so the budget's row counts would overstate
+   *  what is on screen — say "truncated" without the numbers. */
+  hintsView?: boolean;
 }) {
   if (!truncation) {
     return null;
@@ -33,7 +37,9 @@ function TruncationBanner({
     <box style={{ width: "100%", height: 1, paddingLeft: 1 }}>
       <text fg={theme.modified}>
         {fitText(
-          `⚠ diff truncated — showing ~${truncation.shown} of ~${truncation.total} rows${hidden}`,
+          hintsView
+            ? `⚠ file truncated — trailing content hidden${hidden}`
+            : `⚠ diff truncated — showing ~${truncation.shown} of ~${truncation.total} rows${hidden}`,
           Math.max(1, width - 2),
         )}
       </text>
@@ -140,10 +146,11 @@ function MainPaneComponent({
     scrollRef.current?.scrollTo(0);
   }, [content.title, scrollRef]);
 
-  // A file-content view is a synthesized all-context "diff": stack layout
-  // always (split would render every context line twice), and the diff
-  // chrome (hunk/file headers) hidden — the pane title already names it.
-  const fileView = content.kind === "diff" && content.fileView === true;
+  // A file view: stack layout always (split would render every context line
+  // twice), diff chrome (hunk/file headers) hidden, single gutter; "hints"
+  // additionally renders gutter decorations instead of diff rows.
+  const fileViewStyle = content.kind === "diff" ? content.fileView : undefined;
+  const fileView = fileViewStyle !== undefined;
   const effectiveLayout = fileView ? "stack" : diffLayout;
   const note = content.kind === "diff" ? content.note : undefined;
 
@@ -166,6 +173,7 @@ function MainPaneComponent({
       wrapLines: wrap,
       showFileHeaders: !fileView,
       showHunkHeaders: !fileView,
+      fileViewStyle,
     };
     let cursor = content.truncation !== undefined ? 1 : 0; // banner row
     if (note !== undefined) {
@@ -185,7 +193,7 @@ function MainPaneComponent({
       cursor += measureReviewStreamGeometry(section.files, options).totalHeight;
     }
     return offsets;
-  }, [content, effectiveLayout, fileView, note, contentWidth, diffTheme, wrap]);
+  }, [content, effectiveLayout, fileView, fileViewStyle, note, contentWidth, diffTheme, wrap]);
 
   return (
     <PaneShell
@@ -213,7 +221,12 @@ function MainPaneComponent({
         ) : null}
 
         {content.kind === "diff" || content.kind === "commit" ? (
-          <TruncationBanner truncation={content.truncation} theme={theme} width={width} />
+          <TruncationBanner
+            truncation={content.truncation}
+            theme={theme}
+            width={width}
+            hintsView={fileViewStyle === "hints"}
+          />
         ) : null}
 
         {note !== undefined ? (
@@ -240,6 +253,7 @@ function MainPaneComponent({
                   wrapLines={wrap}
                   viewport={viewport}
                   contentOffset={streamOffsets[index] ?? 0}
+                  fileViewStyle={fileViewStyle}
                 />
               </box>
             ))

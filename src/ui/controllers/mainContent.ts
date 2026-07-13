@@ -39,9 +39,10 @@ export type MainContent =
       title: string;
       sections: DiffSection[];
       truncation?: DiffViewTruncation;
-      /** File-content view: forces stack layout and hides diff chrome
-       *  (hunk/file headers) — the "diff" is synthesized all-context. */
-      fileView?: boolean;
+      /** File view presentation: forces stack layout, hides diff chrome
+       *  (hunk/file headers), single gutter. "hints" additionally hides
+       *  deletion rows behind gutter decorations (VS Code editor style). */
+      fileView?: "hints" | "inplace";
       /** One informational banner row (e.g. "deleted — showing HEAD"). */
       note?: string;
     }
@@ -63,16 +64,17 @@ export interface MainContentInputs {
   /** Context lines for view diffs (never the staging editor's patches). */
   diffContext?: number;
   selectedFile?: StatusEntry;
-  /** Files panel: show file CONTENT instead of the diff (the `v` toggle).
-   *  Applies to file rows only; dir rows keep their aggregate diff. */
-  filesViewMode?: "diff" | "file";
+  /** Files panel: the `v` cycle — compact diff, gutter-hints file view, or
+   *  changes-in-place file view. File rows only; dirs keep aggregates. */
+  filesViewMode?: "diff" | "hints" | "inplace";
   /** Tree mode: a selected DIRECTORY row (its descendant entries). */
   selectedDir?: { path: string; entries: StatusEntry[] };
   /** Explorer panel selection (file rows carry real OR synthetic-clean entries). */
   selectedExplorerFile?: StatusEntry;
   selectedExplorerDir?: { path: string; entries: StatusEntry[] };
-  /** Explorer main-pane default is "file"; v flips a changed file to "diff". */
-  explorerViewMode?: "file" | "diff";
+  /** Explorer default is "hints" (read-only VS Code); v cycles through
+   *  changes-in-place and the compact diff. */
+  explorerViewMode?: "hints" | "inplace" | "diff";
   /** Explorer revision lens: browse the tree AT this rev. base undefined =
    *  a commit lens (v shows what the commit changed); base "HEAD" = a
    *  branch lens (v shows divergence from the checkout). */
@@ -92,6 +94,20 @@ function formatByteSize(size: number) {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** True when the HINTS style would drop every row: no context lines and no
+ *  additions survive (a deleted file, or a tracked file emptied to zero —
+ *  the latter diffs as type "modified", so checking the type is not enough). */
+function hintsWouldRenderNothing(files: HunkDiffFile[]) {
+  return (
+    files.length > 0 &&
+    files.every((file) =>
+      file.metadata.hunks.every((hunk) =>
+        hunk.hunkContent.every((segment) => segment.type === "change" && segment.additions === 0),
+      ),
+    )
+  );
+}
+
 /**
  * The `v` file view: the WHOLE file with its changes rendered in place —
  * the HEAD→worktree diff (staged + unstaged merged) at full-file context,
@@ -99,7 +115,11 @@ function formatByteSize(size: number) {
  * conflicted files as their marker-laden worktree content; a file with no
  * text diff (mode-only change, unborn HEAD) falls back to plain content.
  */
-async function buildFileViewContent(root: string, entry: StatusEntry): Promise<MainContent> {
+async function buildFileViewContent(
+  root: string,
+  entry: StatusEntry,
+  style: "hints" | "inplace",
+): Promise<MainContent> {
   const title = `${entry.path} (file)`;
   const budget = newDiffViewBudget();
   let files: HunkDiffFile[];
@@ -142,10 +162,13 @@ async function buildFileViewContent(root: string, entry: StatusEntry): Promise<M
       entry.isUntracked || entry.isUnmerged || entry.index !== "." || entry.worktree !== ".";
     note = isChanged ? "no text diff against HEAD — showing file content" : undefined;
   }
+  // The deletion IS the content when nothing survives it: force the
+  // in-place style instead of hiding every row behind hints.
+  const deletionOnly = hintsWouldRenderNothing(files);
   return {
     kind: "diff",
     title,
-    fileView: true,
+    fileView: deletionOnly ? "inplace" : style,
     note,
     sections: [{ files }],
     truncation: viewTruncation(budget) ?? undefined,
@@ -269,10 +292,13 @@ async function buildRevLensContent(
     FULL_FILE_CONTEXT,
   );
   if (slice.some((file) => file.metadata.hunks.length > 0 || file.isBinary)) {
+    // Same guard as the worktree file view (defensive — the tree at a rev
+    // should rarely select such a file, but consistency is cheap).
+    const deletionOnly = hintsWouldRenderNothing(slice);
     return {
       kind: "diff",
       title,
-      fileView: true,
+      fileView: deletionOnly || inputs.explorerViewMode === "inplace" ? "inplace" : "hints",
       sections: [{ files: slice }],
       truncation: viewTruncation(sliceBudget) ?? undefined,
     };
@@ -299,7 +325,7 @@ async function buildRevLensContent(
   return {
     kind: "diff",
     title,
-    fileView: true,
+    fileView: "inplace", // pure content: no deletion rows to hint anyway
     sections: [{ files }],
     truncation: viewTruncation(budget) ?? undefined,
   };
@@ -416,8 +442,8 @@ export async function buildMainContent(
           message: inputs.statusLoaded ? PANEL_DEFS.files.emptyText : "loading…",
         };
       }
-      if (inputs.filesViewMode === "file") {
-        return buildFileViewContent(root, entry);
+      if (inputs.filesViewMode === "hints" || inputs.filesViewMode === "inplace") {
+        return buildFileViewContent(root, entry, inputs.filesViewMode);
       }
       return buildEntryDiffContent(root, entry, inputs.diffContext);
     }
@@ -439,12 +465,11 @@ export async function buildMainContent(
         };
       }
       // The explorer's default is INVERTED from the files panel: file view
-      // first (most files have no diff), v flips a changed file to its
-      // compact diff.
+      // first (most files have no diff), v cycles toward the compact diff.
       if (inputs.explorerViewMode === "diff") {
         return buildEntryDiffContent(root, entry, inputs.diffContext);
       }
-      return buildFileViewContent(root, entry);
+      return buildFileViewContent(root, entry, inputs.explorerViewMode ?? "hints");
     }
 
     case "branches": {
