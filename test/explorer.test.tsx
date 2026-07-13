@@ -1,0 +1,133 @@
+/**
+ * The [6] Explorer: the whole sidebar swaps to one full-height repo tree
+ * (VS Code's activity-bar model). Dirs start collapsed; changed files keep
+ * their status decorations; selecting a file shows its CONTENT by default
+ * (v flips a changed file to the compact diff); 1-5 jump back to the git
+ * panels; `/` filtering flattens to full paths.
+ */
+
+import { afterEach, expect, test } from "bun:test";
+import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
+
+let harness: AppHarness | null = null;
+
+afterEach(() => {
+  harness?.dispose();
+  harness = null;
+});
+
+/** Committed README.md + src/app.ts; src/app.ts modified, docs/notes.md new. */
+function seedExplorerRepo() {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("src/app.ts", "const alpha = 2;\n");
+  repo.write("docs/notes.md", "# notes\n");
+  return repo;
+}
+
+test("6 swaps the sidebar to the full-height explorer; 2 swaps back", async () => {
+  const repo = seedExplorerRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText(".M src/app.ts"); // DATA loaded, not just chrome
+
+  await harness.press("6");
+  const explorer = await harness.waitForText("▸  docs/");
+  // The git panels are gone — the explorer owns the whole sidebar.
+  expect(explorer).toContain("[6] Explorer");
+  expect(explorer).not.toContain("[2] Files");
+  expect(explorer).not.toContain("[4] Commits");
+  // Top-level dirs start COLLAPSED; root files show; changed files decorated.
+  expect(explorer).toContain("▸  src/");
+  expect(explorer).toContain("   README.md"); // clean: no status codes
+  // The footer names the way back and the view toggle.
+  expect(explorer).toContain("1-5 git panels");
+  expect(explorer).toContain("v view diff");
+
+  // The CLEAN README (last row) shows its content, without the fallback note.
+  await harness.press("G");
+  await harness.waitForText("README.md (file)");
+  await harness.waitForText("# fixture");
+  expect(harness.screen()).not.toContain("no text diff against HEAD");
+
+  await harness.press("2");
+  const git = await harness.waitForText("[2] Files");
+  expect(git).not.toContain("[6] Explorer");
+});
+
+test("enter expands/collapses dirs; a changed file shows changes in place; v flips to diff", async () => {
+  const repo = seedExplorerRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press("6");
+  await harness.waitForText("▸  src/"); // data-dependent: rows are live
+  // Rows: docs/(0), src/(1), README.md(2). Expand src/.
+  await harness.press("j");
+  await harness.press("RETURN");
+  await harness.waitForText("▾  src/");
+  const expanded = await harness.waitForText(".M app.ts"); // decorated, basename
+  expect(expanded).toContain("▸  docs/"); // sibling stays folded
+
+  // Select app.ts: file view shows the WHOLE file with the change in place.
+  await harness.press("j");
+  await harness.waitForText("src/app.ts (file)");
+  const fileView = await harness.waitForText("const alpha = 2;");
+  expect(fileView).toContain("const alpha = 1;"); // removed line, in place
+  expect(fileView).toContain("const hotel = 1;"); // untouched tail visible
+
+  // v flips to the compact diff (title drops the marker, footer flips back).
+  await harness.press("v");
+  await harness.waitForGone("src/app.ts (file)");
+  const diff = await harness.waitForText("UNSTAGED CHANGES");
+  expect(diff).toContain("v view file");
+  await harness.press("v");
+  await harness.waitForText("src/app.ts (file)");
+
+  // Enter on the expanded src/ folds it again.
+  await harness.press("k");
+  await harness.press("RETURN");
+  await harness.waitForText("▸  src/");
+  await harness.waitForGone(".M app.ts");
+});
+
+test("explorer `/` filter flattens to full paths and narrows", async () => {
+  const repo = seedExplorerRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press("6");
+  await harness.waitForText("▸  src/");
+  await harness.press("/");
+  await harness.type("notes");
+  const narrowed = await harness.waitForText("docs/notes.md"); // flat full path
+  expect(narrowed).toContain("1/1");
+
+  await harness.press("ESCAPE"); // clear the filter (editing)
+  await harness.waitForText("▸  src/"); // tree restored
+});
+
+test("mid-merge, the conflict continue/abort hints survive in the explorer footer", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.git("checkout -qb side");
+  repo.write("README.md", "side\n");
+  repo.git('commit -qam "side"');
+  repo.git("checkout -q main");
+  repo.write("README.md", "main\n");
+  repo.git('commit -qam "main"');
+  try {
+    repo.git("merge side");
+  } catch {
+    // conflict expected
+  }
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("UU");
+
+  await harness.press("6");
+  const explorer = await harness.waitForText("UU README.md");
+  // The Status panel (with its operation banner) is off screen, but the
+  // conflict context still owns the footer — the way out stays visible.
+  expect(explorer).toContain("C continue");
+  expect(explorer).toContain("x abort");
+  expect(explorer).toContain("UU README.md"); // and the conflict is decorated
+});

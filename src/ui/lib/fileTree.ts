@@ -82,7 +82,15 @@ function sumStats<T extends TreeItem>(
 export function buildFileTreeRows<T extends TreeItem>(
   items: readonly T[],
   options: {
-    collapsedDirs: ReadonlySet<string>;
+    /** Default-EXPANDED mode: dirs in the set are folded (the files panel). */
+    collapsedDirs?: ReadonlySet<string>;
+    /**
+     * Default-COLLAPSED mode: every dir is folded unless a chain path is in
+     * the set (the explorer — a whole repo must open as its top level, both
+     * for orientation and because expanding everything mounts every row).
+     * Exactly one of collapsedDirs/expandedDirs applies; expandedDirs wins.
+     */
+    expandedDirs?: ReadonlySet<string>;
     statsOf?: (item: T) => TreeRowStats | undefined;
   },
 ): FileTreeRow<T>[] {
@@ -121,7 +129,9 @@ export function buildFileTreeRows<T extends TreeItem>(
       // Prefix-filter the ORIGINAL list: descendant items in stable input
       // order, independent of tree traversal (status entries are few).
       const descendants = items.filter((item) => item.path.startsWith(`${path}/`));
-      const collapsed = chain.some((prefix) => options.collapsedDirs.has(prefix));
+      const collapsed = options.expandedDirs
+        ? !chain.some((prefix) => options.expandedDirs!.has(prefix))
+        : chain.some((prefix) => options.collapsedDirs?.has(prefix) ?? false);
       rows.push({
         kind: "dir",
         path,

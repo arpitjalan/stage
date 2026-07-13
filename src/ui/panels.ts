@@ -17,12 +17,20 @@ export interface PanelItems {
   branches: Branch[];
   commits: Commit[];
   stash: StashEntry[];
+  /** The whole-repo tree (clean files as synthetic "." entries). */
+  explorer: FileRow[];
 }
 
 /** One selection index per list panel. */
 export type PanelSelection = Record<ListPanelId, number>;
 
-export const INITIAL_SELECTION: PanelSelection = { files: 0, branches: 0, commits: 0, stash: 0 };
+export const INITIAL_SELECTION: PanelSelection = {
+  files: 0,
+  branches: 0,
+  commits: 0,
+  stash: 0,
+  explorer: 0,
+};
 
 interface PanelDef<Id extends ListPanelId> {
   title: string;
@@ -78,6 +86,15 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     itemKey: (stash) => stash.ref,
     filterText: (stash) => stash.summary,
   },
+  explorer: {
+    title: "Explorer",
+    // Rendered alone (the sidebar swaps wholesale), so flexGrow is moot —
+    // it fills whatever height it gets.
+    flexGrow: 1,
+    emptyText: "no files",
+    itemKey: fileRowKey,
+    filterText: (row) => row.path,
+  },
 };
 
 /**
@@ -91,7 +108,13 @@ export function panelHotkey(id: PanelId): string | null {
 /** One live `/` filter query per list panel ("" = none). */
 export type PanelFilters = Record<ListPanelId, string>;
 
-export const NO_FILTERS: PanelFilters = { files: "", branches: "", commits: "", stash: "" };
+export const NO_FILTERS: PanelFilters = {
+  files: "",
+  branches: "",
+  commits: "",
+  stash: "",
+  explorer: "",
+};
 
 /**
  * Narrow every panel's items to its filter query (case-insensitive substring

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { KeyEvent } from "@opentui/core";
 import {
+  HELP_SECTIONS,
   KEY_BINDINGS,
   allBindingIds,
   bindingDisplay,
@@ -53,7 +54,7 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
   const handlerIds = new Set(
     [
       ...(appSource + controllerSources).matchAll(
-        /"((?:staging|filter|files|branches|commits|stash|list|main|log|global|op)\.[a-zA-Z]+)":/g,
+        /"((?:staging|filter|files|branches|commits|stash|explorer|list|main|log|global|op)\.[a-zA-Z]+)":/g,
       ),
     ].map((match) => match[1]!),
   );
@@ -67,6 +68,12 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
   test("every handler id exists in the table", () => {
     const orphaned = [...handlerIds].filter((id) => !tableIds.has(id));
     expect(orphaned).toEqual([]);
+  });
+
+  test("every key context has a help section (a new context must not vanish from ?)", () => {
+    const covered = new Set(HELP_SECTIONS.map((section) => section.context));
+    const missing = Object.keys(KEY_BINDINGS).filter((context) => !covered.has(context as never));
+    expect(missing).toEqual([]);
   });
 });
 

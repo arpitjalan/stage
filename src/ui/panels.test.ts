@@ -24,6 +24,7 @@ const items: PanelItems = {
   branches: [],
   commits: [commit("abc1234", "fix the parser"), commit("def5678", "add filtering")],
   stash: [],
+  explorer: [],
 };
 
 describe("filterPanelItems", () => {

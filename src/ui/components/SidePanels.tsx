@@ -230,13 +230,15 @@ function ListPanelComponent<Id extends ListPanelId>({
 }
 const ListPanel = ListPanelComponent;
 
-/** [2] Files — working-tree rows (flat paths or a collapsible dir tree) with
- *  hunk-style +/- stats; dir rows show the aggregate of their descendants. */
-function FilesPanelComponent({
-  status,
-  ...props
-}: ListPanelProps<FileRow> & { status: StatusModel | null }) {
-  const { items, theme, width } = props;
+/** Shared row renderer for FileRow panels (Files, Explorer): tree indent,
+ *  status codes traveling with the name (blank for clean explorer rows),
+ *  per-row +/- stats with dir aggregates. */
+function useFileRowRenderer(
+  items: FileRow[],
+  status: StatusModel | null,
+  theme: ChunkTheme,
+  width: number,
+) {
   const textWidth = Math.max(1, width - 2);
   const { statsTexts, statsWidth } = useMemo(() => {
     const texts = items.map((row) => {
@@ -260,7 +262,7 @@ function FilesPanelComponent({
     return { statsTexts: texts, statsWidth: widest };
   }, [items, status]);
 
-  const renderFileRow = useCallback(
+  return useCallback(
     (row: FileRow, _selected: boolean, index: number) => {
       const stats = statsTexts[index] ?? { plus: "", minus: "" };
       const statsSection = statsWidth > 0 ? statsWidth + GAP_W : 0;
@@ -304,13 +306,17 @@ function FilesPanelComponent({
         );
       }
       const entry = row.item;
-      const statusText = `${entry.index}${entry.worktree}`;
+      // Clean rows (explorer: the whole repo is listed) show no status codes.
+      const statusText =
+        entry.index === "." && entry.worktree === "." && !entry.isUntracked
+          ? "  "
+          : `${entry.index}${entry.worktree}`;
       return (
         <>
           <text>
             <span>{indent}</span>
-            <span fg={statusCharColor(entry.index, theme)}>{statusText[0]}</span>
-            <span fg={statusCharColor(entry.worktree, theme)}>{statusText[1]}</span>
+            <span fg={statusCharColor(statusText[0]!, theme)}>{statusText[0]}</span>
+            <span fg={statusCharColor(statusText[1]!, theme)}>{statusText[1]}</span>
             <span> </span>
             <span fg={theme.text}>{padText(fitText(row.label, nameWidth), nameWidth)}</span>
           </text>
@@ -320,11 +326,37 @@ function FilesPanelComponent({
     },
     [statsTexts, statsWidth, textWidth, theme],
   );
+}
 
+/** [2] Files — working-tree rows (flat paths or a collapsible dir tree) with
+ *  hunk-style +/- stats; dir rows show the aggregate of their descendants. */
+function FilesPanelComponent({
+  status,
+  ...props
+}: ListPanelProps<FileRow> & { status: StatusModel | null }) {
+  const renderFileRow = useFileRowRenderer(props.items, status, props.theme, props.width);
   return (
     <ListPanel
       {...props}
       id="files"
+      emptyText={status ? undefined : "loading…"}
+      renderItem={renderFileRow}
+    />
+  );
+}
+
+/** [6] Explorer — the WHOLE repo as a tree (rendered alone, full sidebar
+ *  height); changed files keep their status decorations, clean files render
+ *  plain. */
+function ExplorerPanelComponent({
+  status,
+  ...props
+}: ListPanelProps<FileRow> & { status: StatusModel | null }) {
+  const renderFileRow = useFileRowRenderer(props.items, status, props.theme, props.width);
+  return (
+    <ListPanel
+      {...props}
+      id="explorer"
       emptyText={status ? undefined : "loading…"}
       renderItem={renderFileRow}
     />
@@ -412,6 +444,8 @@ function StashPanelComponent(props: ListPanelProps<StashEntry>) {
 export const StatusPanel = memo(StatusPanelComponent);
 
 export const FilesPanel = memo(FilesPanelComponent);
+
+export const ExplorerPanel = memo(ExplorerPanelComponent);
 
 export const BranchesPanel = memo(BranchesPanelComponent);
 

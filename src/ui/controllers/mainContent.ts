@@ -66,6 +66,11 @@ export interface MainContentInputs {
   filesViewMode?: "diff" | "file";
   /** Tree mode: a selected DIRECTORY row (its descendant entries). */
   selectedDir?: { path: string; entries: StatusEntry[] };
+  /** Explorer panel selection (file rows carry real OR synthetic-clean entries). */
+  selectedExplorerFile?: StatusEntry;
+  selectedExplorerDir?: { path: string; entries: StatusEntry[] };
+  /** Explorer main-pane default is "file"; v flips a changed file to "diff". */
+  explorerViewMode?: "file" | "diff";
   selectedBranch?: Branch;
   selectedCommit?: Commit;
   selectedStash?: StashEntry;
@@ -124,7 +129,12 @@ async function buildFileViewContent(root: string, entry: StatusEntry): Promise<M
       return { kind: "empty", title, message: "empty file" };
     }
     files = fileContentToDiffFiles(entry.path, read.text, budget);
-    note = "no text diff against HEAD — showing file content";
+    // A CLEAN entry (explorer rows for unchanged files) showing content is
+    // the expected view — the note is only for changed files whose change
+    // has no text diff (chmod) or cannot be resolved (unborn HEAD).
+    const isChanged =
+      entry.isUntracked || entry.isUnmerged || entry.index !== "." || entry.worktree !== ".";
+    note = isChanged ? "no text diff against HEAD — showing file content" : undefined;
   }
   return {
     kind: "diff",
@@ -182,6 +192,52 @@ async function buildDirContent(
   return sections.length > 0
     ? { kind: "diff", title, sections, truncation: viewTruncation(budget) ?? undefined }
     : { kind: "empty", title, message: "no changes to show" };
+}
+
+/** One entry's compact diff (the files panel's classic view): untracked =
+ *  all-added, conflicted = marker content, else unstaged/staged sections. */
+async function buildEntryDiffContent(
+  root: string,
+  entry: StatusEntry,
+  diffContext?: number,
+): Promise<MainContent> {
+  const budget = newDiffViewBudget();
+  if (entry.isUntracked) {
+    const untracked = await loadUntrackedFileDiff(root, entry, budget);
+    return {
+      kind: "diff",
+      title: entry.path,
+      sections: [{ label: "Untracked", files: untracked }],
+      truncation: viewTruncation(budget) ?? undefined,
+    };
+  }
+  if (entry.isUnmerged) {
+    // Combined diff --cc output mis-parses; show the worktree content
+    // (conflict markers included) instead.
+    const conflicted = await loadConflictedFileDiff(root, entry, budget);
+    return {
+      kind: "diff",
+      title: entry.path,
+      sections: [{ label: "Conflicted — resolve markers, then stage", files: conflicted }],
+      truncation: viewTruncation(budget) ?? undefined,
+    };
+  }
+  // Sequential in display order: the shared budget must drain
+  // deterministically (unstaged section first).
+  const unstagedFiles =
+    entry.worktree !== "." ? await loadUnstagedFileDiff(root, entry, budget, diffContext) : [];
+  const stagedFiles =
+    entry.index !== "." ? await loadStagedFileDiff(root, entry, budget, diffContext) : [];
+  const sections: DiffSection[] = [];
+  if (unstagedFiles.length > 0) {
+    sections.push({ label: "Unstaged changes", files: unstagedFiles });
+  }
+  if (stagedFiles.length > 0) {
+    sections.push({ label: "Staged changes", files: stagedFiles });
+  }
+  return sections.length > 0
+    ? { kind: "diff", title: entry.path, sections, truncation: viewTruncation(budget) ?? undefined }
+    : { kind: "empty", title: entry.path, message: "no changes to show" };
 }
 
 /**
@@ -252,52 +308,28 @@ export async function buildMainContent(
       if (inputs.filesViewMode === "file") {
         return buildFileViewContent(root, entry);
       }
-      const budget = newDiffViewBudget();
-      if (entry.isUntracked) {
-        const untracked = await loadUntrackedFileDiff(root, entry, budget);
+      return buildEntryDiffContent(root, entry, inputs.diffContext);
+    }
+
+    case "explorer": {
+      if (inputs.selectedExplorerDir) {
+        return buildDirContent(root, inputs.selectedExplorerDir, inputs.diffContext);
+      }
+      const entry = inputs.selectedExplorerFile;
+      if (!entry) {
         return {
-          kind: "diff",
-          title: entry.path,
-          sections: [{ label: "Untracked", files: untracked }],
-          truncation: viewTruncation(budget) ?? undefined,
+          kind: "empty",
+          title: "Explorer",
+          message: inputs.statusLoaded ? PANEL_DEFS.explorer.emptyText : "loading…",
         };
       }
-      if (entry.isUnmerged) {
-        // Combined diff --cc output mis-parses; show the worktree content
-        // (conflict markers included) instead.
-        const conflicted = await loadConflictedFileDiff(root, entry, budget);
-        return {
-          kind: "diff",
-          title: entry.path,
-          sections: [{ label: "Conflicted — resolve markers, then stage", files: conflicted }],
-          truncation: viewTruncation(budget) ?? undefined,
-        };
+      // The explorer's default is INVERTED from the files panel: file view
+      // first (most files have no diff), v flips a changed file to its
+      // compact diff.
+      if (inputs.explorerViewMode === "diff") {
+        return buildEntryDiffContent(root, entry, inputs.diffContext);
       }
-      // Sequential in display order: the shared budget must drain
-      // deterministically (unstaged section first).
-      const unstagedFiles =
-        entry.worktree !== "."
-          ? await loadUnstagedFileDiff(root, entry, budget, inputs.diffContext)
-          : [];
-      const stagedFiles =
-        entry.index !== "."
-          ? await loadStagedFileDiff(root, entry, budget, inputs.diffContext)
-          : [];
-      const sections: DiffSection[] = [];
-      if (unstagedFiles.length > 0) {
-        sections.push({ label: "Unstaged changes", files: unstagedFiles });
-      }
-      if (stagedFiles.length > 0) {
-        sections.push({ label: "Staged changes", files: stagedFiles });
-      }
-      return sections.length > 0
-        ? {
-            kind: "diff",
-            title: entry.path,
-            sections,
-            truncation: viewTruncation(budget) ?? undefined,
-          }
-        : { kind: "empty", title: entry.path, message: "no changes to show" };
+      return buildFileViewContent(root, entry);
     }
 
     case "branches": {

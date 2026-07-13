@@ -1,10 +1,17 @@
 import type { KeyEvent } from "@opentui/core";
 
 /** Where keyboard focus lives. Side panels share the "list" bindings. */
-export type PanelId = "status" | "files" | "branches" | "commits" | "stash";
+export type PanelId = "status" | "files" | "branches" | "commits" | "stash" | "explorer";
 export type FocusArea = PanelId | "main";
 
-export const PANEL_ORDER: PanelId[] = ["status", "files", "branches", "commits", "stash"];
+export const PANEL_ORDER: PanelId[] = [
+  "status",
+  "files",
+  "branches",
+  "commits",
+  "stash",
+  "explorer",
+];
 
 /**
  * Binding contexts, dispatched most-specific-first (see contextChain). One
@@ -21,6 +28,7 @@ export type KeyContext =
   | "branches"
   | "commits"
   | "stash"
+  | "explorer"
   | "list"
   | "global";
 
@@ -319,6 +327,24 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "stash.drop", keys: [ch("d")], label: "drop" },
     ],
 
+    explorer: [
+      // Enter opens: expand/collapse on a dir row, focus the main pane on a
+      // file row (the shell branches on the selected row's kind).
+      { id: "explorer.open", keys: [sp("enter")], label: "open" },
+      // The shell rewrites this label while the explorer shows the compact
+      // diff ("view file") — same live-toggle treatment as files.viewFile.
+      { id: "explorer.viewFile", keys: [ch("v")], label: "view diff" },
+      // Dispatch-wise global.jump already covers these keys; this row exists
+      // so the footer TELLS you the way back while the git panels (and their
+      // jump badges) are off screen. Same handler behavior.
+      {
+        id: "explorer.jumpBack",
+        keys: JUMP_DIGITS.slice(0, 5),
+        label: "git panels",
+        display: "1-5",
+      },
+    ],
+
     list: [
       { id: "list.down", keys: DOWN, label: "navigate", display: "j/k" },
       { id: "list.up", keys: UP, label: "up", footer: false, help: false },
@@ -338,7 +364,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         id: "global.jump",
         keys: JUMP_DIGITS,
         label: "jump to panel",
-        display: "1-5",
+        display: "1-6",
         footer: false,
       },
       { id: "global.nextPanel", keys: [sp("tab")], label: "next panel", footer: false },
@@ -708,8 +734,12 @@ export const isQuitKey = (key: KeyEvent) => QUIT_SPECS.some((spec) => matchKeySp
  * binding is the panel's position, so config overrides stay in lockstep with
  * dispatch (an override with N keys jumps to the first N panels).
  */
-export function panelJumpTarget(key: KeyEvent): PanelId | null {
-  const jump = bindingById("global.jump");
+export function panelJumpTarget(key: KeyEvent, bindingId = "global.jump"): PanelId | null {
+  // Resolved against the binding that MATCHED (explorer.jumpBack has its own
+  // keys): resolving through global.jump would break the moment a config
+  // override remaps it — the explorer's keys would still match but map to
+  // nothing, leaving dead keys under a footer that still advertises them.
+  const jump = bindingById(bindingId);
   if (!jump) {
     return null;
   }
@@ -809,6 +839,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Panels (shared)", context: "list" },
   { title: "Filter input (/ in a panel)", context: "filter" },
   { title: "Files panel", context: "files" },
+  { title: "Explorer (6 — the whole repo)", context: "explorer" },
   { title: "Staging editor (enter on a file)", context: "staging" },
   { title: "Branches panel", context: "branches" },
   { title: "Commits panel (history editing)", context: "commits" },

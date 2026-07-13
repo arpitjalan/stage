@@ -110,6 +110,49 @@ describe("buildFileTreeRows", () => {
   });
 });
 
+describe("buildFileTreeRows expandedDirs (default-collapsed) mode", () => {
+  test("everything starts folded; expanding reveals children (still folded)", () => {
+    const items = [item("src/ui/App.tsx"), item("src/core/git.ts"), item("root.md")];
+    const closed = buildFileTreeRows(items, { expandedDirs: new Set() });
+    expect(sketch(closed)).toEqual(["dir:src@0", "file:root.md@0"]);
+
+    const open = buildFileTreeRows(items, { expandedDirs: new Set(["src"]) });
+    // src's children appear, themselves collapsed.
+    expect(sketch(open)).toEqual(["dir:src@0", "dir:src/core@1", "dir:src/ui@1", "file:root.md@0"]);
+  });
+
+  test("expansion matches any chain path of a compressed row", () => {
+    // a/b compresses; expanding via the SHALLOW prefix "a" opens the row.
+    const items = [item("a/b/c.txt")];
+    expect(sketch(buildFileTreeRows(items, { expandedDirs: new Set(["a"]) }))).toEqual([
+      "dir:a/b@0",
+      "file:a/b/c.txt@1",
+    ]);
+  });
+
+  test("an expansion recorded over the WHOLE chain survives the chain splitting", () => {
+    // src/components compresses; the caller expands ALL chain paths. When a
+    // sibling file later splits the chain at src, both resulting dirs stay
+    // open — recording only the deepest path would fold the subtree on a
+    // routine refresh.
+    const expanded = new Set(["src", "src/components"]);
+    const before = buildFileTreeRows([item("src/components/Button.tsx")], {
+      expandedDirs: expanded,
+    });
+    expect(sketch(before)).toEqual(["dir:src/components@0", "file:src/components/Button.tsx@1"]);
+
+    const after = buildFileTreeRows([item("src/components/Button.tsx"), item("src/index.ts")], {
+      expandedDirs: expanded,
+    });
+    expect(sketch(after)).toEqual([
+      "dir:src@0",
+      "dir:src/components@1",
+      "file:src/components/Button.tsx@2",
+      "file:src/index.ts@1",
+    ]);
+  });
+});
+
 describe("flatFileRows", () => {
   test("one depth-0 row per item, full path as label, input order", () => {
     const rows = flatFileRows([item("src/b.ts"), item("a.txt")]);

@@ -28,6 +28,7 @@ import {
 import { configFileIsParseable, openConfigInEditor } from "./lib/configEditor";
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
+import { listRepoFiles } from "../core/blob";
 import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
 import {
   filterPanelItems,
@@ -52,6 +53,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import {
   BranchesPanel,
   CommitsPanel,
+  ExplorerPanel,
   FilesPanel,
   StashPanel,
   StatusPanel,
@@ -201,6 +203,7 @@ export function App({
   const [branches, setBranches] = useState<Branch[]>([]);
   const [commits, setCommits] = useState<Commit[]>([]);
   const [stashes, setStashes] = useState<StashEntry[]>([]);
+  const [repoPaths, setRepoPaths] = useState<string[]>([]);
   const [activity, setActivity] = useState<RepoActivity>("normal");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -377,12 +380,14 @@ export function App({
     let cancelled = false;
     void (async () => {
       try {
-        const [nextStatus, nextBranches, nextCommits, nextStashes] = await Promise.all([
-          loadStatus(repo.root),
-          loadBranches(repo.root),
-          loadCommits(repo.root),
-          loadStashes(repo.root),
-        ]);
+        const [nextStatus, nextBranches, nextCommits, nextStashes, nextRepoPaths] =
+          await Promise.all([
+            loadStatus(repo.root),
+            loadBranches(repo.root),
+            loadCommits(repo.root),
+            loadStashes(repo.root),
+            listRepoFiles(repo.root),
+          ]);
         if (cancelled) {
           return;
         }
@@ -390,6 +395,7 @@ export function App({
         setBranches(nextBranches);
         setCommits(nextCommits);
         setStashes(nextStashes);
+        setRepoPaths(nextRepoPaths);
         setActivity(readRepoActivity(repo.gitDir));
         setLoadError(null);
       } catch (error) {
@@ -456,9 +462,68 @@ export function App({
       : flatFileRows(files);
   }, [files, settings.fileTree.value, panelFilters.files, collapsedDirs, status]);
 
+  // Explorer: the WHOLE repo as default-collapsed tree rows — expandedDirs
+  // (not collapsedDirs) because a repo must open at its top level, both for
+  // orientation and because expanding everything would mount every row.
+  // Changed files keep their real status entries; clean files get synthetic
+  // "." entries so both share the FileRow shape and renderer.
+  const [explorerExpanded, setExplorerExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleExplorerDir = useCallback(
+    (dir: { path: string; collapsed: boolean; chain: string[] }) => {
+      setExplorerExpanded((current) => {
+        const next = new Set(current);
+        // SYMMETRIC over the whole chain, both ways: a compression boundary
+        // can split at a SHALLOWER level on any refresh (a sibling file
+        // appears), and if only the deepest path were recorded the newly
+        // independent parent would fold the subtree the user just opened.
+        if (dir.collapsed) {
+          for (const prefix of dir.chain) {
+            next.add(prefix);
+          }
+        } else {
+          for (const prefix of dir.chain) {
+            next.delete(prefix);
+          }
+        }
+        return next;
+      });
+    },
+    [],
+  );
+  // Explorer main-pane default is file view; v flips a changed file to diff.
+  const [explorerViewMode, setExplorerViewMode] = useState<"file" | "diff">("file");
+  const explorerRows = useMemo(() => {
+    const changed = new Map(files.map((entry) => [entry.path, entry]));
+    const listed = new Set(repoPaths);
+    const entries = repoPaths.map(
+      (path) =>
+        changed.get(path) ?? {
+          path,
+          index: ".",
+          worktree: ".",
+          isUntracked: false,
+          isUnmerged: false,
+        },
+    );
+    // Both listings load in one refresh, but a change can land between the
+    // two spawns — a changed entry missing from ls-files must still show.
+    for (const entry of files) {
+      if (!listed.has(entry.path)) {
+        entries.push(entry);
+      }
+    }
+    if (panelFilters.explorer.trim() !== "") {
+      return flatFileRows(entries); // filtering flattens, like the files panel
+    }
+    return buildFileTreeRows(entries, {
+      expandedDirs: explorerExpanded,
+      statsOf: (entry) => status?.statsByPath.get(entry.path),
+    });
+  }, [repoPaths, files, panelFilters.explorer, explorerExpanded, status]);
+
   const panelItems: PanelItems = useMemo(
-    () => ({ files: fileRows, branches, commits, stash: stashes }),
-    [fileRows, branches, commits, stashes],
+    () => ({ files: fileRows, branches, commits, stash: stashes, explorer: explorerRows }),
+    [fileRows, branches, commits, stashes, explorerRows],
   );
   const visibleItems = useMemo(
     () => filterPanelItems(panelItems, panelFilters),
@@ -481,6 +546,10 @@ export function App({
   const selectedFileRow = visibleItems.files[selection.files];
   const selectedFile = selectedFileRow?.kind === "file" ? selectedFileRow.item : undefined;
   const selectedDir = selectedFileRow?.kind === "dir" ? selectedFileRow : undefined;
+  const selectedExplorerRow = visibleItems.explorer[selection.explorer];
+  const selectedExplorerFile =
+    selectedExplorerRow?.kind === "file" ? selectedExplorerRow.item : undefined;
+  const selectedExplorerDir = selectedExplorerRow?.kind === "dir" ? selectedExplorerRow : undefined;
   const selectedBranch = visibleItems.branches[selection.branches];
   const selectedCommit = visibleItems.commits[selection.commits];
   const selectedStash = visibleItems.stash[selection.stash];
@@ -884,6 +953,12 @@ export function App({
           selectedFile,
           filesViewMode,
           selectedDir: selectedDir && { path: selectedDir.path, entries: selectedDir.items },
+          selectedExplorerFile,
+          selectedExplorerDir: selectedExplorerDir && {
+            path: selectedExplorerDir.path,
+            entries: selectedExplorerDir.items,
+          },
+          explorerViewMode,
           selectedBranch,
           selectedCommit,
           selectedStash,
@@ -915,6 +990,11 @@ export function App({
     selectedFile?.worktree,
     filesViewMode,
     selectedDir?.path,
+    selectedExplorerFile?.path,
+    selectedExplorerFile?.index,
+    selectedExplorerFile?.worktree,
+    selectedExplorerDir?.path,
+    explorerViewMode,
     selectedBranch?.name,
     selectedCommit?.hash,
     selectedStash?.ref,
@@ -968,6 +1048,21 @@ export function App({
       ReturnType<typeof make>
     >;
   }, [focusPanel]);
+
+  const explorerRowClick = useCallback(
+    (index: number) => {
+      if (stagingOpenRef.current) {
+        return;
+      }
+      focusPanel("explorer");
+      const row = visibleItems.explorer[index];
+      if (row?.kind === "dir") {
+        toggleExplorerDir(row);
+      }
+      setSelection((current) => ({ ...current, explorer: index }));
+    },
+    [focusPanel, visibleItems.explorer, toggleExplorerDir],
+  );
 
   // Files rows need their own click handler: a click on a DIRECTORY row also
   // expands/collapses it (the VS Code gesture). Identity changes with the
@@ -1098,6 +1193,23 @@ export function App({
     },
     "files.toggleTree": () => settings.toggleFileTree(),
     "files.viewFile": () => setFilesViewMode((mode) => (mode === "file" ? "diff" : "file")),
+    "explorer.open": () => {
+      if (selectedExplorerDir) {
+        toggleExplorerDir(selectedExplorerDir);
+      } else if (selectedExplorerFile) {
+        setFocus("main"); // read the file: scroll keys move the pane
+      }
+    },
+    "explorer.viewFile": () => setExplorerViewMode((mode) => (mode === "file" ? "diff" : "file")),
+    // Same behavior as global.jump; the row exists so the footer names the
+    // way back while the git panels' badges are off screen. Resolved against
+    // ITS OWN live keys, so overriding global.jump cannot desync it.
+    "explorer.jumpBack": (key) => {
+      const target = panelJumpTarget(key, "explorer.jumpBack");
+      if (target) {
+        focusPanel(target);
+      }
+    },
     "log.pick": () => {
       if (mainContent.kind === "log") {
         // The ref, not the render-derived row: a move batched into the same
@@ -1146,9 +1258,12 @@ export function App({
         setPanelFilters((current) => ({ ...current, [focus]: "" }));
         return;
       }
-      // With no filter to clear, esc drops the files panel out of file view.
+      // With no filter to clear, esc drops the panel back to its DEFAULT
+      // view: files out of file view, the explorer out of diff view.
       if (focus === "files" && filesViewMode === "file") {
         setFilesViewMode("diff");
+      } else if (focus === "explorer" && explorerViewMode === "diff") {
+        setExplorerViewMode("file");
       }
     },
 
@@ -1593,11 +1708,34 @@ export function App({
       ).map((hint) =>
         hint.id === "files.viewFile" && filesViewMode === "file"
           ? { ...hint, label: "view diff" }
-          : hint,
+          : hint.id === "explorer.viewFile" && explorerViewMode === "diff"
+            ? { ...hint, label: "view file" }
+            : hint,
       ),
     // hintsVersion: KEY_BINDINGS is module state rebuilt outside React — the
     // bump is the only signal that the same chain now yields different hints.
-    [stagingOpen, filterOpen, focus, mainIsLog, inConflict, filesViewMode, hintsVersion],
+    [
+      stagingOpen,
+      filterOpen,
+      focus,
+      mainIsLog,
+      inConflict,
+      filesViewMode,
+      explorerViewMode,
+      hintsVersion,
+    ],
+  );
+
+  // Which sidebar renders: the explorer swaps in WHOLESALE (VS Code's
+  // activity-bar model). Focusing the main pane keeps whichever sidebar the
+  // content came from; jumping to any git panel swaps back.
+  const sidebarGroup =
+    focus === "explorer" || (focus === "main" && contentSource === "explorer") ? "explorer" : "git";
+  // Swapping sidebar groups renders a DIFFERENT subtree — a crash in one
+  // must retry when the user switches to the other, not wait for a refresh.
+  const sidebarResetKey = useMemo(
+    () => ({ items: visibleItems, group: sidebarGroup }),
+    [visibleItems, sidebarGroup],
   );
 
   return (
@@ -1619,71 +1757,90 @@ export function App({
             label="Sidebar"
             theme={theme}
             width={sidebarWidth}
-            resetKey={visibleItems}
+            resetKey={sidebarResetKey}
           >
-            <StatusPanel
-              activity={activity}
-              counts={counts}
-              focused={focus === "status"}
-              hotkey={panelHotkey("status")}
-              status={status}
-              theme={theme}
-              width={sidebarWidth}
-              onFocus={panelCallbacks.status.onFocus}
-            />
-            <FilesPanel
-              focused={focus === "files"}
-              hotkey={panelHotkey("files")}
-              items={visibleItems.files}
-              selectedIndex={selection.files}
-              filterQuery={panelFilters.files}
-              filterEditing={filterEditing === "files"}
-              onFilterInput={filterInputHandlers.files}
-              status={status}
-              theme={theme}
-              width={sidebarWidth}
-              onFocus={panelCallbacks.files.onFocus}
-              onSelect={filesRowClick}
-            />
-            <BranchesPanel
-              focused={focus === "branches"}
-              hotkey={panelHotkey("branches")}
-              items={visibleItems.branches}
-              selectedIndex={selection.branches}
-              filterQuery={panelFilters.branches}
-              filterEditing={filterEditing === "branches"}
-              onFilterInput={filterInputHandlers.branches}
-              theme={theme}
-              width={sidebarWidth}
-              onFocus={panelCallbacks.branches.onFocus}
-              onSelect={panelCallbacks.branches.onSelect}
-            />
-            <CommitsPanel
-              focused={focus === "commits"}
-              hotkey={panelHotkey("commits")}
-              items={visibleItems.commits}
-              selectedIndex={selection.commits}
-              filterQuery={panelFilters.commits}
-              filterEditing={filterEditing === "commits"}
-              onFilterInput={filterInputHandlers.commits}
-              theme={theme}
-              width={sidebarWidth}
-              onFocus={panelCallbacks.commits.onFocus}
-              onSelect={panelCallbacks.commits.onSelect}
-            />
-            <StashPanel
-              focused={focus === "stash"}
-              hotkey={panelHotkey("stash")}
-              items={visibleItems.stash}
-              selectedIndex={selection.stash}
-              filterQuery={panelFilters.stash}
-              filterEditing={filterEditing === "stash"}
-              onFilterInput={filterInputHandlers.stash}
-              theme={theme}
-              width={sidebarWidth}
-              onFocus={panelCallbacks.stash.onFocus}
-              onSelect={panelCallbacks.stash.onSelect}
-            />
+            {sidebarGroup === "explorer" ? (
+              <ExplorerPanel
+                focused={focus === "explorer"}
+                hotkey={panelHotkey("explorer")}
+                items={visibleItems.explorer}
+                selectedIndex={selection.explorer}
+                filterQuery={panelFilters.explorer}
+                filterEditing={filterEditing === "explorer"}
+                onFilterInput={filterInputHandlers.explorer}
+                status={status}
+                theme={theme}
+                width={sidebarWidth}
+                onFocus={panelCallbacks.explorer.onFocus}
+                onSelect={explorerRowClick}
+              />
+            ) : (
+              <>
+                <StatusPanel
+                  activity={activity}
+                  counts={counts}
+                  focused={focus === "status"}
+                  hotkey={panelHotkey("status")}
+                  status={status}
+                  theme={theme}
+                  width={sidebarWidth}
+                  onFocus={panelCallbacks.status.onFocus}
+                />
+                <FilesPanel
+                  focused={focus === "files"}
+                  hotkey={panelHotkey("files")}
+                  items={visibleItems.files}
+                  selectedIndex={selection.files}
+                  filterQuery={panelFilters.files}
+                  filterEditing={filterEditing === "files"}
+                  onFilterInput={filterInputHandlers.files}
+                  status={status}
+                  theme={theme}
+                  width={sidebarWidth}
+                  onFocus={panelCallbacks.files.onFocus}
+                  onSelect={filesRowClick}
+                />
+                <BranchesPanel
+                  focused={focus === "branches"}
+                  hotkey={panelHotkey("branches")}
+                  items={visibleItems.branches}
+                  selectedIndex={selection.branches}
+                  filterQuery={panelFilters.branches}
+                  filterEditing={filterEditing === "branches"}
+                  onFilterInput={filterInputHandlers.branches}
+                  theme={theme}
+                  width={sidebarWidth}
+                  onFocus={panelCallbacks.branches.onFocus}
+                  onSelect={panelCallbacks.branches.onSelect}
+                />
+                <CommitsPanel
+                  focused={focus === "commits"}
+                  hotkey={panelHotkey("commits")}
+                  items={visibleItems.commits}
+                  selectedIndex={selection.commits}
+                  filterQuery={panelFilters.commits}
+                  filterEditing={filterEditing === "commits"}
+                  onFilterInput={filterInputHandlers.commits}
+                  theme={theme}
+                  width={sidebarWidth}
+                  onFocus={panelCallbacks.commits.onFocus}
+                  onSelect={panelCallbacks.commits.onSelect}
+                />
+                <StashPanel
+                  focused={focus === "stash"}
+                  hotkey={panelHotkey("stash")}
+                  items={visibleItems.stash}
+                  selectedIndex={selection.stash}
+                  filterQuery={panelFilters.stash}
+                  filterEditing={filterEditing === "stash"}
+                  onFilterInput={filterInputHandlers.stash}
+                  theme={theme}
+                  width={sidebarWidth}
+                  onFocus={panelCallbacks.stash.onFocus}
+                  onSelect={panelCallbacks.stash.onSelect}
+                />
+              </>
+            )}
           </PaneErrorBoundary>
         </box>
 
