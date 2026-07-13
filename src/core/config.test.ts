@@ -55,6 +55,18 @@ describe("config", () => {
     expect(raw.diffLayout).toBe("split");
   });
 
+  test("themeLight/themeDark load as strings, anything else as undefined", async () => {
+    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+    fs.writeFileSync(
+      configPath(),
+      JSON.stringify({ theme: "auto", themeLight: "catppuccin-latte", themeDark: 7 }),
+    );
+    const loaded = await loadConfig();
+    expect(loaded.theme).toBe("auto");
+    expect(loaded.themeLight).toBe("catppuccin-latte");
+    expect(loaded.themeDark).toBeUndefined();
+  });
+
   test("invalid diffLayout values load as undefined (auto)", async () => {
     fs.mkdirSync(path.dirname(configPath()), { recursive: true });
     fs.writeFileSync(configPath(), JSON.stringify({ diffLayout: "sideways" }));

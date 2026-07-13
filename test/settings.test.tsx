@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { act } from "react";
 import { configPath } from "../src/core/config";
 import {
   claimTempConfigHome,
@@ -146,7 +147,7 @@ test("short terminal: theme list windows around the cursor, footer stays visible
 
   await harness.press("G"); // list.last — jumps AND scrolls the window
   const bottom = await harness.waitForText("▌   vitesse-light");
-  expect(bottom).toContain("65/65");
+  expect(bottom).toContain("66/66"); // 65 themes + the auto pseudo-entry
   expect(bottom).toContain("/ filter");
 
   await harness.press("ESCAPE");
@@ -328,4 +329,207 @@ test("transparency toggles and persists", async () => {
   // colors are invisible to char frames, so persistence + liveness is the
   // assertable surface here.
   await harness.waitForText("[2] Files");
+});
+
+// ── theme "auto" (follows the terminal's light/dark mode) ────────────────────
+
+/** Mean painted-background brightness (0..1) across the whole frame: every
+ *  dark-theme surface is dark and every light-theme surface is light, so the
+ *  mean separates the modes without depending on any one span's position. */
+function averageBgBrightness(h: AppHarness) {
+  const frame = h.setup.captureSpans();
+  let total = 0;
+  let count = 0;
+  for (const line of frame.lines) {
+    for (const span of line.spans) {
+      const [r, g, b] = span.bg.toInts();
+      total += (r * 299 + g * 587 + b * 114) / 1000 / 255;
+      count += 1;
+    }
+  }
+  return count === 0 ? 0 : total / count;
+}
+
+/** Emit the renderer's own theme_mode event (what a real OSC 11 answer or a
+ *  terminal color-scheme change notification produces) and repaint. */
+async function announceThemeMode(h: AppHarness, mode: "light" | "dark") {
+  await act(async () => {
+    h.setup.renderer.emit("theme_mode", mode);
+  });
+  // Repaint in a SECOND act window: the state update commits when the first
+  // one exits, so a renderOnce alongside the emit would paint the old tree.
+  await act(async () => {
+    await h.setup.renderOnce();
+    await Bun.sleep(0);
+    await h.setup.renderOnce();
+  });
+}
+
+test("theme auto: quiet dark fallback, then live re-resolve when the terminal answers", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 120, themeSelection: "auto" });
+  await harness.waitForText("[2] Files");
+
+  // The test terminal never answers OSC 11: auto starts as the dark default.
+  expect(averageBgBrightness(harness)).toBeLessThan(0.35);
+
+  // The checkmark and cursor sit on the committed SELECTION, not its resolution.
+  await harness.press(",");
+  const frame = await harness.waitForText("auto (match terminal)");
+  expect(frame).toContain("✓ auto");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+
+  // The terminal answers light: the whole UI re-resolves live…
+  await announceThemeMode(harness, "light");
+  expect(averageBgBrightness(harness)).toBeGreaterThan(0.6);
+
+  // …and keeps tracking (a later switch back is not a one-shot).
+  await announceThemeMode(harness, "dark");
+  expect(averageBgBrightness(harness)).toBeLessThan(0.35);
+});
+
+test("a mode answer does NOT move a committed concrete theme", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 120 });
+  await harness.waitForText("[2] Files");
+
+  await announceThemeMode(harness, "light");
+  expect(averageBgBrightness(harness)).toBeLessThan(0.35); // still github-dark-default
+});
+
+test("a mode flip WHILE previewing the auto row repaints the preview live", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 120 }); // committed theme stays CONCRETE
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("✓ github-dark-default");
+  await harness.type("/auto");
+  await harness.waitForText("auto (match terminal)");
+  await harness.press("RETURN"); // keep the filter — cursor previews the auto row
+  expect(averageBgBrightness(harness)).toBeLessThan(0.35); // auto resolves dark (no answer)
+
+  // The terminal flips to light mid-preview: the committed selection is
+  // concrete (no theme.set fires), so only the render-reactive mode state
+  // keeps the painted preview truthful.
+  await announceThemeMode(harness, "light");
+  expect(averageBgBrightness(harness)).toBeGreaterThan(0.6);
+  expect(savedConfig().theme).toBeUndefined(); // still just a preview
+
+  await harness.press("ESCAPE"); // clear the kept filter
+  await harness.waitForGone("/auto");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  // The preview dies with the modal; the committed concrete theme returns.
+  expect(averageBgBrightness(harness)).toBeLessThan(0.35);
+});
+
+test("L/D set the auto targets from any theme row: persist, mark, and notice", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 }); // committed theme CONCRETE
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("✓ github-dark-default");
+  await harness.type("/catppuccin-lat"); // narrow to catppuccin-latte
+  await harness.waitForText("1/1");
+  await harness.press("RETURN"); // keep the filter, back to list nav
+  await harness.press("L", { shift: true });
+  // Persisted, marked, and the notice explains the scope (nothing repainted —
+  // the committed selection is concrete).
+  const noticed = await harness.waitForText("themeLight = catppuccin-latte", 150);
+  expect(noticed).toContain("(used when theme is auto)");
+  expect(savedConfig().themeLight).toBe("catppuccin-latte");
+  expect(harness.screen()).toContain("catppuccin-latte ☀");
+
+  // The same row can carry both markers.
+  await harness.press("D", { shift: true });
+  await harness.waitForText("catppuccin-latte ☀ ☾", 150);
+  expect(savedConfig().themeDark).toBe("catppuccin-latte");
+
+  await harness.press("ESCAPE"); // clear the kept filter
+  await harness.waitForGone("/catppuccin-lat");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  // The committed CONCRETE theme never moved (the light frame while the
+  // modal was open was the cursor previewing latte, not the targets).
+  expect(averageBgBrightness(harness)).toBeLessThan(0.35);
+  expect(savedConfig().theme).toBeUndefined();
+});
+
+test("L on the auto row is refused; under a committed auto, D applies live", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170, themeSelection: "auto" });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("✓ auto"); // cursor opens on the committed auto row
+  await harness.press("L", { shift: true });
+  await harness.waitForText("✗ pick a concrete theme as the auto target", 150);
+  expect(savedConfig().themeLight).toBeUndefined();
+
+  // Cursor to a light theme id and set it as the DARK target: the committed
+  // selection is auto (mode unanswered → dark), so it applies live.
+  await harness.type("/catppuccin-lat");
+  await harness.waitForText("1/1");
+  await harness.press("RETURN"); // keep the filter
+  await harness.press("D", { shift: true });
+  const noticed = await harness.waitForText("themeDark = catppuccin-latte", 150);
+  expect(noticed).not.toContain("(used when"); // auto + matching mode — applied now
+  expect(savedConfig().themeDark).toBe("catppuccin-latte");
+  expect(averageBgBrightness(harness)).toBeGreaterThan(0.6); // latte is light
+
+  // The OPPOSITE-mode target under a committed auto repaints nothing (the
+  // terminal is dark-resolved) — the notice must say when it will matter.
+  await harness.press("L", { shift: true });
+  await harness.waitForText("themeLight = catppuccin-latte (used when the terminal is light)", 150);
+  expect(savedConfig().themeLight).toBe("catppuccin-latte");
+});
+
+test("a typo'd startup theme normalizes the selection to its fallback", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170, themeSelection: "github-drak-default" });
+  await harness.waitForText("[2] Files");
+
+  // The checkmark and cursor sit on the RESOLVED fallback — not on row 0
+  // with no checkmark anywhere (the raw typo string matches no row).
+  await harness.press(",");
+  const frame = await harness.waitForText("Settings");
+  expect(frame).toContain("▌ ✓ github-dark-default");
+});
+
+test('committing auto persists theme "auto" and reopening lands on it', async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("✓ github-dark-default");
+  // Filter by a LABEL word: the row says "match terminal", so "terminal"
+  // must find it (matching the bare id "auto" alone would read broken).
+  await harness.type("/terminal");
+  const narrowed = await harness.waitForText("auto (match terminal)");
+  expect(narrowed).toContain("1/1"); // no theme id contains "terminal"
+  await harness.press("RETURN"); // keep the filter
+  await harness.press("RETURN"); // commit the single match
+  await harness.waitForText("✓ auto");
+  expect(savedConfig().theme).toBe("auto");
+
+  await harness.press("ESCAPE"); // clear the kept filter
+  await harness.waitForGone("/terminal"); // settle: back-to-back escapes merge in the parser
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+
+  // Reopen: the cursor sits on the auto row (the committed selection).
+  await harness.press(",");
+  const reopened = await harness.waitForText("Settings");
+  expect(reopened).toContain("▌ ✓ auto");
 });

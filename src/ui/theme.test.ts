@@ -1,5 +1,37 @@
 import { describe, expect, test } from "bun:test";
-import { resolveChunkTheme, withTransparentSurfaces } from "./theme";
+import {
+  DEFAULT_LIGHT_THEME_ID,
+  DEFAULT_THEME_ID,
+  resolveChunkTheme,
+  resolveThemeSelection,
+  withTransparentSurfaces,
+} from "./theme";
+
+describe("resolveThemeSelection", () => {
+  test("a concrete id resolves as itself; auto follows the terminal mode", () => {
+    expect(resolveThemeSelection("catppuccin-latte", "dark").id).toBe("catppuccin-latte");
+    expect(resolveThemeSelection("auto", "light").id).toBe(DEFAULT_LIGHT_THEME_ID);
+    expect(resolveThemeSelection("auto", "dark").id).toBe(DEFAULT_THEME_ID);
+  });
+
+  test("an unanswered OSC 11 query (mode null) quietly falls back to dark", () => {
+    expect(resolveThemeSelection("auto", null).id).toBe(DEFAULT_THEME_ID);
+  });
+
+  test("themeLight/themeDark redirect auto; invalid ids fall back per MODE", () => {
+    const auto = { light: "catppuccin-latte", dark: "catppuccin-mocha" };
+    expect(resolveThemeSelection("auto", "light", auto).id).toBe("catppuccin-latte");
+    expect(resolveThemeSelection("auto", "dark", auto).id).toBe("catppuccin-mocha");
+    // A typo'd themeLight must land on the LIGHT default — resolveChunkTheme
+    // alone would send it to the dark one.
+    expect(resolveThemeSelection("auto", "light", { light: "no-such-theme" }).id).toBe(
+      DEFAULT_LIGHT_THEME_ID,
+    );
+    expect(resolveThemeSelection("auto", "dark", { dark: "no-such-theme" }).id).toBe(
+      DEFAULT_THEME_ID,
+    );
+  });
+});
 
 describe("withTransparentSurfaces", () => {
   test("clears neutral surfaces, keeps everything semantic", () => {

@@ -27,7 +27,7 @@ console.error = (...args: unknown[]) => {
 };
 import { detectRepo } from "../src/core/repo";
 import { App } from "../src/ui/App";
-import { resolveChunkTheme } from "../src/ui/theme";
+import { resolveThemeSelection } from "../src/ui/theme";
 
 export interface AppHarness {
   setup: Awaited<ReturnType<typeof testRender>>;
@@ -47,7 +47,13 @@ export interface AppHarness {
 /** Render the real App against a fixture repo inside the test renderer. */
 export async function launchApp(
   repo: FixtureRepo,
-  options: { width?: number; height?: number; keyOverrides?: Record<string, string> } = {},
+  options: {
+    width?: number;
+    height?: number;
+    keyOverrides?: Record<string, string>;
+    /** Startup theme selection ("auto" or a theme id); default github-dark-default. */
+    themeSelection?: string;
+  } = {},
 ): Promise<AppHarness> {
   const info = await detectRepo(repo.root);
   if (!info) {
@@ -59,7 +65,10 @@ export async function launchApp(
     setup = await testRender(
       <App
         repo={info}
-        theme={resolveChunkTheme("github-dark-default")}
+        // Startup resolution mirrors main.tsx: the test renderer never answers
+        // OSC 11, so "auto" starts as the quiet dark fallback.
+        theme={resolveThemeSelection(options.themeSelection ?? "github-dark-default", null)}
+        initialThemeSelection={options.themeSelection}
         keyOverrides={options.keyOverrides}
         onQuit={() => (quit = true)}
       />,

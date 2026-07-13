@@ -11,7 +11,7 @@ import {
 import { detectRepo } from "./core/repo";
 import { App } from "./ui/App";
 import { setKeyOverrides } from "./ui/keys";
-import { availableThemeIds, resolveChunkTheme } from "./ui/theme";
+import { AUTO_THEME_ID, availableThemeIds, resolveThemeSelection } from "./ui/theme";
 
 function parseArgs(argv: string[]) {
   const args = { theme: undefined as string | undefined, help: false };
@@ -33,7 +33,8 @@ Usage:
   chunk [--theme <id>]
 
 Options:
-  --theme, -t <id>   Any hunkdiff theme id (default: github-dark-default)
+  --theme, -t <id>   Any hunkdiff theme id, or "auto" to follow the terminal's
+                     light/dark background (default: github-dark-default)
   --help,  -h        Show this help
 
 Themes include: ${availableThemeIds().slice(0, 6).join(", ")}, …
@@ -53,7 +54,6 @@ async function main() {
   }
 
   const config = await loadConfig();
-  const theme = resolveChunkTheme(args.theme ?? config.theme);
 
   // A silently misapplied keymap is worse than not starting: refuse to run
   // with a key config we don't understand (lazygit does the same).
@@ -72,6 +72,16 @@ async function main() {
     exitOnCtrlC: false,
   });
   const root = createRoot(renderer);
+
+  // Theme resolution needs the renderer: "auto" waits briefly for the
+  // terminal's OSC 11 answer so the first paint is already the right mode
+  // (the renderer's own query gives up at 250ms — waiting longer is
+  // pointless). No answer = quiet dark fallback; a late answer still lands
+  // through the App's theme_mode subscription.
+  const themeSelection = args.theme ?? config.theme;
+  const themeAuto = { light: config.themeLight, dark: config.themeDark };
+  const themeMode = themeSelection === AUTO_THEME_ID ? await renderer.waitForThemeMode(300) : null;
+  const theme = resolveThemeSelection(themeSelection, themeMode, themeAuto);
 
   let shuttingDown = false;
   const shutdown = () => {
@@ -113,6 +123,8 @@ async function main() {
     <App
       repo={repo}
       theme={theme}
+      initialThemeSelection={themeSelection}
+      initialThemeAuto={themeAuto}
       initialDiffLayout={config.diffLayout ?? "auto"}
       initialWrap={config.wrap ?? true}
       initialSidebarWidth={config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH}

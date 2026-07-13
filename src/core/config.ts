@@ -6,8 +6,13 @@ export type DiffLayoutMode = "auto" | "split" | "stack";
 
 /** User preferences from config.json (all optional). */
 export interface ChunkConfig {
-  /** Any hunkdiff theme id, e.g. "github-dark-default", "catppuccin-mocha". */
+  /** Any hunkdiff theme id, e.g. "github-dark-default", or "auto" to follow
+   *  the terminal's light/dark background (OSC 11). */
   theme?: string;
+  /** Theme "auto" resolves to this id on a light terminal (default github-light-default). */
+  themeLight?: string;
+  /** Theme "auto" resolves to this id on a dark terminal (default github-dark-default). */
+  themeDark?: string;
   /** Read-only diff layout; "auto" (default) picks split when the pane is wide. */
   diffLayout?: DiffLayoutMode;
   /** Wrap long lines (diff views, staging editor, commit bodies) instead of clipping. */
@@ -66,6 +71,8 @@ export async function loadConfig(): Promise<ChunkConfig> {
   const raw = await readRawConfig();
   return {
     theme: typeof raw.theme === "string" ? raw.theme : undefined,
+    themeLight: typeof raw.themeLight === "string" ? raw.themeLight : undefined,
+    themeDark: typeof raw.themeDark === "string" ? raw.themeDark : undefined,
     diffLayout: DIFF_LAYOUTS.includes(raw.diffLayout as DiffLayoutMode)
       ? (raw.diffLayout as DiffLayoutMode)
       : undefined,

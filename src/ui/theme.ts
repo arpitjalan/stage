@@ -2,6 +2,7 @@
 // license), src/ui/themes.ts. chunk keeps the same theme ids as hunkdiff/opentui so the
 // app chrome and the embedded diff renderer always agree on colors.
 
+import type { ThemeMode } from "@opentui/core";
 import {
   resolveTheme as resolveHunkTheme,
   withTransparentSurfaces as hunkTransparentSurfaces,
@@ -17,6 +18,24 @@ import {
 } from "./themeData";
 
 export const DEFAULT_THEME_ID: BundledShikiThemeId = "github-dark-default";
+export const DEFAULT_LIGHT_THEME_ID: BundledShikiThemeId = "github-light-default";
+
+/** The theme-selection value that follows the terminal's light/dark mode. */
+export const AUTO_THEME_ID = "auto";
+
+/** Config-defined targets for the auto selection (themeLight/themeDark). */
+export interface AutoThemePair {
+  light?: string;
+  dark?: string;
+}
+
+/** Whether a string is a committable selection: "auto" or a bundled theme id.
+ *  A typo'd id must NORMALIZE to its resolution before becoming the selection,
+ *  or the settings modal's checkmark/cursor (which track the raw selection)
+ *  point at nothing while the app silently paints the fallback. */
+export function isThemeSelection(value: string): boolean {
+  return value === AUTO_THEME_ID || BUNDLED_SHIKI_THEME_IDS.includes(value as BundledShikiThemeId);
+}
 
 const MIN_CHROME_CONTRAST = 4.5;
 const MIN_SIGN_CONTRAST = 3;
@@ -180,6 +199,28 @@ export function resolveChunkTheme(requested?: string): ChunkTheme {
     THEME_CACHE.set(themeId, theme);
   }
   return theme;
+}
+
+/**
+ * Resolve a theme SELECTION — a concrete id or "auto" — to a theme. Auto
+ * follows the terminal's background mode (OSC 11); an unanswered query
+ * (mode null) quietly falls back to dark, and an invalid themeLight/themeDark
+ * id falls back to the default for ITS mode (resolveChunkTheme alone would
+ * send a bad themeLight to the dark default).
+ */
+export function resolveThemeSelection(
+  selection: string | undefined,
+  mode: ThemeMode | null,
+  auto?: AutoThemePair,
+): ChunkTheme {
+  if (selection !== AUTO_THEME_ID) {
+    return resolveChunkTheme(selection);
+  }
+  const preferred = mode === "light" ? auto?.light : auto?.dark;
+  const fallback = mode === "light" ? DEFAULT_LIGHT_THEME_ID : DEFAULT_THEME_ID;
+  return resolveChunkTheme(
+    BUNDLED_SHIKI_THEME_IDS.includes(preferred as BundledShikiThemeId) ? preferred : fallback,
+  );
 }
 
 /**

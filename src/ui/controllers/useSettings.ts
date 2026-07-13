@@ -1,3 +1,4 @@
+import type { ThemeMode } from "@opentui/core";
 import { useCallback, useRef, useState } from "react";
 import {
   DEFAULT_DIFF_CONTEXT,
@@ -12,17 +13,36 @@ import {
   type DiffLayoutMode,
 } from "../../core/config";
 import { allBindingIds, bindingDisplayById } from "../keys";
-import { availableThemeIds, resolveChunkTheme, type ChunkTheme } from "../theme";
+import {
+  AUTO_THEME_ID,
+  availableThemeIds,
+  isThemeSelection,
+  resolveThemeSelection,
+  type AutoThemePair,
+  type ChunkTheme,
+} from "../theme";
 
 /** The settings modal's sections; tab/[/] cycle through them in this order. */
 export type SettingsTab = "theme" | "options" | "keys";
 export const SETTINGS_TABS: readonly SettingsTab[] = ["theme", "options", "keys"];
 
-/** Theme ids matching a narrowing filter (case-insensitive substring). */
+/** The auto row's display label; the filter matches it too — a label that
+ *  says "match terminal" and then refuses the query "terminal" reads broken. */
+export const AUTO_THEME_LABEL = "auto (match terminal)";
+
+/** The theme-tab display text for a selection. */
+export function themeSelectionLabel(id: string): string {
+  return id === AUTO_THEME_ID ? AUTO_THEME_LABEL : id;
+}
+
+/** Theme SELECTIONS matching a narrowing filter (case-insensitive substring
+ *  over the DISPLAYED text): the "auto" pseudo-entry first, then every id. */
 export function filterThemeIds(filter: string): readonly string[] {
   const query = filter.trim().toLowerCase();
-  const ids = availableThemeIds();
-  return query === "" ? ids : ids.filter((id) => id.toLowerCase().includes(query));
+  const ids = [AUTO_THEME_ID, ...availableThemeIds()];
+  return query === ""
+    ? ids
+    : ids.filter((id) => themeSelectionLabel(id).toLowerCase().includes(query));
 }
 
 export type SettingsRowId =
@@ -72,6 +92,10 @@ function useSettingState<T>(initial: T) {
 
 export interface InitialSettings {
   theme: ChunkTheme;
+  /** What the user PICKED: a theme id, or "auto" (theme above is its resolution). */
+  themeSelection: string;
+  /** Config-defined themeLight/themeDark targets for the auto selection. */
+  themeAuto: AutoThemePair;
   diffLayout: DiffLayoutMode;
   wrap: boolean;
   sidebarWidth: number;
@@ -96,8 +120,21 @@ export function useSettings(
   initial: InitialSettings,
   keyOverrideIds: readonly string[],
   onSaveError: (error: unknown) => void,
+  /** Live terminal mode for the "auto" selection (the shell owns the renderer). */
+  getThemeMode: () => ThemeMode | null,
 ) {
   const theme = useSettingState(initial.theme);
+  const themeSelection = useSettingState(initial.themeSelection);
+  // State+ref pair (not a bare ref): the theme tab renders ☀/☾ markers on
+  // the target rows, so a change must repaint.
+  const themeAuto = useSettingState(initial.themeAuto);
+  /** Resolve a selection ("auto" or a theme id) against the CURRENT mode.
+   *  Stable (everything inside is a ref or a stable setter) so the shell's
+   *  renderer subscription effect doesn't resubscribe every render. */
+  const resolveSelection = useCallback(
+    (selection: string) => resolveThemeSelection(selection, getThemeMode(), themeAuto.ref.current),
+    [getThemeMode, themeAuto.ref],
+  );
   const diffLayout = useSettingState(initial.diffLayout);
   const wrap = useSettingState(initial.wrap);
   const sidebarWidth = useSettingState(initial.sidebarWidth);
@@ -108,11 +145,32 @@ export function useSettings(
 
   // The theme-tab PREVIEW never lands here: the shell derives it from the
   // modal cursor at render time (so it can't desync under batched keys and
-  // vanishes with the modal). Committing is the only theme write.
-  /** Apply AND persist a theme; the checkmark (theme.value.id) follows. */
-  const commitTheme = (id: string) => {
-    theme.set(resolveChunkTheme(id));
-    void saveConfig({ theme: id }).catch(onSaveError);
+  // vanishes with the modal). Committing and a terminal mode flip (while the
+  // selection is "auto") are the only theme writes.
+  /** Apply AND persist a selection; the checkmark (themeSelection.value) follows. */
+  const commitTheme = (selection: string) => {
+    themeSelection.set(selection);
+    theme.set(resolveSelection(selection));
+    void saveConfig({ theme: selection }).catch(onSaveError);
+  };
+
+  /** The terminal answered (or changed) its light/dark mode: re-resolve auto. */
+  const onThemeModeChange = useCallback(() => {
+    if (themeSelection.ref.current === AUTO_THEME_ID) {
+      theme.set(resolveSelection(AUTO_THEME_ID));
+    }
+  }, [themeSelection.ref, theme.set, resolveSelection]);
+
+  /** Set one auto target (L/D on a theme-tab row) and persist it. Works with
+   *  ANY committed selection — configuring the targets before switching to
+   *  auto is the natural order — but only repaints the theme when the
+   *  committed selection is auto (the caller's notice explains the scope). */
+  const setAutoTarget = (mode: "light" | "dark", id: string) => {
+    themeAuto.set({ ...themeAuto.ref.current, [mode]: id });
+    if (themeSelection.ref.current === AUTO_THEME_ID) {
+      theme.set(resolveSelection(AUTO_THEME_ID));
+    }
+    void saveConfig(mode === "light" ? { themeLight: id } : { themeDark: id }).catch(onSaveError);
   };
 
   /**
@@ -125,7 +183,13 @@ export function useSettings(
     // No theme key ≠ "reset to default": the session theme may come from the
     // --theme flag or an in-modal commit, neither of which the file records.
     // A file WITH a theme wins (editing it is the explicit gesture).
-    theme.set(resolveChunkTheme(config.theme ?? theme.ref.current.id));
+    themeAuto.set({ light: config.themeLight, dark: config.themeDark });
+    const requested = config.theme ?? themeSelection.ref.current;
+    const resolved = resolveSelection(requested);
+    // A typo'd theme resolves to a fallback; the selection must follow it
+    // (same normalization as startup) so the checkmark stays truthful.
+    themeSelection.set(isThemeSelection(requested) ? requested : resolved.id);
+    theme.set(resolved);
     diffLayout.set(config.diffLayout ?? "auto");
     wrap.set(config.wrap ?? true);
     sidebarWidth.set(config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH);
@@ -234,6 +298,15 @@ export function useSettings(
 
   return {
     theme,
+    themeSelection,
+    themeAuto,
+    setAutoTarget,
+    /** Resolve a theme-tab cursor selection for the render-time preview. The
+     *  mode arrives as an ARGUMENT (the shell's render-reactive state, not the
+     *  ref) so a live mode flip re-derives a previewed auto row. */
+    previewTheme: (selection: string, mode: ThemeMode | null) =>
+      resolveThemeSelection(selection, mode, themeAuto.ref.current),
+    onThemeModeChange,
     diffLayout,
     wrap,
     sidebarWidth,

@@ -1,4 +1,4 @@
-import type { KeyEvent, ScrollBoxRenderable } from "@opentui/core";
+import type { KeyEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadBranches } from "../core/branches";
@@ -93,9 +93,11 @@ import {
   type PanelId,
 } from "./keys";
 import {
-  resolveChunkTheme,
+  AUTO_THEME_ID,
+  isThemeSelection,
   resolveDiffTheme,
   withTransparentSurfaces,
+  type AutoThemePair,
   type ChunkTheme,
 } from "./theme";
 
@@ -148,6 +150,8 @@ function resolveLogCursor(cursor: LogCursor, content: MainContent): number {
 export function App({
   repo,
   theme: initialTheme,
+  initialThemeSelection,
+  initialThemeAuto = {},
   initialDiffLayout = "auto",
   initialWrap = true,
   initialSidebarWidth = DEFAULT_SIDEBAR_WIDTH,
@@ -161,6 +165,10 @@ export function App({
   repo: RepoInfo;
   /** Resolved startup theme; the settings modal can switch it live. */
   theme: ChunkTheme;
+  /** The picked selection when it isn't the resolved id — i.e. "auto". */
+  initialThemeSelection?: string;
+  /** Config themeLight/themeDark targets for the auto selection. */
+  initialThemeAuto?: AutoThemePair;
   initialDiffLayout?: DiffLayoutMode;
   initialWrap?: boolean;
   /** Sidebar width as a fraction of the terminal width. */
@@ -272,12 +280,29 @@ export function App({
   const [hintsVersion, setHintsVersion] = useState(0);
   const editingConfigRef = useRef(false);
 
+  // The terminal's light/dark mode, mirrored from the renderer for the "auto"
+  // theme selection. State+ref lockstep: handlers resolve against the ref,
+  // while the STATE makes the mode render-reactive — the theme-tab preview
+  // of the auto row derives from it, and without a state write a live mode
+  // flip while previewing (committed theme concrete → no theme.set) would
+  // leave the painted preview stale until an unrelated keypress.
+  const [themeMode, setThemeMode] = useState(renderer.themeMode);
+  const themeModeRef = useRef(themeMode);
+  const getThemeMode = useCallback(() => themeModeRef.current, []);
+
   // Live-cyclable preferences (state+ref pairs, settings rows, cycle dispatch)
   // live in the controller; the shell reads the values for layout and hands
   // the refs to consumers that need same-tick reads (staging controller).
   const settings = useSettings(
     {
       theme: initialTheme,
+      // A typo'd --theme/config id resolved to a fallback: the SELECTION must
+      // be the fallback too, or the theme tab's checkmark points at nothing.
+      themeSelection:
+        initialThemeSelection && isThemeSelection(initialThemeSelection)
+          ? initialThemeSelection
+          : initialTheme.id,
+      themeAuto: initialThemeAuto,
       diffLayout: initialDiffLayout,
       wrap: initialWrap,
       sidebarWidth: initialSidebarWidth,
@@ -288,7 +313,28 @@ export function App({
     },
     Object.keys(keyOverrides),
     reportError,
+    getThemeMode,
   );
+  const onThemeModeChange = settings.onThemeModeChange;
+  useEffect(() => {
+    // The renderer answers its OSC 11 query (and re-queries on terminal
+    // color-scheme change notifications) after mount; while the committed
+    // selection is "auto", each answer re-resolves the theme live.
+    const handleThemeMode = (mode: ThemeMode | null) => {
+      themeModeRef.current = mode;
+      setThemeMode(mode);
+      onThemeModeChange();
+    };
+    renderer.on("theme_mode", handleThemeMode);
+    // An answer that landed between the ref init and this subscription would
+    // otherwise be missed entirely (the event already fired).
+    if (renderer.themeMode !== themeModeRef.current) {
+      handleThemeMode(renderer.themeMode);
+    }
+    return () => {
+      renderer.off("theme_mode", handleThemeMode);
+    };
+  }, [renderer, onThemeModeChange]);
   // The theme-tab preview is DERIVED from the modal cursor, never stored:
   // closing the modal (or leaving the tab) falls back to the committed theme
   // by construction, and batched keystrokes cannot desync cursor and theme.
@@ -297,9 +343,11 @@ export function App({
     const ids = filterThemeIds(activeModal.filter);
     previewThemeId = ids[clampIndex(activeModal.selectedIndex, ids.length)];
   }
-  // resolveChunkTheme caches per id, so the memos below keep firing only on
+  // Theme resolution caches per id, so the memos below keep firing only on
   // actual theme changes.
-  const baseTheme = previewThemeId ? resolveChunkTheme(previewThemeId) : settings.theme.value;
+  const baseTheme = previewThemeId
+    ? settings.previewTheme(previewThemeId, themeMode)
+    : settings.theme.value;
   // The DISPLAYED theme: the transparency toggle is a view over the resolved
   // theme, never baked into it — the cached theme objects stay pristine and
   // the toggle applies live without re-resolving.
@@ -410,9 +458,11 @@ export function App({
     filter: "",
     filterEditing: false,
     recording: false,
-    // Entering the theme tab puts the cursor on the committed theme.
+    // Entering the theme tab puts the cursor on the committed selection.
     selectedIndex:
-      tab === "theme" ? Math.max(0, filterThemeIds("").indexOf(settings.theme.ref.current.id)) : 0,
+      tab === "theme"
+        ? Math.max(0, filterThemeIds("").indexOf(settings.themeSelection.ref.current))
+        : 0,
   });
   /** The binding under the keys-tab cursor, respecting the active filter. */
   const selectedKeysRowId = (modal: SettingsModalState): string | null => {
@@ -429,6 +479,29 @@ export function App({
       : modal.tab === "options"
         ? settings.optionsRows.length
         : filterKeysRows(settings.keysRows, modal.filter).length;
+  /** L/D on a theme-tab row: set it as the auto light/dark target. Always
+   *  writes (targets are configurable BEFORE switching to auto); the notice
+   *  carries the scope when nothing visibly changes. */
+  const settingsSetAutoTarget = (mode: "light" | "dark", id: string) => {
+    if (id === AUTO_THEME_ID) {
+      showNotice("✗ pick a concrete theme as the auto target");
+      return;
+    }
+    settings.setAutoTarget(mode, id);
+    // The bare notice implies "applied now" — only true when the committed
+    // selection is auto AND the target matches the terminal's current mode
+    // (an unanswered query resolves as dark). Every other case says when the
+    // target will matter.
+    const effectiveMode = themeModeRef.current === "light" ? "light" : "dark";
+    const suffix =
+      settings.themeSelection.ref.current !== AUTO_THEME_ID
+        ? " (used when theme is auto)"
+        : mode !== effectiveMode
+          ? ` (used when the terminal is ${mode})`
+          : "";
+    showNotice(`theme${mode === "light" ? "Light" : "Dark"} = ${id}${suffix}`);
+  };
+
   /** Click: first click selects (previewing on the theme tab), a click on the
    *  already-selected row activates it (commit theme / cycle option). */
   const settingsRowClick = (index: number) => {
@@ -1034,8 +1107,8 @@ export function App({
       openModal({
         kind: "settings",
         tab: "theme",
-        // Open with the cursor on the active theme so j/k browses from there.
-        selectedIndex: Math.max(0, filterThemeIds("").indexOf(settings.theme.ref.current.id)),
+        // Open with the cursor on the active selection so j/k browses from there.
+        selectedIndex: Math.max(0, filterThemeIds("").indexOf(settings.themeSelection.ref.current)),
         filter: "",
         filterEditing: false,
         recording: false,
@@ -1191,6 +1264,22 @@ export function App({
               const id = ids[clampIndex(modal.selectedIndex, ids.length)];
               if (id) {
                 settings.commitTheme(id);
+              }
+            } else if (
+              // Lowercase char + shift, like every sh() binding: matchKeySpec's
+              // shifted-letter branch (uppercase sequence OR name+shift) only
+              // fires for lowercase specs — an uppercase char silently loses
+              // the kitty-protocol name+shift reporting mode.
+              matchKeySpec({ char: "l", shift: true }, key) ||
+              matchKeySpec({ char: "d", shift: true }, key)
+            ) {
+              const ids = filterThemeIds(modal.filter);
+              const id = ids[clampIndex(modal.selectedIndex, ids.length)];
+              if (id) {
+                settingsSetAutoTarget(
+                  matchKeySpec({ char: "l", shift: true }, key) ? "light" : "dark",
+                  id,
+                );
               }
             } else if (key.sequence === "/") {
               update(() => ({ filterEditing: true }));
@@ -1585,7 +1674,9 @@ export function App({
             recording={activeModal.recording}
             optionsRows={settings.optionsRows}
             keysRows={settings.keysRows}
-            activeThemeId={settings.theme.value.id}
+            activeThemeId={settings.themeSelection.value}
+            autoLight={settings.themeAuto.value.light}
+            autoDark={settings.themeAuto.value.dark}
             terminalHeight={terminal.height}
             terminalWidth={terminal.width}
             theme={theme}

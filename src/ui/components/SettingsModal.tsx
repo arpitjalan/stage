@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { fitText, padText } from "../../lib/text";
+import { fitText, measureTextWidth, padText } from "../../lib/text";
 import {
   SETTINGS_TABS,
   filterKeysRows,
   filterThemeIds,
+  themeSelectionLabel,
   type KeysRow,
   type SettingsRow,
   type SettingsTab,
@@ -11,7 +12,9 @@ import {
 import type { ChunkTheme } from "../theme";
 import { ModalFrame, modalTextWidth } from "./Modals";
 
-const WIDTH = 70;
+// 78: the widest footer (theme tab, L/D hint, kept filter) must fit on one
+// row — a wrapped footer line breaks the frame's fixed height.
+const WIDTH = 78;
 
 /**
  * List rows visible at once. The modal's size is FIXED per terminal: every
@@ -95,7 +98,8 @@ function FooterHints({ hints, theme }: { hints: [string, string][]; theme: Chunk
 /**
  * Settings: three sections (theme / options / keys), tab or [ ] or a click
  * on the tab bar to switch. Theme tab: j/k (or the wheel) previews LIVE,
- * enter commits + persists, / filters, leaving without enter reverts.
+ * enter commits + persists, / filters, leaving without enter reverts;
+ * L/D set the cursored theme as the auto light/dark target (☀/☾ markers).
  * Options tab: j/k picks a row, h/l cycles its value — changes apply live
  * and persist immediately. Keys tab: EVERY binding — enter (or clicking the
  * selected row) RECORDS the next keypress as its key, d disables, u resets
@@ -113,6 +117,8 @@ export function SettingsModal({
   optionsRows,
   keysRows,
   activeThemeId,
+  autoLight,
+  autoDark,
   terminalHeight,
   terminalWidth,
   theme,
@@ -130,8 +136,12 @@ export function SettingsModal({
   recording: boolean;
   optionsRows: SettingsRow[];
   keysRows: KeysRow[];
-  /** The COMMITTED theme id (checkmark); the cursor previews without moving it. */
+  /** The COMMITTED selection — a theme id or "auto" (checkmark); the cursor
+   *  previews without moving it. */
   activeThemeId: string;
+  /** Auto targets (themeLight/themeDark): ☀/☾ markers on their rows. */
+  autoLight?: string;
+  autoDark?: string;
   terminalHeight: number;
   terminalWidth: number;
   theme: ChunkTheme;
@@ -196,6 +206,12 @@ export function SettingsModal({
             const index = start + offset;
             const active = id === activeThemeId;
             const selected = index === cursor;
+            // The auto-target markers render UNCONDITIONALLY — for non-auto
+            // users they are the hint that auto targets exist at all. Budget
+            // by CELLS, not code units: ☀/☾ are East-Asian-ambiguous and
+            // render 2 cells wide on ambiguous-as-wide terminals.
+            const marks = `${autoLight === id ? " ☀" : ""}${autoDark === id ? " ☾" : ""}`;
+            const marksWidth = measureTextWidth(marks);
             return rowShell(
               index,
               id,
@@ -203,8 +219,9 @@ export function SettingsModal({
                 <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
                 <span fg={active ? theme.added : theme.muted}>{active ? "✓ " : "  "}</span>
                 <span fg={selected || active ? theme.text : theme.muted}>
-                  {fitText(id, Math.max(1, textWidth - 4))}
+                  {fitText(themeSelectionLabel(id), Math.max(1, textWidth - 4 - marksWidth))}
                 </span>
+                <span fg={theme.modified}>{marks}</span>
               </text>,
             );
           })
@@ -219,10 +236,11 @@ export function SettingsModal({
       : [
           ["j/k", "preview"],
           ["enter", "apply"],
+          ["L/D", "auto target"],
           ["/", "filter"],
           ["tab", "section"],
           // With a kept filter the first esc only clears it — say so.
-          ["esc", filter === "" ? "close" : "clear filter"],
+          ["esc", filter === "" ? "close" : "clear"],
         ];
   } else if (tab === "options") {
     const labelWidth = 14; // longest label ("Sidebar width") + one gap column
@@ -314,7 +332,7 @@ export function SettingsModal({
             ["u", "default"],
             ["/", "filter"],
             ["tab", "section"],
-            ["esc", filter === "" ? "close" : "clear filter"],
+            ["esc", filter === "" ? "close" : "clear"],
           ];
   }
 
