@@ -36,6 +36,16 @@ export interface AppHarness {
   screen: () => string;
   press: (key: string, modifiers?: { shift?: boolean; ctrl?: boolean }) => Promise<void>;
   type: (text: string) => Promise<void>;
+  /** 0-based cell of the first occurrence of `needle` on the current frame
+   *  (throws with the frame when absent) — tests click content, not
+   *  hand-counted coordinates. */
+  locateText: (needle: string) => { x: number; y: number };
+  /** Left-click a cell (0-based column/row). */
+  click: (x: number, y: number) => Promise<void>;
+  /** Left-click `needle`'s first cell, offset by dx/dy cells. */
+  clickText: (needle: string, offset?: { dx?: number; dy?: number }) => Promise<void>;
+  /** Mouse wheel over a cell. */
+  scroll: (x: number, y: number, direction: "up" | "down") => Promise<void>;
   /** Wait until the frame contains `needle` (throws after maxPasses). */
   waitForText: (needle: string, maxPasses?: number) => Promise<string>;
   /** Wait until the frame no longer contains `needle`. */
@@ -102,6 +112,24 @@ export async function launchApp(
     throw new Error(`waitFor(${label}) timed out; last frame:\n${frame}`);
   };
 
+  const locateText = (needle: string) => {
+    const lines = setup.captureCharFrame().split("\n");
+    for (let y = 0; y < lines.length; y += 1) {
+      const x = lines[y]!.indexOf(needle);
+      if (x >= 0) {
+        return { x, y };
+      }
+    }
+    throw new Error(`locateText(${needle}) not on screen; frame:\n${lines.join("\n")}`);
+  };
+
+  const click = async (x: number, y: number) => {
+    await act(async () => {
+      await setup.mockMouse.click(x, y);
+    });
+    await settle();
+  };
+
   return {
     setup,
     repo,
@@ -109,6 +137,18 @@ export async function launchApp(
     press: async (key, modifiers) => {
       await act(async () => {
         setup.mockInput.pressKey(key, modifiers);
+      });
+      await settle();
+    },
+    locateText,
+    click,
+    clickText: async (needle, offset) => {
+      const at = locateText(needle);
+      await click(at.x + (offset?.dx ?? 0), at.y + (offset?.dy ?? 0));
+    },
+    scroll: async (x, y, direction) => {
+      await act(async () => {
+        await setup.mockMouse.scroll(x, y, direction);
       });
       await settle();
     },
