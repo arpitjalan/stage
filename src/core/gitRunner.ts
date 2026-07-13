@@ -49,10 +49,8 @@ export const DIFF_PREFIX_ARGS = [
   "diff.dstPrefix=b/",
 ];
 
-/** Run one git command asynchronously so the UI never blocks on repo size. */
-export async function runGit(args: string[], options: RunGitOptions): Promise<GitResult> {
-  const acceptExitCodes = options.acceptExitCodes ?? [0];
-  const proc = Bun.spawn(["git", ...args], {
+function spawnGit(args: string[], options: RunGitOptions) {
+  return Bun.spawn(["git", ...args], {
     cwd: options.cwd,
     stdin: options.input !== undefined ? Buffer.from(options.input, "utf8") : "ignore",
     stdout: "pipe",
@@ -65,6 +63,12 @@ export async function runGit(args: string[], options: RunGitOptions): Promise<Gi
     // racing a concurrent `git add` into "Unable to create index.lock".
     env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", ...options.env },
   });
+}
+
+/** Run one git command asynchronously so the UI never blocks on repo size. */
+export async function runGit(args: string[], options: RunGitOptions): Promise<GitResult> {
+  const acceptExitCodes = options.acceptExitCodes ?? [0];
+  const proc = spawnGit(args, options);
 
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -82,4 +86,26 @@ export async function runGit(args: string[], options: RunGitOptions): Promise<Gi
 /** Run one git command, returning stdout and swallowing accepted non-zero exits. */
 export async function runGitText(args: string[], options: RunGitOptions) {
   return (await runGit(args, options)).stdout;
+}
+
+/**
+ * Run one git command, returning stdout as RAW BYTES. Blob content must not
+ * pass through UTF-8 decoding: binary detection needs the exact bytes, and a
+ * lossy decode-then-reencode would corrupt them.
+ */
+export async function runGitBytes(args: string[], options: RunGitOptions): Promise<Uint8Array> {
+  const acceptExitCodes = options.acceptExitCodes ?? [0];
+  const proc = spawnGit(args, options);
+
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).arrayBuffer(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+
+  if (!acceptExitCodes.includes(exitCode)) {
+    throw new GitError(args, exitCode, stderr);
+  }
+
+  return new Uint8Array(stdout);
 }
