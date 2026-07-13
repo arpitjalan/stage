@@ -391,21 +391,49 @@ export async function loadConflictedFileDiff(
   return patchToDiffFiles(patch, `conflicted:${entry.path}`, budget);
 }
 
-/** Load the unstaged patch for the entire working tree (status-panel overview). */
-export async function loadFullUnstagedDiff(root: string, budget: DiffViewBudget, context?: number) {
+/** Optional trailing pathspecs: scope a bulk diff to a subtree in ONE spawn
+ *  (a per-file loop over a big directory floods the process table). */
+function pathspecArgs(paths?: readonly string[]) {
+  return paths && paths.length > 0 ? ["--", ...paths] : [];
+}
+
+/** Load the unstaged patch for the whole tree (or `paths` subtrees). */
+export async function loadFullUnstagedDiff(
+  root: string,
+  budget: DiffViewBudget,
+  context?: number,
+  paths?: readonly string[],
+) {
   // --diff-filter=u excludes unmerged paths: their combined `diff --cc` output
   // would mis-parse; the caller renders conflicts via loadConflictedFileDiff.
   const patch = await runGitText(
-    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--diff-filter=u"],
+    [
+      ...DIFF_PREFIX_ARGS,
+      ...DIFF_BASE_ARGS,
+      ...contextArgs(context),
+      "--diff-filter=u",
+      ...pathspecArgs(paths),
+    ],
     { cwd: root },
   );
   return patchToDiffFiles(patch, "worktree:unstaged", budget);
 }
 
-/** Load the staged patch for the entire working tree (status-panel overview). */
-export async function loadFullStagedDiff(root: string, budget: DiffViewBudget, context?: number) {
+/** Load the staged patch for the whole tree (or `paths` subtrees). */
+export async function loadFullStagedDiff(
+  root: string,
+  budget: DiffViewBudget,
+  context?: number,
+  paths?: readonly string[],
+) {
   const patch = await runGitText(
-    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--staged"],
+    [
+      ...DIFF_PREFIX_ARGS,
+      ...DIFF_BASE_ARGS,
+      ...contextArgs(context),
+      "--staged",
+      ...pathspecArgs(paths),
+    ],
     { cwd: root },
   );
   return patchToDiffFiles(patch, "worktree:staged", budget);

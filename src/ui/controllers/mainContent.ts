@@ -48,9 +48,59 @@ export interface MainContentInputs {
   /** Context lines for view diffs (never the staging editor's patches). */
   diffContext?: number;
   selectedFile?: StatusEntry;
+  /** Tree mode: a selected DIRECTORY row (its descendant entries). */
+  selectedDir?: { path: string; entries: StatusEntry[] };
   selectedBranch?: Branch;
   selectedCommit?: Commit;
   selectedStash?: StashEntry;
+}
+
+/**
+ * A selected directory row: the status view's aggregate, scoped to the dir's
+ * descendant entries — same section order (conflicts, unstaged + untracked,
+ * staged), same single sequential budget.
+ */
+async function buildDirContent(
+  root: string,
+  dir: { path: string; entries: StatusEntry[] },
+  diffContext?: number,
+): Promise<MainContent> {
+  const title = `${dir.path}/`;
+  const budget = newDiffViewBudget();
+  // Conflicts (naturally few) and untracked files (capped) load per entry;
+  // tracked changes load as TWO pathspec-scoped bulk spawns — a 400-file
+  // directory must not fan out 400 `git diff` processes on every refresh.
+  const conflictedLists: HunkDiffFile[][] = [];
+  for (const entry of dir.entries.filter((item) => item.isUnmerged)) {
+    conflictedLists.push(await loadConflictedFileDiff(root, entry, budget));
+  }
+  const unstagedLists: HunkDiffFile[][] = [
+    await loadFullUnstagedDiff(root, budget, diffContext, [`${dir.path}/`]),
+  ];
+  const untrackedEntries = dir.entries
+    .filter((entry) => entry.isUntracked)
+    .slice(0, MAX_UNTRACKED_OVERVIEW_FILES);
+  for (const entry of untrackedEntries) {
+    unstagedLists.push(await loadUntrackedFileDiff(root, entry, budget));
+  }
+  const staged = await loadFullStagedDiff(root, budget, diffContext, [`${dir.path}/`]);
+  const sections: DiffSection[] = [];
+  if (conflictedLists.length > 0) {
+    sections.push({
+      label: "Conflicts — resolve markers, then stage",
+      files: conflictedLists.flat(),
+    });
+  }
+  const unstagedAll = unstagedLists.flat();
+  if (unstagedAll.length > 0) {
+    sections.push({ label: "Unstaged changes", files: unstagedAll });
+  }
+  if (staged.length > 0) {
+    sections.push({ label: "Staged changes", files: staged });
+  }
+  return sections.length > 0
+    ? { kind: "diff", title, sections, truncation: viewTruncation(budget) ?? undefined }
+    : { kind: "empty", title, message: "no changes to show" };
 }
 
 /**
@@ -107,6 +157,9 @@ export async function buildMainContent(
     }
 
     case "files": {
+      if (inputs.selectedDir) {
+        return buildDirContent(root, inputs.selectedDir, inputs.diffContext);
+      }
       const entry = inputs.selectedFile;
       if (!entry) {
         return {

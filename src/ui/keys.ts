@@ -281,6 +281,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "files.discard", keys: [ch("d")], label: "discard" },
       { id: "files.stash", keys: [ch("s")], label: "stash" },
       { id: "files.editHunks", keys: [sp("enter")], label: "edit hunks" },
+      // lazygit's toggle key. Enter doubles as expand/collapse on directory
+      // rows (the shell branches on the selected row's kind).
+      { id: "files.toggleTree", keys: [ch("`")], label: "tree view", footer: false },
     ],
 
     branches: [

@@ -27,6 +27,8 @@ export interface ChunkConfig {
   confirmOnQuit?: boolean;
   /** Stop painting neutral surfaces so terminal transparency shows through. */
   transparentBackground?: boolean;
+  /** Files panel as a collapsible directory tree instead of flat paths. */
+  fileTree?: boolean;
   /**
    * Keybinding overrides: binding id → lazygit-style key notation, e.g.
    * {"files.stage": "x", "global.quit": "<c-q>", "files.stash": "<disabled>"}.
@@ -89,6 +91,7 @@ export async function loadConfig(): Promise<ChunkConfig> {
     confirmOnQuit: typeof raw.confirmOnQuit === "boolean" ? raw.confirmOnQuit : undefined,
     transparentBackground:
       typeof raw.transparentBackground === "boolean" ? raw.transparentBackground : undefined,
+    fileTree: typeof raw.fileTree === "boolean" ? raw.fileTree : undefined,
     keys: parseKeysSection(raw.keys),
   };
 }

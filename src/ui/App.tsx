@@ -28,6 +28,7 @@ import {
 import { configFileIsParseable, openConfigInEditor } from "./lib/configEditor";
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
+import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
 import {
   filterPanelItems,
   INITIAL_SELECTION,
@@ -159,6 +160,7 @@ export function App({
   initialScrollSpeed = DEFAULT_SCROLL_SPEED,
   initialConfirmOnQuit = false,
   initialTransparentBackground = false,
+  initialFileTree = false,
   keyOverrides: initialKeyOverrides = {},
   onQuit,
 }: {
@@ -181,6 +183,8 @@ export function App({
   initialConfirmOnQuit?: boolean;
   /** Stop painting neutral surfaces (terminal transparency shows through). */
   initialTransparentBackground?: boolean;
+  /** Files panel as a collapsible directory tree instead of flat paths. */
+  initialFileTree?: boolean;
   /** Validated key overrides from config.json (the recorder edits them live). */
   keyOverrides?: Record<string, string>;
   onQuit: () => void;
@@ -310,6 +314,7 @@ export function App({
       scrollSpeed: initialScrollSpeed,
       confirmOnQuit: initialConfirmOnQuit,
       transparentBackground: initialTransparentBackground,
+      fileTree: initialFileTree,
     },
     Object.keys(keyOverrides),
     reportError,
@@ -405,28 +410,63 @@ export function App({
     return watchRepo(repo.root, repo.gitDir, repo.commonDir, bumpRefresh, setWatchWarning);
   }, [repo.root, repo.gitDir, repo.commonDir, bumpRefresh]);
 
-  // After a refresh reshuffles a list, keep the same item selected (identity
-  // keys live in the panel registry); restoreSelection returns `current` when
-  // nothing moved so React can bail out. The previous lists are snapshotted
-  // inside this same effect — a separate every-render snapshot effect would run
-  // first on the render where the lists changed and capture post-change data,
-  // silently retargeting the selection (and destructive keys).
-  const panelItems: PanelItems = useMemo(
-    () => ({ files, branches, commits, stash: stashes }),
-    [files, branches, commits, stashes],
-  );
-
   // `/` filters: one live query per panel, narrowing as the user types. All
   // selection machinery below operates on the NARROWED lists, so every action
   // (stage, checkout, drop…) targets exactly what the user sees. A watcher
   // refresh recomputes visibleItems with the same query, so filters survive it.
   const [panelFilters, setPanelFilters] = useState<PanelFilters>(NO_FILTERS);
   const [filterEditing, setFilterEditing] = useState<ListPanelId | null>(null);
+
+  // Files-panel tree view: which dirs are folded (session state, like
+  // lazygit); rows are DERIVED fresh from entries + this set every render, so
+  // a status refresh can never desync the tree. An active `/` filter flattens
+  // the rows — dir rows never meet a query.
+  const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(() => new Set());
+  /** Collapse folds the row's path; expand clears EVERY path the row
+   *  represents (a compressed row may be folded via a stale prefix from an
+   *  earlier tree shape — deleting only the final path would leave the fold
+   *  stuck on). */
+  const toggleDirCollapse = useCallback(
+    (dir: { path: string; collapsed: boolean; chain: string[] }) => {
+      setCollapsedDirs((current) => {
+        const next = new Set(current);
+        if (dir.collapsed) {
+          for (const prefix of dir.chain) {
+            next.delete(prefix);
+          }
+        } else {
+          next.add(dir.path);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+  const fileRows = useMemo(() => {
+    const treeActive = settings.fileTree.value && panelFilters.files.trim() === "";
+    return treeActive
+      ? buildFileTreeRows(files, {
+          collapsedDirs,
+          statsOf: (entry) => status?.statsByPath.get(entry.path),
+        })
+      : flatFileRows(files);
+  }, [files, settings.fileTree.value, panelFilters.files, collapsedDirs, status]);
+
+  const panelItems: PanelItems = useMemo(
+    () => ({ files: fileRows, branches, commits, stash: stashes }),
+    [fileRows, branches, commits, stashes],
+  );
   const visibleItems = useMemo(
     () => filterPanelItems(panelItems, panelFilters),
     [panelItems, panelFilters],
   );
 
+  // After a refresh reshuffles a list, keep the same item selected (identity
+  // keys live in the panel registry); restoreSelection returns `current` when
+  // nothing moved so React can bail out. The previous lists are snapshotted
+  // inside this same effect — a separate every-render snapshot effect would run
+  // first on the render where the lists changed and capture post-change data,
+  // silently retargeting the selection (and destructive keys).
   const previousItemsRef = useRef(visibleItems);
   useEffect(() => {
     const previous = previousItemsRef.current;
@@ -434,7 +474,9 @@ export function App({
     setSelection((current) => restoreSelection(current, previous, visibleItems));
   }, [visibleItems]);
 
-  const selectedFile = visibleItems.files[selection.files];
+  const selectedFileRow = visibleItems.files[selection.files];
+  const selectedFile = selectedFileRow?.kind === "file" ? selectedFileRow.item : undefined;
+  const selectedDir = selectedFileRow?.kind === "dir" ? selectedFileRow : undefined;
   const selectedBranch = visibleItems.branches[selection.branches];
   const selectedCommit = visibleItems.commits[selection.commits];
   const selectedStash = visibleItems.stash[selection.stash];
@@ -789,8 +831,15 @@ export function App({
 
   const fileActions = useFileActions(ctx, {
     selectedEntry: () => selectedFile,
+    selectedDirEntries: () => selectedDir?.items,
     files: () => files,
-    visibleFiles: () => visibleItems.files,
+    // Entries the user can SEE: file rows, plus everything folded under a
+    // COLLAPSED dir row (collapse is presentation, not narrowing; expanded
+    // dirs contribute nothing — their descendants are already file rows).
+    visibleFiles: () =>
+      visibleItems.files.flatMap((row) =>
+        row.kind === "file" ? [row.item] : row.collapsed ? row.items : [],
+      ),
     filesFiltered: () => panelFilters.files !== "",
   });
 
@@ -829,6 +878,7 @@ export function App({
           statusLoaded: status !== null,
           diffContext,
           selectedFile,
+          selectedDir: selectedDir && { path: selectedDir.path, entries: selectedDir.items },
           selectedBranch,
           selectedCommit,
           selectedStash,
@@ -858,6 +908,7 @@ export function App({
     selectedFile?.path,
     selectedFile?.index,
     selectedFile?.worktree,
+    selectedDir?.path,
     selectedBranch?.name,
     selectedCommit?.hash,
     selectedStash?.ref,
@@ -911,6 +962,24 @@ export function App({
       ReturnType<typeof make>
     >;
   }, [focusPanel]);
+
+  // Files rows need their own click handler: a click on a DIRECTORY row also
+  // expands/collapses it (the VS Code gesture). Identity changes with the
+  // rows, which is free — a rows change re-renders the panel anyway.
+  const filesRowClick = useCallback(
+    (index: number) => {
+      if (stagingOpenRef.current) {
+        return;
+      }
+      focusPanel("files");
+      const row = visibleItems.files[index];
+      if (row?.kind === "dir") {
+        toggleDirCollapse(row);
+      }
+      setSelection((current) => ({ ...current, files: index }));
+    },
+    [focusPanel, visibleItems.files, toggleDirCollapse],
+  );
 
   // Per-panel filter onInput handlers, created once: filter state reaches the
   // memoized panels as primitives, so an unchanged panel never re-renders.
@@ -1016,8 +1085,12 @@ export function App({
     "files.editHunks": () => {
       if (selectedFile) {
         void staging.enterStaging(selectedFile);
+      } else if (selectedDir) {
+        // Enter on a directory row expands/collapses it.
+        toggleDirCollapse(selectedDir);
       }
     },
+    "files.toggleTree": () => settings.toggleFileTree(),
     "log.pick": () => {
       if (mainContent.kind === "log") {
         // The ref, not the render-derived row: a move batched into the same
@@ -1552,7 +1625,7 @@ export function App({
               theme={theme}
               width={sidebarWidth}
               onFocus={panelCallbacks.files.onFocus}
-              onSelect={panelCallbacks.files.onSelect}
+              onSelect={filesRowClick}
             />
             <BranchesPanel
               focused={focus === "branches"}

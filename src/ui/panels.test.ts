@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Commit, StatusEntry } from "../core/types";
+import { flatFileRows } from "./lib/fileTree";
 import { filterPanelItems, NO_FILTERS, type PanelItems } from "./panels";
 
 const entry = (path: string): StatusEntry => ({
@@ -18,7 +19,8 @@ const commit = (shortHash: string, subject: string): Commit => ({
 });
 
 const items: PanelItems = {
-  files: [entry("src/App.tsx"), entry("src/core/patch.ts"), entry("notes.txt")],
+  // Flat rows: what the files panel holds whenever a filter is in play.
+  files: flatFileRows([entry("src/App.tsx"), entry("src/core/patch.ts"), entry("notes.txt")]),
   branches: [],
   commits: [commit("abc1234", "fix the parser"), commit("def5678", "add filtering")],
   stash: [],

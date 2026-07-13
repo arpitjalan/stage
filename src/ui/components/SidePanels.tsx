@@ -1,14 +1,7 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
-import type {
-  Branch,
-  Commit,
-  RepoActivity,
-  StashEntry,
-  StatusEntry,
-  StatusModel,
-} from "../../core/types";
-import { PANEL_DEFS, type ListPanelId, type PanelItems } from "../panels";
+import type { Branch, Commit, RepoActivity, StashEntry, StatusModel } from "../../core/types";
+import { PANEL_DEFS, type FileRow, type ListPanelId, type PanelItems } from "../panels";
 import type { ChunkTheme } from "../theme";
 import { Panel, PanelMessage, SelectableList } from "./Panel";
 
@@ -237,16 +230,17 @@ function ListPanelComponent<Id extends ListPanelId>({
 }
 const ListPanel = ListPanelComponent;
 
-/** [2] Files — the working-tree entries with hunk-style +/- stats. */
+/** [2] Files — working-tree rows (flat paths or a collapsible dir tree) with
+ *  hunk-style +/- stats; dir rows show the aggregate of their descendants. */
 function FilesPanelComponent({
   status,
   ...props
-}: ListPanelProps<StatusEntry> & { status: StatusModel | null }) {
+}: ListPanelProps<FileRow> & { status: StatusModel | null }) {
   const { items, theme, width } = props;
   const textWidth = Math.max(1, width - 2);
   const { statsTexts, statsWidth } = useMemo(() => {
-    const texts = items.map((entry) => {
-      const stats = status?.statsByPath.get(entry.path);
+    const texts = items.map((row) => {
+      const stats = row.kind === "dir" ? row.stats : status?.statsByPath.get(row.path);
       if (!stats || (stats.additions === 0 && stats.deletions === 0)) {
         return { plus: "", minus: "" };
       }
@@ -267,35 +261,60 @@ function FilesPanelComponent({
   }, [items, status]);
 
   const renderFileRow = useCallback(
-    (entry: StatusEntry, _selected: boolean, index: number) => {
+    (row: FileRow, _selected: boolean, index: number) => {
       const stats = statsTexts[index] ?? { plus: "", minus: "" };
       const statsSection = statsWidth > 0 ? statsWidth + GAP_W : 0;
-      const nameWidth = Math.max(1, textWidth - ROW_MARGIN_W - STATUS_PREFIX_W - statsSection);
+      // Tree depth indents the WHOLE row — status codes travel with their
+      // file, lazygit-style, instead of floating in a fixed left gutter.
+      const indent = "  ".repeat(row.depth);
+      const nameWidth = Math.max(
+        1,
+        textWidth - ROW_MARGIN_W - indent.length - STATUS_PREFIX_W - statsSection,
+      );
+      const statsBox =
+        statsSection > 0 ? (
+          <box
+            style={{
+              width: statsSection,
+              height: 1,
+              flexDirection: "row",
+              justifyContent: "flex-end",
+            }}
+          >
+            <text>
+              {stats.plus ? <span fg={theme.added}>{stats.plus}</span> : null}
+              {stats.plus && stats.minus ? <span> </span> : null}
+              {stats.minus ? <span fg={theme.removed}>{stats.minus}</span> : null}
+            </text>
+          </box>
+        ) : null;
+      if (row.kind === "dir") {
+        // Dir rows spend the status columns on the chevron instead — the pad
+        // width must include them or the stats column drifts 3 cells left.
+        const dirWidth = nameWidth + STATUS_PREFIX_W;
+        const name = `${row.collapsed ? "▸" : "▾"}  ${row.label}/`;
+        return (
+          <>
+            <text>
+              <span>{indent}</span>
+              <span fg={theme.accent}>{padText(fitText(name, dirWidth), dirWidth)}</span>
+            </text>
+            {statsBox}
+          </>
+        );
+      }
+      const entry = row.item;
       const statusText = `${entry.index}${entry.worktree}`;
       return (
         <>
           <text>
+            <span>{indent}</span>
             <span fg={statusCharColor(entry.index, theme)}>{statusText[0]}</span>
             <span fg={statusCharColor(entry.worktree, theme)}>{statusText[1]}</span>
             <span> </span>
-            <span fg={theme.text}>{padText(fitText(entry.path, nameWidth), nameWidth)}</span>
+            <span fg={theme.text}>{padText(fitText(row.label, nameWidth), nameWidth)}</span>
           </text>
-          {statsSection > 0 ? (
-            <box
-              style={{
-                width: statsSection,
-                height: 1,
-                flexDirection: "row",
-                justifyContent: "flex-end",
-              }}
-            >
-              <text>
-                {stats.plus ? <span fg={theme.added}>{stats.plus}</span> : null}
-                {stats.plus && stats.minus ? <span> </span> : null}
-                {stats.minus ? <span fg={theme.removed}>{stats.minus}</span> : null}
-              </text>
-            </box>
-          ) : null}
+          {statsBox}
         </>
       );
     },

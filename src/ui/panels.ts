@@ -1,6 +1,10 @@
 import type { Branch, Commit, StashEntry, StatusEntry } from "../core/types";
+import { fileRowKey, type FileTreeRow } from "./lib/fileTree";
 import { clampIndex } from "../lib/list";
 import { panelJumpDisplay, PANEL_ORDER, type PanelId } from "./keys";
+
+/** What the files panel lists: file rows (flat mode) or a dir/file tree. */
+export type FileRow = FileTreeRow<StatusEntry>;
 
 /** Panels whose body is a selectable list — everything except Status. */
 export type ListPanelId = Exclude<PanelId, "status">;
@@ -9,7 +13,7 @@ export const LIST_PANEL_ORDER = PANEL_ORDER.filter((id): id is ListPanelId => id
 
 /** The items each list panel holds — the registry's type backbone. */
 export interface PanelItems {
-  files: StatusEntry[];
+  files: FileRow[];
   branches: Branch[];
   commits: Commit[];
   stash: StashEntry[];
@@ -46,8 +50,12 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     title: "Files",
     flexGrow: 4,
     emptyText: "working tree clean",
-    itemKey: (entry) => entry.path,
-    filterText: (entry) => entry.path,
+    // Kind participates: a dir and a file can briefly share a path. The key
+    // is also stable across tree/flat toggles, so the selection survives.
+    itemKey: fileRowKey,
+    // Rows are FLAT whenever a filter is active (the shell builds them that
+    // way), so dir rows never meet a query.
+    filterText: (row) => row.path,
   },
   branches: {
     title: "Branches",

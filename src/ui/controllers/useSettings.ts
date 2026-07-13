@@ -52,7 +52,8 @@ export type SettingsRowId =
   | "diffContext"
   | "scrollSpeed"
   | "confirmOnQuit"
-  | "transparentBackground";
+  | "transparentBackground"
+  | "fileTree";
 
 export interface SettingsRow {
   id: SettingsRowId;
@@ -103,6 +104,7 @@ export interface InitialSettings {
   scrollSpeed: number;
   confirmOnQuit: boolean;
   transparentBackground: boolean;
+  fileTree: boolean;
 }
 
 /**
@@ -142,6 +144,15 @@ export function useSettings(
   const scrollSpeed = useSettingState(initial.scrollSpeed);
   const confirmOnQuit = useSettingState(initial.confirmOnQuit);
   const transparentBackground = useSettingState(initial.transparentBackground);
+  const fileTree = useSettingState(initial.fileTree);
+
+  /** Flip the files-panel tree view and persist — the ` binding and the
+   *  options row share this one write path. */
+  const toggleFileTree = () => {
+    const next = !fileTree.ref.current;
+    fileTree.set(next);
+    void saveConfig({ fileTree: next }).catch(onSaveError);
+  };
 
   // The theme-tab PREVIEW never lands here: the shell derives it from the
   // modal cursor at render time (so it can't desync under batched keys and
@@ -197,6 +208,7 @@ export function useSettings(
     scrollSpeed.set(config.scrollSpeed ?? DEFAULT_SCROLL_SPEED);
     confirmOnQuit.set(config.confirmOnQuit ?? false);
     transparentBackground.set(config.transparentBackground ?? false);
+    fileTree.set(config.fileTree ?? false);
   };
 
   // The single source for the options-tab rows this render: the modal renders
@@ -230,6 +242,7 @@ export function useSettings(
       label: "Transparency",
       value: transparentBackground.value ? "on" : "off",
     },
+    { id: "fileTree", label: "File tree", value: fileTree.value ? "on" : "off" },
   ];
 
   // Keys-tab rows: EVERY binding with its LIVE display (bindingDisplayById —
@@ -293,6 +306,8 @@ export function useSettings(
       const next = !transparentBackground.ref.current;
       transparentBackground.set(next);
       void saveConfig({ transparentBackground: next }).catch(onSaveError);
+    } else if (row.id === "fileTree") {
+      toggleFileTree();
     }
   };
 
@@ -314,6 +329,8 @@ export function useSettings(
     scrollSpeed,
     confirmOnQuit,
     transparentBackground,
+    fileTree,
+    toggleFileTree,
     optionsRows,
     keysRows,
     cycle,
