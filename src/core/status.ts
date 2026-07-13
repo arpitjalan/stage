@@ -125,7 +125,7 @@ function splitFields(token: string, count: number) {
 }
 
 /** Parse `git diff --numstat -z` output into per-path add/delete counts. */
-function parseNumstat(raw: string, into: Map<string, FileStats>) {
+export function parseNumstat(raw: string, into: Map<string, FileStats>) {
   // -z numstat: "<adds>\t<dels>\t<path>\0" or for renames "<adds>\t<dels>\t\0<old>\0<new>\0".
   const tokens = raw.split("\0");
   for (let index = 0; index < tokens.length; index += 1) {

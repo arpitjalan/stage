@@ -3,7 +3,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { listRepoFiles, readBlobAt, readStageBlob, readWorktreeFile } from "./blob";
+import { listRepoFiles, listTreeFiles, readBlobAt, readStageBlob, readWorktreeFile } from "./blob";
 
 let root: string;
 const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
@@ -72,6 +72,28 @@ describe("listRepoFiles against real git", () => {
     }
     const files = await listRepoFiles(root);
     expect(files.filter((file) => file === "c.txt")).toEqual(["c.txt"]);
+  });
+});
+
+describe("listTreeFiles against real git", () => {
+  test("lists the tree AT the rev — later files absent, sinced-deleted present", async () => {
+    write("old.txt", "x\n");
+    write("sub/keep.ts", "x\n");
+    git("add -A");
+    git('commit -qm "first"');
+    const first = git("rev-parse HEAD").trim();
+    fs.rmSync(path.join(root, "old.txt"));
+    write("later.txt", "x\n");
+    git("add -A");
+    git('commit -qm "second"');
+
+    const atFirst = await listTreeFiles(root, first);
+    expect(atFirst.sort()).toEqual(["old.txt", "sub/keep.ts"]);
+    const atHead = await listTreeFiles(root, "HEAD");
+    expect(atHead.sort()).toEqual(["later.txt", "sub/keep.ts"]);
+    // Branch names are revs too; bad revs list empty (no stderr matching).
+    expect((await listTreeFiles(root, "main")).sort()).toEqual(["later.txt", "sub/keep.ts"]);
+    expect(await listTreeFiles(root, "no-such-rev")).toEqual([]);
   });
 });
 

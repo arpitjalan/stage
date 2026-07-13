@@ -1,0 +1,184 @@
+/**
+ * The explorer's REVISION LENS: `t` on a commit (commits panel or branch
+ * log) or a branch pins the explorer to that rev — tree via ls-tree, file
+ * content via readBlobAt, decorations = what the commit touched / how the
+ * branch diverges from HEAD. v flips to the rev's diff slice; esc peels
+ * back to the worktree explorer.
+ */
+
+import { afterEach, expect, test } from "bun:test";
+import { createFixtureRepo, launchApp, type AppHarness } from "./harness";
+
+let harness: AppHarness | null = null;
+
+afterEach(() => {
+  harness?.dispose();
+  harness = null;
+});
+
+/** Two commits: first adds a.txt + stay.txt + sub/b.txt; second edits a.txt
+ *  and DELETES sub/b.txt (stay.txt untouched). Worktree adds new.txt. */
+function seedHistoryRepo() {
+  const repo = createFixtureRepo();
+  repo.write("a.txt", "one\n");
+  repo.write("stay.txt", "keep\n");
+  repo.write("sub/b.txt", "b\n");
+  repo.git("add -A");
+  repo.git('commit -qm "first"');
+  repo.write("a.txt", "one\ntwo\n");
+  repo.git("rm -q sub/b.txt");
+  repo.git("add a.txt");
+  repo.git('commit -qm "second"');
+  repo.write("new.txt", "untracked\n");
+  return repo;
+}
+
+test("t on a commit pins the explorer to that rev; esc peels back to the worktree", async () => {
+  const repo = seedHistoryRepo();
+  const firstShort = repo.git("rev-parse --short HEAD~1").trim();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("new.txt"); // data loaded
+
+  await harness.press("4"); // commits panel: rows second(0), first(1)
+  await harness.waitForText("first");
+  expect(harness.screen()).toContain("t browse tree"); // footer advertises it
+  await harness.press("j");
+  await harness.press("t");
+  // Wait on the TREE, not the title — the listing loads async behind it.
+  const lens = await harness.waitForText("▸  sub/");
+  // The tree AT the first commit: sub/ exists (b.txt not yet deleted),
+  // new.txt (untracked, worktree-only) does not.
+  expect(lens).toContain(`Explorer @ ${firstShort}`);
+  expect(lens).not.toContain("new.txt");
+
+  // a.txt at that rev, DEFAULT view: the rev's change rendered in place
+  // (the root commit added it — all-added, fileView chrome so no @@).
+  await harness.press("j"); // rows: sub/(0), a.txt(1), stay.txt(2)
+  await harness.waitForText(`a.txt @ ${firstShort}`);
+  const inPlace = await harness.waitForText("one");
+  expect(inPlace).not.toContain("two"); // the second commit's edit
+  expect(inPlace).not.toContain("@@"); // changes-in-place, not a hunk view
+
+  // v: the compact diff slice (hunk chrome visible).
+  await harness.press("v");
+  await harness.waitForText("@@ -0,0 +1 @@");
+
+  // esc peels: diff slice → file view → lens off (worktree explorer).
+  await harness.press("ESCAPE");
+  await harness.waitForGone("@@ -0,0 +1 @@");
+  await harness.press("ESCAPE");
+  await harness.waitForText(".? new.txt"); // worktree rows are back…
+  await harness.waitForGone(`@ ${firstShort}`); // …and the pane catches up async
+  expect(harness.screen()).toContain("[6] Explorer");
+});
+
+test("a commit lens decorates exactly what the commit touched", async () => {
+  const repo = seedHistoryRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("new.txt");
+
+  await harness.press("4");
+  await harness.waitForText("second");
+  await harness.press("t"); // HEAD commit: edited a.txt (+1), deleted sub/b.txt
+  const lens = await harness.waitForText("   a.txt"); // tree row, loaded
+  expect(lens).toContain("Explorer @ ");
+  // a.txt decorated with the commit's own stats; sub/ gone from this tree.
+  expect(lens).toContain("+1");
+  expect(lens).not.toContain("▸  sub/");
+
+  // The touched file's DEFAULT view renders the commit's edit in place…
+  await harness.waitForText("a.txt @ "); // selection 0 = a.txt
+  const touched = await harness.waitForText("two"); // the added line
+  expect(touched).toContain("one"); // …inside the whole file
+  // …while an UNTOUCHED file falls through to plain content.
+  await harness.press("j"); // stay.txt
+  await harness.waitForText("stay.txt @ ");
+  await harness.waitForText("keep");
+});
+
+test("t on a branch browses its tree with divergence-from-HEAD decorations", async () => {
+  const repo = seedHistoryRepo();
+  repo.git("checkout -qb side");
+  repo.write("a.txt", "one\ntwo\nside\n");
+  repo.write("side-only.txt", "s\n");
+  repo.git("add -A"); // swallows seed's untracked new.txt into side's commit
+  repo.git('commit -qm "side work"');
+  repo.git("checkout -q main");
+  repo.write("marker.txt", "untracked on main\n"); // fresh data-loaded needle
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("marker.txt");
+
+  await harness.press("3"); // branches: * main first, side below
+  await harness.waitForText("side");
+  await harness.press("j");
+  await harness.press("t");
+  const lens = await harness.waitForText("side-only.txt"); // tree row, loaded
+  expect(lens).toContain("Explorer @ side");
+  expect(lens).toContain("+1"); // a.txt diverges from HEAD by one line
+
+  // Content at the branch, no checkout.
+  await harness.press("G"); // rows: side-only.txt? dirs none; a.txt, side-only.txt
+  await harness.waitForText("@ side");
+  const content = harness.screen();
+  expect(content).toContain("side"); // branch content visible somewhere real
+  expect(repo.git("branch --show-current").trim()).toBe("main"); // untouched
+});
+
+test("`/` inside a lens flattens the REV paths; deleting the lensed branch drops the lens", async () => {
+  const repo = seedHistoryRepo();
+  // A MERGED branch (an ancestor commit): plain delete succeeds, and its
+  // tree still contains sub/b.txt (deleted later on main) for the filter.
+  repo.git("branch doomed HEAD~1");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("new.txt");
+
+  await harness.press("3");
+  await harness.waitForText("doomed");
+  // Same-second commits make the -committerdate order a nondeterministic
+  // tie: select the branch by FILTER, not by position.
+  await harness.press("/");
+  await harness.type("doomed");
+  await harness.waitForText("1/1");
+  await harness.press("RETURN"); // keep the filter; selection = doomed
+  await harness.press("t");
+  await harness.waitForText("▸  sub/"); // lens loaded: the OLD tree
+
+  // Filter flattens to the REV's full paths.
+  await harness.press("/");
+  await harness.type("b.txt");
+  const narrowed = await harness.waitForText("1/1");
+  expect(narrowed).toContain("sub/b.txt"); // flat full path, not ▸ sub/
+  await harness.press("ESCAPE"); // esc while editing clears the filter…
+  // …and MUST be awaited via its observable: a key sent inside the parser's
+  // escape-disambiguation window merges into an alt-chord and both vanish.
+  await harness.waitForGone("/b.txt");
+
+  // Delete the branch under the lens: the next refresh must DROP the lens
+  // with a notice, not impersonate an empty repo under a stale title.
+  await harness.press("3");
+  await harness.waitForText("[3] Branches"); // kept filter still narrows to doomed
+  await harness.press("d");
+  await harness.waitForText("Delete branch");
+  await harness.press("y");
+  // The delete bumps a refresh; the lens effect finds the rev unresolvable
+  // and unpins. Poll on the BEHAVIOR (the unpin notice races the delete
+  // action's own notice for the footer, and "doomed" itself lingers in the
+  // main pane's log title until content rebuilds).
+  await harness.press("6");
+  await harness.waitForText(".? new.txt", 150); // worktree rows: lens dropped
+  await harness.waitForGone("Explorer @ doomed", 150);
+});
+
+test("t inside a branch log opens the lens on the cursored commit", async () => {
+  const repo = seedHistoryRepo();
+  const headShort = repo.git("rev-parse --short HEAD").trim();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("new.txt");
+
+  await harness.press("3");
+  await harness.waitForText("* main");
+  await harness.press("RETURN"); // open the branch log
+  await harness.waitForText("recent commits");
+  await harness.press("t"); // cursor starts on the newest commit
+  await harness.waitForText(`Explorer @ ${headShort}`);
+});

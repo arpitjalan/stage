@@ -28,7 +28,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { runGitBytes, runGitText } from "./gitRunner";
+import { runGit, runGitBytes, runGitText } from "./gitRunner";
 
 /** Refuse to load blobs past this size (the windowed viewer caps rows, but
  *  the JS-side string would still hold the whole file). */
@@ -144,4 +144,29 @@ export async function listRepoFiles(root: string): Promise<string[]> {
     { cwd: root },
   );
   return [...new Set(output.split("\0").filter((entry) => entry !== ""))];
+}
+
+/** Whether a rev still names a commit — the lens's liveness probe (a branch
+ *  lens keys on a MUTABLE name; deleting/renaming the branch must drop the
+ *  lens, not impersonate an empty repo). Plumbing exit code, no prose. */
+export async function revExists(root: string, rev: string): Promise<boolean> {
+  const result = await runGit(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], {
+    cwd: root,
+    acceptExitCodes: [0, 1],
+  });
+  return result.exitCode === 0;
+}
+
+/**
+ * Every file in the TREE at a revision (commit, branch, tag) — the explorer's
+ * revision lens. Same failure convention as the blob reads: a bad rev lists
+ * as empty rather than matching stderr prose.
+ */
+export async function listTreeFiles(root: string, rev: string): Promise<string[]> {
+  try {
+    const output = await runGitText(["ls-tree", "-r", "--name-only", "-z", rev], { cwd: root });
+    return output.split("\0").filter((entry) => entry !== "");
+  } catch {
+    return [];
+  }
 }

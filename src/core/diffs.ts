@@ -1,6 +1,7 @@
 import { getFiletypeFromFileName } from "@pierre/diffs";
 import { createHunkDiffFilesFromPatch, type HunkDiffFile } from "../hunkdiff/opentui";
 import { DIFF_PREFIX_ARGS, runGitText } from "./gitRunner";
+import { parseNumstat } from "./status";
 import type { StatusEntry } from "./types";
 
 /**
@@ -337,6 +338,96 @@ export async function loadUnstagedFileDiff(
 
 /** Context large enough that every hunk spans the whole file. */
 export const FULL_FILE_CONTEXT = 999_999;
+
+/**
+ * What one revision lens should DECORATE: per-file +/- stats. A commit lens
+ * (base undefined) shows what the commit itself touched — diff-tree with
+ * --root handles the initial commit; merge commits emit nothing without -c,
+ * so a merge lens renders an undecorated tree (accepted). A branch lens
+ * (base "HEAD") shows what the branch CARRIES over the merge base — the
+ * three-dot range, NOT a two-endpoint diff: against a branch that is merely
+ * BEHIND, a two-endpoint diff would paint every file HEAD advanced as
+ * deletions the branch never made. No merge base (unrelated histories) =
+ * an undecorated tree.
+ */
+export async function loadRevStats(
+  root: string,
+  rev: string,
+  base?: string,
+): Promise<Map<string, { additions: number; deletions: number }>> {
+  const stats = new Map<string, { additions: number; deletions: number }>();
+  try {
+    const raw = base
+      ? await runGitText(["diff", "--numstat", "--no-renames", "-z", `${base}...${rev}`], {
+          cwd: root,
+        })
+      : await runGitText(["diff-tree", "-r", "--root", "--numstat", "--no-renames", "-z", rev], {
+          cwd: root,
+        });
+    // diff-tree prefixes its output with the rev id token; parseNumstat
+    // skips tokens without the adds/dels shape, so it is harmless.
+    parseNumstat(raw, stats);
+  } catch {
+    // Bad rev: an undecorated tree, same convention as the blob reads.
+  }
+  return stats;
+}
+
+/**
+ * One file's (or directory's, via a trailing-slash pathspec) slice of a
+ * revision lens diff: what the COMMIT changed there (base undefined,
+ * diff-tree --root), or how the BRANCH differs from the checkout there.
+ * Empty when the rev didn't touch the path.
+ */
+export async function loadRevSliceDiff(
+  root: string,
+  rev: string,
+  base: string | undefined,
+  pathspec: string,
+  budget: DiffViewBudget,
+  context?: number,
+): Promise<HunkDiffFile[]> {
+  try {
+    // Branch slices: merge-base semantics (see loadRevStats) and NO rename
+    // detection — the decorations are rename-free, and a dir slice finding
+    // an intra-dir rename would disagree with the tree's own numbers.
+    const patch = base
+      ? await runGitText(
+          [
+            ...DIFF_PREFIX_ARGS,
+            "diff",
+            "--no-ext-diff",
+            "--no-color",
+            "--no-renames",
+            ...contextArgs(context),
+            `${base}...${rev}`,
+            "--",
+            pathspec,
+          ],
+          { cwd: root },
+        )
+      : await runGitText(
+          [
+            ...DIFF_PREFIX_ARGS,
+            "diff-tree",
+            "-r",
+            "-p",
+            "--root",
+            "--no-commit-id",
+            "--no-ext-diff",
+            "--no-color",
+            ...contextArgs(context),
+            rev,
+            "--",
+            pathspec,
+          ],
+          { cwd: root },
+        );
+    return patchToDiffFiles(patch, `revslice:${rev}:${pathspec}`, budget);
+  } catch {
+    return [];
+  }
+}
 
 /**
  * One file's HEAD→worktree diff (staged + unstaged merged) with the WHOLE

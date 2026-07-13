@@ -7,13 +7,16 @@ import { GitError } from "../core/gitRunner";
 import { abortOperation, canContinueOperation, continueOperation } from "../core/mutations";
 import { readRepoActivity } from "../core/repo";
 import { loadStashes } from "../core/stash";
+import { loadRevStats } from "../core/diffs";
 import { loadStatus, sortStatusEntries, statusCounts } from "../core/status";
 import type {
   Branch,
   Commit,
+  FileStats,
   RepoActivity,
   RepoInfo,
   StashEntry,
+  StatusEntry,
   StatusModel,
 } from "../core/types";
 import {
@@ -28,7 +31,7 @@ import {
 import { configFileIsParseable, openConfigInEditor } from "./lib/configEditor";
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
-import { listRepoFiles } from "../core/blob";
+import { listRepoFiles, listTreeFiles, revExists } from "../core/blob";
 import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
 import {
   filterPanelItems,
@@ -492,24 +495,98 @@ export function App({
   );
   // Explorer main-pane default is file view; v flips a changed file to diff.
   const [explorerViewMode, setExplorerViewMode] = useState<"file" | "diff">("file");
+  // The revision lens: the explorer pinned to a commit or branch tree.
+  // base undefined = a commit lens (decorate what the commit touched);
+  // base "HEAD" = a branch lens (decorate divergence from the checkout).
+  const [explorerRev, setExplorerRev] = useState<{
+    rev: string;
+    label: string;
+    base?: string;
+  } | null>(null);
+  const [revListing, setRevListing] = useState<{
+    /** The rev these results belong to: consumers treat a mismatch as
+     *  still-loading, so switching lenses can never show the OLD tree under
+     *  the NEW title. */
+    rev: string;
+    paths: string[];
+    stats: Map<string, FileStats>;
+  } | null>(null);
+  useEffect(() => {
+    if (!explorerRev) {
+      setRevListing(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const [paths, stats] = await Promise.all([
+        listTreeFiles(repo.root, explorerRev.rev),
+        loadRevStats(repo.root, explorerRev.rev, explorerRev.base),
+      ]);
+      if (cancelled) {
+        return;
+      }
+      // A branch lens keys on a MUTABLE name: if the branch was deleted or
+      // renamed, drop the lens with a notice instead of impersonating an
+      // empty repo under a stale title. (Commit lenses key on shas, which
+      // stay resolvable via the reflog for the session.)
+      if (paths.length === 0 && !(await revExists(repo.root, explorerRev.rev))) {
+        if (!cancelled) {
+          setExplorerRev(null);
+          showNotice(`${explorerRev.label} no longer exists — explorer back to worktree`);
+        }
+        return;
+      }
+      if (!cancelled) {
+        setRevListing({ rev: explorerRev.rev, paths, stats });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // refreshToken: a branch lens can move (commits land on it); commit
+    // lenses are immutable but the reload is cheap and keeps one code path.
+  }, [explorerRev, repo.root, refreshToken]);
+  // What the panel may USE this render: results for the pinned rev only.
+  const activeRevListing = explorerRev && revListing?.rev === explorerRev.rev ? revListing : null;
+  const openRevLens = (lens: { rev: string; label: string; base?: string }) => {
+    setExplorerRev(lens);
+    setExplorerViewMode("file"); // predictable landing, whatever v did before
+    focusPanel("explorer");
+  };
+  // The stats the explorer decorates with: worktree numstat normally, the
+  // lens's own stats (commit touches / branch divergence) when pinned.
+  const explorerStats = explorerRev ? (activeRevListing?.stats ?? undefined) : status?.statsByPath;
   const explorerRows = useMemo(() => {
-    const changed = new Map(files.map((entry) => [entry.path, entry]));
-    const listed = new Set(repoPaths);
-    const entries = repoPaths.map(
-      (path) =>
-        changed.get(path) ?? {
-          path,
-          index: ".",
-          worktree: ".",
-          isUntracked: false,
-          isUnmerged: false,
-        },
-    );
-    // Both listings load in one refresh, but a change can land between the
-    // two spawns — a changed entry missing from ls-files must still show.
-    for (const entry of files) {
-      if (!listed.has(entry.path)) {
-        entries.push(entry);
+    let entries: StatusEntry[];
+    if (explorerRev) {
+      // At a rev everything is a plain tree entry; decorations come from
+      // the lens stats, not status codes.
+      entries = (activeRevListing?.paths ?? []).map((path) => ({
+        path,
+        index: ".",
+        worktree: ".",
+        isUntracked: false,
+        isUnmerged: false,
+      }));
+    } else {
+      const changed = new Map(files.map((entry) => [entry.path, entry]));
+      const listed = new Set(repoPaths);
+      entries = repoPaths.map(
+        (path) =>
+          changed.get(path) ?? {
+            path,
+            index: ".",
+            worktree: ".",
+            isUntracked: false,
+            isUnmerged: false,
+          },
+      );
+      // Both listings load in one refresh, but a change can land between the
+      // two spawns — a changed entry missing from ls-files must still show.
+      for (const entry of files) {
+        if (!listed.has(entry.path)) {
+          entries.push(entry);
+        }
       }
     }
     if (panelFilters.explorer.trim() !== "") {
@@ -517,9 +594,17 @@ export function App({
     }
     return buildFileTreeRows(entries, {
       expandedDirs: explorerExpanded,
-      statsOf: (entry) => status?.statsByPath.get(entry.path),
+      statsOf: (entry) => explorerStats?.get(entry.path),
     });
-  }, [repoPaths, files, panelFilters.explorer, explorerExpanded, status]);
+  }, [
+    explorerRev,
+    activeRevListing,
+    repoPaths,
+    files,
+    panelFilters.explorer,
+    explorerExpanded,
+    explorerStats,
+  ]);
 
   const panelItems: PanelItems = useMemo(
     () => ({ files: fileRows, branches, commits, stash: stashes, explorer: explorerRows }),
@@ -959,6 +1044,7 @@ export function App({
             entries: selectedExplorerDir.items,
           },
           explorerViewMode,
+          explorerRev: explorerRev ?? undefined,
           selectedBranch,
           selectedCommit,
           selectedStash,
@@ -995,6 +1081,8 @@ export function App({
     selectedExplorerFile?.worktree,
     selectedExplorerDir?.path,
     explorerViewMode,
+    explorerRev?.rev,
+    explorerRev?.base,
     selectedBranch?.name,
     selectedCommit?.hash,
     selectedStash?.ref,
@@ -1201,6 +1289,33 @@ export function App({
       }
     },
     "explorer.viewFile": () => setExplorerViewMode((mode) => (mode === "file" ? "diff" : "file")),
+    "commits.tree": () => {
+      if (selectedCommit) {
+        openRevLens({ rev: selectedCommit.hash, label: selectedCommit.shortHash });
+      }
+    },
+    "branches.tree": () => {
+      if (selectedBranch) {
+        // Base = the checkout AT PIN TIME (HEAD's sha, from the commits
+        // list): a later checkout must not silently change what the
+        // decorations mean mid-lens. Merge-base semantics live in the
+        // loaders (three-dot), so a merely-behind branch decorates empty
+        // instead of painting HEAD's own advances as deletions.
+        openRevLens({
+          rev: selectedBranch.name,
+          label: selectedBranch.name,
+          base: commits[0]?.hash ?? "HEAD",
+        });
+      }
+    },
+    "log.tree": () => {
+      if (mainContent.kind === "log") {
+        const target = mainContent.commits[resolveLogCursor(logCursorRef.current, mainContent)];
+        if (target) {
+          openRevLens({ rev: target.hash, label: target.shortHash });
+        }
+      }
+    },
     // Same behavior as global.jump; the row exists so the footer names the
     // way back while the git panels' badges are off screen. Resolved against
     // ITS OWN live keys, so overriding global.jump cannot desync it.
@@ -1258,12 +1373,15 @@ export function App({
         setPanelFilters((current) => ({ ...current, [focus]: "" }));
         return;
       }
-      // With no filter to clear, esc drops the panel back to its DEFAULT
-      // view: files out of file view, the explorer out of diff view.
+      // With no filter to clear, esc peels the panel back one layer: files
+      // out of file view; the explorer out of diff view, THEN out of a
+      // revision lens back to the worktree.
       if (focus === "files" && filesViewMode === "file") {
         setFilesViewMode("diff");
       } else if (focus === "explorer" && explorerViewMode === "diff") {
         setExplorerViewMode("file");
+      } else if (focus === "explorer" && explorerRev) {
+        setExplorerRev(null);
       }
     },
 
@@ -1768,7 +1886,9 @@ export function App({
                 filterQuery={panelFilters.explorer}
                 filterEditing={filterEditing === "explorer"}
                 onFilterInput={filterInputHandlers.explorer}
-                status={status}
+                statsByPath={explorerStats}
+                title={explorerRev ? `Explorer @ ${explorerRev.label}` : undefined}
+                loading={explorerRev !== null && activeRevListing === null}
                 theme={theme}
                 width={sidebarWidth}
                 onFocus={panelCallbacks.explorer.onFocus}

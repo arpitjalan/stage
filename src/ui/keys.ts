@@ -258,6 +258,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
 
     log: [
       { id: "log.pick", keys: [sp("space")], label: "cherry-pick" },
+      { id: "log.tree", keys: [ch("t")], label: "browse tree" },
       { id: "log.down", keys: DOWN, label: "move", display: "j/k" },
       { id: "log.up", keys: UP, label: "up", footer: false, help: false },
       { id: "log.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
@@ -299,6 +300,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
 
     branches: [
       { id: "branches.checkout", keys: [sp("space")], label: "checkout" },
+      // The revision lens: the explorer pinned to this branch's tree.
+      { id: "branches.tree", keys: [ch("t")], label: "browse tree" },
       { id: "branches.new", keys: [ch("n")], label: "new" },
       { id: "branches.delete", keys: [ch("d")], label: "delete" },
       { id: "branches.rename", keys: [sh("r")], label: "rename" },
@@ -319,6 +322,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.revert", keys: [ch("v")], label: "revert" },
       { id: "commits.reset", keys: [ch("x")], label: "reset" },
       { id: "commits.yank", keys: [ch("y")], label: "yank sha", footer: false },
+      // The revision lens: the explorer pinned to this commit's tree.
+      { id: "commits.tree", keys: [ch("t")], label: "browse tree" },
     ],
 
     stash: [

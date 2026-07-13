@@ -1,10 +1,12 @@
 import { PANEL_DEFS } from "../panels";
 import type { HunkDiffFile } from "../../hunkdiff/opentui";
-import { readWorktreeFile } from "../../core/blob";
+import { readBlobAt, readWorktreeFile } from "../../core/blob";
 import { loadCommitDetails, loadCommits } from "../../core/commits";
 import {
+  FULL_FILE_CONTEXT,
   fileContentToDiffFiles,
   loadFullContextFileDiff,
+  loadRevSliceDiff,
   loadCommitPatch,
   loadConflictedFileDiff,
   loadFullStagedDiff,
@@ -71,6 +73,10 @@ export interface MainContentInputs {
   selectedExplorerDir?: { path: string; entries: StatusEntry[] };
   /** Explorer main-pane default is "file"; v flips a changed file to "diff". */
   explorerViewMode?: "file" | "diff";
+  /** Explorer revision lens: browse the tree AT this rev. base undefined =
+   *  a commit lens (v shows what the commit changed); base "HEAD" = a
+   *  branch lens (v shows divergence from the checkout). */
+  explorerRev?: { rev: string; label: string; base?: string };
   selectedBranch?: Branch;
   selectedCommit?: Commit;
   selectedStash?: StashEntry;
@@ -194,6 +200,111 @@ async function buildDirContent(
     : { kind: "empty", title, message: "no changes to show" };
 }
 
+/** The explorer under a revision lens: file content AT the rev by default;
+ *  v (or a dir row) shows the rev's diff slice — what the commit changed
+ *  there, or how the branch differs from the checkout there. */
+async function buildRevLensContent(
+  root: string,
+  lens: { rev: string; label: string; base?: string },
+  inputs: MainContentInputs,
+): Promise<MainContent> {
+  const sliceEmptyMessage = lens.base
+    ? "this branch carries no changes here"
+    : "this commit did not touch this";
+  if (inputs.selectedExplorerDir) {
+    const title = `${inputs.selectedExplorerDir.path}/ @ ${lens.label}`;
+    const budget = newDiffViewBudget();
+    const files = await loadRevSliceDiff(
+      root,
+      lens.rev,
+      lens.base,
+      `${inputs.selectedExplorerDir.path}/`,
+      budget,
+      inputs.diffContext,
+    );
+    return files.length > 0
+      ? {
+          kind: "diff",
+          title,
+          sections: [{ files }],
+          truncation: viewTruncation(budget) ?? undefined,
+        }
+      : { kind: "empty", title, message: sliceEmptyMessage };
+  }
+  const entry = inputs.selectedExplorerFile;
+  if (!entry) {
+    return { kind: "empty", title: `Explorer @ ${lens.label}`, message: "no files" };
+  }
+  const title = `${entry.path} @ ${lens.label}`;
+  if (inputs.explorerViewMode === "diff") {
+    const budget = newDiffViewBudget();
+    const files = await loadRevSliceDiff(
+      root,
+      lens.rev,
+      lens.base,
+      entry.path,
+      budget,
+      inputs.diffContext,
+    );
+    return files.length > 0
+      ? {
+          kind: "diff",
+          title,
+          sections: [{ files }],
+          truncation: viewTruncation(budget) ?? undefined,
+        }
+      : { kind: "empty", title, message: sliceEmptyMessage };
+  }
+  // Default: the whole file AT the rev with the rev's changes rendered in
+  // place — the full-context slice, mirroring the worktree explorer (a
+  // plain-content default would make the lens read as a downgrade of the
+  // same gesture). Files the rev didn't touch fall through to plain content.
+  const sliceBudget = newDiffViewBudget();
+  const slice = await loadRevSliceDiff(
+    root,
+    lens.rev,
+    lens.base,
+    entry.path,
+    sliceBudget,
+    FULL_FILE_CONTEXT,
+  );
+  if (slice.some((file) => file.metadata.hunks.length > 0 || file.isBinary)) {
+    return {
+      kind: "diff",
+      title,
+      fileView: true,
+      sections: [{ files: slice }],
+      truncation: viewTruncation(sliceBudget) ?? undefined,
+    };
+  }
+  const read = await readBlobAt(root, lens.rev, entry.path);
+  if (read.kind === "missing") {
+    return { kind: "empty", title, message: "file not found at this revision" };
+  }
+  if (read.kind === "binary") {
+    return { kind: "empty", title, message: `binary file (${formatByteSize(read.size)})` };
+  }
+  if (read.kind === "too-large") {
+    return {
+      kind: "empty",
+      title,
+      message: `file too large to view (${formatByteSize(read.size)})`,
+    };
+  }
+  if (read.text === "") {
+    return { kind: "empty", title, message: "empty file" };
+  }
+  const budget = newDiffViewBudget();
+  const files = fileContentToDiffFiles(entry.path, read.text, budget);
+  return {
+    kind: "diff",
+    title,
+    fileView: true,
+    sections: [{ files }],
+    truncation: viewTruncation(budget) ?? undefined,
+  };
+}
+
 /** One entry's compact diff (the files panel's classic view): untracked =
  *  all-added, conflicted = marker content, else unstaged/staged sections. */
 async function buildEntryDiffContent(
@@ -312,6 +423,10 @@ export async function buildMainContent(
     }
 
     case "explorer": {
+      const lens = inputs.explorerRev;
+      if (lens) {
+        return buildRevLensContent(root, lens, inputs);
+      }
       if (inputs.selectedExplorerDir) {
         return buildDirContent(root, inputs.selectedExplorerDir, inputs.diffContext);
       }

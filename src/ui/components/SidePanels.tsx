@@ -146,6 +146,7 @@ function StatusPanelComponent({
  */
 function ListPanelComponent<Id extends ListPanelId>({
   id,
+  title,
   emptyText,
   focused,
   hotkey,
@@ -161,6 +162,8 @@ function ListPanelComponent<Id extends ListPanelId>({
   renderItem,
 }: {
   id: Id;
+  /** Overrides the registry title (the explorer's revision lens). */
+  title?: string;
   /** Overrides the registry's empty text (Files shows "loading…" pre-status). */
   emptyText?: string;
   focused: boolean;
@@ -186,7 +189,7 @@ function ListPanelComponent<Id extends ListPanelId>({
       hotkey={hotkey}
       position={positionLabel(selectedIndex, items.length)}
       theme={theme}
-      title={def.title}
+      title={title ?? def.title}
       width={width}
       flexGrow={def.flexGrow}
       onFocus={onFocus}
@@ -235,14 +238,16 @@ const ListPanel = ListPanelComponent;
  *  per-row +/- stats with dir aggregates. */
 function useFileRowRenderer(
   items: FileRow[],
-  status: StatusModel | null,
+  /** Per-file +/- decorations: worktree numstat for Files, the lens stats
+   *  (commit touches / branch divergence) for a pinned Explorer. */
+  statsByPath: ReadonlyMap<string, { additions: number; deletions: number }> | undefined,
   theme: ChunkTheme,
   width: number,
 ) {
   const textWidth = Math.max(1, width - 2);
   const { statsTexts, statsWidth } = useMemo(() => {
     const texts = items.map((row) => {
-      const stats = row.kind === "dir" ? row.stats : status?.statsByPath.get(row.path);
+      const stats = row.kind === "dir" ? row.stats : statsByPath?.get(row.path);
       if (!stats || (stats.additions === 0 && stats.deletions === 0)) {
         return { plus: "", minus: "" };
       }
@@ -260,7 +265,7 @@ function useFileRowRenderer(
       ),
     );
     return { statsTexts: texts, statsWidth: widest };
-  }, [items, status]);
+  }, [items, statsByPath]);
 
   return useCallback(
     (row: FileRow, _selected: boolean, index: number) => {
@@ -334,7 +339,12 @@ function FilesPanelComponent({
   status,
   ...props
 }: ListPanelProps<FileRow> & { status: StatusModel | null }) {
-  const renderFileRow = useFileRowRenderer(props.items, status, props.theme, props.width);
+  const renderFileRow = useFileRowRenderer(
+    props.items,
+    status?.statsByPath,
+    props.theme,
+    props.width,
+  );
   return (
     <ListPanel
       {...props}
@@ -347,17 +357,25 @@ function FilesPanelComponent({
 
 /** [6] Explorer — the WHOLE repo as a tree (rendered alone, full sidebar
  *  height); changed files keep their status decorations, clean files render
- *  plain. */
+ *  plain. A pinned revision lens retitles the panel and swaps decorations. */
 function ExplorerPanelComponent({
-  status,
+  statsByPath,
+  title,
+  loading,
   ...props
-}: ListPanelProps<FileRow> & { status: StatusModel | null }) {
-  const renderFileRow = useFileRowRenderer(props.items, status, props.theme, props.width);
+}: ListPanelProps<FileRow> & {
+  statsByPath: ReadonlyMap<string, { additions: number; deletions: number }> | undefined;
+  /** Lens title ("Explorer @ abc1234"); undefined = the registry default. */
+  title?: string;
+  loading?: boolean;
+}) {
+  const renderFileRow = useFileRowRenderer(props.items, statsByPath, props.theme, props.width);
   return (
     <ListPanel
       {...props}
       id="explorer"
-      emptyText={status ? undefined : "loading…"}
+      title={title}
+      emptyText={loading ? "loading…" : undefined}
       renderItem={renderFileRow}
     />
   );

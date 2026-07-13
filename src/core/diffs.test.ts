@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   fileContentToDiffFiles,
+  loadRevSliceDiff,
+  loadRevStats,
   newDiffViewBudget,
   patchRenderCost,
   patchToDiffFiles,
@@ -225,5 +228,111 @@ describe("fileContentToDiffFiles", () => {
     const budget = newDiffViewBudget();
     fileContentToDiffFiles("giant.txt", giant, budget);
     expect(viewTruncation(budget)).not.toBeNull();
+  });
+});
+
+describe("revision lens loaders against real git", () => {
+  const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
+  const write = (rel: string, content: string) => {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const initRepo = () => {
+    git("init -q -b main");
+    git("config user.email t@t");
+    git("config user.name t");
+  };
+
+  test("loadRevStats: a commit's own touches (root commit included)", async () => {
+    initRepo();
+    write("a.txt", "one\n");
+    git("add -A");
+    git('commit -qm "root"');
+    const rootSha = git("rev-parse HEAD").trim();
+    write("a.txt", "one\ntwo\n");
+    write("b.txt", "new\n");
+    git("add -A");
+    git('commit -qm "second"');
+
+    const second = await loadRevStats(root, "HEAD");
+    expect(second.get("a.txt")).toMatchObject({ additions: 1, deletions: 0 });
+    expect(second.get("b.txt")).toMatchObject({ additions: 1 });
+    // The initial commit decorates via --root instead of coming up empty.
+    const first = await loadRevStats(root, rootSha);
+    expect(first.get("a.txt")).toMatchObject({ additions: 1 });
+    expect(await loadRevStats(root, "no-such-rev")).toEqual(new Map());
+  });
+
+  test("loadRevStats with a base: merge-base semantics — a behind branch decorates EMPTY", async () => {
+    initRepo();
+    write("shared.txt", "a\n");
+    git("add -A");
+    git('commit -qm "base"');
+    git("checkout -qb stable"); // stays at base
+    git("checkout -q main");
+    write("shared.txt", "a\nb\nc\n"); // HEAD advances; stable never touched it
+    git('commit -qam "advance"');
+
+    const stats = await loadRevStats(root, "stable", "HEAD");
+    // Two-endpoint diff would report -2 here, painting HEAD's own additions
+    // as deletions the branch never made. Three-dot: nothing to decorate.
+    expect(stats.size).toBe(0);
+  });
+
+  test("loadRevStats with a base: what a diverged branch carries", async () => {
+    initRepo();
+    write("a.txt", "one\n");
+    git("add -A");
+    git('commit -qm "base"');
+    git("checkout -qb side");
+    write("a.txt", "one\nside\n");
+    write("side-only.txt", "x\n");
+    git("add -A");
+    git('commit -qm "side work"');
+    git("checkout -q main");
+
+    const stats = await loadRevStats(root, "side", "HEAD");
+    expect(stats.get("a.txt")).toMatchObject({ additions: 1, deletions: 0 });
+    expect(stats.get("side-only.txt")).toMatchObject({ additions: 1 });
+    expect(stats.has("never-touched")).toBe(false);
+  });
+
+  test("loadRevSliceDiff: a commit's change to one path; empty when untouched", async () => {
+    initRepo();
+    write("a.txt", "one\n");
+    write("sub/b.txt", "b\n");
+    git("add -A");
+    git('commit -qm "root"');
+    write("a.txt", "one\nadded\n");
+    git("add -A");
+    git('commit -qm "edit a"');
+
+    const slice = await loadRevSliceDiff(root, "HEAD", undefined, "a.txt", newDiffViewBudget());
+    expect(slice).toHaveLength(1);
+    expect(slice[0]!.stats).toMatchObject({ additions: 1, deletions: 0 });
+    expect(
+      await loadRevSliceDiff(root, "HEAD", undefined, "sub/b.txt", newDiffViewBudget()),
+    ).toEqual([]);
+    // Directory pathspec: the commit's changes under sub/ (root commit here).
+    const rootSha = git("rev-parse HEAD~1").trim();
+    const dirSlice = await loadRevSliceDiff(root, rootSha, undefined, "sub/", newDiffViewBudget());
+    expect(dirSlice).toHaveLength(1);
+    expect(dirSlice[0]!.path).toBe("sub/b.txt");
+  });
+
+  test("loadRevSliceDiff with a base: the branch's difference at one path", async () => {
+    initRepo();
+    write("a.txt", "one\n");
+    git("add -A");
+    git('commit -qm "base"');
+    git("checkout -qb side");
+    write("a.txt", "one\nside\n");
+    git('commit -qam "side"');
+    git("checkout -q main");
+
+    const slice = await loadRevSliceDiff(root, "side", "HEAD", "a.txt", newDiffViewBudget());
+    expect(slice).toHaveLength(1);
+    expect(slice[0]!.stats).toMatchObject({ additions: 1 });
   });
 });
