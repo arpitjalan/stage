@@ -254,6 +254,38 @@ export function patchToDiffFiles(
   }));
 }
 
+/**
+ * Present FILE CONTENT through the diff renderer: synthesize an all-context
+ * patch (one hunk, every line a context line) so highlighting, wrap, line
+ * numbers, and row windowing come from the existing pipeline with no new
+ * machinery. Content lines are prefixed with " ", so a line that happens to
+ * read "\ No newline at end of file" can never be mistaken for the marker.
+ */
+export function fileContentToDiffFiles(
+  filePath: string,
+  text: string,
+  budget: DiffViewBudget,
+): HunkDiffFile[] {
+  // ESC/BEL become visible symbols BEFORE synthesis: the parser's
+  // normalizePatchText strips terminal-control sequences, and a cross-line
+  // OSC/DCS would delete the NEWLINES inside it — the declared @@ count then
+  // disagrees with the body and the parser throws. (Raw ESC reaching the
+  // terminal would corrupt the display anyway; ␛[31m is the honest render.)
+  const safe = text.replaceAll("\x1b", "␛").replaceAll("\x07", "␇");
+  const lines = safe.split("\n");
+  if (lines[lines.length - 1] === "") {
+    lines.pop(); // trailing newline: not a line of its own
+  }
+  const body = lines.map((line) => ` ${line}`).join("\n");
+  const patch =
+    `diff --git a/${filePath} b/${filePath}\n` +
+    `--- a/${filePath}\n` +
+    `+++ b/${filePath}\n` +
+    `@@ -1,${lines.length} +1,${lines.length} @@\n` +
+    `${body}\n`;
+  return patchToDiffFiles(patch, `file:${filePath}`, budget);
+}
+
 /** Shiki language id for a path (shared by hunkdiff files and the staging editor). */
 export function languageForPath(path: string | undefined) {
   if (!path) {
@@ -301,6 +333,42 @@ export async function loadUnstagedFileDiff(
 ) {
   const patch = await loadRawUnstagedPatch(root, entry.path, context);
   return patchToDiffFiles(patch, `unstaged:${entry.path}`, budget);
+}
+
+/** Context large enough that every hunk spans the whole file. */
+export const FULL_FILE_CONTEXT = 999_999;
+
+/**
+ * One file's HEAD→worktree diff (staged + unstaged merged) with the WHOLE
+ * file as context — the `v` file view: full content, changes rendered in
+ * place. Returns [] when HEAD is unborn or the diff is empty (mode-only
+ * change); the caller falls back to plain content.
+ */
+export async function loadFullContextFileDiff(
+  root: string,
+  entry: StatusEntry,
+  budget: DiffViewBudget,
+) {
+  let patch: string;
+  try {
+    patch = await runGitText(
+      [
+        ...DIFF_PREFIX_ARGS,
+        ...DIFF_BASE_ARGS,
+        ...contextArgs(FULL_FILE_CONTEXT),
+        "HEAD",
+        "--",
+        entry.path,
+      ],
+      { cwd: root },
+    );
+  } catch {
+    // Unborn HEAD (no commits yet) is the realistic cause — `diff HEAD` is a
+    // lock-free read, so index.lock contention can't land here. Rarer repo
+    // corruption is conflated into the same content fallback: accepted.
+    return [];
+  }
+  return patchToDiffFiles(patch, `fileview:${entry.path}`, budget);
 }
 
 /** Load the staged patch for one file (includes both rename sides when needed). */

@@ -281,6 +281,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "files.discard", keys: [ch("d")], label: "discard" },
       { id: "files.stash", keys: [ch("s")], label: "stash" },
       { id: "files.editHunks", keys: [sp("enter")], label: "edit hunks" },
+      // The shell rewrites this label to "view diff" while file view is on
+      // (the table is static; the footer must stay truthful about a toggle).
+      { id: "files.viewFile", keys: [ch("v")], label: "view file" },
       // lazygit's toggle key. Enter doubles as expand/collapse on directory
       // rows (the shell branches on the selected row's kind).
       { id: "files.toggleTree", keys: [ch("`")], label: "tree view", footer: false },
@@ -768,6 +771,8 @@ export function contextChain(state: {
 }
 
 export interface KeyHint {
+  /** The binding id, so the shell can rewrite a MODE toggle's label. */
+  id: string;
   keys: string;
   label: string;
 }
@@ -792,7 +797,7 @@ export function footerHints(chain: KeyContext[]): KeyHint[] {
       if (binding.footer === false || alreadyClaimed) {
         continue;
       }
-      hints.push({ keys: bindingDisplay(binding), label: binding.label });
+      hints.push({ id: binding.id, keys: bindingDisplay(binding), label: binding.label });
     }
   }
   return hints;

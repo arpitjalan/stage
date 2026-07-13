@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  fileContentToDiffFiles,
   newDiffViewBudget,
   patchRenderCost,
   patchToDiffFiles,
@@ -160,5 +161,69 @@ describe("display truncation", () => {
   test("the staging path (budget null) never truncates", () => {
     const files = patchToDiffFiles(bigPatch(3, 10), "test", null);
     expect(files[0]!.stats.additions + files[0]!.stats.deletions).toBe(30);
+  });
+});
+
+describe("fileContentToDiffFiles", () => {
+  /** Context-line count of the single synthesized hunk. */
+  function contextLines(files: ReturnType<typeof fileContentToDiffFiles>) {
+    expect(files).toHaveLength(1);
+    const hunks = files[0]!.metadata.hunks;
+    expect(hunks).toHaveLength(1);
+    const segments = hunks[0]!.hunkContent;
+    expect(segments.every((segment) => segment.type === "context")).toBe(true);
+    return segments.reduce(
+      (total, segment) => total + (segment.type === "context" ? segment.lines : 0),
+      0,
+    );
+  }
+
+  test("synthesizes an all-context hunk: language set, zero +/- stats", () => {
+    const files = fileContentToDiffFiles("src/x.ts", "one\ntwo\nthree\n", newDiffViewBudget());
+    expect(files[0]!.language).toBe("typescript");
+    expect(files[0]!.stats).toMatchObject({ additions: 0, deletions: 0 });
+    expect(contextLines(files)).toBe(3);
+  });
+
+  test("a missing trailing newline does not add a phantom empty line", () => {
+    expect(contextLines(fileContentToDiffFiles("a.txt", "x\ny\n", newDiffViewBudget()))).toBe(2);
+    expect(contextLines(fileContentToDiffFiles("b.txt", "x\ny", newDiffViewBudget()))).toBe(2);
+  });
+
+  test("a content line reading like the no-newline marker stays a content line", () => {
+    const files = fileContentToDiffFiles(
+      "tricky.txt",
+      "before\n\\ No newline at end of file\nafter\n",
+      newDiffViewBudget(),
+    );
+    // 3 context lines: the marker-lookalike counts as content (the " "
+    // prefix protects it), and nothing after it is swallowed.
+    expect(contextLines(files)).toBe(3);
+  });
+
+  test("terminal escape sequences become visible symbols, never a count mismatch", () => {
+    // A cross-line OSC (ESC ] … BEL) would let the parser's terminal-control
+    // stripping delete the NEWLINES inside it — declared @@ count 4, body 2,
+    // parser throw. The ␛ substitution keeps every line and shows the bytes.
+    const files = fileContentToDiffFiles(
+      "capture.log",
+      "before\x1b]0;title\nl1\nl2\x07after\nlast\n",
+      newDiffViewBudget(),
+    );
+    expect(contextLines(files)).toBe(4);
+    // Inline ANSI stays visible instead of silently vanishing.
+    const colored = fileContentToDiffFiles(
+      "ansi.txt",
+      "red \x1b[31mtext\x1b[0m here\n",
+      newDiffViewBudget(),
+    );
+    expect(contextLines(colored)).toBe(1);
+  });
+
+  test("the display budget still applies (a giant file truncates with a banner)", () => {
+    const giant = Array.from({ length: 120000 }, (_, i) => `line ${i}`).join("\n") + "\n";
+    const budget = newDiffViewBudget();
+    fileContentToDiffFiles("giant.txt", giant, budget);
+    expect(viewTruncation(budget)).not.toBeNull();
   });
 });

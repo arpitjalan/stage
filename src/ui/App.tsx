@@ -422,6 +422,10 @@ export function App({
   // a status refresh can never desync the tree. An active `/` filter flattens
   // the rows — dir rows never meet a query.
   const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(() => new Set());
+  // The `v` toggle: file rows show CONTENT instead of the diff. A sticky
+  // MODE (session-only), so j/k browses file contents once toggled; dir
+  // rows keep their aggregate diff either way.
+  const [filesViewMode, setFilesViewMode] = useState<"diff" | "file">("diff");
   /** Collapse folds the row's path; expand clears EVERY path the row
    *  represents (a compressed row may be folded via a stale prefix from an
    *  earlier tree shape — deleting only the final path would leave the fold
@@ -878,6 +882,7 @@ export function App({
           statusLoaded: status !== null,
           diffContext,
           selectedFile,
+          filesViewMode,
           selectedDir: selectedDir && { path: selectedDir.path, entries: selectedDir.items },
           selectedBranch,
           selectedCommit,
@@ -908,6 +913,7 @@ export function App({
     selectedFile?.path,
     selectedFile?.index,
     selectedFile?.worktree,
+    filesViewMode,
     selectedDir?.path,
     selectedBranch?.name,
     selectedCommit?.hash,
@@ -1091,6 +1097,7 @@ export function App({
       }
     },
     "files.toggleTree": () => settings.toggleFileTree(),
+    "files.viewFile": () => setFilesViewMode((mode) => (mode === "file" ? "diff" : "file")),
     "log.pick": () => {
       if (mainContent.kind === "log") {
         // The ref, not the render-derived row: a move batched into the same
@@ -1137,6 +1144,11 @@ export function App({
     "list.clearFilter": () => {
       if (focus !== "main" && focus !== "status" && panelFilters[focus].trim() !== "") {
         setPanelFilters((current) => ({ ...current, [focus]: "" }));
+        return;
+      }
+      // With no filter to clear, esc drops the files panel out of file view.
+      if (focus === "files" && filesViewMode === "file") {
+        setFilesViewMode("diff");
       }
     },
 
@@ -1576,10 +1588,16 @@ export function App({
           inConflict,
           filterEditing: filterOpen,
         }),
+        // files.viewFile is a MODE toggle: the static table label would lie
+        // half the time, so rewrite it from the live mode.
+      ).map((hint) =>
+        hint.id === "files.viewFile" && filesViewMode === "file"
+          ? { ...hint, label: "view diff" }
+          : hint,
       ),
     // hintsVersion: KEY_BINDINGS is module state rebuilt outside React — the
     // bump is the only signal that the same chain now yields different hints.
-    [stagingOpen, filterOpen, focus, mainIsLog, inConflict, hintsVersion],
+    [stagingOpen, filterOpen, focus, mainIsLog, inConflict, filesViewMode, hintsVersion],
   );
 
   return (

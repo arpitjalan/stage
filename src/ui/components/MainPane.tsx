@@ -140,6 +140,13 @@ function MainPaneComponent({
     scrollRef.current?.scrollTo(0);
   }, [content.title, scrollRef]);
 
+  // A file-content view is a synthesized all-context "diff": stack layout
+  // always (split would render every context line twice), and the diff
+  // chrome (hunk/file headers) hidden — the pane title already names it.
+  const fileView = content.kind === "diff" && content.fileView === true;
+  const effectiveLayout = fileView ? "stack" : diffLayout;
+  const note = content.kind === "diff" ? content.note : undefined;
+
   // Row windowing: mirror the scrollbox viewport into state, and compute
   // each stream's starting row within the scroll content so file bodies can
   // slice to visible rows. Before the first real viewport read (height 0),
@@ -153,12 +160,17 @@ function MainPaneComponent({
       return [];
     }
     const options = {
-      layout: diffLayout,
+      layout: effectiveLayout,
       width: contentWidth,
       theme: diffTheme,
       wrapLines: wrap,
+      showFileHeaders: !fileView,
+      showHunkHeaders: !fileView,
     };
     let cursor = content.truncation !== undefined ? 1 : 0; // banner row
+    if (note !== undefined) {
+      cursor += 1;
+    }
     if (content.kind === "commit") {
       // Meta box: 3 header lines + 1 blank + body lines + its bottom padding.
       cursor += 4 + commitBodyLines(content.details.body, wrap === true, contentWidth).length + 1;
@@ -173,7 +185,7 @@ function MainPaneComponent({
       cursor += measureReviewStreamGeometry(section.files, options).totalHeight;
     }
     return offsets;
-  }, [content, diffLayout, contentWidth, diffTheme, wrap]);
+  }, [content, effectiveLayout, fileView, note, contentWidth, diffTheme, wrap]);
 
   return (
     <PaneShell
@@ -204,6 +216,12 @@ function MainPaneComponent({
           <TruncationBanner truncation={content.truncation} theme={theme} width={width} />
         ) : null}
 
+        {note !== undefined ? (
+          <box style={{ width: "100%", height: 1, paddingLeft: 1 }}>
+            <text fg={theme.modified}>{fitText(note, Math.max(1, width - 2))}</text>
+          </box>
+        ) : null}
+
         {content.kind === "diff"
           ? content.sections.map((section, index) => (
               <box key={section.label ?? index} style={{ width: "100%", flexDirection: "column" }}>
@@ -212,13 +230,13 @@ function MainPaneComponent({
                 ) : null}
                 <HunkReviewStream
                   files={section.files}
-                  layout={diffLayout}
+                  layout={effectiveLayout}
                   width={contentWidth}
                   theme={diffTheme}
-                  showFileHeaders={true}
+                  showFileHeaders={!fileView}
                   showFileSeparators={true}
                   showLineNumbers={true}
-                  showHunkHeaders={true}
+                  showHunkHeaders={!fileView}
                   wrapLines={wrap}
                   viewport={viewport}
                   contentOffset={streamOffsets[index] ?? 0}

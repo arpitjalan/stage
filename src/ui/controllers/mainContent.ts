@@ -1,7 +1,10 @@
 import { PANEL_DEFS } from "../panels";
 import type { HunkDiffFile } from "../../hunkdiff/opentui";
+import { readWorktreeFile } from "../../core/blob";
 import { loadCommitDetails, loadCommits } from "../../core/commits";
 import {
+  fileContentToDiffFiles,
+  loadFullContextFileDiff,
   loadCommitPatch,
   loadConflictedFileDiff,
   loadFullStagedDiff,
@@ -29,7 +32,17 @@ export interface DiffSection {
  */
 export type MainContent =
   | { kind: "empty"; title: string; message: string }
-  | { kind: "diff"; title: string; sections: DiffSection[]; truncation?: DiffViewTruncation }
+  | {
+      kind: "diff";
+      title: string;
+      sections: DiffSection[];
+      truncation?: DiffViewTruncation;
+      /** File-content view: forces stack layout and hides diff chrome
+       *  (hunk/file headers) — the "diff" is synthesized all-context. */
+      fileView?: boolean;
+      /** One informational banner row (e.g. "deleted — showing HEAD"). */
+      note?: string;
+    }
   | {
       kind: "commit";
       title: string;
@@ -48,11 +61,79 @@ export interface MainContentInputs {
   /** Context lines for view diffs (never the staging editor's patches). */
   diffContext?: number;
   selectedFile?: StatusEntry;
+  /** Files panel: show file CONTENT instead of the diff (the `v` toggle).
+   *  Applies to file rows only; dir rows keep their aggregate diff. */
+  filesViewMode?: "diff" | "file";
   /** Tree mode: a selected DIRECTORY row (its descendant entries). */
   selectedDir?: { path: string; entries: StatusEntry[] };
   selectedBranch?: Branch;
   selectedCommit?: Commit;
   selectedStash?: StashEntry;
+}
+
+function formatByteSize(size: number) {
+  if (size < 1024) {
+    return `${size} B`;
+  }
+  if (size < 1024 * 1024) {
+    return `${(size / 1024).toFixed(0)} KB`;
+  }
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * The `v` file view: the WHOLE file with its changes rendered in place —
+ * the HEAD→worktree diff (staged + unstaged merged) at full-file context,
+ * VS Code's inline view. Untracked files show as all-added full content,
+ * conflicted files as their marker-laden worktree content; a file with no
+ * text diff (mode-only change, unborn HEAD) falls back to plain content.
+ */
+async function buildFileViewContent(root: string, entry: StatusEntry): Promise<MainContent> {
+  const title = `${entry.path} (file)`;
+  const budget = newDiffViewBudget();
+  let files: HunkDiffFile[];
+  let note: string | undefined;
+  if (entry.isUnmerged) {
+    files = await loadConflictedFileDiff(root, entry, budget);
+  } else if (entry.isUntracked) {
+    files = await loadUntrackedFileDiff(root, entry, budget);
+  } else {
+    files = await loadFullContextFileDiff(root, entry, budget);
+  }
+  // "Nothing to render" is NOT files.length === 0: a mode-only change (chmod)
+  // yields a hunk-less FILE entry. Fall back whenever no entry carries text
+  // hunks — except binary, whose hunk-less row is the correct rendering.
+  const hasRenderableDiff = files.some((file) => file.metadata.hunks.length > 0 || file.isBinary);
+  if (!hasRenderableDiff) {
+    // No text diff to show (unborn HEAD, mode-only change): plain content.
+    const read = await readWorktreeFile(root, entry.path);
+    if (read.kind === "missing") {
+      return { kind: "empty", title, message: "file not found" };
+    }
+    if (read.kind === "binary") {
+      return { kind: "empty", title, message: `binary file (${formatByteSize(read.size)})` };
+    }
+    if (read.kind === "too-large") {
+      return {
+        kind: "empty",
+        title,
+        message: `file too large to view (${formatByteSize(read.size)})`,
+      };
+    }
+    if (read.text === "") {
+      return { kind: "empty", title, message: "empty file" };
+    }
+    files = fileContentToDiffFiles(entry.path, read.text, budget);
+    note = "no text diff against HEAD — showing file content";
+  }
+  return {
+    kind: "diff",
+    title,
+    fileView: true,
+    note,
+    sections: [{ files }],
+    truncation: viewTruncation(budget) ?? undefined,
+  };
 }
 
 /**
@@ -167,6 +248,9 @@ export async function buildMainContent(
           title: "Files",
           message: inputs.statusLoaded ? PANEL_DEFS.files.emptyText : "loading…",
         };
+      }
+      if (inputs.filesViewMode === "file") {
+        return buildFileViewContent(root, entry);
       }
       const budget = newDiffViewBudget();
       if (entry.isUntracked) {
