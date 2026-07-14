@@ -11,7 +11,11 @@ import {
   drainMutations,
   runCustomShellCommand,
 } from "../core/mutations";
-import { resolveCommandTemplate, type CommandContext } from "../core/customCommands";
+import {
+  parseMenuOptions,
+  resolveCommandTemplate,
+  type CommandContext,
+} from "../core/customCommands";
 import { compileCustomCommands, type CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
@@ -1445,6 +1449,16 @@ export function App({
     const prompt = cmd.prompts[index]!;
     const advance = (value: string) =>
       runPromptChain(cmd, index + 1, { ...form, [prompt.key]: value });
+    // Static and command-built menus open identically; the picked option's
+    // VALUE (not its label) is what advances.
+    const openOptionMenu = (options: readonly { value: string; label: string }[]) =>
+      openModal({
+        kind: "menu",
+        title: prompt.title,
+        selectedIndex: 0,
+        items: options.map((opt) => ({ label: opt.label })),
+        onPick: (i) => advance(options[i]!.value),
+      });
     switch (prompt.type) {
       case "input":
         openModal({
@@ -1458,15 +1472,71 @@ export function App({
           onSubmit: (value) => advance(value),
         });
         return;
-      case "menu": {
-        const { options } = prompt;
-        openModal({
+      case "menu":
+        openOptionMenu(prompt.options);
+        return;
+      case "menuFromCommand": {
+        // Resolve the option-producing command against the selection + answers
+        // so far (compile guarantees it references only EARLIER prompts). A
+        // selection gap here aborts before any modal opens — and closes a
+        // predecessor prompt's modal (input/menu advance without closing) so
+        // the notice isn't trapped behind it.
+        const resolved = resolveCommandTemplate(
+          prompt.command,
+          buildCommandContext(cmd.context),
+          form,
+        );
+        if ("error" in resolved) {
+          closeModal();
+          showNotice(resolved.error);
+          return;
+        }
+        // Open the menu in a DISABLED "running…" state so the keyboard stays
+        // captured (esc cancels the whole chain) while the command runs, but
+        // nav can't re-spread the modal object — the swap-in below only fires
+        // if this exact object is still up, so an esc-during-load can't pop a
+        // menu back over whatever replaced it.
+        const loadingMenu: ActiveModal = {
           kind: "menu",
           title: prompt.title,
           selectedIndex: 0,
-          items: options.map((opt) => ({ label: opt.label })),
-          onPick: (i) => advance(options[i]!.value),
-        });
+          items: [{ label: "running…" }],
+          onPick: () => {},
+          disabled: true,
+        };
+        openModal(loadingMenu);
+        void (async () => {
+          // Drain in-flight internal writes first (same reason as the final
+          // command) so a menu command that happens to touch the repo can't
+          // race an enqueued write into an index.lock failure.
+          await drainMutations();
+          let res: Awaited<ReturnType<typeof runCustomShellCommand>>;
+          try {
+            res = await runCustomShellCommand(repo.root, resolved.command);
+          } catch (error) {
+            if (activeModalRef.current === loadingMenu) {
+              closeModal();
+              reportError(error);
+            }
+            return;
+          }
+          if (activeModalRef.current !== loadingMenu) {
+            return; // cancelled (or superseded) mid-load
+          }
+          if (res.exitCode !== 0) {
+            closeModal();
+            const firstLine = (res.stderr.trim() || res.stdout.trim()).split("\n")[0];
+            showNotice(firstLine ? `✗ ${firstLine}` : `✗ command exited ${res.exitCode}`);
+            return;
+          }
+          const options = parseMenuOptions(res.stdout, prompt.filter);
+          if (options.length === 0) {
+            closeModal();
+            showNotice(`no options for "${prompt.title}"`);
+            return;
+          }
+          openOptionMenu(options);
+        })();
         return;
       }
       case "confirm":
@@ -1988,6 +2058,14 @@ export function App({
           return;
         }
         case "menu": {
+          // A loading menuFromCommand: only esc is live. No nav — moveMenu would
+          // re-spread the modal object and defeat the load's identity guard.
+          if (gateModal.disabled) {
+            if (isEscapeKey(key) || isQuitKey(key) || matchesBindingId("global.quit", key)) {
+              closeModal();
+            }
+            return;
+          }
           const moveMenu = (delta: number) =>
             applyModal((current) =>
               current?.kind === "menu"

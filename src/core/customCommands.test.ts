@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  parseMenuOptions,
   referencedFormKeys,
   resolveCommandTemplate,
   validateCommandTemplate,
@@ -43,6 +44,43 @@ describe("validateCommandTemplate", () => {
     );
     // No prompts declared at all → any form ref is unknown.
     expect(validateCommandTemplate("echo {{form.name}}")).toBe("unknown placeholder {{form.name}}");
+  });
+});
+
+describe("parseMenuOptions", () => {
+  test("no filter — each non-blank line is its own value and label (trimmed)", () => {
+    expect(parseMenuOptions("main\n  feature/x  \n\nhotfix\n")).toEqual([
+      { value: "main", label: "main" },
+      { value: "feature/x", label: "feature/x" },
+      { value: "hotfix", label: "hotfix" },
+    ]);
+  });
+
+  test("filter group 1 = value, whole line = label; non-matching lines drop", () => {
+    const out = "a1b2c3 fix the bug\nd4e5f6 add feature\n(no sha here)\n";
+    expect(parseMenuOptions(out, /^([0-9a-f]+) (.*)$/)).toEqual([
+      { value: "a1b2c3", label: "fix the bug" }, // group 2 overrides the label
+      { value: "d4e5f6", label: "add feature" },
+    ]);
+  });
+
+  test("filter group 1 only — label falls back to the whole line", () => {
+    expect(parseMenuOptions("main   abc123  msg\n", /^(\S+)/)).toEqual([
+      { value: "main", label: "main   abc123  msg" },
+    ]);
+  });
+
+  test("a group-less filter is a pure line filter (value = label = line)", () => {
+    const out = "feature/a\nmain\nfeature/b\n";
+    expect(parseMenuOptions(out, /feature\//)).toEqual([
+      { value: "feature/a", label: "feature/a" },
+      { value: "feature/b", label: "feature/b" },
+    ]);
+  });
+
+  test("empty stdout yields no options", () => {
+    expect(parseMenuOptions("")).toEqual([]);
+    expect(parseMenuOptions("\n  \n")).toEqual([]);
   });
 });
 

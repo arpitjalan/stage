@@ -243,6 +243,241 @@ describe("custom commands", () => {
     expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
   });
 
+  test("menuFromCommand builds options from a command's stdout, then runs the pick", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands, errors } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.pick}} > out.txt",
+        prompts: [
+          {
+            type: "menuFromCommand",
+            key: "pick",
+            title: "Pick one?",
+            // Distinct strings (not branch/file names) so a match means the
+            // MENU loaded — not some panel that happens to echo the same text.
+            command: "printf 'alpha\\nbeta\\ngamma\\n'",
+          },
+        ],
+      },
+    ]);
+    expect(errors).toEqual([]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    await harness.waitForText("Pick one?");
+    // The real options replace the "running…" row once the command returns.
+    await harness.waitForText("gamma", 120);
+    await harness.press("j"); // alpha → beta
+    await harness.press("RETURN");
+
+    const preview = await harness.waitForText("Run this command?");
+    expect(preview).toContain("echo 'beta'");
+    await harness.press("y");
+    await harness.waitForText("command finished");
+    expect(fs.readFileSync(path.join(repo.root, "out.txt"), "utf8").trim()).toBe("beta");
+  });
+
+  test("menuFromCommand with no matching lines aborts with a notice", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.br}} > out.txt",
+        prompts: [
+          {
+            type: "menuFromCommand",
+            key: "br",
+            title: "Pick branch?",
+            command: "git branch --list zzz-nonexistent-*", // matches nothing → empty
+          },
+        ],
+      },
+    ]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    await harness.waitForText('no options for "Pick branch?"', 120);
+    expect(harness.screen()).not.toContain("Run this command?");
+    expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
+  });
+
+  test("menuFromCommand whose command fails aborts with the error, no run", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.br}} > out.txt",
+        prompts: [
+          {
+            type: "menuFromCommand",
+            key: "br",
+            title: "Pick branch?",
+            command: "echo boom 1>&2; exit 2",
+          },
+        ],
+      },
+    ]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    await harness.waitForText("boom", 120);
+    expect(harness.screen()).not.toContain("Run this command?");
+    expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
+  });
+
+  test("esc on a loaded menuFromCommand aborts the chain cleanly", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.pick}} > out.txt",
+        prompts: [
+          {
+            type: "menuFromCommand",
+            key: "pick",
+            title: "Pick one?",
+            command: "printf 'alpha\\nbeta\\ngamma\\n'",
+          },
+        ],
+      },
+    ]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    await harness.waitForText("gamma", 120); // menu loaded (options, not panel text)
+    await harness.press("ESCAPE");
+    await harness.waitForGone("Pick one?");
+    expect(harness.screen()).not.toContain("Run this command?");
+    expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
+  });
+
+  test("a menuFromCommand's command interpolates an EARLIER answer (auto-quoted)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands, errors } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.item}} > out.txt",
+        prompts: [
+          { type: "input", key: "env", title: "Which env?" },
+          {
+            // The env answer is interpolated (auto-quoted) into this command —
+            // so the options carry it, proving the dependent flow.
+            type: "menuFromCommand",
+            key: "item",
+            title: "Which item?",
+            command: "echo {{form.env}}-alpha; echo {{form.env}}-beta",
+          },
+        ],
+      },
+    ]);
+    expect(errors).toEqual([]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    await harness.waitForText("Which env?");
+    await harness.type("prod");
+    await harness.press("RETURN"); // runs `echo 'prod'-alpha; echo 'prod'-beta`
+
+    await harness.waitForText("Which item?");
+    await harness.waitForText("prod-beta", 120); // options built FROM the env answer
+    await harness.press("RETURN"); // index 0 = prod-alpha
+
+    const preview = await harness.waitForText("Run this command?");
+    expect(preview).toContain("echo 'prod-alpha'");
+    await harness.press("y");
+    await harness.waitForText("command finished");
+    expect(fs.readFileSync(path.join(repo.root, "out.txt"), "utf8").trim()).toBe("prod-alpha");
+  });
+
+  test("a filter splits value from label — the menu shows labels, the pick yields the value", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands, errors } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.rev}} > out.txt",
+        prompts: [
+          {
+            type: "menuFromCommand",
+            key: "rev",
+            title: "Pick?",
+            command: "printf 'r1 Alpha\\nr2 Bravo\\n'",
+            filter: "^(\\S+)\\s+(.*)$", // group 1 = value (r1), group 2 = label (Alpha)
+          },
+        ],
+      },
+    ]);
+    expect(errors).toEqual([]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    const loaded = await harness.waitForText("Bravo", 120); // label shown
+    expect(loaded).toContain("Alpha");
+    expect(loaded).not.toContain("r1"); // the value is NOT shown, only the label
+    await harness.press("RETURN"); // index 0 → value r1
+
+    const preview = await harness.waitForText("Run this command?");
+    expect(preview).toContain("echo 'r1'");
+    await harness.press("y");
+    await harness.waitForText("command finished");
+    expect(fs.readFileSync(path.join(repo.root, "out.txt"), "utf8").trim()).toBe("r1");
+  });
+
+  test("j/k during the load does not strand the menu on running…", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.pick}} > out.txt",
+        prompts: [
+          {
+            type: "menuFromCommand",
+            key: "pick",
+            title: "Pick?",
+            // A deliberately slow command so the j lands DURING the load.
+            command: "sleep 0.4; printf 'alpha\\nbeta\\n'",
+          },
+        ],
+      },
+    ]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    await harness.waitForText("running…"); // loading state up
+    await harness.press("j"); // nav during load must NOT wedge the swap
+    // The real options still arrive despite the mid-load keypress.
+    await harness.waitForText("beta", 120);
+    expect(harness.screen()).not.toContain("running…");
+  });
+
   test("a custom key shadows the built-in in its context", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);

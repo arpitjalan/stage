@@ -18,16 +18,23 @@ export interface CommandPromptOption {
 
 /** One question asked before a custom command runs. The answer is bound to
  *  {{form.<key>}} in the command template. `input` reads free text; `menu`
- *  picks one `options` entry; `confirm` is a yes/no gate (declining aborts the
- *  whole command). Structurally typed here; deeper checks at compile time. */
+ *  picks one `options` entry; `menuFromCommand` picks a line of `command`'s
+ *  stdout; `confirm` is a yes/no gate (declining aborts the whole command).
+ *  Structurally typed here; deeper checks at compile time. */
 export interface CommandPrompt {
   type: string;
   /** Names the answer: referenced as {{form.<key>}} in the command. */
   key: string;
   /** Modal heading shown while asking. */
   title: string;
-  /** Choices for a `menu` prompt (ignored by input/confirm). */
+  /** Choices for a `menu` prompt (ignored by other types). */
   options?: CommandPromptOption[];
+  /** Shell command whose stdout lines become the menu (menuFromCommand only);
+   *  templated like the outer command (selection + earlier answers). */
+  command?: string;
+  /** Optional regex over each stdout line (menuFromCommand): non-matching lines
+   *  drop, group 1 = value, group 2 = label. */
+  filter?: string;
 }
 
 /** One user-defined command from config.json. Fields are structurally typed
@@ -122,6 +129,12 @@ function parseCommandPrompts(value: unknown): CommandPrompt[] | undefined {
           value: opt.value as string,
           label: typeof opt.label === "string" ? (opt.label as string) : undefined,
         }));
+    }
+    if (typeof raw.command === "string") {
+      prompt.command = raw.command;
+    }
+    if (typeof raw.filter === "string") {
+      prompt.filter = raw.filter;
     }
     prompts.push(prompt);
   }

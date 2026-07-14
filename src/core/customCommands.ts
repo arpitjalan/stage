@@ -130,3 +130,41 @@ export function resolveCommandTemplate(
   });
   return error === null ? { command } : { error };
 }
+
+export interface MenuOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * Turn a menuFromCommand's stdout into menu options. Lines are trimmed and
+ * blank lines dropped. Without a filter, each line is its own value AND label.
+ * With a filter regex: a non-matching line is dropped, and on a match capture
+ * group 1 (if it participated) is the value — else the whole line, so a
+ * group-less pattern like `feature/` acts as a pure line filter — while group 2
+ * (if present) is the label, else the whole trimmed line. So `git branch -v`
+ * filtered by `^(\S+)` shows the full row but yields the bare name.
+ *
+ * `filter` must be non-global: a `g`-flagged regex carries `lastIndex` state
+ * across the per-line `exec` calls and would skip lines. compileCustomCommands
+ * builds it without flags.
+ */
+export function parseMenuOptions(stdout: string, filter?: RegExp): MenuOption[] {
+  const options: MenuOption[] = [];
+  for (const rawLine of stdout.split("\n")) {
+    const line = rawLine.trim();
+    if (line === "") {
+      continue;
+    }
+    if (filter === undefined) {
+      options.push({ value: line, label: line });
+      continue;
+    }
+    const match = filter.exec(line);
+    if (match === null) {
+      continue;
+    }
+    options.push({ value: match[1] ?? line, label: match[2]?.trim() || line });
+  }
+  return options;
+}

@@ -128,6 +128,42 @@ describe("config", () => {
     ]);
   });
 
+  test("a menuFromCommand prompt keeps its command and filter strings", async () => {
+    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+    fs.writeFileSync(
+      configPath(),
+      JSON.stringify({
+        customCommands: [
+          {
+            key: "b",
+            context: "global",
+            command: "git checkout {{form.branch}}",
+            prompts: [
+              {
+                type: "menuFromCommand",
+                key: "branch",
+                title: "Checkout?",
+                command: "git branch --format='%(refname:short)'",
+                filter: "^(\\S+)",
+                options: 7, // wrong type → dropped, not fatal
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const loaded = await loadConfig();
+    expect(loaded.customCommands![0]!.prompts).toEqual([
+      {
+        type: "menuFromCommand",
+        key: "branch",
+        title: "Checkout?",
+        command: "git branch --format='%(refname:short)'",
+        filter: "^(\\S+)",
+      },
+    ]);
+  });
+
   test("invalid diffLayout values load as undefined (auto)", async () => {
     fs.mkdirSync(path.dirname(configPath()), { recursive: true });
     fs.writeFileSync(configPath(), JSON.stringify({ diffLayout: "sideways" }));

@@ -187,4 +187,106 @@ describe("compileCustomCommands", () => {
     ]);
     expect(errors[0]).toContain('prompt "unused" is never used');
   });
+
+  test("compiles a menuFromCommand prompt, compiling its filter to a RegExp", () => {
+    const { commands, errors } = compileCustomCommands([
+      {
+        key: "b",
+        context: "global",
+        command: "git checkout {{form.branch}}",
+        prompts: [
+          {
+            type: "menuFromCommand",
+            key: "branch",
+            title: "Checkout?",
+            command: "git branch --format='%(refname:short)'",
+            filter: "^(\\S+)",
+          },
+        ],
+      },
+    ]);
+    expect(errors).toEqual([]);
+    const prompt = commands[0]!.prompts[0]!;
+    expect(prompt).toMatchObject({
+      type: "menuFromCommand",
+      key: "branch",
+      command: "git branch --format='%(refname:short)'",
+    });
+    expect((prompt as { filter: RegExp }).filter).toBeInstanceOf(RegExp);
+    expect((prompt as { filter: RegExp }).filter.flags).toBe(""); // non-global
+  });
+
+  test("a menuFromCommand's command may reference EARLIER answers but not itself/later", () => {
+    // remote (input) is declared before branch (menuFromCommand) → allowed.
+    const ok = compileCustomCommands([
+      {
+        key: "b",
+        context: "global",
+        command: "git checkout {{form.branch}}",
+        prompts: [
+          { type: "input", key: "remote", title: "Remote?" },
+          {
+            type: "menuFromCommand",
+            key: "branch",
+            title: "Branch?",
+            command: "git branch -r --list {{form.remote}}/*",
+          },
+        ],
+      },
+    ]);
+    expect(ok.errors).toEqual([]);
+    // Referencing a LATER prompt's key (or its own) is unknown at that point.
+    const bad = compileCustomCommands([
+      {
+        key: "b",
+        context: "global",
+        command: "echo {{form.branch}} {{form.remote}}",
+        prompts: [
+          {
+            type: "menuFromCommand",
+            key: "branch",
+            title: "Branch?",
+            command: "git branch --list {{form.remote}}/*", // remote declared AFTER
+          },
+          { type: "input", key: "remote", title: "Remote?" },
+        ],
+      },
+    ]);
+    expect(bad.errors[0]).toContain("unknown placeholder {{form.remote}}");
+  });
+
+  test("rejects a menuFromCommand with no command and an invalid filter regex", () => {
+    expect(
+      compileCustomCommands([
+        {
+          key: "b",
+          context: "global",
+          command: "echo {{form.x}}",
+          prompts: [{ type: "menuFromCommand", key: "x", title: "?" }],
+        },
+      ]).errors[0],
+    ).toContain('menuFromCommand prompt "x" has no command');
+    expect(
+      compileCustomCommands([
+        {
+          key: "b",
+          context: "global",
+          command: "echo {{form.x}}",
+          prompts: [{ type: "menuFromCommand", key: "x", title: "?", command: "ls", filter: "(" }],
+        },
+      ]).errors[0],
+    ).toContain("invalid filter regex");
+  });
+
+  test("a menuFromCommand answer is subject to the unused-data-prompt rule", () => {
+    const { errors } = compileCustomCommands([
+      {
+        key: "b",
+        context: "global",
+        command: "git status",
+        prompts: [{ type: "menuFromCommand", key: "x", title: "?", command: "git branch" }],
+      },
+    ]);
+    expect(errors[0]).toContain('prompt "x" is never used');
+  });
 });

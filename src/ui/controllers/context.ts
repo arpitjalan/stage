@@ -55,6 +55,11 @@ export type ActiveModal =
       items: MenuItem[];
       selectedIndex: number;
       onPick: (index: number) => void;
+      /** A menuFromCommand loading its options: the modal is up (keyboard gated,
+       *  esc cancels) but nav/pick are inert. Nav must stay inert here — moving
+       *  the cursor would re-spread the modal object and defeat the load's
+       *  identity guard, stranding it on "running…". */
+      disabled?: boolean;
     };
 
 /**
