@@ -11,6 +11,7 @@ import {
 import { detectRepo } from "./core/repo";
 import { App } from "./ui/App";
 import { setKeyOverrides } from "./ui/keys";
+import { compileCustomCommands } from "./ui/customCommands";
 import { AUTO_THEME_ID, availableThemeIds, resolveThemeSelection } from "./ui/theme";
 
 function parseArgs(argv: string[]) {
@@ -64,6 +65,11 @@ async function main() {
     );
     process.exit(1);
   }
+
+  // Custom commands are additive (unlike the keymap): a bad one is skipped and
+  // surfaced as a startup notice inside the app, not a fatal exit.
+  const customCommands = compileCustomCommands(config.customCommands);
+  const customNotice = customCommands.errors.length > 0 ? `✗ ${customCommands.errors[0]}` : null;
 
   const renderer = await createCliRenderer({
     useMouse: true,
@@ -134,6 +140,8 @@ async function main() {
       initialTransparentBackground={config.transparentBackground ?? false}
       initialFileTree={config.fileTree ?? false}
       keyOverrides={(config.keys ?? {}) as Record<string, string>}
+      initialCustomCommands={customCommands.commands}
+      initialNotice={customNotice}
       onQuit={shutdown}
     />,
   );

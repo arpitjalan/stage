@@ -12,6 +12,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { runGit, runGitText, type GitResult } from "./gitRunner";
+import { shellQuote } from "./shell";
 
 export type HistoryAction = "reword" | "squash" | "fixup" | "drop";
 
@@ -172,11 +173,6 @@ export function amendRebaseTodo(plan: AmendPlan, targetSha: string, fixupSha: st
     )
     .join("\n")}\n`;
   return { baseArgs: plan.baseArgs, todo };
-}
-
-/** POSIX-shell single-quote so editor paths survive quotes/$/backticks in TMPDIR. */
-function shellQuote(value: string) {
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 // ── interactive plan (the rebase-plan editor) ─────────────────────────────────

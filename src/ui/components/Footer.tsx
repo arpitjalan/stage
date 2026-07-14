@@ -51,7 +51,7 @@ export function Footer({
       ) : (
         <text>
           {visible.map((hint, index) => (
-            <Fragment key={hint.keys}>
+            <Fragment key={hint.id}>
               {index > 0 ? <span fg={theme.muted}>{SEPARATOR}</span> : null}
               <span fg={theme.accent}>{hint.keys}</span>
               <span fg={theme.muted}>{` ${hint.label}`}</span>

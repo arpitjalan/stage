@@ -4,6 +4,26 @@ import path from "node:path";
 
 export type DiffLayoutMode = "auto" | "split" | "stack";
 
+/** Where a resolved custom command's output goes. "none" runs it through the
+ *  serialized mutation queue and reports via a notice; "terminal" suspends the
+ *  TUI and hands over stdio for interactive commands (gh, an editor). */
+export type CustomCommandOutput = "none" | "terminal";
+
+/** One user-defined command from config.json. Fields are structurally typed
+ *  here; key notation, context validity, and the command template are checked
+ *  when the bindings are compiled (compileCustomCommands, ui layer). */
+export interface CustomCommand {
+  /** Trigger, lazygit key notation ("x", "<c-p>"). */
+  key: string;
+  /** The KeyContext it is active in ("commits", "files", "branches", …). */
+  context: string;
+  /** Shell command template with {{placeholder}} interpolation. */
+  command: string;
+  output?: CustomCommandOutput;
+  /** Footer/help label; falls back to the command text. */
+  description?: string;
+}
+
 /** User preferences from config.json (all optional). */
 export interface ChunkConfig {
   /** Any hunkdiff theme id, e.g. "github-dark-default", or "auto" to follow
@@ -37,6 +57,45 @@ export interface ChunkConfig {
    * being silently dropped.
    */
   keys?: Record<string, unknown>;
+  /**
+   * User-defined commands. Structurally-invalid entries are dropped at load;
+   * entries whose key/context/template fail validation are reported (and
+   * skipped) when compiled, so one bad command never disables the rest.
+   */
+  customCommands?: CustomCommand[];
+}
+
+const CUSTOM_COMMAND_OUTPUTS: readonly CustomCommandOutput[] = ["none", "terminal"];
+
+/** Keep entries that are objects with string key/context/command; a valid
+ *  optional output/description. Deeper validation happens at compile time. */
+function parseCustomCommands(value: unknown): CustomCommand[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const commands: CustomCommand[] = [];
+  for (const entry of value) {
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      typeof (entry as Record<string, unknown>).key !== "string" ||
+      typeof (entry as Record<string, unknown>).context !== "string" ||
+      typeof (entry as Record<string, unknown>).command !== "string"
+    ) {
+      continue;
+    }
+    const raw = entry as Record<string, unknown>;
+    commands.push({
+      key: raw.key as string,
+      context: raw.context as string,
+      command: raw.command as string,
+      output: CUSTOM_COMMAND_OUTPUTS.includes(raw.output as CustomCommandOutput)
+        ? (raw.output as CustomCommandOutput)
+        : undefined,
+      description: typeof raw.description === "string" ? raw.description : undefined,
+    });
+  }
+  return commands.length > 0 ? commands : undefined;
 }
 
 export function configPath() {
@@ -93,6 +152,7 @@ export async function loadConfig(): Promise<ChunkConfig> {
       typeof raw.transparentBackground === "boolean" ? raw.transparentBackground : undefined,
     fileTree: typeof raw.fileTree === "boolean" ? raw.fileTree : undefined,
     keys: parseKeysSection(raw.keys),
+    customCommands: parseCustomCommands(raw.customCommands),
   };
 }
 

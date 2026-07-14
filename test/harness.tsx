@@ -27,6 +27,7 @@ console.error = (...args: unknown[]) => {
 };
 import { detectRepo } from "../src/core/repo";
 import { App } from "../src/ui/App";
+import type { CompiledCommand } from "../src/ui/customCommands";
 import { resolveThemeSelection } from "../src/ui/theme";
 
 export interface AppHarness {
@@ -61,6 +62,8 @@ export async function launchApp(
     width?: number;
     height?: number;
     keyOverrides?: Record<string, string>;
+    /** Compiled custom commands (compileCustomCommands output). */
+    customCommands?: CompiledCommand[];
     /** Startup theme selection ("auto" or a theme id); default github-dark-default. */
     themeSelection?: string;
   } = {},
@@ -80,6 +83,7 @@ export async function launchApp(
         theme={resolveThemeSelection(options.themeSelection ?? "github-dark-default", null)}
         initialThemeSelection={options.themeSelection}
         keyOverrides={options.keyOverrides}
+        initialCustomCommands={options.customCommands}
         onQuit={() => (quit = true)}
       />,
       { width: options.width ?? 120, height: options.height ?? 34 },

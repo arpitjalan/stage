@@ -4,7 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadBranches } from "../core/branches";
 import { loadCommits } from "../core/commits";
 import { GitError } from "../core/gitRunner";
-import { abortOperation, canContinueOperation, continueOperation } from "../core/mutations";
+import {
+  abortOperation,
+  canContinueOperation,
+  continueOperation,
+  drainMutations,
+  runCustomShellCommand,
+} from "../core/mutations";
+import { resolveCommandTemplate, type CommandContext } from "../core/customCommands";
+import { compileCustomCommands, type CompiledCommand } from "./customCommands";
+import { runShellCommandInTerminal } from "./lib/shellCommand";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
 import { loadStashes } from "../core/stash";
 import { loadRevStats } from "../core/diffs";
@@ -81,6 +90,7 @@ import { useResolveController } from "./controllers/useResolveController";
 import { useStagingController } from "./controllers/useStagingController";
 import {
   KEY_BINDINGS,
+  bindingDisplay,
   contextChain,
   footerHints,
   isConfirmNoKey,
@@ -171,6 +181,8 @@ export function App({
   initialTransparentBackground = false,
   initialFileTree = false,
   keyOverrides: initialKeyOverrides = {},
+  initialCustomCommands = [],
+  initialNotice = null,
   onQuit,
 }: {
   repo: RepoInfo;
@@ -196,6 +208,10 @@ export function App({
   initialFileTree?: boolean;
   /** Validated key overrides from config.json (the recorder edits them live). */
   keyOverrides?: Record<string, string>;
+  /** Compiled custom commands from config.json (recompiled on reload). */
+  initialCustomCommands?: CompiledCommand[];
+  /** A notice to show at startup (e.g. custom-command config errors). */
+  initialNotice?: string | null;
   onQuit: () => void;
 }) {
   const terminal = useTerminalDimensions();
@@ -249,16 +265,22 @@ export function App({
     activeModalRef.current = next;
     setActiveModalState(next);
   };
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(initialNotice);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [customCommands, setCustomCommands] = useState<CompiledCommand[]>(initialCustomCommands);
 
   useEffect(() => {
+    // A seeded startup notice (e.g. a custom-command config error) bypasses
+    // showNotice's timer — arm it here so it doesn't pin the footer forever.
+    if (initialNotice) {
+      noticeTimerRef.current = setTimeout(() => setNotice(null), NOTICE_TIMEOUT_MS);
+    }
     return () => {
       if (noticeTimerRef.current) {
         clearTimeout(noticeTimerRef.current);
       }
     };
-  }, []);
+  }, [initialNotice]);
 
   const showNotice = (text: string) => {
     setNotice(text);
@@ -892,6 +914,12 @@ export function App({
       showNotice("config.json applied");
     }
     settings.applyLoadedConfig(config);
+    const compiled = compileCustomCommands(config.customCommands);
+    setCustomCommands(compiled.commands);
+    // A key-override error (shown above) is more important; don't clobber it.
+    if (compiled.errors.length > 0 && keyErrors.length === 0) {
+      showNotice(`✗ ${compiled.errors[0]}`);
+    }
     setHintsVersion((version) => version + 1);
     // Re-enter the current tab so the theme cursor lands on the (possibly
     // new) committed theme — otherwise the derived preview keeps painting
@@ -1324,6 +1352,82 @@ export function App({
 
   const mainScrollBy = (rows: number) => mainScrollRef.current?.scrollBy(rows);
   const mainPage = () => Math.max(1, (mainScrollRef.current?.viewport.height ?? 21) - 1);
+
+  // ── custom commands ──────────────────────────────────────────────────────
+  const buildCommandContext = (context: CompiledCommand["context"]): CommandContext => ({
+    "selectedCommit.hash": selectedCommit?.hash,
+    "selectedCommit.subject": selectedCommit?.subject,
+    selectedBranch: selectedBranch?.name,
+    // The "selected file" is context-specific: the explorer has its own cursor.
+    "selectedFile.path": context === "explorer" ? selectedExplorerFile?.path : selectedFile?.path,
+    "selectedStash.ref": selectedStash?.ref,
+    // "(unknown)" is the parser's placeholder for an unresolved branch — treat
+    // it (and a detached HEAD) as "no current branch", never interpolate it.
+    currentBranch:
+      status && !status.branch.detached && status.branch.head !== "(unknown)"
+        ? status.branch.head
+        : undefined,
+    repoRoot: repo.root,
+  });
+
+  const executeCustomCommand = async (command: string, output: CompiledCommand["output"]) => {
+    // Custom commands run OUTSIDE the mutation queue; draining it first lets
+    // in-flight internal writes finish, minimizing an index.lock race.
+    await drainMutations();
+    if (output === "terminal") {
+      // Hand over the real terminal (same suspend/resume dance as $EDITOR).
+      try {
+        renderer.suspend();
+      } catch {
+        // Not suspendable (tests/pipes): the command still gets the terminal.
+      }
+      let result: ReturnType<typeof runShellCommandInTerminal>;
+      try {
+        result = runShellCommandInTerminal(repo.root, command);
+      } finally {
+        try {
+          renderer.resume();
+        } catch {
+          // Nothing to resume when suspend was a no-op.
+        }
+      }
+      showNotice(
+        !result.ok
+          ? `✗ ${result.error}`
+          : result.exitCode === null
+            ? "command cancelled"
+            : result.exitCode === 0
+              ? "command finished"
+              : `command exited ${result.exitCode}`,
+      );
+      bumpRefresh();
+      return;
+    }
+    // "none": run detached from the queue, report via the notice.
+    void runAction("running command", "command finished", async () => {
+      const res = await runCustomShellCommand(repo.root, command);
+      if (res.exitCode !== 0) {
+        // First line only (notice convention); the throw routes to reportError.
+        const firstLine = (res.stderr.trim() || res.stdout.trim()).split("\n")[0];
+        throw new Error(firstLine || `command exited ${res.exitCode}`);
+      }
+    });
+  };
+
+  const runCustomCommand = (cmd: CompiledCommand) => {
+    const resolved = resolveCommandTemplate(cmd.command, buildCommandContext(cmd.context));
+    if ("error" in resolved) {
+      showNotice(resolved.error);
+      return;
+    }
+    // Always preview the resolved command before running it.
+    openModal({
+      kind: "confirm",
+      title: "Run this command?",
+      message: resolved.command,
+      action: () => executeCustomCommand(resolved.command, cmd.output),
+    });
+  };
 
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {
     ...staging.handlers,
@@ -1844,6 +1948,18 @@ export function App({
       inConflict,
       filterEditing: filterEditing !== null,
     })) {
+      // Custom commands in this context are checked FIRST, so a user's config
+      // key deliberately shadows a built-in in that same panel (lazygit-like).
+      for (const cmd of customCommands) {
+        if (cmd.context === context && cmd.keys.some((spec) => matchKeySpec(spec, key))) {
+          try {
+            runCustomCommand(cmd);
+          } catch (error) {
+            reportError(error);
+          }
+          return;
+        }
+      }
       for (const binding of KEY_BINDINGS[context]) {
         if (matchesKey(binding, key)) {
           try {
@@ -1903,21 +2019,20 @@ export function App({
   // re-render App but never change which hints apply.
   const stagingOpen = staging.staging !== null;
   const filterOpen = filterEditing !== null;
-  const activeHints = useMemo(
-    () =>
-      footerHints(
-        contextChain({
-          staging: stagingOpen,
-          resolve: resolveCtl.resolve !== null,
-          plan: planCtl.plan !== null,
-          focus,
-          mainIsLog,
-          inConflict,
-          filterEditing: filterOpen,
-        }),
-        // files.viewFile is a MODE toggle: the static table label would lie
-        // half the time, so rewrite it from the live mode.
-      ).map((hint) => {
+  const activeHints = useMemo(() => {
+    const chain = contextChain({
+      staging: stagingOpen,
+      resolve: resolveCtl.resolve !== null,
+      plan: planCtl.plan !== null,
+      focus,
+      mainIsLog,
+      inConflict,
+      filterEditing: filterOpen,
+    });
+    const base = footerHints(chain)
+      // files.viewFile is a MODE toggle: the static table label would lie
+      // half the time, so rewrite it from the live mode.
+      .map((hint) => {
         // The pick label names WHAT space takes — the only truthful signal
         // when the picked side is empty (nothing highlights then, and the
         // pick deletes the other side's lines).
@@ -1947,20 +2062,32 @@ export function App({
           return { ...hint, label };
         }
         return hint;
-      }),
+      });
+    // Custom commands active in this chain, shown after the built-ins.
+    const custom = customCommands
+      .filter((cmd) => chain.includes(cmd.context))
+      .map((cmd) => ({
+        id: cmd.id,
+        keys: bindingDisplay({ id: cmd.id, keys: cmd.keys, label: cmd.label }),
+        label: cmd.label,
+      }));
+    // A custom command shadows a built-in on the same key — drop the built-in's
+    // now-false hint so the footer shows only what the key actually does.
+    const shadowed = new Set(custom.map((hint) => hint.keys));
+    return [...base.filter((hint) => !shadowed.has(hint.keys)), ...custom];
     // hintsVersion: KEY_BINDINGS is module state rebuilt outside React — the
     // bump is the only signal that the same chain now yields different hints.
-    [
-      stagingOpen,
-      filterOpen,
-      focus,
-      mainIsLog,
-      inConflict,
-      filesViewMode,
-      explorerViewMode,
-      hintsVersion,
-    ],
-  );
+  }, [
+    stagingOpen,
+    filterOpen,
+    focus,
+    mainIsLog,
+    inConflict,
+    filesViewMode,
+    explorerViewMode,
+    hintsVersion,
+    customCommands,
+  ]);
 
   // Which sidebar renders: the explorer swaps in WHOLESALE (VS Code's
   // activity-bar model). Focusing the main pane keeps whichever sidebar the
@@ -2216,6 +2343,7 @@ export function App({
             terminalHeight={terminal.height}
             terminalWidth={terminal.width}
             theme={theme}
+            customCommands={customCommands}
             onClose={closeModal}
           />
         ) : null}

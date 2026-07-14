@@ -137,6 +137,54 @@ export function mergeBranch(root: string, name: string) {
   return enqueue(() => runGit(["merge", "--no-edit", name], { cwd: root }));
 }
 
+export interface ShellCommandResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Resolve once every currently-queued mutation has finished — a barrier for
+ *  work that must run AFTER in-flight writes but NOT inside the queue. */
+export function drainMutations(): Promise<void> {
+  return enqueue(async () => {});
+}
+
+/**
+ * Run a resolved custom command (already interpolated + auto-quoted).
+ * DELIBERATELY NOT enqueued — the one documented exception to the "every
+ * mutation goes through enqueue" invariant: a custom command is user-triggered
+ * (gated by the confirm preview) and may run for a long time (a test suite), so
+ * putting it in the write chain would freeze staging/commits, and a hung
+ * command (a git editor, a backgrounded daemon) would wedge the chain forever.
+ * The caller drains the queue first, so a rare index.lock race with a
+ * concurrent internal write is the worst case — a git error notice, never
+ * corruption. GIT_EDITOR/GIT_SEQUENCE_EDITOR are pinned so a git subcommand
+ * that would open an editor fails fast on the closed stdin instead of hanging;
+ * an interactive command must use the "terminal" output mode (real tty).
+ */
+export async function runCustomShellCommand(
+  root: string,
+  command: string,
+): Promise<ShellCommandResult> {
+  const proc = Bun.spawn(["/bin/sh", "-c", command], {
+    cwd: root,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" },
+  });
+  // Drain both pipes concurrently (a full pipe on one must not block the
+  // other), but resolve on the foreground EXIT, not pipe EOF — a backgrounded
+  // child can hold the pipes open, and waiting for that would hang the result.
+  const stdoutP = new Response(proc.stdout).text().catch(() => "");
+  const stderrP = new Response(proc.stderr).text().catch(() => "");
+  const exitCode = await proc.exited;
+  const capped = <T>(promise: Promise<T>, fallback: T) =>
+    Promise.race([promise, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), 200))]);
+  const [stdout, stderr] = await Promise.all([capped(stdoutP, ""), capped(stderrP, "")]);
+  return { exitCode, stdout, stderr };
+}
+
 /** Rebase the current branch onto the named one. Conflicts surface via repo activity. */
 export function rebaseBranch(root: string, onto: string) {
   // --autostash: a dirty tree must not block the rebase; runAction already

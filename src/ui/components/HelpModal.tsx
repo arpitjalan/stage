@@ -7,6 +7,7 @@ import {
   KEY_BINDINGS,
   type KeyHint,
 } from "../keys";
+import type { CompiledCommand } from "../customCommands";
 import { fitText, padText } from "../../lib/text";
 import { scrollboxChrome } from "../lib/scroll";
 import type { ChunkTheme } from "../theme";
@@ -17,13 +18,26 @@ import { ModalFrame } from "./Modals";
 // Computed per call, not at module scope — imports happen before overrides.
 // Hints carry the binding id: display strings can collide under overrides, so
 // they are not usable as React keys.
-function helpGroups(): Array<{ title: string; hints: Array<KeyHint & { id: string }> }> {
-  return HELP_SECTIONS.map((section) => ({
+function helpGroups(
+  customCommands: CompiledCommand[],
+): Array<{ title: string; hints: Array<KeyHint & { id: string }> }> {
+  const groups = HELP_SECTIONS.map((section) => ({
     title: section.title,
     hints: KEY_BINDINGS[section.context]
       .filter((binding) => binding.help !== false && binding.keys.length > 0)
       .map((binding) => ({ id: binding.id, keys: bindingDisplay(binding), label: binding.label })),
   }));
+  if (customCommands.length > 0) {
+    groups.push({
+      title: "Custom commands (config.json)",
+      hints: customCommands.map((cmd) => ({
+        id: cmd.id,
+        keys: bindingDisplay({ id: cmd.id, keys: cmd.keys, label: cmd.label }),
+        label: cmd.label,
+      })),
+    });
+  }
+  return groups;
 }
 
 /** Centered keybinding reference, framed like hunk's dialogs. */
@@ -32,6 +46,7 @@ export function HelpModal({
   terminalHeight,
   terminalWidth,
   theme,
+  customCommands,
   onClose,
 }: {
   /** Driven by the shell's keymap (j/k) — content can outgrow short terminals. */
@@ -39,9 +54,10 @@ export function HelpModal({
   terminalHeight: number;
   terminalWidth: number;
   theme: ChunkTheme;
+  customCommands: CompiledCommand[];
   onClose: () => void;
 }) {
-  const groups = helpGroups();
+  const groups = helpGroups(customCommands);
   const contentRows = groups.reduce((sum, group) => sum + group.hints.length + 2, 0);
   const maxHeight = Math.max(6, terminalHeight - 2);
   const height = Math.min(contentRows + 3, maxHeight);
