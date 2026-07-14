@@ -58,13 +58,13 @@ Press `?` in the app for the always-current reference. Highlights:
 
 | Context | Keys |
 |---|---|
-| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `r` refresh · `,` settings · `?` help · `q` quit |
+| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `R` refresh · `,` settings · `?` help · `q` quit |
 | Panels | `/` filter (list narrows as you type) · `enter` keep filter · `esc` clear · backspace past empty dismisses |
 | Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks |
 | Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `y` yank selection · `]/[` hunk · `tab` staged side · `esc` back |
-| Branches | `space` checkout · `n` new · `d` delete · `R` rename · `m` merge · `p`/`P` pull/push · `f` fetch · `enter` browse log |
+| Branches | `space` checkout · `n` new · `d` delete · `R` rename · `m` merge · `r` rebase onto · `p`/`P` pull/push · `f` fetch · `enter` browse log |
 | Branch log | `j/k` move · `space` cherry-pick · `esc` back |
-| Commits | `A` amend staged changes into · `R` reword · `s` squash · `f` fixup · `d` drop · `v` revert · `x` reset · `y` yank sha |
+| Commits | `A` amend staged changes into · `r` reword · `s` squash · `f` fixup · `d` drop · `v` revert · `x` reset · `y` yank sha |
 | Stash | `a` apply · `p` pop · `d` drop |
 | Conflicts | `C` continue · `x` abort |
 

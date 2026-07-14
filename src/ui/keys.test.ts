@@ -83,11 +83,15 @@ describe("matchers", () => {
     KEY_BINDINGS.global.find((entry) => entry.id === id) ??
     allBindings().find((entry) => entry.id === id)!;
 
-  test("capital letters never trigger their lowercase twin", () => {
-    // Shift+R (reword/rename) arrives as name "r" + shift; refresh must not fire.
+  test("capital letters never trigger their lowercase twin (and vice versa)", () => {
+    // Shift+R (refresh/rename) arrives as name "r" + shift; reword (r) must
+    // not fire on it, and plain r must not fire refresh (R).
     const shiftR = key({ name: "r", sequence: "R", shift: true });
-    expect(matchesKey(binding("global.refresh"), shiftR)).toBe(false);
-    expect(matchesKey(binding("commits.reword"), shiftR)).toBe(true);
+    const plainR = key({ name: "r", sequence: "r" });
+    expect(matchesKey(binding("global.refresh"), shiftR)).toBe(true);
+    expect(matchesKey(binding("global.refresh"), plainR)).toBe(false);
+    expect(matchesKey(binding("commits.reword"), shiftR)).toBe(false);
+    expect(matchesKey(binding("commits.reword"), plainR)).toBe(true);
   });
 
   test("ctrl+c quits; plain q quits; Q does not", () => {

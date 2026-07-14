@@ -305,8 +305,12 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.tree", keys: [ch("t")], label: "browse tree" },
       { id: "branches.new", keys: [ch("n")], label: "new" },
       { id: "branches.delete", keys: [ch("d")], label: "delete" },
+      // Shadows global.refresh (R) while this panel is focused — the same
+      // collision lazygit ships (its branches R rename over its global R refresh).
       { id: "branches.rename", keys: [sh("r")], label: "rename" },
       { id: "branches.merge", keys: [ch("m")], label: "merge" },
+      // lazygit's binding: rebase the checked-out branch onto the selected one.
+      { id: "branches.rebase", keys: [ch("r")], label: "rebase onto" },
       { id: "branches.pull", keys: [ch("p")], label: "pull/push", display: "p/P" },
       { id: "branches.push", keys: [sh("p")], label: "push", footer: false, help: false },
       { id: "branches.fetch", keys: [ch("f")], label: "fetch" },
@@ -316,7 +320,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Shadows global.amend (A) while this panel is focused — deliberate,
       // lazygit's binding: amend the STAGED changes into the selected commit.
       { id: "commits.amendInto", keys: [sh("a")], label: "amend into" },
-      { id: "commits.reword", keys: [sh("r")], label: "reword" },
+      { id: "commits.reword", keys: [ch("r")], label: "reword" },
       { id: "commits.squash", keys: [ch("s")], label: "squash" },
       { id: "commits.fixup", keys: [ch("f")], label: "fixup" },
       { id: "commits.drop", keys: [ch("d")], label: "drop" },
@@ -375,7 +379,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       },
       { id: "global.nextPanel", keys: [sp("tab")], label: "next panel", footer: false },
       { id: "global.prevPanel", keys: [sp("tab", true)], label: "prev panel", footer: false },
-      { id: "global.refresh", keys: [ch("r")], label: "refresh", footer: false },
+      // Uppercase, matching lazygit: r stays free for panel verbs (branches
+      // rebase, commits reword). Rename/reword shadow R in their own panels —
+      // the watcher auto-refreshes, so manual refresh is nearly vestigial.
+      { id: "global.refresh", keys: [sh("r")], label: "refresh", footer: false },
       { id: "global.settings", keys: [ch(",")], label: "settings", footer: false },
       { id: "global.help", keys: [ch("?")], label: "help" },
       { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", display: "q" },

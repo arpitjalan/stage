@@ -59,6 +59,124 @@ describe("branches panel", () => {
     expect(repo.git("branch --show-current").trim()).toBe("other");
   });
 
+  // Select `branch`'s row: previews build async, so each candidate row gets a
+  // short waitForText window before moving on (same budget story as openLog
+  // below — a bare screen poll would overshoot the row under load).
+  const selectBranch = async (branch: string) => {
+    const app = harness!;
+    const title = `${branch} — recent commits`;
+    await app.press("3");
+    await app.press("g");
+    for (let presses = 0; presses < 3; presses += 1) {
+      try {
+        await app.waitForText(title, 20);
+        break;
+      } catch {
+        await app.press("j");
+      }
+    }
+    await app.waitForText(title, 200);
+  };
+
+  test("r rebases the current branch onto the selected one, autostashing dirty files", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "feature.txt", "f\n", "feature work");
+    repo.git("checkout -q main");
+    seedCommit(repo, "main.txt", "m\n", "main advance");
+    repo.git("checkout -q feature");
+    // A dirty TRACKED file: plain `git rebase` refuses without --autostash.
+    repo.write("src/app.ts", "const dirty = 1;\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature work");
+
+    await selectBranch("main");
+    await harness.press("r");
+    await harness.waitForText("Rebase branch?");
+    await harness.waitForText("Replay feature's commits on top of main.");
+    await harness.press("y");
+    await harness.waitForText("rebased feature onto main");
+
+    // Linear history: feature's commit now sits on top of main's.
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "feature work",
+      "main advance",
+      "initial commit",
+    ]);
+    // The autostashed change came back unstaged and intact.
+    expect(fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8")).toBe("const dirty = 1;\n");
+    expect(repo.git("status --porcelain")).toContain("src/app.ts");
+  });
+
+  test("r on the checked-out branch refuses with a notice", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch other"); // second branch so the panel has a non-HEAD row too
+    harness = await launchApp(repo);
+    await harness.waitForText("other");
+
+    await selectBranch("main"); // main is checked out
+    await harness.press("r");
+    await harness.waitForText("cannot rebase onto the checked-out branch");
+  });
+
+  test("r on an already-contained branch is a no-op notice, not a confirm", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch other"); // same tip as main → nothing to replay
+    harness = await launchApp(repo);
+    await harness.waitForText("other");
+
+    await selectBranch("other");
+    await harness.press("r");
+    await harness.waitForText("already up to date with other");
+    expect(harness.screen()).not.toContain("Rebase branch?");
+  });
+
+  test("r during a paused operation is blocked before the confirm modal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo); // repo is mid-merge: activity != normal
+    harness = await launchApp(repo);
+    await harness.waitForText("MERGING");
+
+    await harness.press("3");
+    await harness.press("r");
+    await harness.waitForText("finish the current operation first");
+    expect(harness.screen()).not.toContain("Rebase branch?");
+  });
+
+  test("a conflicting rebase pauses; x aborts back to the original tip", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    repo.write("README.md", "# fixture FEATURE\n");
+    repo.git('commit -qam "feature readme"');
+    repo.git("checkout -q main");
+    repo.write("README.md", "# fixture MAIN\n");
+    repo.git('commit -qam "main readme"');
+    repo.git("checkout -q feature");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature readme");
+
+    await selectBranch("main");
+    await harness.press("r");
+    await harness.waitForText("Rebase branch?");
+    await harness.press("y");
+    // Both branches rewrote README.md: the replay conflicts and pauses.
+    await harness.waitForText("conflict — resolve files");
+    await harness.waitForText("REBASING");
+
+    await harness.press("x");
+    await harness.waitForText("Abort rebasing?");
+    await harness.press("y");
+    await harness.waitForText("aborted rebasing");
+    await harness.waitForGone("REBASING");
+    // The branch tip is untouched after the abort.
+    expect(repo.git("log -1 --format=%s").trim()).toBe("feature readme");
+  });
+
   test("P pushes to a real bare remote", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
@@ -81,14 +199,14 @@ describe("branches panel", () => {
 });
 
 describe("history editing", () => {
-  test("R rewords HEAD through the prefilled modal", async () => {
+  test("r rewords HEAD through the prefilled modal", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     harness = await launchApp(repo);
     await harness.waitForText("initial commit");
 
     await harness.press("4");
-    await harness.type("R");
+    await harness.press("r");
     await harness.waitForText("Reword");
     await harness.waitForText("initial commit"); // prefill visible in textarea
     await harness.type("v2: ");
@@ -265,7 +383,7 @@ describe("conflict continue", () => {
 
     // Resolve outside (an editor would), then stage + continue inside.
     repo.write("README.md", "# fixture resolved\n");
-    await harness.press("r");
+    await harness.type("R"); // refresh (uppercase, lazygit parity)
     await harness.press("2");
     await harness.waitForText("UU README.md");
     await harness.press(" ");
@@ -465,7 +583,7 @@ describe("cherry-pick from the branch log", () => {
       .git('commit-tree "picksource^{tree}" -p picksource -m "pickable three"')
       .trim();
     repo.git(`update-ref refs/heads/picksource ${grown}`);
-    await harness.press("r");
+    await harness.type("R"); // refresh (uppercase, lazygit parity)
     await harness.waitForText("pickable three");
     await harness.press(" ");
     await harness.waitForText("Cherry-pick commit?");

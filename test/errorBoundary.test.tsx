@@ -66,7 +66,7 @@ test("a throwing child becomes the inline fallback, not a process crash", async 
   expect(frame).toContain("Test pane crashed");
   expect(frame).toContain("boom: synthetic render failure"); // first line only
   expect(frame).not.toContain("second line");
-  expect(frame).toContain("r retries");
+  expect(frame).toContain("R retries"); // live global.refresh display
 });
 
 test("an EFFECT throw reaches the boundary too (commit-phase routing)", async () => {

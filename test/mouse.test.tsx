@@ -67,7 +67,7 @@ test("clicking another panel's row focuses that panel and re-targets the main pa
   // Content followed the click: the main pane shows the commit details.
   await harness.waitForText("Author:");
   // Focus followed too: the commits panel now owns the footer hints.
-  await harness.waitForText("R reword");
+  await harness.waitForText("r reword");
 });
 
 test("modal backdrop dismisses on click; clicks INSIDE the frame do not", async () => {

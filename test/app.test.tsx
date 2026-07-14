@@ -211,11 +211,11 @@ describe("modals and help", () => {
 });
 
 describe("refresh", () => {
-  test("r reloads externally-made changes", async () => {
+  test("R reloads externally-made changes", async () => {
     const app = await launchDirtyRepo();
     await app.waitForText("notes.txt");
     app.repo.write("brand-new.txt", "hello\n");
-    await app.press("r");
+    await app.type("R"); // refresh (uppercase, lazygit parity)
     await app.waitForText("brand-new.txt");
   });
 });

@@ -8,19 +8,35 @@ import {
   mergeBranch,
   pull,
   push,
+  rebaseBranch,
   renameBranch,
   stashApply,
   stashDrop,
   stashPop,
 } from "../../core/mutations";
-import type { Branch, StashEntry, StatusModel } from "../../core/types";
+import type { Branch, RepoActivity, StashEntry, StatusModel } from "../../core/types";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /** Branches-panel actions plus remotes (pull/push/fetch). */
 export function useBranchActions(
   ctx: ControllerContext,
-  deps: { selectedBranch: () => Branch | undefined; status: () => StatusModel | null },
+  deps: {
+    selectedBranch: () => Branch | undefined;
+    status: () => StatusModel | null;
+    activity: () => RepoActivity;
+  },
 ) {
+  // Same gate as the commits panel's guardHistory: starting a merge, rebase,
+  // or pull while another operation is paused would fail — and the failure
+  // would be MASKED by conflictInterceptor (a GitError while markers exist
+  // reads as "the conflict"), lying to the user about what happened.
+  const guardOperation = (action: () => void) => {
+    if (deps.activity() !== "normal") {
+      ctx.showNotice("finish the current operation first (C continue · x abort)");
+      return;
+    }
+    action();
+  };
   const checkoutSelected = (branch: Branch) => {
     if (branch.isHead) {
       ctx.showNotice("already on that branch");
@@ -109,6 +125,36 @@ export function useBranchActions(
     );
   };
 
+  const confirmRebase = async (branch: Branch) => {
+    if (branch.isHead) {
+      ctx.showNotice("cannot rebase onto the checked-out branch");
+      return;
+    }
+    const status = deps.status();
+    // Null status (still loading) blocks too: "unknown" must not fall through
+    // to rebasing a literal HEAD past the detached guard.
+    if (!status || status.branch.detached) {
+      ctx.showNotice("no branch to rebase (detached HEAD)");
+      return;
+    }
+    const current = status.branch.head;
+    // Plumbing-based no-op check (never sniff "up to date" prose): the target
+    // already contained in HEAD means git would do nothing — say so instead
+    // of confirming a rebase that "rewrites" nothing.
+    if (await isBranchMerged(ctx.repo.root, branch.name)) {
+      ctx.showNotice(`already up to date with ${branch.name}`);
+      return;
+    }
+    ctx.confirm("Rebase branch?", `Replay ${current}'s commits on top of ${branch.name}.`, () =>
+      ctx.runAction(
+        `rebasing ${current} onto ${branch.name}`,
+        `rebased ${current} onto ${branch.name}`,
+        () => rebaseBranch(ctx.repo.root, branch.name),
+        ctx.conflictInterceptor,
+      ),
+    );
+  };
+
   const pushCurrent = (forceWithLease = false) => {
     const branch = deps.status()?.branch;
     if (!branch || branch.detached) {
@@ -156,14 +202,30 @@ export function useBranchActions(
         openRenameModal(branch);
       }
     },
-    "branches.merge": () => {
-      const branch = deps.selectedBranch();
-      if (branch) {
-        confirmMerge(branch);
-      }
-    },
+    "branches.merge": () =>
+      guardOperation(() => {
+        const branch = deps.selectedBranch();
+        if (branch) {
+          confirmMerge(branch);
+        }
+      }),
+    "branches.rebase": () =>
+      guardOperation(() => {
+        const branch = deps.selectedBranch();
+        if (branch) {
+          void confirmRebase(branch);
+        }
+      }),
     "branches.pull": () =>
-      void ctx.runAction("pulling", "pulled", () => pull(ctx.repo.root), ctx.conflictInterceptor),
+      guardOperation(
+        () =>
+          void ctx.runAction(
+            "pulling",
+            "pulled",
+            () => pull(ctx.repo.root),
+            ctx.conflictInterceptor,
+          ),
+      ),
     "branches.push": () => pushCurrent(),
     "branches.fetch": () =>
       void ctx.runAction("fetching", "fetched all remotes", () => fetchAll(ctx.repo.root)),

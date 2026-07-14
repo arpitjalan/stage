@@ -137,6 +137,16 @@ export function mergeBranch(root: string, name: string) {
   return enqueue(() => runGit(["merge", "--no-edit", name], { cwd: root }));
 }
 
+/** Rebase the current branch onto the named one. Conflicts surface via repo activity. */
+export function rebaseBranch(root: string, onto: string) {
+  // --autostash: a dirty tree must not block the rebase; runAction already
+  // detects git's exit-0 "autostash resulted in conflicts" outcome. No
+  // --empty flag: unlike --interactive (runTodoRebase, default stop → stall),
+  // a plain rebase defaults to --empty=drop and never halts — git's default
+  // matches lazygit's r here, and keep would strand empty commits.
+  return enqueue(() => runGit(["rebase", "--autostash", onto], { cwd: root }));
+}
+
 // The one place that knows which git command aborts or continues each paused
 // operation: merge concludes by committing (there is no `merge --continue`
 // equivalent here) and bisect has no conflict-continue at all.

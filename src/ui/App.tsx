@@ -946,7 +946,11 @@ export function App({
       // git rebase --autostash exits 0 even when reapplying the stash conflicts;
       // the tree is left with UU files, so a plain success notice would lie.
       if (isAutostashConflictResult(result)) {
-        notify("⚠ done, but restoring your uncommitted changes conflicted — fix the UU files");
+        // Git also leaves the autostash in the stash list as a safety copy;
+        // without saying so, the stray "autostash" stash entry looks like a leak.
+        notify(
+          "⚠ done, but restoring your uncommitted changes conflicted — fix the UU files (original kept in stash)",
+        );
       } else {
         notify(done);
       }
@@ -1005,6 +1009,7 @@ export function App({
   const branchActions = useBranchActions(ctx, {
     selectedBranch: () => selectedBranch,
     status: () => status,
+    activity: () => activity,
   });
 
   const stashActions = useStashActions(ctx, { selectedStash: () => selectedStash });
