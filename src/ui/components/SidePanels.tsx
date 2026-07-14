@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
+import type { RebaseStop } from "../../core/repo";
 import type { Branch, Commit, RepoActivity, StashEntry, StatusModel } from "../../core/types";
 import { PANEL_DEFS, type FileRow, type ListPanelId, type PanelItems } from "../panels";
 import type { ChunkTheme } from "../theme";
@@ -72,6 +73,7 @@ function statusCharColor(char: string, theme: ChunkTheme) {
 /** [1] Status — branch, upstream, and repo activity summary. */
 function StatusPanelComponent({
   activity,
+  rebaseStop,
   counts,
   focused,
   hotkey,
@@ -81,6 +83,8 @@ function StatusPanelComponent({
   onFocus,
 }: {
   activity: RepoActivity;
+  /** Why a rebase is parked (edit stop names the commit), or null. */
+  rebaseStop: RebaseStop | null;
   /** Shell-computed statusCounts — presentation must not re-derive from core. */
   counts: { staged: number; unstaged: number; untracked: number };
   focused: boolean;
@@ -97,6 +101,17 @@ function StatusPanelComponent({
   const behind = branch?.behind ?? 0;
 
   const { staged, unstaged, untracked } = counts;
+
+  // An `edit` stop is a deliberate pause, not a conflict: name the commit and
+  // use a non-error tone. `editing` keys on git's `amend` marker, absent for a
+  // conflicted edit-pick in every phase, so a conflict keeps its red banner.
+  const editStop = activity === "rebasing" && Boolean(rebaseStop?.editing);
+  // The edit banner drops the "C · x" tail (the footer shows it while paused)
+  // to keep room for the guidance that matters — amend this commit.
+  const activityLabel = editStop
+    ? `EDITING ${rebaseStop?.sha?.slice(0, 7) ?? "commit"} — amend, then C to continue`
+    : `${activity.toUpperCase()} — C continue · x abort`;
+  const activityTone = editStop ? theme.modified : theme.removed;
 
   return (
     <Panel
@@ -124,9 +139,7 @@ function StatusPanelComponent({
       </box>
       <box style={{ width: "100%", height: 1, paddingLeft: 2, flexDirection: "row" }}>
         {activity !== "normal" ? (
-          <text fg={theme.removed}>
-            {fitText(`${activity.toUpperCase()} — C continue · x abort`, textWidth)}
-          </text>
+          <text fg={activityTone}>{fitText(activityLabel, textWidth)}</text>
         ) : (
           <text>
             <span fg={theme.added}>{`${staged} staged`}</span>

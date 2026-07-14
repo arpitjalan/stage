@@ -56,6 +56,39 @@ async function detectRepoLegacy(cwd: string): Promise<RepoInfo | null> {
   }
 }
 
+export interface RebaseStop {
+  /** The commit the rebase is parked at (its pre-rebase sha), or null. */
+  sha: string | null;
+  /** True at a clean `edit` stop — git picked the commit and parked so it can
+   *  be amended (HEAD is that commit). Needs BOTH signals: git writes the
+   *  `amend` marker whenever it is amending HEAD (edit, fixup, squash), and the
+   *  last `done` command says WHICH. `amend` + a `edit` done-line = parked at an
+   *  edit. A conflicting edit-pick writes no `amend` marker (any phase); a
+   *  fixup/squash conflict has `amend` but a non-`edit` done-line. So this
+   *  never needs an index check. */
+  editing: boolean;
+}
+
+/**
+ * Read why an interactive rebase is parked. Both edit stops and conflict stops
+ * leave a stopped-sha (the parked commit's pre-rebase sha). Returns
+ * editing:false and sha:null when not mid-rebase.
+ */
+export function readRebaseStop(gitDir: string): RebaseStop {
+  const dir = path.join(gitDir, "rebase-merge");
+  const read = (name: string) => {
+    try {
+      return fs.readFileSync(path.join(dir, name), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const sha = read("stopped-sha").trim() || null;
+  const lastDone = read("done").split("\n").filter(Boolean).at(-1) ?? "";
+  const editing = fs.existsSync(path.join(dir, "amend")) && /^edit\s/.test(lastDone);
+  return { sha, editing };
+}
+
 /** Detect in-progress multi-step operations from .git marker files, like lazygit does. */
 export function readRepoActivity(gitDir: string): RepoActivity {
   const exists = (...parts: string[]) => fs.existsSync(path.join(gitDir, ...parts));

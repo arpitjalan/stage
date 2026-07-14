@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { runGit, runGitText } from "./gitRunner";
 import { amendIntoCommit, continueOperation } from "./mutations";
+import { readRebaseStop, readRepoActivity } from "./repo";
 import {
   PlanError,
   planCommitRebase,
@@ -155,6 +156,7 @@ describe("interactive plan execution", () => {
   function isRebasing() {
     return fs.existsSync(path.join(root, ".git", "rebase-merge"));
   }
+  const gitDir = () => path.join(root, ".git");
 
   test("planRebaseRange spans from the selected commit to HEAD, newest first", async () => {
     await commitFile("a.txt", "a\n", "A");
@@ -257,6 +259,93 @@ describe("interactive plan execution", () => {
     // The reworded commit is still empty (no tree change).
     const changed = await runGitText(["show", "--format=", "--name-only", "HEAD^"], { cwd: root });
     expect(changed.trim()).toBe("");
+  });
+
+  test("an edit step stops the rebase for amending; readRebaseStop reports it", async () => {
+    const base = await commitFile("base.txt", "base\n", "base");
+    const b = await commitFile("b.txt", "b\n", "B");
+    const c = await commitFile("c.txt", "c\n", "C");
+
+    // edit B stops the rebase at B (exit 0, still rebasing), before C.
+    await runInteractivePlan(root, {
+      baseArgs: [base],
+      steps: [
+        { action: "edit", sha: b },
+        { action: "pick", sha: c },
+      ],
+    });
+    expect(isRebasing()).toBe(true);
+    const stop = readRebaseStop(gitDir());
+    expect(stop.editing).toBe(true);
+    expect(stop.sha).toBe(b);
+
+    // Amend B's content (the point of edit), then continue.
+    fs.writeFileSync(path.join(root, "b.txt"), "b amended\n");
+    await git(["add", "b.txt"]);
+    await git(["commit", "--amend", "--no-edit", "-q"]);
+    await continueOperation(root, "rebasing");
+
+    expect(readRepoActivity(gitDir())).toBe("normal");
+    expect(await subjects()).toEqual(["base", "B", "C"]);
+    expect(fs.readFileSync(path.join(root, "b.txt"), "utf8")).toBe("b amended\n");
+  });
+
+  test("a reword AFTER an edit stop survives (files not cleaned at the stop)", async () => {
+    const base = await commitFile("base.txt", "base\n", "base");
+    const b = await commitFile("b.txt", "b\n", "B");
+    const c = await commitFile("c.txt", "c\n", "C");
+
+    // Edit B (stops, exit 0), then reword C later — its message file must NOT
+    // be cleaned at the edit stop, or the reword exec fails on --continue.
+    await runInteractivePlan(root, {
+      baseArgs: [base],
+      steps: [
+        { action: "edit", sha: b },
+        { action: "reword", sha: c, message: "C reworded" },
+      ],
+    });
+    expect(readRebaseStop(gitDir()).editing).toBe(true);
+
+    // Continue without amending; the reword exec runs and finds its message.
+    await continueOperation(root, "rebasing");
+    expect(readRepoActivity(gitDir())).toBe("normal");
+    expect(await subjects()).toEqual(["base", "B", "C reworded"]);
+  });
+
+  test("readRebaseStop reports a conflict stop as not-editing", async () => {
+    const base = await commitFile("f.txt", "0\n", "base");
+    await commitFile("f.txt", "a\n", "A");
+    const b = await commitFile("f.txt", "b\n", "B");
+
+    await runInteractivePlan(root, { baseArgs: [base], steps: [{ action: "pick", sha: b }] }).catch(
+      () => undefined,
+    );
+    expect(isRebasing()).toBe(true);
+    expect(readRebaseStop(gitDir()).editing).toBe(false); // conflict, no `amend` marker
+  });
+
+  test("a conflicted EDIT is never an amend stop — not even after staging the fix", async () => {
+    const base = await commitFile("f.txt", "0\n", "base");
+    const a = await commitFile("f.txt", "a\n", "A");
+    const b = await commitFile("f.txt", "b\n", "B");
+
+    // drop A, edit B → B's edit-pick conflicts (git writes `edit` to done but
+    // NOT the `amend` marker, since it never cleanly parked to amend B).
+    await runInteractivePlan(root, {
+      baseArgs: [base],
+      steps: [
+        { action: "drop", sha: a },
+        { action: "edit", sha: b },
+      ],
+    }).catch(() => undefined);
+    expect(isRebasing()).toBe(true);
+    expect(readRebaseStop(gitDir()).editing).toBe(false); // conflicted, unresolved
+
+    // Resolve + stage: HEAD is still the parent, no `amend` marker — editing
+    // must STAY false (the round-one banner bug was it flipping true here).
+    fs.writeFileSync(path.join(root, "f.txt"), "resolved\n");
+    await git(["add", "f.txt"]);
+    expect(readRebaseStop(gitDir()).editing).toBe(false);
   });
 
   test("refuses to start a plan while a rebase is already in progress", async () => {

@@ -5,7 +5,7 @@ import { loadBranches } from "../core/branches";
 import { loadCommits } from "../core/commits";
 import { GitError } from "../core/gitRunner";
 import { abortOperation, canContinueOperation, continueOperation } from "../core/mutations";
-import { readRepoActivity } from "../core/repo";
+import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
 import { loadStashes } from "../core/stash";
 import { loadRevStats } from "../core/diffs";
 import { loadStatus, sortStatusEntries, statusCounts } from "../core/status";
@@ -214,6 +214,7 @@ export function App({
   const [stashes, setStashes] = useState<StashEntry[]>([]);
   const [repoPaths, setRepoPaths] = useState<string[]>([]);
   const [activity, setActivity] = useState<RepoActivity>("normal");
+  const [rebaseStop, setRebaseStop] = useState<RebaseStop | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const bumpRefresh = useCallback(() => setRefreshToken((token) => token + 1), []);
@@ -405,7 +406,9 @@ export function App({
         setCommits(nextCommits);
         setStashes(nextStashes);
         setRepoPaths(nextRepoPaths);
-        setActivity(readRepoActivity(repo.gitDir));
+        const nextActivity = readRepoActivity(repo.gitDir);
+        setActivity(nextActivity);
+        setRebaseStop(nextActivity === "rebasing" ? readRebaseStop(repo.gitDir) : null);
         setLoadError(null);
       } catch (error) {
         if (!cancelled) {
@@ -923,6 +926,22 @@ export function App({
    * .git marker files are the definitive signal — git's stderr wording is
    * localized and version-dependent, so it is never pattern-matched here.
    */
+  /**
+   * The done-message override for a rebase action that PARKED at an `edit`
+   * step (git exits 0 there, so "rebased" would lie). Only ever called on the
+   * SUCCESS path (a conflicting edit throws), so an `edit` done-line here is a
+   * clean amend stop — no index check needed. Read fresh from .git, not state.
+   */
+  const rebaseStopNotice = (): string | null => {
+    if (readRepoActivity(repo.gitDir) !== "rebasing") {
+      return null;
+    }
+    const stop = readRebaseStop(repo.gitDir);
+    return stop.editing
+      ? `stopped to edit ${stop.sha?.slice(0, 7) ?? "commit"} — amend the commit, then C to continue`
+      : null;
+  };
+
   const conflictInterceptor = (error: unknown) => {
     if (error instanceof GitError && readRepoActivity(repo.gitDir) !== "normal") {
       showNotice("conflict — resolve files, then C to continue or x to abort");
@@ -937,6 +956,11 @@ export function App({
     done: string,
     action: () => Promise<unknown>,
     onError?: (error: unknown) => boolean,
+    // Called ONLY on success to override the done message from post-action
+    // state — an `edit`-stopped rebase exits 0, so "rebased" would be a lie.
+    // A conflict throws instead, so this never fires (and never masks the
+    // conflict notice); routing through `notify` keeps the seq guard.
+    resolveDone?: () => string | null,
   ) => {
     // Overlapping actions (queue-serialized on the git side) must not have an
     // earlier completion overwrite a later action's progress notice.
@@ -958,7 +982,7 @@ export function App({
           "⚠ done, but restoring your uncommitted changes conflicted — fix the UU files (original kept in stash)",
         );
       } else {
-        notify(done);
+        notify(resolveDone?.() ?? done);
       }
     } catch (error) {
       if (!onError?.(error)) {
@@ -975,6 +999,7 @@ export function App({
     bumpRefresh,
     runAction,
     conflictInterceptor,
+    rebaseStopNotice,
     confirm: (title, message, action) => openModal({ kind: "confirm", title, message, action }),
     openModal,
     closeModal,
@@ -1254,6 +1279,8 @@ export function App({
       `${activity} continued`,
       () => continueOperation(repo.root, activity),
       conflictInterceptor,
+      // Continuing past one `edit` can park at the next (exit 0): name it.
+      rebaseStopNotice,
     );
   };
 
@@ -1989,6 +2016,7 @@ export function App({
               <>
                 <StatusPanel
                   activity={activity}
+                  rebaseStop={rebaseStop}
                   counts={counts}
                   focused={focus === "status"}
                   hotkey={panelHotkey("status")}

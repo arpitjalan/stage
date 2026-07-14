@@ -181,9 +181,10 @@ function shellQuote(value: string) {
 
 // ── interactive plan (the rebase-plan editor) ─────────────────────────────────
 
-/** One todo step. `reword` carries the new message; the rest just a sha. */
+/** One todo step. `reword` carries the new message; the rest just a sha.
+ *  `edit` stops the rebase at that commit so the user can amend its content. */
 export type PlanStep =
-  | { action: "pick" | "squash" | "fixup" | "drop"; sha: string }
+  | { action: "pick" | "squash" | "fixup" | "drop" | "edit"; sha: string }
   | { action: "reword"; sha: string; message: string };
 
 export interface InteractivePlan {
@@ -358,10 +359,12 @@ export async function runInteractivePlan(root: string, plan: InteractivePlan): P
         env: { GIT_SEQUENCE_EDITOR: `cp ${shellQuote(todoPath)}`, GIT_EDITOR: "true" },
       },
     );
-    // Completed (no throw = no pause): every exec ran, so the message files
-    // are spent. On a PAUSE runGit throws and this is skipped — the files must
-    // survive for the exec that runs on --continue.
-    if (hasReword) {
+    // Clean the message files only when the rebase truly FINISHED. An `edit`
+    // stop exits 0 while the rebase is still in progress, and later reword
+    // execs (after --continue) still need their files — so a lingering
+    // rebase-merge dir means "keep them". A conflict PAUSE throws and skips
+    // this entirely. Left-behind files are reclaimed by the next clean-on-start.
+    if (hasReword && !existsSync(path.join(gitDir, "rebase-merge"))) {
       await fs.rm(msgDir, { recursive: true, force: true });
     }
     return result;

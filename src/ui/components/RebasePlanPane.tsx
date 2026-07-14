@@ -15,6 +15,8 @@ function actionNote(action: PlanRowAction): string {
   switch (action) {
     case "reword":
       return "✎ new message";
+    case "edit":
+      return "⏸ stops to amend its content";
     case "squash":
       return "⤵ melds into the commit below";
     case "fixup":
@@ -31,6 +33,7 @@ function actionColor(action: PlanRowAction, theme: ChunkTheme): string {
     case "drop":
       return theme.removed;
     case "reword":
+    case "edit":
       return theme.modified;
     case "squash":
     case "fixup":
@@ -61,7 +64,7 @@ export function RebasePlanPane({
     acc[entry.action] = (acc[entry.action] ?? 0) + 1;
     return acc;
   }, {});
-  const summary = (["reword", "squash", "fixup", "drop"] as const)
+  const summary = (["reword", "edit", "squash", "fixup", "drop"] as const)
     .filter((action) => counts[action])
     .map((action) => `${counts[action]} ${action}`)
     .join(" · ");

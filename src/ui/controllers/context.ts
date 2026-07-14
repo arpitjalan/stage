@@ -65,9 +65,15 @@ export interface ControllerContext {
     done: string,
     action: () => Promise<unknown>,
     onError?: (error: unknown) => boolean,
+    /** Called only on success to override the done message from post-action
+     *  state (e.g. an `edit`-stopped rebase names the amend stop). */
+    resolveDone?: () => string | null,
   ) => Promise<void>;
   /** True (and notifies) when an error left the repo in a paused conflict state. */
   conflictInterceptor: (error: unknown) => boolean;
+  /** After a rebase action, the "stopped to edit <sha>" message when the rebase
+   *  parked at an `edit` step (which exits 0, so it isn't an error), else null. */
+  rebaseStopNotice: () => string | null;
   /** Shorthand for the confirm modal around a destructive action. */
   confirm: (title: string, message: string, action: () => void | Promise<void>) => void;
   openModal: (modal: ActiveModal) => void;

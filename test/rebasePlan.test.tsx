@@ -6,6 +6,8 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import {
   createFixtureRepo,
   launchApp,
@@ -108,6 +110,79 @@ describe("rebase plan editor", () => {
     const combined = repo.git("log --format=%B -1 HEAD");
     expect(combined).toContain("commit beta");
     expect(combined).toContain("commit gamma");
+  });
+
+  test("edit stops the rebase at the commit; amend + C completes it", async () => {
+    const repo = await openPlanFromAlpha();
+    await harness!.press("j"); // cursor 0 = gamma → beta
+    await harness!.press("e"); // tag beta as edit
+    await harness!.waitForText("stops to amend"); // the edit note
+    await harness!.press("RETURN");
+    await harness!.waitForText("Execute rebase plan?");
+    await harness!.press("y");
+
+    // The rebase parks at beta: the banner names it, not a conflict.
+    await harness!.waitForText("stopped to edit"); // corrective notice
+    await harness!.waitForText("EDITING"); // status banner
+
+    // Amend beta's content from the shell (an editor would), then continue.
+    fs.writeFileSync(path.join(repo.root, "beta.txt"), "beta amended\n");
+    repo.git("add beta.txt");
+    repo.git("commit --amend --no-edit -q");
+    await harness!.type("C"); // continue
+    await harness!.waitForText("rebasing continued");
+    await harness!.waitForGone("EDITING");
+
+    expect(subjects(repo)).toEqual([
+      "initial commit",
+      "commit alpha",
+      "commit beta",
+      "commit gamma",
+    ]);
+    // The amend landed inside the middle commit's tree.
+    expect(repo.git("show HEAD^:beta.txt")).toBe("beta amended\n");
+    expect(repo.git("status --porcelain").trim()).toBe("");
+  });
+
+  test("an edit whose pick conflicts shows the conflict banner, not EDITING", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // A and B rewrite the same file; dropping A makes B's edit-pick conflict.
+    repo.write("src/app.ts", "const x = 1;\n");
+    repo.git("add -A");
+    repo.git('commit -qm "commit A"');
+    repo.write("src/app.ts", "const x = 2;\n");
+    repo.git("add -A");
+    repo.git('commit -qm "commit B"');
+    harness = await launchApp(repo, { width: 170 });
+    await harness.waitForText("commit B");
+
+    await harness.press("4");
+    await harness.press("g"); // top = B
+    await harness.press("j"); // A → open the plan spanning A..HEAD
+    await harness.press("i");
+    await harness.waitForText("Rebase plan:");
+    await harness.press("e"); // tag B (cursor 0) edit
+    await harness.press("j"); // → A
+    await harness.press("d"); // drop A
+    await harness.press("RETURN");
+    await harness.waitForText("Execute rebase plan?");
+    await harness.press("y");
+
+    // B's edit-pick conflicts: the red conflict banner, never the calm EDITING
+    // one, even though git wrote `edit` to the rebase `done` file.
+    await harness.waitForText("UU src/app.ts");
+    await harness.waitForText("REBASING — C continue");
+    expect(harness.screen()).not.toContain("EDITING");
+
+    // Stage the resolution: the file leaves UU, but the banner must NOT flip to
+    // a false EDITING (there is no `amend` marker — HEAD is the parent).
+    await harness.press("2"); // files panel
+    await harness.press("g"); // select the conflicted entry
+    await harness.press(" "); // stage it whole (marks resolved)
+    await harness.waitForGone("UU src/app.ts");
+    expect(harness.screen()).not.toContain("EDITING");
+    expect(harness.screen()).toContain("REBASING");
   });
 
   test("cancel with esc leaves history untouched", async () => {

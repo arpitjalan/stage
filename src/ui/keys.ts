@@ -206,6 +206,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "plan.cancel", keys: [sp("escape"), ch("q")], label: "cancel", display: "esc" },
       { id: "plan.pick", keys: [ch("p")], label: "pick" },
       { id: "plan.reword", keys: [ch("r")], label: "reword" },
+      { id: "plan.edit", keys: [ch("e")], label: "edit" },
       { id: "plan.squash", keys: [ch("s")], label: "squash" },
       { id: "plan.fixup", keys: [ch("f")], label: "fixup" },
       { id: "plan.drop", keys: [ch("d")], label: "drop" },

@@ -9,7 +9,7 @@ import {
 import { clampIndex } from "../../lib/list";
 import type { BindingHandlers, ControllerContext } from "./context";
 
-export type PlanRowAction = "pick" | "reword" | "squash" | "fixup" | "drop";
+export type PlanRowAction = "pick" | "reword" | "squash" | "fixup" | "drop" | "edit";
 
 /** A rebase plan is a hand-edited list; beyond this it isn't a real workflow. */
 const MAX_PLAN_COMMITS = 1000;
@@ -214,6 +214,10 @@ export function useRebasePlanController(
           "rebased",
           () => runInteractivePlan(ctx.repo.root, executable),
           ctx.conflictInterceptor,
+          // An `edit` step parks the rebase (exit 0): name the amend stop
+          // instead of reporting "rebased". A conflict throws, so this never
+          // masks the conflict notice.
+          ctx.rebaseStopNotice,
         );
       },
     );
@@ -244,6 +248,7 @@ export function useRebasePlanController(
     "plan.squash": () => setAction("squash"),
     "plan.fixup": () => setAction("fixup"),
     "plan.drop": () => setAction("drop"),
+    "plan.edit": () => setAction("edit"),
     "plan.reword": () => {
       const current = planRef.current;
       if (current) {
