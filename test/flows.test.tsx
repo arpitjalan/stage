@@ -168,6 +168,16 @@ describe("branches panel", () => {
     await harness.waitForText("conflict — resolve files");
     await harness.waitForText("REBASING");
 
+    // The lens labels stay truthful through the ours/theirs swap a rebase
+    // performs: git's own markers name HEAD (the rebase target — main's
+    // content) as current, and the replayed commit as incoming.
+    await harness.press("2");
+    await harness.waitForText("⊖ HEAD");
+    const paused = harness.screen();
+    expect(paused).toContain("(FEATURE README)"); // incoming = sha (subject)
+    expect(paused).toContain("# fixture MAIN");
+    expect(paused).toContain("# fixture FEATURE");
+
     await harness.press("x");
     await harness.waitForText("Abort rebasing?");
     await harness.press("y");

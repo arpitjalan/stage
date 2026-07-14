@@ -146,7 +146,7 @@ describe("committing", () => {
 });
 
 describe("conflicts", () => {
-  test("banner, conflicted-file view, and C/x hints during a merge conflict", async () => {
+  test("banner, conflict lens, and C/x hints during a merge conflict", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     seedMergeConflict(repo);
@@ -155,13 +155,52 @@ describe("conflicts", () => {
     const frame = await harness.waitForText("MERGING");
     expect(frame).toContain("C continue");
     expect(frame).toContain("x abort");
-    // The files panel shows the UU entry; its preview shows worktree content
-    // with markers, not a mis-parsed combined diff.
     expect(frame).toContain("UU README.md");
-    const preview = await harness.waitForText("CONFLICTED");
-    expect(preview).toContain("<<<<<<<");
+    // The conflict LENS: current vs incoming blocks with marker labels in the
+    // section header — never raw marker soup (labels render uppercased).
+    const preview = await harness.waitForText("⊖ HEAD · ⊕ SIDE");
+    expect(preview).toContain("# fixture MAIN"); // the current side, kept visible
+    expect(preview).toContain("# fixture SIDE"); // the incoming side
+    expect(preview).not.toContain("<<<<<<<");
     // The commits-panel "x reset" hint must not be advertised during conflicts.
     expect(preview).not.toContain("x reset");
+  });
+
+  test("a conflict without markers (delete/modify) falls back to raw content", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb side");
+    repo.write("README.md", "# fixture SIDE\n");
+    repo.git('commit -qam "side edit"');
+    repo.git("checkout -q main");
+    repo.git("rm -q README.md");
+    repo.git('commit -qm "main deletes readme"');
+    try {
+      repo.git("merge side");
+    } catch {
+      // Expected: modify/delete conflict, no markers in the worktree file.
+    }
+    harness = await launchApp(repo);
+
+    await harness.waitForText("MERGING");
+    const preview = await harness.waitForText("CONFLICTED — RESOLVE MARKERS, THEN STAGE");
+    expect(preview).toContain("# fixture SIDE"); // the surviving version, as content
+    expect(preview).not.toContain("⊖");
+  });
+
+  test("v on a conflicted file shows the whole file through the lens, both sides", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("UU README.md");
+
+    await harness.press("v"); // files default cycles to HINTS — the lens must
+    await harness.waitForText("README.md (file)"); // force in-place instead
+    const frame = await harness.waitForText("⊖ HEAD · ⊕ SIDE");
+    expect(frame).toContain("# fixture MAIN"); // hints would have hidden this
+    expect(frame).toContain("# fixture SIDE");
+    expect(frame).not.toContain("<<<<<<<");
   });
 
   test("x aborts the merge after confirmation", async () => {

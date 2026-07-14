@@ -1,5 +1,7 @@
 import { getFiletypeFromFileName } from "@pierre/diffs";
 import { createHunkDiffFilesFromPatch, type HunkDiffFile } from "../hunkdiff/opentui";
+import { readWorktreeFile } from "./blob";
+import { conflictLensPatch } from "./conflicts";
 import { DIFF_PREFIX_ARGS, runGitText } from "./gitRunner";
 import { parseNumstat } from "./status";
 import type { StatusEntry } from "./types";
@@ -492,6 +494,18 @@ const addedFileHeader = (filePath: string) =>
 const binaryPlaceholder = (filePath: string) =>
   `diff --git a/${filePath} b/${filePath}\nnew file mode 100644\nBinary files /dev/null and b/${filePath} differ\n`;
 
+/** Text content → all-added patch (the raw fallback's rendering). */
+function addedFilePatchFromText(filePath: string, text: string) {
+  if (text === "") {
+    return addedFileHeader(filePath); // Empty file: headers only, like git.
+  }
+  const endsWithNewline = text.endsWith("\n");
+  const lines = endsWithNewline ? text.slice(0, -1).split("\n") : text.split("\n");
+  const body = lines.map((line) => `+${line}`).join("\n");
+  const marker = endsWithNewline ? "" : "\n\\ No newline at end of file";
+  return `${addedFileHeader(filePath)}@@ -0,0 +1,${lines.length} @@\n${body}${marker}\n`;
+}
+
 export async function synthesizeAddedFilePatch(root: string, filePath: string) {
   if (headerBreaksLine(filePath)) {
     return binaryPlaceholder(filePath.replaceAll("\n", "␤").replaceAll("\r", ""));
@@ -517,12 +531,7 @@ export async function synthesizeAddedFilePatch(root: string, filePath: string) {
     return binaryPlaceholder(filePath);
   }
 
-  const text = new TextDecoder().decode(bytes);
-  const endsWithNewline = text.endsWith("\n");
-  const lines = endsWithNewline ? text.slice(0, -1).split("\n") : text.split("\n");
-  const body = lines.map((line) => `+${line}`).join("\n");
-  const marker = endsWithNewline ? "" : "\n\\ No newline at end of file";
-  return `${addedFileHeader(filePath)}@@ -0,0 +1,${lines.length} @@\n${body}${marker}\n`;
+  return addedFilePatchFromText(filePath, new TextDecoder().decode(bytes));
 }
 
 /** Render one untracked file like an added file (hunk does the same). */
@@ -535,19 +544,56 @@ export async function loadUntrackedFileDiff(
   return patchToDiffFiles(patch, `untracked:${entry.path}`, budget);
 }
 
+export interface ConflictedDiff {
+  files: HunkDiffFile[];
+  /** Marker labels when the conflict lens parsed; absent = raw fallback. */
+  labels?: { ours: string; theirs: string };
+}
+
 /**
  * Conflicted (unmerged) files: git emits combined `diff --cc` output which
- * neither @pierre/diffs nor patch.ts understands (mislabelled paths, no hunks).
- * Show the current worktree content — conflict markers included — as an
- * added-file patch instead; resolving + whole-file staging is the real flow.
+ * neither @pierre/diffs nor patch.ts understands (mislabelled paths, no
+ * hunks). Instead, the worktree content (the marker-bearing version git
+ * wrote) renders through the conflict LENS: current-side vs incoming-side
+ * blocks with the merged remainder as context. Anything the lens cannot
+ * parse — no markers (delete/modify, symlink sides), binary, too large,
+ * malformed structure — falls back to the raw content as an added-file
+ * patch; resolving + whole-file staging stays the flow either way.
  */
 export async function loadConflictedFileDiff(
   root: string,
   entry: StatusEntry,
   budget: DiffViewBudget,
-) {
+  context = 3,
+): Promise<ConflictedDiff> {
+  if (!headerBreaksLine(entry.path)) {
+    // Capped at the SAME ceiling the fallback inlines up to, so a file's
+    // rendering never flips between full text and the binary placeholder
+    // based on which path (lens vs fallback) handled it.
+    const read = await readWorktreeFile(root, entry.path, MAX_SYNTHESIZED_PATCH_BYTES);
+    if (read.kind === "text") {
+      const lens = conflictLensPatch(entry.path, read.text, context);
+      if (lens) {
+        return {
+          files: patchToDiffFiles(lens.patch, `conflicted:${entry.path}`, budget),
+          labels: { ours: lens.oursLabel, theirs: lens.theirsLabel },
+        };
+      }
+      // No parseable markers (delete/modify, ambiguous content, symlink):
+      // render the text ALREADY READ — re-reading via Bun.file would follow
+      // a symlink to its (possibly missing) target instead of showing the
+      // conflicting target path readWorktreeFile just returned.
+      return {
+        files: patchToDiffFiles(
+          addedFilePatchFromText(entry.path, read.text),
+          `conflicted:${entry.path}`,
+          budget,
+        ),
+      };
+    }
+  }
   const patch = await synthesizeAddedFilePatch(root, entry.path);
-  return patchToDiffFiles(patch, `conflicted:${entry.path}`, budget);
+  return { files: patchToDiffFiles(patch, `conflicted:${entry.path}`, budget) };
 }
 
 /** Optional trailing pathspecs: scope a bulk diff to a subtree in ONE spawn

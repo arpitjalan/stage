@@ -20,6 +20,7 @@ import {
   type DiffViewTruncation,
 } from "../../core/diffs";
 import type { Branch, Commit, CommitDetails, StashEntry, StatusEntry } from "../../core/types";
+import { sanitizeLine } from "../../lib/text";
 import type { PanelId } from "../keys";
 
 /** One labeled group of diff files (e.g. "Unstaged changes" vs "Staged changes"). */
@@ -108,11 +109,22 @@ function hintsWouldRenderNothing(files: HunkDiffFile[]) {
   );
 }
 
+/** ⊖ = the `<<<<<<<` side (renders red), ⊕ = the `>>>>>>>` side (renders
+ *  green). The names are verbatim from git's markers; the signs claim no
+ *  ownership — words like "current"/"ours" would point at the WRONG branch
+ *  during a rebase, where git swaps sides (HEAD = the rebase target).
+ *  Labels are file content (a rebased commit's subject): sanitize them. */
+function conflictSectionLabel(labels?: { ours: string; theirs: string }) {
+  return labels
+    ? `Conflicted — ⊖ ${sanitizeLine(labels.ours)} · ⊕ ${sanitizeLine(labels.theirs)}`
+    : "Conflicted — resolve markers, then stage";
+}
+
 /**
  * The `v` file view: the WHOLE file with its changes rendered in place —
  * the HEAD→worktree diff (staged + unstaged merged) at full-file context,
  * VS Code's inline view. Untracked files show as all-added full content,
- * conflicted files as their marker-laden worktree content; a file with no
+ * conflicted files through the full-file conflict lens; a file with no
  * text diff (mode-only change, unborn HEAD) falls back to plain content.
  */
 async function buildFileViewContent(
@@ -124,8 +136,11 @@ async function buildFileViewContent(
   const budget = newDiffViewBudget();
   let files: HunkDiffFile[];
   let note: string | undefined;
+  let conflictLens: { ours: string; theirs: string } | undefined;
   if (entry.isUnmerged) {
-    files = await loadConflictedFileDiff(root, entry, budget);
+    const conflicted = await loadConflictedFileDiff(root, entry, budget, FULL_FILE_CONTEXT);
+    files = conflicted.files;
+    conflictLens = conflicted.labels;
   } else if (entry.isUntracked) {
     files = await loadUntrackedFileDiff(root, entry, budget);
   } else {
@@ -163,14 +178,15 @@ async function buildFileViewContent(
     note = isChanged ? "no text diff against HEAD — showing file content" : undefined;
   }
   // The deletion IS the content when nothing survives it: force the
-  // in-place style instead of hiding every row behind hints.
+  // in-place style instead of hiding every row behind hints. The conflict
+  // lens forces in-place too — hints would hide the entire current side.
   const deletionOnly = hintsWouldRenderNothing(files);
   return {
     kind: "diff",
     title,
-    fileView: deletionOnly ? "inplace" : style,
+    fileView: deletionOnly || conflictLens ? "inplace" : style,
     note,
-    sections: [{ files }],
+    sections: [{ label: conflictLens ? conflictSectionLabel(conflictLens) : undefined, files }],
     truncation: viewTruncation(budget) ?? undefined,
   };
 }
@@ -192,7 +208,7 @@ async function buildDirContent(
   // directory must not fan out 400 `git diff` processes on every refresh.
   const conflictedLists: HunkDiffFile[][] = [];
   for (const entry of dir.entries.filter((item) => item.isUnmerged)) {
-    conflictedLists.push(await loadConflictedFileDiff(root, entry, budget));
+    conflictedLists.push((await loadConflictedFileDiff(root, entry, budget, diffContext)).files);
   }
   const unstagedLists: HunkDiffFile[][] = [
     await loadFullUnstagedDiff(root, budget, diffContext, [`${dir.path}/`]),
@@ -207,7 +223,7 @@ async function buildDirContent(
   const sections: DiffSection[] = [];
   if (conflictedLists.length > 0) {
     sections.push({
-      label: "Conflicts — resolve markers, then stage",
+      label: "Conflicts — resolve, then stage",
       files: conflictedLists.flat(),
     });
   }
@@ -332,7 +348,7 @@ async function buildRevLensContent(
 }
 
 /** One entry's compact diff (the files panel's classic view): untracked =
- *  all-added, conflicted = marker content, else unstaged/staged sections. */
+ *  all-added, conflicted = the conflict lens, else unstaged/staged sections. */
 async function buildEntryDiffContent(
   root: string,
   entry: StatusEntry,
@@ -349,13 +365,11 @@ async function buildEntryDiffContent(
     };
   }
   if (entry.isUnmerged) {
-    // Combined diff --cc output mis-parses; show the worktree content
-    // (conflict markers included) instead.
-    const conflicted = await loadConflictedFileDiff(root, entry, budget);
+    const conflicted = await loadConflictedFileDiff(root, entry, budget, diffContext);
     return {
       kind: "diff",
       title: entry.path,
-      sections: [{ label: "Conflicted — resolve markers, then stage", files: conflicted }],
+      sections: [{ label: conflictSectionLabel(conflicted.labels), files: conflicted.files }],
       truncation: viewTruncation(budget) ?? undefined,
     };
   }
@@ -398,7 +412,9 @@ export async function buildMainContent(
       const budget = newDiffViewBudget();
       const conflictedLists: HunkDiffFile[][] = [];
       for (const entry of inputs.files.filter((item) => item.isUnmerged)) {
-        conflictedLists.push(await loadConflictedFileDiff(root, entry, budget));
+        conflictedLists.push(
+          (await loadConflictedFileDiff(root, entry, budget, inputs.diffContext)).files,
+        );
       }
       const unstaged = await loadFullUnstagedDiff(root, budget, inputs.diffContext);
       const untrackedLists: HunkDiffFile[][] = [];
@@ -410,7 +426,7 @@ export async function buildMainContent(
       const sections: DiffSection[] = [];
       if (conflictedLists.length > 0) {
         sections.push({
-          label: "Conflicts — resolve markers, then stage",
+          label: "Conflicts — resolve, then stage",
           files: conflictedLists.flat(),
         });
       }
