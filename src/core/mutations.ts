@@ -309,10 +309,11 @@ export function canContinueOperation(activity: RepoActivity) {
  * Continue whichever multi-step operation is paused on resolved conflicts.
  * GIT_EDITOR=true accepts whatever message git proposes for the continued
  * commit instead of blocking on a terminal editor the TUI can't show.
- * Known limitation: if a future multi-action todo pauses BEFORE a reword step,
- * continuing would accept the original message (the injected message file is
- * gone) — single-action rewords replay onto their own parent and cannot pause,
- * so this is unreachable today. Revisit when todos carry multiple actions.
+ * This stays correct for the rebase-plan editor's rewords — which a
+ * multi-action plan CAN pause before — because a plan reword rides an
+ * `exec git commit --amend -F <durable file>` (runInteractivePlan), so its
+ * message comes from the file, never from GIT_EDITOR. GIT_EDITOR=true only
+ * ever accepts git's own combined/default messages (squash, plain continue).
  */
 export function continueOperation(root: string, activity: RepoActivity) {
   const args = activity === "normal" ? undefined : ACTIVITY_COMMANDS[activity].continue;

@@ -22,6 +22,7 @@ export type KeyContext =
   | "conflict"
   | "staging"
   | "resolve"
+  | "plan"
   | "filter"
   | "log"
   | "main"
@@ -196,6 +197,28 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "op.abort", keys: [ch("x")], label: "abort" },
     ],
 
+    // The rebase-plan editor (i on a commit): build a plan in memory — reorder,
+    // retag, capture reword messages — then execute as ONE rebase. Isolated
+    // like staging; nothing touches the repo until execute (so no conflict
+    // context sits above it — a plan can only open when nothing is paused).
+    plan: [
+      { id: "plan.execute", keys: [sp("enter")], label: "execute", display: "enter" },
+      { id: "plan.cancel", keys: [sp("escape"), ch("q")], label: "cancel", display: "esc" },
+      { id: "plan.pick", keys: [ch("p")], label: "pick" },
+      { id: "plan.reword", keys: [ch("r")], label: "reword" },
+      { id: "plan.squash", keys: [ch("s")], label: "squash" },
+      { id: "plan.fixup", keys: [ch("f")], label: "fixup" },
+      { id: "plan.drop", keys: [ch("d")], label: "drop" },
+      { id: "plan.moveDown", keys: [sh("j")], label: "move", display: "J/K" },
+      { id: "plan.moveUp", keys: [sh("k")], label: "move up", footer: false, help: false },
+      { id: "plan.down", keys: DOWN, label: "nav", display: "j/k" },
+      { id: "plan.up", keys: UP, label: "up", footer: false, help: false },
+      { id: "plan.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
+      { id: "plan.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "global.help", keys: [ch("?")], label: "help", footer: false },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+    ],
+
     // The conflict RESOLVE mode (enter on a conflicted file): pick a side per
     // conflict block. Isolated like staging; C/x stay reachable mid-conflict.
     resolve: [
@@ -350,6 +373,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's binding: amend the STAGED changes into the selected commit.
       { id: "commits.amendInto", keys: [sh("a")], label: "amend into" },
       { id: "commits.reword", keys: [ch("r")], label: "reword" },
+      // Opens the rebase-plan editor spanning this commit..HEAD (lazygit's i).
+      { id: "commits.rebasePlan", keys: [ch("i")], label: "rebase plan" },
       { id: "commits.squash", keys: [ch("s")], label: "squash" },
       { id: "commits.fixup", keys: [ch("f")], label: "fixup" },
       { id: "commits.drop", keys: [ch("d")], label: "drop" },
@@ -810,6 +835,7 @@ export function panelJumpDisplay(index: number): string | null {
 export function contextChain(state: {
   staging: boolean;
   resolve?: boolean;
+  plan?: boolean;
   focus: FocusArea;
   mainIsLog: boolean;
   inConflict: boolean;
@@ -831,6 +857,11 @@ export function contextChain(state: {
   // so C/x (continue/abort) stay reachable above it.
   if (state.resolve) {
     return state.inConflict ? ["conflict", "resolve"] : ["resolve"];
+  }
+  // The rebase-plan editor is isolated too, but never during a paused op
+  // (it can only open when activity is normal), so its chain is just itself.
+  if (state.plan) {
+    return ["plan"];
   }
   const chain: KeyContext[] = [];
   if (state.inConflict) {
@@ -890,6 +921,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Explorer (6 — the whole repo)", context: "explorer" },
   { title: "Staging editor (enter on a file)", context: "staging" },
   { title: "Resolve conflicts (enter on a conflicted file)", context: "resolve" },
+  { title: "Rebase plan (i on a commit)", context: "plan" },
   { title: "Branches panel", context: "branches" },
   { title: "Commits panel (history editing)", context: "commits" },
   { title: "Branch log (enter on a branch)", context: "log" },

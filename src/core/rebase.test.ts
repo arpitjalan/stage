@@ -3,8 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runGit, runGitText } from "./gitRunner";
-import { amendIntoCommit } from "./mutations";
-import { PlanError, planCommitRebase, runTodoRebase } from "./rebase";
+import { amendIntoCommit, continueOperation } from "./mutations";
+import {
+  PlanError,
+  planCommitRebase,
+  planFromEntries,
+  planRebaseRange,
+  renderInteractiveTodo,
+  runInteractivePlan,
+  runTodoRebase,
+} from "./rebase";
 
 let root: string;
 
@@ -140,6 +148,233 @@ describe("history edits via planned rebase", () => {
 
     expect(await subjects()).toEqual(["add a", "add b v2", "add c"]);
     expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a dirty\n"); // restored
+  });
+});
+
+describe("interactive plan execution", () => {
+  function isRebasing() {
+    return fs.existsSync(path.join(root, ".git", "rebase-merge"));
+  }
+
+  test("planRebaseRange spans from the selected commit to HEAD, newest first", async () => {
+    await commitFile("a.txt", "a\n", "A");
+    const from = await commitFile("b.txt", "b\n", "B");
+    await commitFile("c.txt", "c\n", "C");
+
+    const plan = await planRebaseRange(root, from);
+    if ("error" in plan) throw new Error(plan.error);
+    expect(plan.commits.map((commit) => commit.subject)).toEqual(["C", "B"]); // newest first
+    expect(plan.baseArgs).toEqual([
+      (await runGitText(["rev-parse", from + "^"], { cwd: root })).trim(),
+    ]);
+    // A (below the selection) is out of the plan.
+    expect(plan.commits.some((commit) => commit.subject === "A")).toBe(false);
+  });
+
+  test("planRebaseRange uses --root when the selection is the root commit", async () => {
+    const root0 = await commitFile("a.txt", "a\n", "A");
+    await commitFile("b.txt", "b\n", "B");
+
+    const plan = await planRebaseRange(root, root0);
+    if ("error" in plan) throw new Error(plan.error);
+    expect(plan.baseArgs).toEqual(["--root"]);
+    expect(plan.commits.map((commit) => commit.subject)).toEqual(["B", "A"]);
+  });
+
+  test("planRebaseRange refuses a merge target and a merge inside the range", async () => {
+    await commitFile("a.txt", "a\n", "A");
+    const below = await commitFile("b.txt", "b\n", "B");
+    await git(["checkout", "-qb", "side", "HEAD~1"]);
+    await commitFile("s.txt", "s\n", "side");
+    await git(["checkout", "-q", "main"]);
+    await git(["merge", "--no-edit", "-q", "side"]);
+    const mergeSha = (await runGitText(["rev-parse", "HEAD"], { cwd: root })).trim();
+
+    expect("error" in (await planRebaseRange(root, mergeSha))).toBe(true); // target is a merge
+    expect("error" in (await planRebaseRange(root, below))).toBe(true); // merge above the range
+  });
+
+  test("planFromEntries reverses display rows into git-todo order", () => {
+    const plan = planFromEntries(
+      ["base"],
+      [
+        { action: "reword", sha: "ccc", message: "top" },
+        { action: "pick", sha: "bbb" },
+        { action: "drop", sha: "aaa" },
+      ],
+    );
+    expect(plan).toEqual({
+      baseArgs: ["base"],
+      steps: [
+        { action: "drop", sha: "aaa" },
+        { action: "pick", sha: "bbb" },
+        { action: "reword", sha: "ccc", message: "top" },
+      ],
+    });
+  });
+
+  test("renderInteractiveTodo emits pick+exec-amend for rewords, plain lines otherwise", () => {
+    const todo = renderInteractiveTodo(
+      [
+        { action: "pick", sha: "aaaaaaa" },
+        { action: "reword", sha: "bbbbbbb", message: "x" },
+        { action: "squash", sha: "ccccccc" },
+        { action: "reword", sha: "ddddddd", message: "y" },
+        { action: "drop", sha: "eeeeeee" },
+      ],
+      (index) => `/msgs/msg-${index}`,
+    );
+    expect(todo).toBe(
+      [
+        "pick aaaaaaa",
+        "pick bbbbbbb",
+        "exec git commit --amend --no-verify --allow-empty -F '/msgs/msg-0'",
+        "squash ccccccc",
+        "pick ddddddd",
+        "exec git commit --amend --no-verify --allow-empty -F '/msgs/msg-1'",
+        "drop eeeeeee",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("rewording an empty commit lands the message (--allow-empty, no stall)", async () => {
+    const base = await commitFile("base.txt", "base\n", "base");
+    await git(["commit", "--allow-empty", "-qm", "empty one"]);
+    const empty = (await runGitText(["rev-parse", "HEAD"], { cwd: root })).trim();
+    const c = await commitFile("c.txt", "c\n", "C");
+
+    await runInteractivePlan(root, {
+      baseArgs: [base],
+      steps: [
+        { action: "reword", sha: empty, message: "reworded empty" },
+        { action: "pick", sha: c },
+      ],
+    });
+
+    expect(isRebasing()).toBe(false); // did NOT stall on the empty amend
+    expect(await subjects()).toEqual(["base", "reworded empty", "C"]);
+    // The reworded commit is still empty (no tree change).
+    const changed = await runGitText(["show", "--format=", "--name-only", "HEAD^"], { cwd: root });
+    expect(changed.trim()).toBe("");
+  });
+
+  test("refuses to start a plan while a rebase is already in progress", async () => {
+    const base = await commitFile("f.txt", "0\n", "base");
+    await commitFile("f.txt", "a\n", "A");
+    const b = await commitFile("f.txt", "b\n", "B");
+
+    // Pick B onto base (dropping A) conflicts and pauses.
+    await runInteractivePlan(root, { baseArgs: [base], steps: [{ action: "pick", sha: b }] }).catch(
+      () => undefined,
+    );
+    expect(isRebasing()).toBe(true);
+
+    // A second plan must refuse BEFORE touching anything, not clobber state.
+    const error = await runInteractivePlan(root, {
+      baseArgs: [base],
+      steps: [{ action: "reword", sha: b, message: "would clobber" }],
+    }).then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("already in progress");
+  });
+
+  test("a clean multi-action plan reorders, drops, and rewords in one pass", async () => {
+    const base = await commitFile("base.txt", "base\n", "base");
+    const a = await commitFile("a.txt", "a\n", "A");
+    const b = await commitFile("b.txt", "b\n", "B");
+    const c = await commitFile("c.txt", "c\n", "C");
+
+    await runInteractivePlan(root, {
+      baseArgs: [base],
+      steps: [
+        { action: "pick", sha: b }, // reordered ahead of A
+        { action: "drop", sha: a },
+        { action: "reword", sha: c, message: "C reworded" },
+      ],
+    });
+
+    expect(await subjects()).toEqual(["base", "B", "C reworded"]);
+    expect(fs.existsSync(path.join(root, "a.txt"))).toBe(false); // dropped
+    expect(fs.existsSync(path.join(root, "b.txt"))).toBe(true);
+  });
+
+  test("no-reword plans never create the message dir", async () => {
+    const base = await commitFile("base.txt", "base\n", "base");
+    const a = await commitFile("a.txt", "a\n", "A");
+    const b = await commitFile("b.txt", "b\n", "B");
+
+    await runInteractivePlan(root, {
+      baseArgs: [base],
+      steps: [
+        { action: "pick", sha: b },
+        { action: "pick", sha: a },
+      ],
+    });
+
+    expect(await subjects()).toEqual(["base", "B", "A"]);
+    expect(fs.existsSync(path.join(root, ".git", "chunk-rebase-msgs"))).toBe(false);
+  });
+
+  test("two rewords each get their own message; content is verbatim (not shell-eval'd)", async () => {
+    const base = await commitFile("base.txt", "base\n", "base");
+    const a = await commitFile("a.txt", "a\n", "A");
+    const b = await commitFile("b.txt", "b\n", "B");
+
+    await runInteractivePlan(root, {
+      baseArgs: [base],
+      steps: [
+        { action: "reword", sha: a, message: "A new\n\nbody with `backticks` and $(danger)" },
+        { action: "reword", sha: b, message: "B new" },
+      ],
+    });
+
+    expect(await subjects()).toEqual(["base", "A new", "B new"]);
+    // The message rode a file (-F), never a shell command line: metachars survive.
+    const bodyA = await runGitText(["log", "--format=%b", "-1", "HEAD^"], { cwd: root });
+    expect(bodyA.trim()).toBe("body with `backticks` and $(danger)");
+  });
+
+  // THE acceptance test for the durable-message mechanism: a reword that only
+  // executes AFTER a conflict pause + continue must still land its message.
+  test("a reword survives a conflict pause earlier in the plan", async () => {
+    const base = await commitFile("f.txt", "0\n", "base");
+    await commitFile("f.txt", "a\n", "A"); // A: line → a
+    const b = await commitFile("f.txt", "b\n", "B"); // B: line → b (parent A)
+    const c = await commitFile("g.txt", "c\n", "C original"); // independent file
+
+    // Pick B onto base (dropping A): a 3-way merge of a→0 (base) vs a→b (B)
+    // conflicts, pausing BEFORE the reword of C later in the todo.
+    let threw = false;
+    try {
+      await runInteractivePlan(root, {
+        baseArgs: [base],
+        steps: [
+          { action: "pick", sha: b },
+          { action: "reword", sha: c, message: "C reworded\n\nsurvived the pause" },
+        ],
+      });
+    } catch {
+      threw = true;
+    }
+    expect(threw).toBe(true);
+    expect(isRebasing()).toBe(true);
+
+    // Resolve and continue exactly as the app does (continueOperation).
+    fs.writeFileSync(path.join(root, "f.txt"), "b\n");
+    await git(["add", "f.txt"]);
+    await continueOperation(root, "rebasing");
+
+    expect(isRebasing()).toBe(false);
+    expect(await subjects()).toEqual(["base", "B", "C reworded"]);
+    // The message the exec applied on --continue — the whole point.
+    const body = await runGitText(["log", "--format=%b", "-1", "HEAD"], { cwd: root });
+    expect(body.trim()).toBe("survived the pause");
+    // Message dir is left for the next plan's clean-on-start (no orphan check
+    // in the app; a fresh plan reclaims it).
   });
 });
 

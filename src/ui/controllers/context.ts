@@ -22,7 +22,15 @@ export type ActiveModal =
       recording: boolean;
     }
   | { kind: "confirm"; title: string; message: string; action: () => void | Promise<void> }
-  | { kind: "commit"; mode: "commit" | "amend" | "reword"; sha?: string; initial: string }
+  | {
+      kind: "commit";
+      mode: "commit" | "amend" | "reword";
+      sha?: string;
+      initial: string;
+      /** When set, submit returns the message here instead of committing —
+       *  the rebase-plan editor captures a reword message without writing. */
+      onCapture?: (message: string) => void;
+    }
   | {
       kind: "input";
       title: string;

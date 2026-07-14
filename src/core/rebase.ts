@@ -7,6 +7,7 @@
  * another `cp` when the caller supplies a message (reword).
  */
 
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -176,6 +177,197 @@ export function amendRebaseTodo(plan: AmendPlan, targetSha: string, fixupSha: st
 /** POSIX-shell single-quote so editor paths survive quotes/$/backticks in TMPDIR. */
 function shellQuote(value: string) {
   return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+// ── interactive plan (the rebase-plan editor) ─────────────────────────────────
+
+/** One todo step. `reword` carries the new message; the rest just a sha. */
+export type PlanStep =
+  | { action: "pick" | "squash" | "fixup" | "drop"; sha: string }
+  | { action: "reword"; sha: string; message: string };
+
+export interface InteractivePlan {
+  /** Either ["<base-sha>"] or ["--root"]. */
+  baseArgs: string[];
+  /** Steps in git-todo order (oldest first). */
+  steps: PlanStep[];
+}
+
+/** Message-file directory name under the git dir. */
+const REBASE_MSG_DIR = "chunk-rebase-msgs";
+
+/** One commit as the plan editor shows it. */
+export interface PlanCommit {
+  sha: string;
+  subject: string;
+}
+
+/**
+ * Resolve the plan spanning `fromSha`..HEAD: the base to rebase onto and the
+ * commits (newest first, matching the commits panel) the editor will let the
+ * user reorder/retag. Refuses the same shapes every planner refuses — a merge
+ * anywhere in the range (a flat todo without --rebase-merges would silently
+ * linearize it) and a target off the current branch — so a refused plan opens
+ * no editor and touches nothing.
+ */
+export async function planRebaseRange(
+  root: string,
+  fromSha: string,
+): Promise<{ baseArgs: string[]; commits: PlanCommit[] } | { error: string }> {
+  const target = await resolveRebaseTarget(
+    root,
+    fromSha,
+    "cannot start a rebase at a merge commit",
+  );
+  if ("error" in target) {
+    return target;
+  }
+  const baseSha = target.parents[0];
+  // %P (parents) flags merges; %s is one line (no embedded newlines), and \x1f
+  // separates fields the way the commit parser does. sha/parents come first so
+  // merge detection is exact; the subject is rejoined in case it (very rarely)
+  // contains a literal \x1f. Default log order is newest-first = display order.
+  const raw = await runGitText(
+    ["log", "--format=%H%x1f%P%x1f%s", baseSha ? `${baseSha}..HEAD` : "HEAD"],
+    { cwd: root },
+  );
+  const rows = raw
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [sha, parents, ...subjectParts] = line.split("\x1f");
+      return {
+        sha: sha!,
+        parentCount: parents ? parents.split(" ").filter(Boolean).length : 0,
+        subject: subjectParts.join("\x1f"),
+      };
+    });
+  if (!rows.some((row) => row.sha === fromSha)) {
+    return { error: "commit is not on the current branch" };
+  }
+  if (rows.some((row) => row.parentCount > 1)) {
+    return { error: "the range contains a merge commit — not supported yet" };
+  }
+  return {
+    baseArgs: baseSha ? [baseSha] : ["--root"],
+    commits: rows.map((row) => ({ sha: row.sha, subject: row.subject })),
+  };
+}
+
+/**
+ * Assemble an executable plan from the editor's rows. Rows are in DISPLAY
+ * order (newest first); git's todo is oldest first, so they reverse. A `drop`
+ * stays an explicit todo line — git removes it, and keeping it visible in the
+ * todo matches the plan the user approved.
+ */
+export function planFromEntries(
+  baseArgs: string[],
+  displayRows: readonly PlanStep[],
+): InteractivePlan {
+  return { baseArgs, steps: [...displayRows].reverse() };
+}
+
+/**
+ * Render the interactive todo. A `reword` becomes a `pick` followed by
+ * `exec git commit --amend -F <file>`: the message binding lives INSIDE git's
+ * own todo, so it survives a conflict pause → `--continue` — unlike a message
+ * delivered through GIT_EDITOR, which dies with our process the moment the
+ * rebase stops. `messagePath` maps a reword's index (in step order) to the
+ * durable file runInteractivePlan wrote for it.
+ */
+export function renderInteractiveTodo(
+  steps: readonly PlanStep[],
+  messagePath: (rewordIndex: number) => string,
+): string {
+  const lines: string[] = [];
+  let rewordIndex = 0;
+  for (const step of steps) {
+    if (step.action === "reword") {
+      lines.push(`pick ${step.sha}`);
+      // --no-verify: the reword rewrites a message the hooks already saw when
+      // the commit was first made; re-running them would fold hook side
+      // effects into the amend. --allow-empty: --empty=keep can leave the
+      // just-picked commit empty (originally empty, or emptied by a reorder),
+      // and a plain --amend refuses an empty commit — halting the rebase with
+      // no conflict to resolve. --amend takes the message from -F, no editor.
+      lines.push(
+        `exec git commit --amend --no-verify --allow-empty -F ${shellQuote(messagePath(rewordIndex))}`,
+      );
+      rewordIndex += 1;
+    } else {
+      lines.push(`${step.action} ${step.sha}`);
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Execute a full interactive plan. Reword messages are written to durable
+ * files UNDER THE GIT DIR (never the per-run temp dir the finally deletes),
+ * so an `exec` that only runs after a conflict pause → `--continue` still
+ * finds its message. Clean-on-start reclaims files a prior aborted plan left
+ * behind — and can only clobber a PAUSED plan's still-pending files if a
+ * second rebase starts while one is in progress, which the in-progress guard
+ * below refuses outright (belt to the UI's activity gate). Like every history
+ * edit this uses --autostash (dirty tree) and --empty=keep (a becomes-empty
+ * replayed commit must not stall demanding --skip; the reword exec passes
+ * --allow-empty to match). Callers inspect the result: a conflicting replay
+ * exits non-zero (throws) leaving the repo "rebasing".
+ */
+export async function runInteractivePlan(root: string, plan: InteractivePlan): Promise<GitResult> {
+  // --absolute-git-dir is worktree-safe (the common dir for a linked
+  // worktree); absolute so the exec's cwd (the repo top-level) never matters.
+  const gitDir = (await runGitText(["rev-parse", "--absolute-git-dir"], { cwd: root })).trim();
+  // Refuse if a rebase/merge sequencer is already in progress: starting one
+  // would fail anyway, but the clean-on-start below runs FIRST and would
+  // corrupt a paused plan's pending message files before git's own guard.
+  if (
+    existsSync(path.join(gitDir, "rebase-merge")) ||
+    existsSync(path.join(gitDir, "rebase-apply"))
+  ) {
+    throw new Error("a rebase is already in progress — continue or abort it first");
+  }
+
+  const hasReword = plan.steps.some((step) => step.action === "reword");
+  const msgDir = path.join(gitDir, REBASE_MSG_DIR);
+  if (hasReword) {
+    await fs.rm(msgDir, { recursive: true, force: true });
+    await fs.mkdir(msgDir, { recursive: true });
+    let rewordIndex = 0;
+    for (const step of plan.steps) {
+      if (step.action === "reword") {
+        const message = step.message.endsWith("\n") ? step.message : `${step.message}\n`;
+        await fs.writeFile(path.join(msgDir, `msg-${rewordIndex}`), message);
+        rewordIndex += 1;
+      }
+    }
+  }
+
+  const todo = renderInteractiveTodo(plan.steps, (index) => path.join(msgDir, `msg-${index}`));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "chunk-rebase-"));
+  const todoPath = path.join(dir, "todo");
+  await fs.writeFile(todoPath, todo);
+  try {
+    const result = await runGit(
+      ["rebase", "--interactive", "--autostash", "--empty=keep", ...plan.baseArgs],
+      {
+        cwd: root,
+        // GIT_EDITOR=true: squash accepts git's combined message; reword never
+        // reaches the editor (its exec supplies -F). GIT_SEQUENCE_EDITOR=cp
+        // overwrites git's generated todo with ours.
+        env: { GIT_SEQUENCE_EDITOR: `cp ${shellQuote(todoPath)}`, GIT_EDITOR: "true" },
+      },
+    );
+    // Completed (no throw = no pause): every exec ran, so the message files
+    // are spent. On a PAUSE runGit throws and this is skipped — the files must
+    // survive for the exec that runs on --continue.
+    if (hasReword) {
+      await fs.rm(msgDir, { recursive: true, force: true });
+    }
+    return result;
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 }
 
 /**

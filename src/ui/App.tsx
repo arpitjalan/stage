@@ -51,6 +51,7 @@ import { HelpModal } from "./components/HelpModal";
 import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
 import { CommitModal, ConfirmModal, InputModal, MenuModal } from "./components/Modals";
+import { RebasePlanPane } from "./components/RebasePlanPane";
 import { ResolvePane } from "./components/ResolvePane";
 import { StagingPane } from "./components/StagingPane";
 import { SettingsModal } from "./components/SettingsModal";
@@ -75,6 +76,7 @@ import {
   useSettings,
   type SettingsTab,
 } from "./controllers/useSettings";
+import { useRebasePlanController } from "./controllers/useRebasePlanController";
 import { useResolveController } from "./controllers/useResolveController";
 import { useStagingController } from "./controllers/useStagingController";
 import {
@@ -201,6 +203,7 @@ export function App({
   const mainScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const stagingScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const resolveScrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const planScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const helpScrollRef = useRef<ScrollBoxRenderable | null>(null);
 
   // ── data ────────────────────────────────────────────────────────────────────
@@ -995,6 +998,11 @@ export function App({
     modalOpen: () => activeModalRef.current !== null,
   });
 
+  const planCtl = useRebasePlanController(ctx, {
+    onEnter: () => setFocus("main"),
+    onExit: () => setFocus("commits"),
+  });
+
   const commitCtl = useCommitController(ctx, {
     stagedCount: () => stagedCount,
     hasCommits: () => commits.length > 0,
@@ -1127,7 +1135,8 @@ export function App({
   // main-pane MODES (staging editor, conflict resolve) isolate the mouse the
   // same way they isolate the keyboard.
   const modeOpenRef = useRef(false);
-  modeOpenRef.current = staging.staging !== null || resolveCtl.resolve !== null;
+  modeOpenRef.current =
+    staging.staging !== null || resolveCtl.resolve !== null || planCtl.plan !== null;
 
   // External edits to a conflicted file mid-resolve (the user's $EDITOR, a
   // pick of ours) must re-parse the blocks the cursor operates on; every
@@ -1292,6 +1301,7 @@ export function App({
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {
     ...staging.handlers,
     ...resolveCtl.handlers,
+    ...planCtl.handlers,
     ...fileActions.handlers,
     ...branchActions.handlers,
     ...stashActions.handlers,
@@ -1311,6 +1321,19 @@ export function App({
       } else if (selectedDir) {
         // Enter on a directory row expands/collapses it.
         toggleDirCollapse(selectedDir);
+      }
+    },
+    "commits.rebasePlan": () => {
+      // Same gate as the one-shot history edits (guardHistory): a plan
+      // executes a rebase, which can't start while another op is paused.
+      if (activity !== "normal") {
+        showNotice("finish the current operation first (C continue · x abort)");
+        return;
+      }
+      if (selectedCommit) {
+        void planCtl.enterPlan(selectedCommit.hash);
+      } else {
+        showNotice("no commit selected");
       }
     },
     "files.toggleTree": () => settings.toggleFileTree(),
@@ -1788,6 +1811,7 @@ export function App({
     for (const context of contextChain({
       staging: staging.staging !== null,
       resolve: resolveCtl.resolve !== null,
+      plan: planCtl.plan !== null,
       focus,
       mainIsLog,
       inConflict,
@@ -1858,6 +1882,7 @@ export function App({
         contextChain({
           staging: stagingOpen,
           resolve: resolveCtl.resolve !== null,
+          plan: planCtl.plan !== null,
           focus,
           mainIsLog,
           inConflict,
@@ -2039,14 +2064,27 @@ export function App({
           label="Main pane"
           theme={theme}
           width={mainWidth}
-          resetKey={staging.staging ?? resolveCtl.resolve ?? mainContent}
+          resetKey={staging.staging ?? resolveCtl.resolve ?? planCtl.plan ?? mainContent}
           // Modes isolate the key chain (global.refresh is inert): esc is
           // the working escape hatch and must lead the crash hints.
           extraHint={
-            staging.staging || resolveCtl.resolve ? ["esc", "closes the editor"] : undefined
+            staging.staging || resolveCtl.resolve
+              ? ["esc", "closes the editor"]
+              : planCtl.plan
+                ? ["esc", "cancels the plan"]
+                : undefined
           }
         >
-          {resolveCtl.resolve ? (
+          {planCtl.plan ? (
+            <RebasePlanPane
+              entries={planCtl.plan.entries}
+              cursor={planCtl.plan.cursor}
+              baseArgs={planCtl.plan.baseArgs}
+              scrollRef={planScrollRef}
+              theme={theme}
+              width={mainWidth}
+            />
+          ) : resolveCtl.resolve ? (
             <ResolvePane
               path={resolveCtl.resolve.path}
               file={resolveCtl.resolve.file}
@@ -2208,7 +2246,9 @@ export function App({
             theme={theme}
             onCancel={closeModal}
             onSubmit={(message) =>
-              void commitCtl.submitCommit(activeModal.mode, activeModal.sha, message)
+              activeModal.onCapture
+                ? activeModal.onCapture(message)
+                : void commitCtl.submitCommit(activeModal.mode, activeModal.sha, message)
             }
           />
         ) : null}
