@@ -117,7 +117,7 @@ Three layers; the boundary rules matter more than the file list:
   all-or-nothing validation, applied to every row sharing the id, curated
   `display` cleared so hints stay truthful. `staging` is deliberately isolated
   (only `conflict` precedes it while an operation is paused); mouse handlers
-  honor this via `stagingOpenRef`. A focused `/` filter input isolates the
+  honor this via `modeOpenRef`. A focused `/` filter input isolates the
   chain to the `filter` context the same way (printable keys belong to the
   input), and all panel actions operate on the NARROWED lists. Shifted letters are `{ char, shift: true }`;
   matchKeySpec keeps them distinct from their plain twins. Modal-local keys

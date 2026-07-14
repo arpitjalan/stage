@@ -21,6 +21,7 @@ export const PANEL_ORDER: PanelId[] = [
 export type KeyContext =
   | "conflict"
   | "staging"
+  | "resolve"
   | "filter"
   | "log"
   | "main"
@@ -193,6 +194,34 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     conflict: [
       { id: "op.continue", keys: [sh("c")], label: "continue" },
       { id: "op.abort", keys: [ch("x")], label: "abort" },
+    ],
+
+    // The conflict RESOLVE mode (enter on a conflicted file): pick a side per
+    // conflict block. Isolated like staging; C/x stay reachable mid-conflict.
+    resolve: [
+      { id: "resolve.back", keys: [sp("escape"), ch("q")], label: "back", display: "esc" },
+      { id: "resolve.pick", keys: [sp("space")], label: "take side" },
+      { id: "resolve.both", keys: [ch("b")], label: "take both" },
+      // j/k flip which side of the current conflict is highlighted (there
+      // are exactly two, so both directions toggle) — lazygit's up/down.
+      {
+        id: "resolve.side",
+        keys: [ch("j"), ch("k"), sp("down"), sp("up")],
+        label: "switch side",
+        display: "j/k",
+      },
+      // h/l move between conflicts — lazygit's left/right.
+      { id: "resolve.next", keys: [ch("l"), sp("right")], label: "conflict", display: "h/l" },
+      {
+        id: "resolve.prev",
+        keys: [ch("h"), sp("left")],
+        label: "prev conflict",
+        footer: false,
+        help: false,
+      },
+      { id: "resolve.undo", keys: [ch("z")], label: "undo pick" },
+      { id: "global.help", keys: [ch("?")], label: "help", footer: false },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
     // The whole chain while a filter input is focused: printable keys belong
@@ -780,6 +809,7 @@ export function panelJumpDisplay(index: number): string | null {
  */
 export function contextChain(state: {
   staging: boolean;
+  resolve?: boolean;
   focus: FocusArea;
   mainIsLog: boolean;
   inConflict: boolean;
@@ -796,6 +826,11 @@ export function contextChain(state: {
   // collides with a staging binding.
   if (state.staging) {
     return state.inConflict ? ["conflict", "staging"] : ["staging"];
+  }
+  // Resolve mode is isolated the same way; it only exists during a conflict,
+  // so C/x (continue/abort) stay reachable above it.
+  if (state.resolve) {
+    return state.inConflict ? ["conflict", "resolve"] : ["resolve"];
   }
   const chain: KeyContext[] = [];
   if (state.inConflict) {
@@ -854,6 +889,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Files panel", context: "files" },
   { title: "Explorer (6 — the whole repo)", context: "explorer" },
   { title: "Staging editor (enter on a file)", context: "staging" },
+  { title: "Resolve conflicts (enter on a conflicted file)", context: "resolve" },
   { title: "Branches panel", context: "branches" },
   { title: "Commits panel (history editing)", context: "commits" },
   { title: "Branch log (enter on a branch)", context: "log" },

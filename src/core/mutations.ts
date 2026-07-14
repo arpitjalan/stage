@@ -147,6 +147,49 @@ export function rebaseBranch(root: string, onto: string) {
   return enqueue(() => runGit(["rebase", "--autostash", onto], { cwd: root }));
 }
 
+/**
+ * Rewrite one worktree file through the SAME serialized chain as git writes:
+ * a conflict-resolution write must never race a `rebase --continue` (or any
+ * mutation) into the middle of the file. `mutate` sees the file's current
+ * text and returns the replacement, or null to decline (e.g. the content no
+ * longer matches what the caller displayed); the boolean reports whether a
+ * write happened.
+ */
+export function rewriteWorktreeFile(
+  root: string,
+  filePath: string,
+  mutate: (text: string) => string | null,
+): Promise<boolean> {
+  // Same guard as blob.ts's one path-assembly point: repo-relative only.
+  if (path.isAbsolute(filePath) || filePath.split("/").includes("..")) {
+    return Promise.resolve(false);
+  }
+  return enqueue(async () => {
+    const absolute = path.join(root, filePath);
+    let raw: Buffer;
+    try {
+      raw = await fs.readFile(absolute);
+    } catch {
+      // The file vanished (an abort deleted it mid-flight): decline, same as
+      // any other changed-underneath outcome — never surface a raw ENOENT.
+      return false;
+    }
+    const text = raw.toString("utf8");
+    // A lossy decode (latin1 etc. — NUL-free, so it classifies as "text")
+    // would write U+FFFD over every unrepresentable byte in the WHOLE file,
+    // not just the mutated region. Decline instead of corrupting.
+    if (!Buffer.from(text, "utf8").equals(raw)) {
+      return false;
+    }
+    const next = mutate(text);
+    if (next === null) {
+      return false;
+    }
+    await fs.writeFile(absolute, next);
+    return true;
+  });
+}
+
 // The one place that knows which git command aborts or continues each paused
 // operation: merge concludes by committing (there is no `merge --continue`
 // equivalent here) and bisect has no conflict-continue at all.

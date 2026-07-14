@@ -35,6 +35,9 @@ export class PaneErrorBoundary extends Component<
      * flex slot and would balloon a fixed-height region instead.
      */
     compact?: boolean;
+    /** Leading [keys, verb] hint for contexts where the default hints are
+     *  inert (a mode's isolated key chain blocks global.refresh). */
+    extraHint?: [string, string];
     children: ReactNode;
   },
   { error: Error | null }
@@ -56,12 +59,15 @@ export class PaneErrorBoundary extends Component<
     if (!error) {
       return this.props.children;
     }
-    const { label, theme, width, compact } = this.props;
+    const { label, theme, width, compact, extraHint } = this.props;
     const textWidth = Math.max(1, width - 2);
     const message = error.message.split("\n")[0] || "render error";
     // From the LIVE bindings, like every other hint (a hardcoded "r" would lie
     // under config key overrides); a disabled binding drops its segment.
     const hint = [
+      // A mode (staging/resolve) isolates the key chain: global.refresh is
+      // inert there, so the mode's own escape hatch must lead the hints.
+      ...(extraHint ? [extraHint] : []),
       [bindingDisplayById("global.refresh"), "retries"],
       [bindingDisplayById("global.quit"), "quits"],
     ]

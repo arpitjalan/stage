@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHunkDiffFilesFromPatch } from "../hunkdiff/opentui";
-import { conflictLensPatch } from "./conflicts";
+import { conflictLensPatch, parseConflictFile, resolveConflictBlock } from "./conflicts";
 
 const FULL = Number.POSITIVE_INFINITY;
 
@@ -217,12 +217,121 @@ describe("conflictLensPatch", () => {
     ).toBeNull();
   });
 
+  test("resolveConflictBlock picks a side byte-preservingly (CRLF intact)", () => {
+    const body =
+      ["ctx", "<<<<<<< HEAD", "mine", "=======", "yours", ">>>>>>> f", "tail"].join("\r\n") +
+      "\r\n";
+    expect(resolveConflictBlock(body, 0, "ours")).toBe(
+      ["ctx", "mine", "tail"].join("\r\n") + "\r\n",
+    );
+    expect(resolveConflictBlock(body, 0, "theirs")).toBe(
+      ["ctx", "yours", "tail"].join("\r\n") + "\r\n",
+    );
+    expect(resolveConflictBlock(body, 0, "both")).toBe(
+      ["ctx", "mine", "yours", "tail"].join("\r\n") + "\r\n",
+    );
+  });
+
+  test("resolveConflictBlock resolves one block, drops base, keeps the rest", () => {
+    const body = text([
+      "a",
+      "<<<<<<< HEAD",
+      "o1",
+      "||||||| merged common ancestors",
+      "base",
+      "=======",
+      "t1",
+      ">>>>>>> s",
+      "b",
+      "<<<<<<< HEAD",
+      "o2",
+      "=======",
+      "t2",
+      ">>>>>>> s",
+    ]);
+    const once = resolveConflictBlock(body, 1, "theirs")!;
+    // Block 1 resolved; block 0 (markers AND base) untouched.
+    expect(once).toBe(
+      text([
+        "a",
+        "<<<<<<< HEAD",
+        "o1",
+        "||||||| merged common ancestors",
+        "base",
+        "=======",
+        "t1",
+        ">>>>>>> s",
+        "b",
+        "t2",
+      ]),
+    );
+    // The remaining conflict re-parses as block 0 and resolves cleanly.
+    expect(resolveConflictBlock(once, 0, "ours")).toBe(text(["a", "o1", "b", "t2"]));
+  });
+
+  test("resolveConflictBlock refuses when the file changed underneath", () => {
+    const body = text(["<<<<<<< HEAD", "mine", "=======", "yours", ">>>>>>> f"]);
+    // Expected content mismatch (the view showed something else): null.
+    expect(
+      resolveConflictBlock(body, 0, "ours", { ours: ["STALE"], theirs: ["yours"] }),
+    ).toBeNull();
+    // Matching expectation resolves; an empty result is the empty file.
+    expect(resolveConflictBlock(body, 0, "ours", { ours: ["mine"], theirs: ["yours"] })).toBe(
+      "mine\n",
+    );
+    // Out-of-range block: null.
+    expect(resolveConflictBlock(body, 3, "ours")).toBeNull();
+    // Unparseable current text: null.
+    expect(resolveConflictBlock("no markers here\n", 0, "ours")).toBeNull();
+  });
+
+  test("resolving a whole-file conflict to an empty side empties the file", () => {
+    const body = text(["<<<<<<< HEAD", "=======", "gone", ">>>>>>> s"]);
+    expect(resolveConflictBlock(body, 0, "ours")).toBe("");
+  });
+
+  test("parseConflictFile exposes raw block content and marker positions", () => {
+    const parsed = parseConflictFile(
+      text(["pre", "<<<<<<< HEAD", "o", "=======", "t", ">>>>>>> side", "post"]),
+    )!;
+    expect(parsed.blocks).toEqual([{ start: 1, end: 5, ours: ["o"], theirs: ["t"] }]);
+    expect(parsed.oursLabel).toBe("HEAD");
+    expect(parsed.theirsLabel).toBe("side");
+  });
+
   test("separator and pipe runs OUTSIDE a conflict stay ordinary content", () => {
     const body = text(["=======", "|||||||", "<<<<<<< HEAD", "a", "=======", "b", ">>>>>>> side"]);
     const lens = conflictLensPatch("f.ts", body, FULL)!;
     expect(lens.patch).toContain(" =======");
     expect(lens.patch).toContain(" |||||||");
     expect(lens.conflicts).toBe(1);
+  });
+
+  test("full-context lenses carry per-block body-row spans", () => {
+    const body = text([
+      "a",
+      "<<<<<<< HEAD",
+      "o1",
+      "o2",
+      "=======",
+      "t1",
+      ">>>>>>> s",
+      "b",
+      "<<<<<<< HEAD",
+      "=======",
+      "t2",
+      ">>>>>>> s",
+      "c",
+    ]);
+    const lens = conflictLensPatch("f.ts", body, FULL)!;
+    // Body rows: a o1 o2 t1 b t2 c → block 0 ours [1,3) theirs [3,4);
+    // block 1 (empty ours) ours [5,5) theirs [5,6).
+    expect(lens.blockRows).toEqual([
+      { ours: [1, 3], theirs: [3, 4] },
+      { ours: [5, 5], theirs: [5, 6] },
+    ]);
+    // Compact lenses do NOT claim row spans (rows ≠ line indices there).
+    expect(conflictLensPatch("f.ts", body, 1)!.blockRows).toBeUndefined();
   });
 
   test("every synthesized patch parses through the real diff parser", () => {

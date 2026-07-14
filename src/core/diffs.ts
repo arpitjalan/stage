@@ -475,7 +475,7 @@ export async function loadStagedFileDiff(
   return patchToDiffFiles(patch, `staged:${entry.path}`, budget);
 }
 
-const MAX_SYNTHESIZED_PATCH_BYTES = 1024 * 1024;
+export const MAX_SYNTHESIZED_PATCH_BYTES = 1024 * 1024;
 
 /**
  * Build the added-file patch for one untracked (or conflicted) worktree file

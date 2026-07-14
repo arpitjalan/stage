@@ -54,7 +54,7 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
   const handlerIds = new Set(
     [
       ...(appSource + controllerSources).matchAll(
-        /"((?:staging|filter|files|branches|commits|stash|explorer|list|main|log|global|op)\.[a-zA-Z]+)":/g,
+        /"((?:staging|resolve|filter|files|branches|commits|stash|explorer|list|main|log|global|op)\.[a-zA-Z]+)":/g,
       ),
     ].map((match) => match[1]!),
   );

@@ -51,6 +51,7 @@ import { HelpModal } from "./components/HelpModal";
 import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
 import { CommitModal, ConfirmModal, InputModal, MenuModal } from "./components/Modals";
+import { ResolvePane } from "./components/ResolvePane";
 import { StagingPane } from "./components/StagingPane";
 import { SettingsModal } from "./components/SettingsModal";
 import {
@@ -74,6 +75,7 @@ import {
   useSettings,
   type SettingsTab,
 } from "./controllers/useSettings";
+import { useResolveController } from "./controllers/useResolveController";
 import { useStagingController } from "./controllers/useStagingController";
 import {
   KEY_BINDINGS,
@@ -198,6 +200,7 @@ export function App({
   const renderer = useRenderer();
   const mainScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const stagingScrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const resolveScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const helpScrollRef = useRef<ScrollBoxRenderable | null>(null);
 
   // ── data ────────────────────────────────────────────────────────────────────
@@ -986,6 +989,12 @@ export function App({
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
   });
 
+  const resolveCtl = useResolveController(ctx, {
+    onEnter: () => setFocus("main"),
+    onExit: () => setFocus("files"),
+    modalOpen: () => activeModalRef.current !== null,
+  });
+
   const commitCtl = useCommitController(ctx, {
     stagedCount: () => stagedCount,
     hasCommits: () => commits.length > 0,
@@ -1114,21 +1123,33 @@ export function App({
   // The keyboard treats staging as an isolated mode; mouse handlers must too,
   // or a stray click mid-hunk-edit desyncs focus/contentSource under the editor.
   // Plain render-time mirror, not an effect: the ref only needs the latest
-  // committed value when a (render-stable) mouse callback later fires.
-  const stagingOpenRef = useRef(false);
-  stagingOpenRef.current = staging.staging !== null;
+  // committed value when a (render-stable) mouse callback later fires. Both
+  // main-pane MODES (staging editor, conflict resolve) isolate the mouse the
+  // same way they isolate the keyboard.
+  const modeOpenRef = useRef(false);
+  modeOpenRef.current = staging.staging !== null || resolveCtl.resolve !== null;
+
+  // External edits to a conflicted file mid-resolve (the user's $EDITOR, a
+  // pick of ours) must re-parse the blocks the cursor operates on; every
+  // data refresh is the signal. Ref mirror: reloadIfOpen's identity changes
+  // per render, and the effect must fire per REFRESH, not per render.
+  const resolveReloadRef = useRef(resolveCtl.reloadIfOpen);
+  resolveReloadRef.current = resolveCtl.reloadIfOpen;
+  useEffect(() => {
+    void resolveReloadRef.current();
+  }, [refreshToken]);
 
   // Stable per-panel callbacks: the memoized side panels only skip re-renders
   // while their props (including these handlers) keep identity across renders.
   const panelCallbacks = useMemo(() => {
     const make = (panel: PanelId) => ({
       onFocus: () => {
-        if (!stagingOpenRef.current) {
+        if (!modeOpenRef.current) {
           focusPanel(panel);
         }
       },
       onSelect: (index: number) => {
-        if (stagingOpenRef.current) {
+        if (modeOpenRef.current) {
           return;
         }
         focusPanel(panel);
@@ -1145,7 +1166,7 @@ export function App({
 
   const explorerRowClick = useCallback(
     (index: number) => {
-      if (stagingOpenRef.current) {
+      if (modeOpenRef.current) {
         return;
       }
       focusPanel("explorer");
@@ -1163,7 +1184,7 @@ export function App({
   // rows, which is free — a rows change re-renders the panel anyway.
   const filesRowClick = useCallback(
     (index: number) => {
-      if (stagingOpenRef.current) {
+      if (modeOpenRef.current) {
         return;
       }
       focusPanel("files");
@@ -1270,6 +1291,7 @@ export function App({
 
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {
     ...staging.handlers,
+    ...resolveCtl.handlers,
     ...fileActions.handlers,
     ...branchActions.handlers,
     ...stashActions.handlers,
@@ -1279,7 +1301,13 @@ export function App({
     "staging.commit": () => void commitCtl.openCommitModal(false),
     "files.editHunks": () => {
       if (selectedFile) {
-        void staging.enterStaging(selectedFile);
+        // Conflicted files get the RESOLVE mode; the staging editor cannot
+        // edit unmerged paths anyway (it refuses them with a notice).
+        if (selectedFile.isUnmerged) {
+          void resolveCtl.enterResolve(selectedFile);
+        } else {
+          void staging.enterStaging(selectedFile);
+        }
       } else if (selectedDir) {
         // Enter on a directory row expands/collapses it.
         toggleDirCollapse(selectedDir);
@@ -1759,6 +1787,7 @@ export function App({
 
     for (const context of contextChain({
       staging: staging.staging !== null,
+      resolve: resolveCtl.resolve !== null,
       focus,
       mainIsLog,
       inConflict,
@@ -1828,6 +1857,7 @@ export function App({
       footerHints(
         contextChain({
           staging: stagingOpen,
+          resolve: resolveCtl.resolve !== null,
           focus,
           mainIsLog,
           inConflict,
@@ -1836,6 +1866,15 @@ export function App({
         // files.viewFile is a MODE toggle: the static table label would lie
         // half the time, so rewrite it from the live mode.
       ).map((hint) => {
+        // The pick label names WHAT space takes — the only truthful signal
+        // when the picked side is empty (nothing highlights then, and the
+        // pick deletes the other side's lines).
+        if (hint.id === "resolve.pick" && resolveCtl.resolve) {
+          const active = resolveCtl.resolve;
+          const empty = resolveSideEmpty(active);
+          const glyph = active.side === "ours" ? "⊖" : "⊕";
+          return { ...hint, label: empty ? `take ${glyph} (empty)` : `take ${glyph}` };
+        }
         // Cycle toggles: the label names the NEXT state.
         if (hint.id === "files.viewFile") {
           const label =
@@ -2000,9 +2039,31 @@ export function App({
           label="Main pane"
           theme={theme}
           width={mainWidth}
-          resetKey={staging.staging ?? mainContent}
+          resetKey={staging.staging ?? resolveCtl.resolve ?? mainContent}
+          // Modes isolate the key chain (global.refresh is inert): esc is
+          // the working escape hatch and must lead the crash hints.
+          extraHint={
+            staging.staging || resolveCtl.resolve ? ["esc", "closes the editor"] : undefined
+          }
         >
-          {staging.staging ? (
+          {resolveCtl.resolve ? (
+            <ResolvePane
+              path={resolveCtl.resolve.path}
+              file={resolveCtl.resolve.file}
+              bodyRows={resolveCtl.resolve.bodyRows}
+              blockRows={resolveCtl.resolve.blockRows}
+              active={resolveCtl.resolve.active}
+              side={resolveCtl.resolve.side}
+              sideEmpty={resolveSideEmpty(resolveCtl.resolve)}
+              oursLabel={resolveCtl.resolve.oursLabel}
+              theirsLabel={resolveCtl.resolve.theirsLabel}
+              scrollRef={resolveScrollRef}
+              wrap={wrapLines}
+              theme={theme}
+              diffTheme={diffTheme}
+              width={mainWidth}
+            />
+          ) : staging.staging ? (
             <StagingPane
               cursor={staging.staging.cursor}
               anchor={staging.staging.anchor}
@@ -2154,6 +2215,17 @@ export function App({
       </PaneErrorBoundary>
     </box>
   );
+}
+
+/** True when the resolve mode's picked side has no lines (a pick deletes
+ *  the other side) — drives the header/footer warnings. */
+function resolveSideEmpty(state: {
+  blocks: Array<{ ours: string[]; theirs: string[] }>;
+  active: number;
+  side: "ours" | "theirs";
+}): boolean {
+  const block = state.blocks[state.active];
+  return block ? block[state.side].length === 0 : false;
 }
 
 /** Detect git's exit-0 "Applying autostash resulted in conflicts" outcome. */

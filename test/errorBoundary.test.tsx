@@ -69,6 +69,28 @@ test("a throwing child becomes the inline fallback, not a process crash", async 
   expect(frame).toContain("R retries"); // live global.refresh display
 });
 
+test("extraHint leads the fallback hints (a mode's chain makes R inert)", async () => {
+  function Bomb(): never {
+    throw new Error("boom");
+  }
+  await act(async () => {
+    setup = await testRender(
+      <PaneErrorBoundary
+        label="Mode pane"
+        theme={theme}
+        width={60}
+        resetKey="stable"
+        extraHint={["esc", "closes the editor"]}
+      >
+        <Bomb />
+      </PaneErrorBoundary>,
+      { width: 60, height: 12 },
+    );
+  });
+  const frame = setup!.captureCharFrame();
+  expect(frame).toContain("esc closes the editor · R retries");
+});
+
 test("an EFFECT throw reaches the boundary too (commit-phase routing)", async () => {
   function EffectBomb() {
     useEffect(() => {
