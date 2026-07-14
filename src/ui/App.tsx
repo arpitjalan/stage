@@ -1414,19 +1414,89 @@ export function App({
     });
   };
 
-  const runCustomCommand = (cmd: CompiledCommand) => {
-    const resolved = resolveCommandTemplate(cmd.command, buildCommandContext(cmd.context));
-    if ("error" in resolved) {
-      showNotice(resolved.error);
+  // Walk a command's prompt chain one modal at a time, threading answers
+  // through the closure — no shared chain state, so batched keys can never
+  // advance a stale step: each modal callback opens the next synchronously
+  // (openModal writes activeModalRef in lockstep), and any modal closing
+  // without opening a successor (esc, a declined confirm) aborts cleanly. The
+  // base case (index past the last prompt) resolves selection + answers,
+  // previews, and runs — identical to a no-prompt command.
+  const runPromptChain = (cmd: CompiledCommand, index: number, form: Record<string, string>) => {
+    if (index >= cmd.prompts.length) {
+      const resolved = resolveCommandTemplate(cmd.command, buildCommandContext(cmd.context), form);
+      if ("error" in resolved) {
+        // A last input/menu prompt's modal is still open (its gate advances
+        // without closing); dismiss it so the notice isn't trapped behind it.
+        // With runCustomCommand's up-front check this only fires if the
+        // selection vanished mid-chain (a background refresh removed the item).
+        closeModal();
+        showNotice(resolved.error);
+        return;
+      }
+      openModal({
+        kind: "confirm",
+        title: "Run this command?",
+        message: resolved.command,
+        requireYes: true,
+        action: () => executeCustomCommand(resolved.command, cmd.output),
+      });
       return;
     }
-    // Always preview the resolved command before running it.
-    openModal({
-      kind: "confirm",
-      title: "Run this command?",
-      message: resolved.command,
-      action: () => executeCustomCommand(resolved.command, cmd.output),
-    });
+    const prompt = cmd.prompts[index]!;
+    const advance = (value: string) =>
+      runPromptChain(cmd, index + 1, { ...form, [prompt.key]: value });
+    switch (prompt.type) {
+      case "input":
+        openModal({
+          kind: "input",
+          title: prompt.title,
+          placeholder: "",
+          initial: "",
+          // A custom prompt's empty answer is the user's call (it auto-quotes
+          // to ''); don't block submit the way a branch-name prompt does.
+          allowEmpty: true,
+          onSubmit: (value) => advance(value),
+        });
+        return;
+      case "menu": {
+        const { options } = prompt;
+        openModal({
+          kind: "menu",
+          title: prompt.title,
+          selectedIndex: 0,
+          items: options.map((opt) => ({ label: opt.label })),
+          onPick: (i) => advance(options[i]!.value),
+        });
+        return;
+      }
+      case "confirm":
+        openModal({
+          kind: "confirm",
+          title: prompt.title,
+          message: "",
+          // A confirm is a gate: y advances with "true"; n/esc just closes the
+          // modal, so the chain never reaches the next step (aborted).
+          action: () => advance("true"),
+        });
+        return;
+    }
+  };
+
+  const runCustomCommand = (cmd: CompiledCommand) => {
+    // Fail fast on an unsatisfiable SELECTION placeholder before asking the
+    // user to fill in a whole form: stub the form answers so only a missing
+    // selection (nothing to cherry-pick, no stash, …) surfaces here. Form
+    // placeholders can't error — compile guarantees each is declared, and the
+    // chain always supplies a value.
+    if (cmd.prompts.length > 0) {
+      const stubForm = Object.fromEntries(cmd.prompts.map((prompt) => [prompt.key, ""]));
+      const dry = resolveCommandTemplate(cmd.command, buildCommandContext(cmd.context), stubForm);
+      if ("error" in dry) {
+        showNotice(dry.error);
+        return;
+      }
+    }
+    runPromptChain(cmd, 0, {});
   };
 
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {
@@ -1901,7 +1971,11 @@ export function App({
           }
           return;
         case "confirm": {
-          if (isConfirmYesKey(key)) {
+          // A requireYes modal accepts only the literal `y`, never Enter — so a
+          // repeat/double Enter from the preceding prompt step can't flow into
+          // "run" (the footer already advertises "y confirm", not enter).
+          const isYes = isConfirmYesKey(key) && !(gateModal.requireYes && isEnterKey(key));
+          if (isYes) {
             const pending = gateModal;
             closeModal();
             // Confirm actions are arbitrary async work; a rejection here must

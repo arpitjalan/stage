@@ -173,7 +173,9 @@ export function MenuModal({
         const descriptionWidth = Math.max(1, textWidth - item.label.length - 3);
         return (
           <box
-            key={item.label}
+            // Index, not label: a custom menu may have two options that share
+            // a label (only their values differ), which would collide as keys.
+            key={index}
             style={{
               width: "100%",
               height: 1,

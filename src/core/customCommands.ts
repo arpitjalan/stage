@@ -51,40 +51,80 @@ function scanPlaceholders(template: string): ParsedPlaceholder[] {
   }));
 }
 
+const FORM_PREFIX = "form.";
+
 /**
  * Static validation (no selection needed): every placeholder must be in the
  * catalog. Returns an error string for the first unknown placeholder, or null
  * when the template is sound. Run at config load, all-or-nothing.
+ *
+ * `formKeys`, when given, is the set of prompt keys THIS command declares:
+ * a `{{form.X}}` placeholder is command-scoped and must name a declared prompt
+ * (unlike the global catalog). Omit it to reject every `{{form.*}}` outright
+ * (a command with no prompts can't reference form answers).
  */
-export function validateCommandTemplate(template: string): string | null {
+export function validateCommandTemplate(
+  template: string,
+  formKeys?: ReadonlySet<string>,
+): string | null {
   for (const { name } of scanPlaceholders(template)) {
-    if (!KNOWN.has(name)) {
+    if (name.startsWith(FORM_PREFIX)) {
+      const key = name.slice(FORM_PREFIX.length);
+      if (!formKeys?.has(key)) {
+        return `unknown placeholder {{${name}}}`;
+      }
+    } else if (!KNOWN.has(name)) {
       return `unknown placeholder {{${name}}}`;
     }
   }
   return null;
 }
 
+/** The set of prompt keys a template actually interpolates ({{form.X}} → "X"),
+ *  so compile can flag a declared-but-unused prompt. */
+export function referencedFormKeys(template: string): Set<string> {
+  const keys = new Set<string>();
+  for (const { name } of scanPlaceholders(template)) {
+    if (name.startsWith(FORM_PREFIX)) {
+      keys.add(name.slice(FORM_PREFIX.length));
+    }
+  }
+  return keys;
+}
+
 /**
- * Resolve a template against the live selection. Each placeholder's value is
- * shell-quoted (POSIX single-quote) unless it carries `:raw`. Returns the
- * resolved command, or an error when a placeholder is unknown (should be caught
- * at load) or has no current value (names what to select).
+ * Resolve a template against the live selection (and, for a command with
+ * prompts, the collected `form` answers keyed by prompt key). Each placeholder's
+ * value is shell-quoted (POSIX single-quote) unless it carries `:raw` — form
+ * answers route through the SAME quoting, so user-typed input is injection-safe
+ * exactly like a selection value. Returns the resolved command, or an error
+ * when a placeholder is unknown (should be caught at load) or has no current
+ * value (names what to select / which prompt was empty).
  */
 export function resolveCommandTemplate(
   template: string,
   context: CommandContext,
+  form?: Record<string, string>,
 ): { command: string } | { error: string } {
   let error: string | null = null;
   const command = template.replace(PLACEHOLDER, (_token, name: string, rawSuffix?: string) => {
-    if (!KNOWN.has(name)) {
+    let value: string | undefined;
+    if (name.startsWith(FORM_PREFIX)) {
+      const key = name.slice(FORM_PREFIX.length);
+      value = form?.[key];
+      if (value === undefined) {
+        error ??= `nothing entered for {{${name}}}`;
+        return "";
+      }
+    } else if (!KNOWN.has(name)) {
       error ??= `unknown placeholder {{${name}}}`;
       return "";
-    }
-    const value = context[name as CommandPlaceholder];
-    if (value === undefined) {
-      error ??= `nothing selected for {{${name}}}`;
-      return "";
+    } else {
+      value = context[name as CommandPlaceholder];
+      if (value === undefined) {
+        error ??= `nothing selected for {{${name}}}`;
+        return "";
+      }
     }
     return rawSuffix === ":raw" ? value : shellQuote(value);
   });

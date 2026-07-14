@@ -9,6 +9,27 @@ export type DiffLayoutMode = "auto" | "split" | "stack";
  *  TUI and hands over stdio for interactive commands (gh, an editor). */
 export type CustomCommandOutput = "none" | "terminal";
 
+/** A choice in a `menu` prompt. `label` (if given) is shown; `value` is what
+ *  the chosen option interpolates as through {{form.KEY}}. */
+export interface CommandPromptOption {
+  value: string;
+  label?: string;
+}
+
+/** One question asked before a custom command runs. The answer is bound to
+ *  {{form.<key>}} in the command template. `input` reads free text; `menu`
+ *  picks one `options` entry; `confirm` is a yes/no gate (declining aborts the
+ *  whole command). Structurally typed here; deeper checks at compile time. */
+export interface CommandPrompt {
+  type: string;
+  /** Names the answer: referenced as {{form.<key>}} in the command. */
+  key: string;
+  /** Modal heading shown while asking. */
+  title: string;
+  /** Choices for a `menu` prompt (ignored by input/confirm). */
+  options?: CommandPromptOption[];
+}
+
 /** One user-defined command from config.json. Fields are structurally typed
  *  here; key notation, context validity, and the command template are checked
  *  when the bindings are compiled (compileCustomCommands, ui layer). */
@@ -22,6 +43,9 @@ export interface CustomCommand {
   output?: CustomCommandOutput;
   /** Footer/help label; falls back to the command text. */
   description?: string;
+  /** Questions asked (in order) before the command runs; answers feed
+   *  {{form.<key>}}. Absent/empty = run immediately (Part 1 behavior). */
+  prompts?: CommandPrompt[];
 }
 
 /** User preferences from config.json (all optional). */
@@ -67,8 +91,46 @@ export interface ChunkConfig {
 
 const CUSTOM_COMMAND_OUTPUTS: readonly CustomCommandOutput[] = ["none", "terminal"];
 
+/** Structurally extract the `prompts` array: each prompt keeps its string
+ *  type/key/title (missing → "" so compile reports it, rather than silently
+ *  vanishing) and, for menus, well-formed options. A non-array or a non-object
+ *  entry is skipped; compile then catches a {{form.X}} pointing at the gap. */
+function parseCommandPrompts(value: unknown): CommandPrompt[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const prompts: CommandPrompt[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) {
+      continue;
+    }
+    const raw = entry as Record<string, unknown>;
+    const prompt: CommandPrompt = {
+      type: typeof raw.type === "string" ? raw.type : "",
+      key: typeof raw.key === "string" ? raw.key : "",
+      title: typeof raw.title === "string" ? raw.title : "",
+    };
+    if (Array.isArray(raw.options)) {
+      prompt.options = raw.options
+        .filter(
+          (opt): opt is Record<string, unknown> =>
+            typeof opt === "object" &&
+            opt !== null &&
+            typeof (opt as Record<string, unknown>).value === "string",
+        )
+        .map((opt) => ({
+          value: opt.value as string,
+          label: typeof opt.label === "string" ? (opt.label as string) : undefined,
+        }));
+    }
+    prompts.push(prompt);
+  }
+  return prompts.length > 0 ? prompts : undefined;
+}
+
 /** Keep entries that are objects with string key/context/command; a valid
- *  optional output/description. Deeper validation happens at compile time. */
+ *  optional output/description/prompts. Deeper validation happens at compile
+ *  time. */
 function parseCustomCommands(value: unknown): CustomCommand[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
@@ -93,6 +155,7 @@ function parseCustomCommands(value: unknown): CustomCommand[] | undefined {
         ? (raw.output as CustomCommandOutput)
         : undefined,
       description: typeof raw.description === "string" ? raw.description : undefined,
+      prompts: parseCommandPrompts(raw.prompts),
     });
   }
   return commands.length > 0 ? commands : undefined;

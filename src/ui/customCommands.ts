@@ -1,5 +1,5 @@
-import type { CustomCommand, CustomCommandOutput } from "../core/config";
-import { validateCommandTemplate } from "../core/customCommands";
+import type { CommandPrompt, CustomCommand, CustomCommandOutput } from "../core/config";
+import { referencedFormKeys, validateCommandTemplate } from "../core/customCommands";
 import { parseKeyNotation, type KeyContext, type KeySpec } from "./keys";
 
 /** Contexts a custom command may attach to: the panels + global. The isolated
@@ -14,8 +14,25 @@ const CUSTOM_CONTEXTS = new Set<KeyContext>([
   "explorer",
 ]);
 
+/** A validated prompt in a compiled command's chain. `input` reads text,
+ *  `menu` picks one option, `confirm` gates (declining aborts). Answers bind to
+ *  {{form.<key>}}. */
+export type CompiledPrompt =
+  | { type: "input"; key: string; title: string }
+  | { type: "confirm"; key: string; title: string }
+  | { type: "menu"; key: string; title: string; options: { value: string; label: string }[] };
+
+/** Prompt types that produce a data answer meant to be interpolated. A
+ *  `confirm` is a gate — its key may be referenced but need not be, so it is
+ *  exempt from the declared-but-unused check. */
+const DATA_PROMPT_TYPES = new Set(["input", "menu"]);
+/** Prompt keys are interpolated as {{form.<key>}}; the placeholder scanner
+ *  reads dotted word chars, so keep keys to bare word chars (no dots) to avoid
+ *  an ambiguous {{form.a.b}}. */
+const PROMPT_KEY = /^\w+$/;
+
 /** A validated custom command ready to bind: the App turns `command` into a
- *  resolve → preview → run handler keyed by `id`. */
+ *  resolve → (prompt chain) → preview → run handler keyed by `id`. */
 export interface CompiledCommand {
   id: string;
   keys: KeySpec[];
@@ -23,6 +40,58 @@ export interface CompiledCommand {
   command: string;
   output: CustomCommandOutput;
   label: string;
+  /** Questions asked before the command runs; empty = run immediately. */
+  prompts: CompiledPrompt[];
+}
+
+/**
+ * Validate a command's prompt chain into CompiledPrompts, or return the first
+ * error. Checks each prompt's type/key, unique keys, non-empty menus, and —
+ * against the command template — that every referenced {{form.X}} is declared
+ * and every declared data prompt is used.
+ */
+function compilePrompts(
+  command: string,
+  prompts: CommandPrompt[] | undefined,
+): { prompts: CompiledPrompt[] } | { error: string } {
+  const compiled: CompiledPrompt[] = [];
+  const seen = new Set<string>();
+  for (const prompt of prompts ?? []) {
+    if (prompt.type !== "input" && prompt.type !== "menu" && prompt.type !== "confirm") {
+      return { error: `invalid prompt type "${prompt.type}"` };
+    }
+    if (!PROMPT_KEY.test(prompt.key)) {
+      return { error: `invalid prompt key "${prompt.key}" (letters, digits, _ only)` };
+    }
+    if (seen.has(prompt.key)) {
+      return { error: `duplicate prompt key "${prompt.key}"` };
+    }
+    seen.add(prompt.key);
+    if (prompt.type === "menu") {
+      const options = (prompt.options ?? []).map((opt) => ({
+        value: opt.value,
+        label: opt.label?.trim() || opt.value,
+      }));
+      if (options.length === 0) {
+        return { error: `menu prompt "${prompt.key}" has no options` };
+      }
+      compiled.push({ type: "menu", key: prompt.key, title: prompt.title, options });
+    } else {
+      compiled.push({ type: prompt.type, key: prompt.key, title: prompt.title });
+    }
+  }
+
+  const templateError = validateCommandTemplate(command, seen);
+  if (templateError !== null) {
+    return { error: templateError };
+  }
+  const used = referencedFormKeys(command);
+  for (const prompt of compiled) {
+    if (DATA_PROMPT_TYPES.has(prompt.type) && !used.has(prompt.key)) {
+      return { error: `prompt "${prompt.key}" is never used in the command` };
+    }
+  }
+  return { prompts: compiled };
 }
 
 /**
@@ -54,9 +123,12 @@ export function compileCustomCommands(raw: CustomCommand[] | undefined): {
       errors.push(`custom command "${name}": cannot bind Ctrl+C (quit)`);
       return;
     }
-    const templateError = validateCommandTemplate(entry.command);
-    if (templateError !== null) {
-      errors.push(`custom command "${name}": ${templateError}`);
+    // compilePrompts owns BOTH the prompt chain and the template validation
+    // (the template's {{form.X}} placeholders are scoped to this command's
+    // declared prompt keys, so the two checks can't be separated).
+    const prompts = compilePrompts(entry.command, entry.prompts);
+    if ("error" in prompts) {
+      errors.push(`custom command "${name}": ${prompts.error}`);
       return;
     }
     commands.push({
@@ -66,6 +138,7 @@ export function compileCustomCommands(raw: CustomCommand[] | undefined): {
       command: entry.command,
       output: entry.output ?? "none",
       label: entry.description?.trim() || entry.command.trim(),
+      prompts: prompts.prompts,
     });
   });
   return { commands, errors };

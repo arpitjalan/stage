@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { resolveCommandTemplate, validateCommandTemplate } from "./customCommands";
+import {
+  referencedFormKeys,
+  resolveCommandTemplate,
+  validateCommandTemplate,
+} from "./customCommands";
 
 const CTX = {
   "selectedCommit.hash": "abc123",
@@ -27,6 +31,31 @@ describe("validateCommandTemplate", () => {
     // No word char after {{, or math-like content: not a placeholder → literal.
     expect(validateCommandTemplate("echo {{1+1}}")).toBeNull();
     expect(validateCommandTemplate("awk '{print $1}'")).toBeNull();
+  });
+
+  test("form placeholders validate against THIS command's declared prompt keys", () => {
+    const keys = new Set(["kind", "name"]);
+    expect(validateCommandTemplate("git checkout -b {{form.kind}}/{{form.name}}", keys)).toBeNull();
+    expect(validateCommandTemplate("echo {{form.name:raw}}", keys)).toBeNull();
+    // Referenced but not declared.
+    expect(validateCommandTemplate("echo {{form.oops}}", keys)).toBe(
+      "unknown placeholder {{form.oops}}",
+    );
+    // No prompts declared at all → any form ref is unknown.
+    expect(validateCommandTemplate("echo {{form.name}}")).toBe("unknown placeholder {{form.name}}");
+  });
+});
+
+describe("referencedFormKeys", () => {
+  test("collects the form keys a template interpolates, ignoring catalog ones", () => {
+    expect([...referencedFormKeys("git checkout -b {{form.kind}}/{{form.name}}")]).toEqual([
+      "kind",
+      "name",
+    ]);
+    expect([...referencedFormKeys("git show {{selectedCommit.hash}} {{form.x:raw}}")]).toEqual([
+      "x",
+    ]);
+    expect(referencedFormKeys("git fetch --all").size).toBe(0);
   });
 });
 
@@ -80,5 +109,43 @@ describe("resolveCommandTemplate", () => {
     expect(resolveCommandTemplate("git fetch --all --prune", CTX)).toEqual({
       command: "git fetch --all --prune",
     });
+  });
+
+  test("form answers interpolate and are auto-quoted like selections", () => {
+    const form = { kind: "feature", name: "cool thing" };
+    expect(
+      resolveCommandTemplate("git checkout -b {{form.kind}}/{{form.name}}", CTX, form),
+    ).toEqual({ command: "git checkout -b 'feature'/'cool thing'" });
+  });
+
+  test("form answers get the same injection quoting as selection values", () => {
+    const form = { msg: "$(rm -rf ~)" };
+    expect(resolveCommandTemplate("git commit -m {{form.msg}}", {}, form)).toEqual({
+      command: "git commit -m '$(rm -rf ~)'", // literal, never executed
+    });
+  });
+
+  test("form :raw opts a typed answer out of quoting", () => {
+    expect(
+      resolveCommandTemplate("git log {{form.args:raw}}", {}, { args: "--oneline -n 5" }),
+    ).toEqual({ command: "git log --oneline -n 5" });
+  });
+
+  test("a form placeholder with no answer errors, naming the prompt", () => {
+    expect(resolveCommandTemplate("echo {{form.name}}", {}, {})).toEqual({
+      error: "nothing entered for {{form.name}}",
+    });
+    // No form object at all is the same as no answers.
+    expect(resolveCommandTemplate("echo {{form.name}}", {})).toEqual({
+      error: "nothing entered for {{form.name}}",
+    });
+  });
+
+  test("selection and form placeholders resolve together in one command", () => {
+    expect(
+      resolveCommandTemplate("git commit --fixup {{selectedCommit.hash}} -m {{form.note}}", CTX, {
+        note: "wip",
+      }),
+    ).toEqual({ command: "git commit --fixup 'abc123' -m 'wip'" });
   });
 });

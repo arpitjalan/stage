@@ -67,6 +67,67 @@ describe("config", () => {
     expect(loaded.themeDark).toBeUndefined();
   });
 
+  test("customCommands with prompts parse structurally (deeper checks at compile)", async () => {
+    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+    fs.writeFileSync(
+      configPath(),
+      JSON.stringify({
+        customCommands: [
+          {
+            key: "b",
+            context: "branches",
+            command: "git checkout -b {{form.kind}}/{{form.name}}",
+            prompts: [
+              {
+                type: "menu",
+                key: "kind",
+                title: "Kind?",
+                options: [{ value: "feature" }, { value: "hotfix", label: "Hot fix" }, { bad: 1 }],
+              },
+              { type: "input", key: "name", title: "Name?" },
+              "not an object",
+              { key: 7 }, // missing type/title → coerced to ""
+            ],
+          },
+          { key: "x", context: "files", command: "echo hi" }, // no prompts
+        ],
+      }),
+    );
+    const loaded = await loadConfig();
+    expect(loaded.customCommands).toEqual([
+      {
+        key: "b",
+        context: "branches",
+        command: "git checkout -b {{form.kind}}/{{form.name}}",
+        output: undefined,
+        description: undefined,
+        prompts: [
+          {
+            type: "menu",
+            key: "kind",
+            title: "Kind?",
+            // The malformed { bad: 1 } option (no string value) is dropped.
+            options: [
+              { value: "feature", label: undefined },
+              { value: "hotfix", label: "Hot fix" },
+            ],
+          },
+          { type: "input", key: "name", title: "Name?" },
+          // "not an object" is skipped; the { key: 7 } entry coerces to blanks.
+          { type: "", key: "", title: "" },
+        ],
+      },
+      {
+        key: "x",
+        context: "files",
+        command: "echo hi",
+        output: undefined,
+        description: undefined,
+        prompts: undefined,
+      },
+    ]);
+  });
+
   test("invalid diffLayout values load as undefined (auto)", async () => {
     fs.mkdirSync(path.dirname(configPath()), { recursive: true });
     fs.writeFileSync(configPath(), JSON.stringify({ diffLayout: "sideways" }));

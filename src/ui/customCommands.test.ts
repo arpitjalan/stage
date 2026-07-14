@@ -59,4 +59,132 @@ describe("compileCustomCommands", () => {
   test("undefined config yields no commands", () => {
     expect(compileCustomCommands(undefined)).toEqual({ commands: [], errors: [] });
   });
+
+  test("a no-prompt command compiles with an empty prompt chain", () => {
+    const { commands } = compileCustomCommands([
+      { key: "x", context: "commits", command: "git show {{selectedCommit.hash}}" },
+    ]);
+    expect(commands[0]!.prompts).toEqual([]);
+  });
+
+  test("compiles a full prompt chain (menu + input) with form placeholders", () => {
+    const { commands, errors } = compileCustomCommands([
+      {
+        key: "b",
+        context: "branches",
+        command: "git checkout -b {{form.kind}}/{{form.name}}",
+        prompts: [
+          {
+            type: "menu",
+            key: "kind",
+            title: "Type?",
+            options: [{ value: "feature" }, { value: "hotfix", label: "Hot fix" }],
+          },
+          { type: "input", key: "name", title: "Name?" },
+        ],
+      },
+    ]);
+    expect(errors).toEqual([]);
+    expect(commands[0]!.prompts).toEqual([
+      {
+        type: "menu",
+        key: "kind",
+        title: "Type?",
+        // label defaults to value when absent.
+        options: [
+          { value: "feature", label: "feature" },
+          { value: "hotfix", label: "Hot fix" },
+        ],
+      },
+      { type: "input", key: "name", title: "Name?" },
+    ]);
+  });
+
+  test("a confirm prompt is a gate — its key may go unreferenced", () => {
+    const { commands, errors } = compileCustomCommands([
+      {
+        key: "d",
+        context: "commits",
+        command: "git reset --hard {{selectedCommit.hash}}",
+        prompts: [{ type: "confirm", key: "sure", title: "Really?" }],
+      },
+    ]);
+    expect(errors).toEqual([]);
+    expect(commands[0]!.prompts).toEqual([{ type: "confirm", key: "sure", title: "Really?" }]);
+  });
+
+  test("rejects an unknown prompt type", () => {
+    const { commands, errors } = compileCustomCommands([
+      {
+        key: "x",
+        context: "commits",
+        command: "echo hi",
+        prompts: [{ type: "slider", key: "n", title: "?" }],
+      },
+    ]);
+    expect(commands).toEqual([]);
+    expect(errors[0]).toContain('invalid prompt type "slider"');
+  });
+
+  test("rejects a bad prompt key and a duplicate key", () => {
+    expect(
+      compileCustomCommands([
+        {
+          key: "x",
+          context: "commits",
+          command: "echo {{form.a}}",
+          prompts: [{ type: "input", key: "a b", title: "?" }],
+        },
+      ]).errors[0],
+    ).toContain('invalid prompt key "a b"');
+    expect(
+      compileCustomCommands([
+        {
+          key: "x",
+          context: "commits",
+          command: "echo {{form.a}}",
+          prompts: [
+            { type: "input", key: "a", title: "?" },
+            { type: "input", key: "a", title: "?" },
+          ],
+        },
+      ]).errors[0],
+    ).toContain('duplicate prompt key "a"');
+  });
+
+  test("rejects a menu with no options", () => {
+    const { errors } = compileCustomCommands([
+      {
+        key: "x",
+        context: "commits",
+        command: "echo {{form.k}}",
+        prompts: [{ type: "menu", key: "k", title: "?" }],
+      },
+    ]);
+    expect(errors[0]).toContain('menu prompt "k" has no options');
+  });
+
+  test("rejects a command referencing an undeclared form key", () => {
+    const { errors } = compileCustomCommands([
+      {
+        key: "x",
+        context: "commits",
+        command: "echo {{form.name}}",
+        prompts: [{ type: "input", key: "other", title: "?" }],
+      },
+    ]);
+    expect(errors[0]).toContain("unknown placeholder {{form.name}}");
+  });
+
+  test("rejects a data prompt whose answer is never used", () => {
+    const { errors } = compileCustomCommands([
+      {
+        key: "x",
+        context: "commits",
+        command: "git fetch",
+        prompts: [{ type: "input", key: "unused", title: "?" }],
+      },
+    ]);
+    expect(errors[0]).toContain('prompt "unused" is never used');
+  });
 });

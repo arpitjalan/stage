@@ -21,7 +21,17 @@ export type ActiveModal =
       /** Keys tab: the NEXT keypress is captured as the selected binding's key. */
       recording: boolean;
     }
-  | { kind: "confirm"; title: string; message: string; action: () => void | Promise<void> }
+  | {
+      kind: "confirm";
+      title: string;
+      message: string;
+      action: () => void | Promise<void>;
+      /** Require the literal `y` to accept; Enter does NOT confirm. Set for the
+       *  custom-command run preview, whose modal can open immediately after an
+       *  Enter-driven prompt step — a repeat/double Enter must not carry that
+       *  keystroke into "run" and skip the deliberate approval. */
+      requireYes?: boolean;
+    }
   | {
       kind: "commit";
       mode: "commit" | "amend" | "reword";

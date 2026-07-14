@@ -91,6 +91,158 @@ describe("custom commands", () => {
     expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
   });
 
+  test("a prompt chain (menu → input) collects answers, then previews + runs", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands, errors } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.kind}}-{{form.name}} > out.txt",
+        prompts: [
+          {
+            type: "menu",
+            key: "kind",
+            title: "Branch kind?",
+            options: [{ value: "feature" }, { value: "hotfix" }],
+          },
+          { type: "input", key: "name", title: "Branch name?" },
+        ],
+      },
+    ]);
+    expect(errors).toEqual([]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+
+    // Prompt 1: the menu. Move to the second option, pick it.
+    await harness.waitForText("Branch kind?");
+    await harness.press("j"); // → hotfix
+    await harness.press("RETURN");
+
+    // Prompt 2: the input. The menu is gone (single slot never holds two).
+    await harness.waitForText("Branch name?");
+    expect(harness.screen()).not.toContain("Branch kind?");
+    await harness.type("cool thing");
+    await harness.press("RETURN");
+
+    // Preview shows BOTH answers resolved and auto-quoted.
+    const preview = await harness.waitForText("Run this command?");
+    expect(preview).toContain("echo 'hotfix'-'cool thing'");
+
+    await harness.press("y");
+    await harness.waitForText("command finished");
+    expect(fs.readFileSync(path.join(repo.root, "out.txt"), "utf8").trim()).toBe(
+      "hotfix-cool thing",
+    );
+  });
+
+  test("cancelling mid-chain aborts cleanly — no run, no leaked modal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.name}} > out.txt",
+        prompts: [{ type: "input", key: "name", title: "Branch name?" }],
+      },
+    ]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    await harness.waitForText("Branch name?");
+    await harness.press("ESCAPE");
+
+    // The modal is gone and nothing ran; the app is back to normal input.
+    await harness.waitForGone("Branch name?");
+    expect(harness.screen()).not.toContain("Run this command?");
+    expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
+  });
+
+  test("the run preview needs an explicit y — a stray Enter does not execute it", async () => {
+    // Guards the chain safety invariant: Enter advances/submits prompts, so it
+    // must NOT double as "run" on the preview that opens right after.
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{form.name}} > out.txt",
+        prompts: [{ type: "input", key: "name", title: "Branch name?" }],
+      },
+    ]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    await harness.waitForText("Branch name?");
+    await harness.type("hello");
+    await harness.press("RETURN"); // submit → opens the preview
+
+    await harness.waitForText("Run this command?");
+    await harness.press("RETURN"); // a second Enter must be inert here
+    // Give any (buggy) run a chance to land, then assert nothing happened.
+    await harness.press("RETURN");
+    expect(harness.screen()).toContain("Run this command?");
+    expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
+
+    await harness.press("y"); // the deliberate approval
+    await harness.waitForText("command finished");
+    expect(fs.readFileSync(path.join(repo.root, "out.txt"), "utf8").trim()).toBe("hello");
+  });
+
+  test("an unsatisfiable selection fails fast — before any prompt opens", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // no stashes exist
+    const { commands } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo {{selectedStash.ref}}-{{form.name}} > out.txt",
+        prompts: [{ type: "input", key: "name", title: "Branch name?" }],
+      },
+    ]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    // The selection error surfaces immediately; the prompt chain never starts.
+    await harness.waitForText("nothing selected for {{selectedStash.ref}}");
+    expect(harness.screen()).not.toContain("Branch name?");
+    expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
+  });
+
+  test("a confirm prompt gates: declining aborts before the preview", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const { commands } = compileCustomCommands([
+      {
+        key: "T",
+        context: "commits",
+        command: "echo ran > out.txt",
+        prompts: [{ type: "confirm", key: "sure", title: "Force push?" }],
+      },
+    ]);
+    harness = await launchApp(repo, { width: 170, customCommands: commands });
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("T", { shift: true });
+    await harness.waitForText("Force push?");
+    await harness.press("n"); // decline
+    await harness.waitForGone("Force push?");
+    expect(harness.screen()).not.toContain("Run this command?");
+    expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
+  });
+
   test("a custom key shadows the built-in in its context", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
