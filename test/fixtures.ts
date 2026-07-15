@@ -45,6 +45,15 @@ export function seedCommit(repo: FixtureRepo, file: string, content: string, mes
 }
 
 /**
+ * Tag `ref` (default HEAD); a message makes it annotated. Simple names and
+ * messages only — repo.git interpolates into a shell, so anything adversarial
+ * belongs in a core test seeded through createTag() instead.
+ */
+export function seedTag(repo: FixtureRepo, name: string, message?: string, ref = "HEAD") {
+  repo.git(message ? `tag -a ${name} -m "${message}" ${ref}` : `tag ${name} ${ref}`);
+}
+
+/**
  * Sandbox XDG_CONFIG_HOME in a fresh temp dir (config reads/writes stay out of
  * the real ~/.config). Returns the cleanup that restores the previous value.
  */

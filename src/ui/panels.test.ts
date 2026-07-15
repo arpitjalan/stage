@@ -22,6 +22,7 @@ const items: PanelItems = {
   // Flat rows: what the files panel holds whenever a filter is in play.
   files: flatFileRows([entry("src/App.tsx"), entry("src/core/patch.ts"), entry("notes.txt")]),
   branches: [],
+  tags: [],
   commits: [commit("abc1234", "fix the parser"), commit("def5678", "add filtering")],
   stash: [],
   explorer: [],

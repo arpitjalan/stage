@@ -43,7 +43,7 @@ describe("custom commands", () => {
     await harness.waitForText("commit beta");
 
     await harness.press("4"); // commits panel
-    await harness.press("g"); // top = commit beta (newest)
+    await harness.press("<"); // top = commit beta (newest)
     await harness.press("T", { shift: true });
 
     // The preview shows the RESOLVED command, sha auto-quoted.

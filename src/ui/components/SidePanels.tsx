@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
 import type { RebaseStop } from "../../core/repo";
-import type { Branch, Commit, RepoActivity, StashEntry, StatusModel } from "../../core/types";
+import type { Branch, Commit, RepoActivity, StashEntry, StatusModel, Tag } from "../../core/types";
 import { PANEL_DEFS, type FileRow, type ListPanelId, type PanelItems } from "../panels";
 import type { StageTheme } from "../theme";
 import { Panel, PanelMessage, SelectableList } from "./Panel";
@@ -15,6 +15,8 @@ interface ListPanelProps<T> {
    * re-renders on hintsVersion and hands down the fresh string.
    */
   hotkey: string | null;
+  /** Tabs sharing this slot, when it has any; computed by App like `hotkey`. */
+  tabs?: Array<{ title: string; active: boolean }>;
   items: T[];
   selectedIndex: number;
   /** Live `/` filter state, as primitives so memoized panels compare by value. */
@@ -163,6 +165,7 @@ function ListPanelComponent<Id extends ListPanelId>({
   emptyText,
   focused,
   hotkey,
+  tabs,
   items,
   selectedIndex,
   filterQuery,
@@ -181,6 +184,8 @@ function ListPanelComponent<Id extends ListPanelId>({
   emptyText?: string;
   focused: boolean;
   hotkey: string | null;
+  /** Tabs sharing this slot; replaces the title row. */
+  tabs?: Array<{ title: string; active: boolean }>;
   items: PanelItems[Id];
   selectedIndex: number;
   filterQuery: string;
@@ -201,6 +206,7 @@ function ListPanelComponent<Id extends ListPanelId>({
       focused={focused}
       hotkey={hotkey}
       position={positionLabel(selectedIndex, items.length)}
+      tabs={tabs}
       theme={theme}
       title={title ?? def.title}
       width={width}
@@ -401,12 +407,19 @@ function BranchesPanelComponent(props: ListPanelProps<Branch>) {
 
   const renderBranchRow = useCallback(
     (branch: Branch) => {
+      // The stand-in for a detached HEAD carries the label git itself uses; the
+      // core keeps `name` a bare rev so it stays usable as one.
+      const label = branch.detached ? `(HEAD detached at ${branch.name})` : branch.name;
       const track = trackGlyphs(branch.track);
       const trackSection = track ? measureTextWidth(track) + GAP_W : 0;
       // The branch name always wins space; the relative date only renders in the
       // leftover columns so short names keep their dates and long names stay legible.
       const available = Math.max(1, textWidth - ROW_MARGIN_W - HEAD_MARKER_W - trackSection);
-      const nameWidth = Math.min(measureTextWidth(branch.name), Math.max(8, available - 8));
+      // The detached label refuses to reserve those 8 columns for a date: it is
+      // long, and "(HEAD detached a" truncated mid-word hides the one thing the
+      // row exists to say. The date still renders when it happens to fit.
+      const nameBudget = branch.detached ? available : Math.max(8, available - 8);
+      const nameWidth = Math.min(measureTextWidth(label), nameBudget);
       const dateWidth = Math.min(
         measureTextWidth(branch.date),
         Math.max(0, available - nameWidth - GAP_W),
@@ -415,7 +428,7 @@ function BranchesPanelComponent(props: ListPanelProps<Branch>) {
         <text>
           <span fg={theme.accent}>{branch.isHead ? "* " : "  "}</span>
           <span fg={branch.isHead ? theme.accent : theme.text}>
-            {padText(fitText(branch.name, nameWidth), nameWidth)}
+            {padText(fitText(label, nameWidth), nameWidth)}
           </span>
           {track ? <span fg={theme.modified}>{` ${track}`}</span> : null}
           {dateWidth > 3 ? (
@@ -428,6 +441,35 @@ function BranchesPanelComponent(props: ListPanelProps<Branch>) {
   );
 
   return <ListPanel id="branches" {...props} renderItem={renderBranchRow} />;
+}
+
+/** [3] Tags — the branches slot's second tab, lazygit's layout. */
+function TagsPanelComponent(props: ListPanelProps<Tag>) {
+  const { theme, width } = props;
+  const textWidth = Math.max(1, width - 2);
+
+  const renderTagRow = useCallback(
+    (tag: Tag) => {
+      // Same budget as a branch row, minus the head marker tags cannot have.
+      const available = Math.max(1, textWidth - ROW_MARGIN_W);
+      const nameWidth = Math.min(measureTextWidth(tag.name), Math.max(8, available - 8));
+      const dateWidth = Math.min(
+        measureTextWidth(tag.date),
+        Math.max(0, available - nameWidth - GAP_W),
+      );
+      return (
+        <text>
+          <span fg={theme.text}>{padText(fitText(tag.name, nameWidth), nameWidth)}</span>
+          {dateWidth > 3 ? (
+            <span fg={theme.muted}>{` ${fitText(tag.date, dateWidth)}`}</span>
+          ) : null}
+        </text>
+      );
+    },
+    [textWidth, theme],
+  );
+
+  return <ListPanel id="tags" {...props} renderItem={renderTagRow} />;
 }
 
 /** [4] Commits — recent history for the checked-out branch. */
@@ -479,6 +521,7 @@ export const FilesPanel = memo(FilesPanelComponent);
 export const ExplorerPanel = memo(ExplorerPanelComponent);
 
 export const BranchesPanel = memo(BranchesPanelComponent);
+export const TagsPanel = memo(TagsPanelComponent);
 
 export const CommitsPanel = memo(CommitsPanelComponent);
 

@@ -120,7 +120,7 @@ test("t on a branch browses its tree with divergence-from-HEAD decorations", asy
   expect(lens).toContain("+1"); // a.txt diverges from HEAD by one line
 
   // Content at the branch, no checkout.
-  await harness.press("G"); // rows: side-only.txt? dirs none; a.txt, side-only.txt
+  await harness.press(">"); // rows: side-only.txt? dirs none; a.txt, side-only.txt
   await harness.waitForText("@ side");
   const content = harness.screen();
   expect(content).toContain("side"); // branch content visible somewhere real

@@ -39,7 +39,7 @@ export function useBranchActions(
   };
   const checkoutSelected = (branch: Branch) => {
     if (branch.isHead) {
-      ctx.showNotice("already on that branch");
+      ctx.showNotice(branch.detached ? "already on this detached HEAD" : "already on that branch");
       return;
     }
     void ctx.runAction(`checking out ${branch.name}`, `checked out ${branch.name}`, () =>
@@ -68,7 +68,11 @@ export function useBranchActions(
 
   const confirmDelete = (branch: Branch) => {
     if (branch.isHead) {
-      ctx.showNotice("cannot delete the checked-out branch");
+      ctx.showNotice(
+        branch.detached
+          ? "not a branch — nothing to delete"
+          : "cannot delete the checked-out branch",
+      );
       return;
     }
     ctx.confirm("Delete branch?", `Delete ${branch.name} (asks again if unmerged).`, async () => {
@@ -92,6 +96,11 @@ export function useBranchActions(
   };
 
   const openRenameModal = (branch: Branch) => {
+    // The detached stand-in is not a ref: `git branch -m <sha>` would just fail.
+    if (branch.detached) {
+      ctx.showNotice("not a branch — nothing to rename");
+      return;
+    }
     ctx.openModal({
       kind: "input",
       title: `Rename ${branch.name}`,

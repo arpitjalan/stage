@@ -1,9 +1,15 @@
 import type { KeyEvent } from "@opentui/core";
 
 /** Where keyboard focus lives. Side panels share the "list" bindings. */
-export type PanelId = "status" | "files" | "branches" | "commits" | "stash" | "explorer";
+export type PanelId = "status" | "files" | "branches" | "tags" | "commits" | "stash" | "explorer";
 export type FocusArea = PanelId | "main";
 
+/**
+ * The JUMP SLOTS, in order — position IS the jump digit (see panelJumpTarget).
+ * Not the panel inventory: a slot can hold several tabbed panels, so `tags` is
+ * absent here and reachable through the branches slot. Adding an entry renumbers
+ * every later panel's key, so append rather than insert.
+ */
 export const PANEL_ORDER: PanelId[] = [
   "status",
   "files",
@@ -12,6 +18,38 @@ export const PANEL_ORDER: PanelId[] = [
   "stash",
   "explorer",
 ];
+
+/** Every panel, tabs included — the list to iterate when you mean "all of them". */
+export const ALL_PANELS: PanelId[] = [
+  "status",
+  "files",
+  "branches",
+  "tags",
+  "commits",
+  "stash",
+  "explorer",
+];
+
+/**
+ * Panels that share one sidebar slot as tabs, keyed by the slot they render in
+ * (lazygit's branches window: Local Branches / Remotes / Tags, cycled with [/]).
+ * A slot's own id is its first tab. Only tabbed slots appear here.
+ */
+// Values exclude "status" (panels.ts's ListPanelId, inlined to keep this module
+// free of a cycle): a tab has a list body, and PANEL_DEFS has no status entry.
+export const PANEL_TABS: Partial<Record<PanelId, Array<Exclude<PanelId, "status">>>> = {
+  branches: ["branches", "tags"],
+};
+
+/** The jump slot a panel renders in — itself, unless it is someone's tab. */
+export function slotOf(id: PanelId): PanelId {
+  for (const [slot, tabs] of Object.entries(PANEL_TABS)) {
+    if (tabs?.some((tab) => tab === id)) {
+      return slot as PanelId;
+    }
+  }
+  return id;
+}
 
 /**
  * Binding contexts, dispatched most-specific-first (see contextChain). One
@@ -28,6 +66,7 @@ export type KeyContext =
   | "main"
   | "files"
   | "branches"
+  | "tags"
   | "commits"
   | "stash"
   | "explorer"
@@ -48,7 +87,9 @@ export type SpecialKeyName =
   | "left"
   | "right"
   | "pageup"
-  | "pagedown";
+  | "pagedown"
+  | "home"
+  | "end";
 
 /**
  * One concrete key, as data. Compiles to both the matcher and the display
@@ -126,6 +167,8 @@ const SPECIAL_LABELS: Record<SpecialKeyName, string> = {
   right: "→",
   pageup: "pgup",
   pagedown: "pgdn",
+  home: "home",
+  end: "end",
 };
 
 /** Human-readable form of one spec ("s", "S", "ctrl+s", "esc", "shift+tab"). */
@@ -146,7 +189,7 @@ export interface KeyBinding {
   keys: KeySpec[];
   label: string;
   /**
-   * Curated footer/help display for aliased pairs ("j/k", "g/G"); omitted →
+   * Curated footer/help display for aliased pairs ("j/k", "</>"); omitted →
    * derived from the primary spec. Cleared when a config override replaces
    * `keys`, so the footer always tells the truth about the effective keys.
    */
@@ -181,12 +224,28 @@ const sp = (special: SpecialKeyName, shift?: boolean): KeySpec =>
 
 const DOWN = [ch("j"), sp("down")];
 const UP = [ch("k"), sp("up")];
-const FIRST = [ch("g")];
-const LAST = [sh("g")];
+// lazygit's top/bottom, not vim's g/G — which frees `g` for reset in the panels
+// that have one, exactly as lazygit binds it. Punctuation matches on `sequence`
+// (see matchKeySpec), so shift+comma needs no special handling.
+const FIRST = [ch("<"), sp("home")];
+const LAST = [ch(">"), sp("end")];
 const BACK = [sp("escape"), ch("h"), sp("left")];
 const PAGE_DOWN = [sp("pagedown"), ch("f"), sp("space")];
 const PAGE_UP = [sp("pageup"), ch("b"), sp("space", true)];
 const JUMP_DIGITS = PANEL_ORDER.map((_, index) => ch(String(index + 1)));
+
+/**
+ * lazygit's tab keys, spread into EVERY context sharing a slot so the rows are
+ * reachable from whichever tab is up. Named for the branches slot rather than
+ * `list` because they only exist in ITS contexts — a list.* id would promise
+ * every panel has tabs. One id per direction across all copies: a config
+ * override rewrites them in lockstep (see setKeyOverrides). No collision with
+ * staging's ]/[ hunk keys — that context dispatches alone.
+ */
+const TAB_ROWS: KeyBinding[] = [
+  { id: "branches.nextTab", keys: [ch("]")], label: "tab", display: "]/[" },
+  { id: "branches.prevTab", keys: [ch("[")], label: "prev tab", footer: false, help: false },
+];
 
 // ── the table ─────────────────────────────────────────────────────────────────
 
@@ -214,7 +273,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "plan.moveUp", keys: [sh("k")], label: "move up", footer: false, help: false },
       { id: "plan.down", keys: DOWN, label: "nav", display: "j/k" },
       { id: "plan.up", keys: UP, label: "up", footer: false, help: false },
-      { id: "plan.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
+      { id: "plan.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "plan.last", keys: LAST, label: "last", footer: false, help: false },
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
@@ -299,7 +358,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         footer: false,
       },
       { id: "staging.pageUp", keys: PAGE_UP, label: "page up", footer: false, help: false },
-      { id: "staging.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
+      { id: "staging.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "staging.last", keys: LAST, label: "last", footer: false, help: false },
       { id: "staging.yank", keys: [ch("y")], label: "yank selection", footer: false },
       { id: "staging.commit", keys: [ch("c")], label: "commit" },
@@ -314,7 +373,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "log.tree", keys: [ch("t")], label: "browse tree" },
       { id: "log.down", keys: DOWN, label: "move", display: "j/k" },
       { id: "log.up", keys: UP, label: "up", footer: false, help: false },
-      { id: "log.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
+      { id: "log.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "log.last", keys: LAST, label: "last", footer: false, help: false },
       { id: "log.back", keys: BACK, label: "back", display: "esc" },
     ],
@@ -333,7 +392,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       },
       { id: "main.pageDown", keys: PAGE_DOWN, label: "page", display: "space/b" },
       { id: "main.pageUp", keys: PAGE_UP, label: "page up", footer: false, help: false },
-      { id: "main.first", keys: FIRST, label: "top/bottom", display: "g/G" },
+      { id: "main.first", keys: FIRST, label: "top/bottom", display: "</>" },
       { id: "main.last", keys: LAST, label: "bottom", footer: false, help: false },
     ],
 
@@ -367,6 +426,18 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.pull", keys: [ch("p")], label: "pull/push", display: "p/P" },
       { id: "branches.push", keys: [sh("p")], label: "push", footer: false, help: false },
       { id: "branches.fetch", keys: [ch("f")], label: "fetch" },
+      ...TAB_ROWS,
+    ],
+
+    // Shares the branches slot as a tab (lazygit's branches window), so it
+    // repeats the tab rows and its own jump digit is the slot's.
+    tags: [
+      { id: "tags.checkout", keys: [sp("space")], label: "checkout" },
+      { id: "tags.new", keys: [ch("n")], label: "new" },
+      { id: "tags.delete", keys: [ch("d")], label: "delete" },
+      { id: "tags.push", keys: [sh("p")], label: "push" },
+      { id: "tags.reset", keys: [ch("g")], label: "reset to" },
+      ...TAB_ROWS,
     ],
 
     commits: [
@@ -374,13 +445,17 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's binding: amend the STAGED changes into the selected commit.
       { id: "commits.amendInto", keys: [sh("a")], label: "amend into" },
       { id: "commits.reword", keys: [ch("r")], label: "reword" },
+      // lazygit's binding: tag any commit, not just HEAD.
+      { id: "commits.tag", keys: [sh("t")], label: "tag commit" },
       // Opens the rebase-plan editor spanning this commit..HEAD (lazygit's i).
       { id: "commits.rebasePlan", keys: [ch("i")], label: "rebase plan" },
       { id: "commits.squash", keys: [ch("s")], label: "squash" },
       { id: "commits.fixup", keys: [ch("f")], label: "fixup" },
       { id: "commits.drop", keys: [ch("d")], label: "drop" },
       { id: "commits.revert", keys: [ch("v")], label: "revert" },
-      { id: "commits.reset", keys: [ch("x")], label: "reset" },
+      // lazygit's binding, in both panels that reset. Shadows list.first only in
+      // the sense that it once did: top/bottom is </> now, so `g` is free.
+      { id: "commits.reset", keys: [ch("g")], label: "reset" },
       { id: "commits.yank", keys: [ch("y")], label: "yank sha", footer: false },
       // The revision lens: the explorer pinned to this commit's tree.
       { id: "commits.tree", keys: [ch("t")], label: "browse tree" },
@@ -413,7 +488,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     list: [
       { id: "list.down", keys: DOWN, label: "navigate", display: "j/k" },
       { id: "list.up", keys: UP, label: "up", footer: false, help: false },
-      { id: "list.first", keys: FIRST, label: "first/last", display: "g/G", footer: false },
+      { id: "list.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "list.last", keys: LAST, label: "last", footer: false, help: false },
       { id: "list.open", keys: [sp("enter"), ch("l"), sp("right")], label: "focus diff" },
       { id: "list.filter", keys: [ch("/")], label: "filter", footer: false },
@@ -468,6 +543,8 @@ const NOTATION_SPECIALS: Record<string, SpecialKeyName> = {
   pgup: "pageup",
   pgdown: "pagedown",
   pgdn: "pagedown", // what the footer/help display for pagedown
+  home: "home",
+  end: "end",
 };
 
 // Chars that need angle notation: "," is the alias separator.
@@ -554,6 +631,8 @@ const SPECIAL_NOTATION: Record<SpecialKeyName, string> = {
   right: "right",
   pageup: "pgup",
   pagedown: "pgdn",
+  home: "home",
+  end: "end",
 };
 
 /** The special key this event reports, mirroring matchKeySpec's name checks. */
@@ -924,6 +1003,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Resolve conflicts (enter on a conflicted file)", context: "resolve" },
   { title: "Rebase plan (i on a commit)", context: "plan" },
   { title: "Branches panel", context: "branches" },
+  { title: "Tags panel (] from branches)", context: "tags" },
   { title: "Commits panel (history editing)", context: "commits" },
   { title: "Branch log (enter on a branch)", context: "log" },
   { title: "Stash panel", context: "stash" },

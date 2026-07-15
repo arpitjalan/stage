@@ -51,10 +51,13 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
     .filter((name) => name.endsWith(".ts"))
     .map((name) => fs.readFileSync(path.join(import.meta.dir, "controllers", name), "utf8"))
     .join("\n");
+  // Every id PREFIX in use (not every KeyContext: "op" has no context, and
+  // "conflict" rows are op.*). A new prefix must be added here or its handlers
+  // go unseen and its table rows all report as dead keys.
   const handlerIds = new Set(
     [
       ...(appSource + controllerSources).matchAll(
-        /"((?:staging|resolve|plan|filter|files|branches|commits|stash|explorer|list|main|log|global|op)\.[a-zA-Z]+)":/g,
+        /"((?:staging|resolve|plan|filter|files|branches|tags|commits|stash|explorer|list|main|log|global|op)\.[a-zA-Z]+)":/g,
       ),
     ].map((match) => match[1]!),
   );

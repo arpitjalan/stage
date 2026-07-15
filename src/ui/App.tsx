@@ -2,6 +2,7 @@ import type { KeyEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadBranches } from "../core/branches";
+import { loadTags } from "../core/tags";
 import { loadCommits } from "../core/commits";
 import { GitError } from "../core/gitRunner";
 import {
@@ -31,6 +32,7 @@ import type {
   StashEntry,
   StatusEntry,
   StatusModel,
+  Tag,
 } from "../core/types";
 import {
   DEFAULT_DIFF_CONTEXT,
@@ -51,6 +53,7 @@ import {
   INITIAL_SELECTION,
   LIST_PANEL_ORDER,
   NO_FILTERS,
+  PANEL_DEFS,
   panelHotkey,
   restoreSelection,
   type PanelFilters,
@@ -63,7 +66,7 @@ import { Footer } from "./components/Footer";
 import { HelpModal } from "./components/HelpModal";
 import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
-import { CommitModal, ConfirmModal, InputModal, MenuModal } from "./components/Modals";
+import { CommitModal, ConfirmModal, InputModal, MenuModal, TagModal } from "./components/Modals";
 import { RebasePlanPane } from "./components/RebasePlanPane";
 import { ResolvePane } from "./components/ResolvePane";
 import { StagingPane } from "./components/StagingPane";
@@ -75,10 +78,12 @@ import {
   FilesPanel,
   StashPanel,
   StatusPanel,
+  TagsPanel,
 } from "./components/SidePanels";
 import type { ActiveModal, ControllerContext } from "./controllers/context";
 import { buildMainContent, type MainContent } from "./controllers/mainContent";
 import { useBranchActions, useStashActions } from "./controllers/useBranchActions";
+import { useTagActions } from "./controllers/useTagActions";
 import { COMMIT_KIND_META, useCommitController } from "./controllers/useCommitController";
 import { useFileActions } from "./controllers/useFileActions";
 import { useHistoryActions } from "./controllers/useHistoryActions";
@@ -111,7 +116,10 @@ import {
   matchesKey,
   matchKeySpec,
   panelJumpTarget,
+  ALL_PANELS,
   PANEL_ORDER,
+  PANEL_TABS,
+  slotOf,
   type FocusArea,
   type KeySpec,
   type PanelId,
@@ -230,6 +238,9 @@ export function App({
 
   const [status, setStatus] = useState<StatusModel | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
+  // Which tab each tabbed slot is showing; unset = the slot's own first tab.
+  const [activeTabs, setActiveTabs] = useState<Partial<Record<PanelId, PanelId>>>({});
   const [commits, setCommits] = useState<Commit[]>([]);
   const [stashes, setStashes] = useState<StashEntry[]>([]);
   const [repoPaths, setRepoPaths] = useState<string[]>([]);
@@ -416,10 +427,11 @@ export function App({
     let cancelled = false;
     void (async () => {
       try {
-        const [nextStatus, nextBranches, nextCommits, nextStashes, nextRepoPaths] =
+        const [nextStatus, nextBranches, nextTags, nextCommits, nextStashes, nextRepoPaths] =
           await Promise.all([
             loadStatus(repo.root),
             loadBranches(repo.root),
+            loadTags(repo.root),
             loadCommits(repo.root),
             loadStashes(repo.root),
             listRepoFiles(repo.root),
@@ -429,6 +441,7 @@ export function App({
         }
         setStatus(nextStatus);
         setBranches(nextBranches);
+        setTags(nextTags);
         setCommits(nextCommits);
         setStashes(nextStashes);
         setRepoPaths(nextRepoPaths);
@@ -643,8 +656,8 @@ export function App({
   ]);
 
   const panelItems: PanelItems = useMemo(
-    () => ({ files: fileRows, branches, commits, stash: stashes, explorer: explorerRows }),
-    [fileRows, branches, commits, stashes, explorerRows],
+    () => ({ files: fileRows, branches, tags, commits, stash: stashes, explorer: explorerRows }),
+    [fileRows, branches, tags, commits, stashes, explorerRows],
   );
   const visibleItems = useMemo(
     () => filterPanelItems(panelItems, panelFilters),
@@ -672,6 +685,7 @@ export function App({
     selectedExplorerRow?.kind === "file" ? selectedExplorerRow.item : undefined;
   const selectedExplorerDir = selectedExplorerRow?.kind === "dir" ? selectedExplorerRow : undefined;
   const selectedBranch = visibleItems.branches[selection.branches];
+  const selectedTag = visibleItems.tags[selection.tags];
   const selectedCommit = visibleItems.commits[selection.commits];
   const selectedStash = visibleItems.stash[selection.stash];
   // One pass for the shell and the StatusPanel (which takes these as props —
@@ -1088,6 +1102,11 @@ export function App({
 
   const stashActions = useStashActions(ctx, { selectedStash: () => selectedStash });
 
+  const tagActions = useTagActions(ctx, {
+    selectedTag: () => selectedTag,
+    activity: () => activity,
+  });
+
   const historyActions = useHistoryActions(ctx, {
     selectedCommit: () => selectedCommit,
     activity: () => activity,
@@ -1126,6 +1145,7 @@ export function App({
           explorerViewMode,
           explorerRev: explorerRev ?? undefined,
           selectedBranch,
+          selectedTag,
           selectedCommit,
           selectedStash,
         });
@@ -1185,6 +1205,37 @@ export function App({
 
   const focusMain = useCallback(() => setFocus("main"), []);
 
+  /** The tab a slot is currently showing (the slot itself when it has none). */
+  const activeTabOf = useCallback((slot: PanelId) => activeTabs[slot] ?? slot, [activeTabs]);
+
+  // Jump digits and Tab address SLOTS; focus lands on whichever tab is up, the
+  // way lazygit's window keys do. Direct focus (a click, a tab switch) goes
+  // through focusPanel instead and must stay exact.
+  const focusSlot = useCallback(
+    (slot: PanelId) => focusPanel(activeTabOf(slot)),
+    [focusPanel, activeTabOf],
+  );
+
+  /**
+   * Cycle the focused slot's tabs, following lazygit's [ / ]. Only dispatched
+   * from a tabbed slot's own context, so focus is always that panel.
+   */
+  const cycleTab = useCallback(
+    (direction: 1 | -1) => {
+      const slot = slotOf(focus as PanelId);
+      const tabs = PANEL_TABS[slot];
+      if (!tabs) {
+        return;
+      }
+      const active = activeTabOf(slot);
+      const index = tabs.findIndex((tab) => tab === active);
+      const next = tabs[(index + direction + tabs.length) % tabs.length]!;
+      setActiveTabs((current) => ({ ...current, [slot]: next }));
+      focusPanel(next);
+    },
+    [focus, activeTabOf, focusPanel],
+  );
+
   // The keyboard treats staging as an isolated mode; mouse handlers must too,
   // or a stray click mid-hunk-edit desyncs focus/contentSource under the editor.
   // Plain render-time mirror, not an effect: the ref only needs the latest
@@ -1224,7 +1275,9 @@ export function App({
         }
       },
     });
-    return Object.fromEntries(PANEL_ORDER.map((panel) => [panel, make(panel)])) as Record<
+    // ALL_PANELS, not PANEL_ORDER: a tabbed panel still renders and still needs
+    // its callbacks, it just has no jump digit of its own.
+    return Object.fromEntries(ALL_PANELS.map((panel) => [panel, make(panel)])) as Record<
       PanelId,
       ReturnType<typeof make>
     >;
@@ -1276,11 +1329,16 @@ export function App({
     [],
   );
 
+  // Tab cycles SLOTS, not tabs — a tabbed panel resolves to the slot it renders
+  // in, or its index would be -1 and every cycle from it would land on panel 0.
+  // Landing goes through focusSlot for the mirror-image reason: focusing a slot
+  // id while it displays a different tab would leave that tab's list on screen
+  // under the OTHER tab's key context.
   const cyclePanel = (direction: 1 | -1) => {
     const current: PanelId = focus === "main" ? contentSource : focus;
-    const index = PANEL_ORDER.indexOf(current);
+    const index = PANEL_ORDER.indexOf(slotOf(current));
     const next = PANEL_ORDER[(index + direction + PANEL_ORDER.length) % PANEL_ORDER.length]!;
-    focusPanel(next);
+    focusSlot(next);
   };
 
   const moveSelection = (panel: PanelId, move: number | "first" | "last") => {
@@ -1576,10 +1634,25 @@ export function App({
     ...fileActions.handlers,
     ...branchActions.handlers,
     ...stashActions.handlers,
+    ...tagActions.handlers,
     ...historyActions.handlers,
 
     // Cross-domain wiring the shell owns.
     "staging.commit": () => void commitCtl.openCommitModal(false),
+    // A commits-panel key whose action belongs to the tags domain.
+    "commits.tag": () => {
+      if (selectedCommit) {
+        tagActions.openCreateModal(`New tag on ${selectedCommit.shortHash}`, selectedCommit.hash);
+      }
+    },
+    // The mirror image: a tags-panel key that resets through the history
+    // domain's menu, so a tag offers the same soft/mixed/hard choice a commit
+    // does instead of a second, blunter reset.
+    "tags.reset": () => {
+      if (selectedTag) {
+        tagActions.withCommit(selectedTag, historyActions.openResetMenu);
+      }
+    },
     "files.editHunks": () => {
       if (selectedFile) {
         // Conflicted files get the RESOLVE mode; the staging editor cannot
@@ -1656,7 +1729,7 @@ export function App({
     "explorer.jumpBack": (key) => {
       const target = panelJumpTarget(key, "explorer.jumpBack");
       if (target) {
-        focusPanel(target);
+        focusSlot(target);
       }
     },
     "log.pick": () => {
@@ -1749,11 +1822,13 @@ export function App({
     "global.jump": (key) => {
       const target = panelJumpTarget(key);
       if (target) {
-        focusPanel(target);
+        focusSlot(target);
       }
     },
     "global.nextPanel": () => cyclePanel(1),
     "global.prevPanel": () => cyclePanel(-1),
+    "branches.nextTab": () => cycleTab(1),
+    "branches.prevTab": () => cycleTab(-1),
     "global.refresh": () => bumpRefresh(),
     "global.settings": () =>
       openModal({
@@ -2031,6 +2106,7 @@ export function App({
         }
         case "commit":
         case "input":
+        case "tag":
           // The focused textarea/input owns every key; esc/submit are inline.
           // Escape ALSO closes here: when healthy this doubles the component's
           // own esc-cancel (closeModal is idempotent), but when the modal has
@@ -2246,6 +2322,15 @@ export function App({
   // content came from; jumping to any git panel swaps back.
   const sidebarGroup =
     focus === "explorer" || (focus === "main" && contentSource === "explorer") ? "explorer" : "git";
+  // Computed here rather than in the panels: they are memo()ized, and the tab
+  // titles come from the registry the same way the jump badge does.
+  const branchSlotTabs = useMemo(() => {
+    const active = activeTabOf("branches");
+    return PANEL_TABS.branches?.map((tab) => ({
+      title: PANEL_DEFS[tab].title,
+      active: tab === active,
+    }));
+  }, [activeTabOf]);
   // Swapping sidebar groups renders a DIFFERENT subtree — a crash in one
   // must retry when the user switches to the other, not wait for a refresh.
   const sidebarResetKey = useMemo(
@@ -2318,19 +2403,37 @@ export function App({
                   onFocus={panelCallbacks.files.onFocus}
                   onSelect={filesRowClick}
                 />
-                <BranchesPanel
-                  focused={focus === "branches"}
-                  hotkey={panelHotkey("branches")}
-                  items={visibleItems.branches}
-                  selectedIndex={selection.branches}
-                  filterQuery={panelFilters.branches}
-                  filterEditing={filterEditing === "branches"}
-                  onFilterInput={filterInputHandlers.branches}
-                  theme={theme}
-                  width={sidebarWidth}
-                  onFocus={panelCallbacks.branches.onFocus}
-                  onSelect={panelCallbacks.branches.onSelect}
-                />
+                {activeTabOf("branches") === "tags" ? (
+                  <TagsPanel
+                    focused={focus === "tags"}
+                    hotkey={panelHotkey("tags")}
+                    tabs={branchSlotTabs}
+                    items={visibleItems.tags}
+                    selectedIndex={selection.tags}
+                    filterQuery={panelFilters.tags}
+                    filterEditing={filterEditing === "tags"}
+                    onFilterInput={filterInputHandlers.tags}
+                    theme={theme}
+                    width={sidebarWidth}
+                    onFocus={panelCallbacks.tags.onFocus}
+                    onSelect={panelCallbacks.tags.onSelect}
+                  />
+                ) : (
+                  <BranchesPanel
+                    focused={focus === "branches"}
+                    hotkey={panelHotkey("branches")}
+                    tabs={branchSlotTabs}
+                    items={visibleItems.branches}
+                    selectedIndex={selection.branches}
+                    filterQuery={panelFilters.branches}
+                    filterEditing={filterEditing === "branches"}
+                    onFilterInput={filterInputHandlers.branches}
+                    theme={theme}
+                    width={sidebarWidth}
+                    onFocus={panelCallbacks.branches.onFocus}
+                    onSelect={panelCallbacks.branches.onSelect}
+                  />
+                )}
                 <CommitsPanel
                   focused={focus === "commits"}
                   hotkey={panelHotkey("commits")}
@@ -2535,6 +2638,17 @@ export function App({
             theme={theme}
             onCancel={closeModal}
             onPick={activeModal.onPick}
+          />
+        ) : null}
+
+        {activeModal?.kind === "tag" ? (
+          <TagModal
+            title={activeModal.title}
+            terminalHeight={terminal.height}
+            terminalWidth={terminal.width}
+            theme={theme}
+            onCancel={closeModal}
+            onSubmit={(name, message) => void activeModal.onSubmit(name, message)}
           />
         ) : null}
 

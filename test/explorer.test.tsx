@@ -44,7 +44,7 @@ test("6 swaps the sidebar to the full-height explorer; 2 swaps back", async () =
   expect(explorer).toContain("v view changes");
 
   // The CLEAN README (last row) shows its content, without the fallback note.
-  await harness.press("G");
+  await harness.press(">");
   await harness.waitForText("README.md (file)");
   await harness.waitForText("# fixture");
   expect(harness.screen()).not.toContain("no text diff against HEAD");

@@ -1,7 +1,7 @@
-import type { Branch, Commit, StashEntry, StatusEntry } from "../core/types";
+import type { Branch, Commit, StashEntry, StatusEntry, Tag } from "../core/types";
 import { fileRowKey, type FileTreeRow } from "./lib/fileTree";
 import { clampIndex } from "../lib/list";
-import { panelJumpDisplay, PANEL_ORDER, type PanelId } from "./keys";
+import { ALL_PANELS, panelJumpDisplay, PANEL_ORDER, slotOf, type PanelId } from "./keys";
 
 /** What the files panel lists: file rows (flat mode) or a dir/file tree. */
 export type FileRow = FileTreeRow<StatusEntry>;
@@ -9,12 +9,15 @@ export type FileRow = FileTreeRow<StatusEntry>;
 /** Panels whose body is a selectable list — everything except Status. */
 export type ListPanelId = Exclude<PanelId, "status">;
 
-export const LIST_PANEL_ORDER = PANEL_ORDER.filter((id): id is ListPanelId => id !== "status");
+// From ALL_PANELS, not PANEL_ORDER: filtering and selection restore must cover
+// tabbed panels too, and PANEL_ORDER holds only the jump slots.
+export const LIST_PANEL_ORDER = ALL_PANELS.filter((id): id is ListPanelId => id !== "status");
 
 /** The items each list panel holds — the registry's type backbone. */
 export interface PanelItems {
   files: FileRow[];
   branches: Branch[];
+  tags: Tag[];
   commits: Commit[];
   stash: StashEntry[];
   /** The whole-repo tree (clean files as synthetic "." entries). */
@@ -27,6 +30,7 @@ export type PanelSelection = Record<ListPanelId, number>;
 export const INITIAL_SELECTION: PanelSelection = {
   files: 0,
   branches: 0,
+  tags: 0,
   commits: 0,
   stash: 0,
   explorer: 0,
@@ -48,10 +52,14 @@ interface PanelDef<Id extends ListPanelId> {
  * The panel registry: every per-panel fact that is data, in one place.
  * Selection state, identity restore, jump badges, chrome, and callbacks all
  * derive from it. Adding a list panel still touches a few typed sites — each
- * a compile error if missed: PanelId + PANEL_ORDER (keys.ts), a PanelItems
+ * a compile error if missed: PanelId + ALL_PANELS (keys.ts), a PanelItems
  * field + PANEL_DEFS entry (here), the panelItems map + JSX in App.tsx, a row
  * renderer in SidePanels, a buildMainContent case, and its own KeyContext
  * rows if it has panel-specific actions.
+ *
+ * A panel is reachable by a jump digit only if it is in PANEL_ORDER; otherwise
+ * it is someone's tab (PANEL_TABS) and shares that slot's digit. Anything
+ * iterating "every panel" must use ALL_PANELS — PANEL_ORDER omits tabs.
  */
 export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   files: {
@@ -69,8 +77,21 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     title: "Branches",
     flexGrow: 3,
     emptyText: "no branches",
-    itemKey: (branch) => branch.name,
+    // The detached stand-in has no ref name to key by, and its label moves per
+    // commit mid-rebase. A NUL-prefixed constant cannot collide with a real ref
+    // (detached AT tag v1.0 while a BRANCH v1.0 exists would otherwise give two
+    // rows the same key) and holds the selection still while the label changes.
+    itemKey: (branch) => (branch.detached ? "\0detached" : branch.name),
     filterText: (branch) => branch.name,
+  },
+  tags: {
+    title: "Tags",
+    // Shares the branches slot as a tab, so only one of the two is ever
+    // measured; keeping the shares equal makes the swap invisible.
+    flexGrow: 3,
+    emptyText: "no tags",
+    itemKey: (tag) => tag.name,
+    filterText: (tag) => tag.name,
   },
   commits: {
     title: "Commits",
@@ -100,9 +121,10 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
 /**
  * The panel's jump-key badge, read from the live global.jump binding (so a
  * config override changes the badge along with the key); null = no badge.
+ * Resolved through the SLOT, so every tab sharing one advertises its digit.
  */
 export function panelHotkey(id: PanelId): string | null {
-  return panelJumpDisplay(PANEL_ORDER.indexOf(id));
+  return panelJumpDisplay(PANEL_ORDER.indexOf(slotOf(id)));
 }
 
 /** One live `/` filter query per list panel ("" = none). */
@@ -111,6 +133,7 @@ export type PanelFilters = Record<ListPanelId, string>;
 export const NO_FILTERS: PanelFilters = {
   files: "",
   branches: "",
+  tags: "",
   commits: "",
   stash: "",
   explorer: "",

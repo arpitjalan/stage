@@ -50,6 +50,13 @@ export type ActiveModal =
       onSubmit: (value: string) => void | Promise<void>;
     }
   | {
+      kind: "tag";
+      title: string;
+      /** A message makes the tag annotated; empty leaves it lightweight. The
+       *  caller closes over the rev being tagged. */
+      onSubmit: (name: string, message: string) => void | Promise<void>;
+    }
+  | {
       kind: "menu";
       title: string;
       items: MenuItem[];

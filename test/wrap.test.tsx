@@ -80,7 +80,7 @@ test("staging editor wraps by default; the settings toggle restores clipping", a
 
   // Staging the wrapped line still produces a correct patch (the editor
   // auto-exits once the unstaged side empties).
-  await app.press("G"); // cursor to the last row (the long line)
+  await app.press(">"); // cursor to the last row (the long line)
   await app.press(" ");
   await app.waitForGone("Staging: src/app.ts");
   expect(app.repo.git("diff --cached")).toContain("WRAPTAIL");

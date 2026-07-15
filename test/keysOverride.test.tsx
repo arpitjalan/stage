@@ -74,7 +74,7 @@ test("the settings keys tab shows override state with live displays", async () =
   expect(frame).toContain("disabled");
 
   await harness.press("RETURN"); // keep the filter
-  await harness.press("G"); // list.last inside the narrowed rows
+  await harness.press(">"); // list.last inside the narrowed rows
   await harness.waitForText("▌ files.stash");
 
   await harness.press("ESCAPE"); // clears the kept filter

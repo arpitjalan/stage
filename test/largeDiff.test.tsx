@@ -41,7 +41,7 @@ test("a 12k-row diff renders WHOLE: no banner, and the very bottom is reachable"
   expect(frame).not.toContain("+≥"); // stats are exact again
 
   await harness.press("l"); // focus the pane
-  await harness.press("G"); // main.last — through ~12k rows of spacer math
+  await harness.press(">"); // main.last — through ~12k rows of spacer math
   await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 300);
 
   // Scrolling back up still resolves real rows, not spacer: the final line
@@ -80,7 +80,7 @@ test("the staging editor now OPENS a file it used to refuse, windowed", async ()
   await harness.waitForText("Staging: big.ts");
   expect(harness.screen()).not.toContain("file too large");
 
-  await harness.press("G"); // staging.last — cursor to the final row
+  await harness.press(">"); // staging.last — cursor to the final row
   await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 300);
 
   await harness.press("ESCAPE");

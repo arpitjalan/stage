@@ -19,7 +19,7 @@ import {
   viewTruncation,
   type DiffViewTruncation,
 } from "../../core/diffs";
-import type { Branch, Commit, CommitDetails, StashEntry, StatusEntry } from "../../core/types";
+import type { Branch, Commit, CommitDetails, StashEntry, StatusEntry, Tag } from "../../core/types";
 import { sanitizeLine } from "../../lib/text";
 import type { PanelId } from "../keys";
 
@@ -81,6 +81,7 @@ export interface MainContentInputs {
    *  branch lens (v shows divergence from the checkout). */
   explorerRev?: { rev: string; label: string; base?: string };
   selectedBranch?: Branch;
+  selectedTag?: Tag;
   selectedCommit?: Commit;
   selectedStash?: StashEntry;
 }
@@ -495,6 +496,19 @@ export async function buildMainContent(
       }
       const branchCommits = await loadCommits(root, branch.name, 100);
       return { kind: "log", title: `${branch.name} — recent commits`, commits: branchCommits };
+    }
+
+    case "tags": {
+      const tag = inputs.selectedTag;
+      if (!tag) {
+        return { kind: "empty", title: "Tags", message: PANEL_DEFS.tags.emptyText };
+      }
+      if (!tag.commit) {
+        // A tag can point straight at a tree or blob; there is no history to show.
+        return { kind: "empty", title: tag.name, message: "tag does not point at a commit" };
+      }
+      const tagCommits = await loadCommits(root, tag.commit.hash, 100);
+      return { kind: "log", title: `${tag.name} — recent commits`, commits: tagCommits };
     }
 
     case "commits": {

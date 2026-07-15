@@ -3,7 +3,16 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { commitMessage, isBranchMerged, isPushRejection, push } from "./mutations";
+import {
+  checkoutTag,
+  commitMessage,
+  createTag,
+  deleteTag,
+  isBranchMerged,
+  isPushRejection,
+  push,
+  pushTag,
+} from "./mutations";
 
 let dir: string;
 let root: string;
@@ -68,6 +77,104 @@ describe("push against a real remote", () => {
     git("fetch -q origin");
     await push(root, "main", { hasUpstream: true, forceWithLease: true });
     expect(git("log --format=%s -1", remote)).toContain("local work");
+  });
+});
+
+describe("tags", () => {
+  test("a message makes an annotated tag object; none makes a lightweight ref", async () => {
+    commit("base");
+    await createTag(root, "light", "HEAD");
+    await createTag(root, "heavy", "HEAD", "release notes");
+
+    // cat-file -t is the distinction itself: a lightweight tag's ref resolves
+    // straight to the commit, an annotated one to a tag object.
+    expect(git("cat-file -t light").trim()).toBe("commit");
+    expect(git("cat-file -t heavy").trim()).toBe("tag");
+  });
+
+  test("a multi-line message round-trips through stdin", async () => {
+    commit("base");
+    await createTag(root, "heavy", "HEAD", "subject\n\nbody line one\nbody line two");
+
+    // The helper interpolates into a shell, so the format's parens need quoting.
+    const contents = git("tag -l --format='%(contents)' heavy");
+    expect(contents).toContain("subject");
+    expect(contents).toContain("body line two");
+  });
+
+  test("createTag targets the given ref, not HEAD", async () => {
+    commit("first");
+    const first = git("rev-parse HEAD").trim();
+    commit("second");
+    await createTag(root, "onfirst", first);
+
+    expect(git("rev-parse onfirst^{commit}").trim()).toBe(first);
+  });
+
+  test("a dash-leading name is rejected as a name, never parsed as a flag", async () => {
+    commit("base");
+    // Without `--`, this is `git tag -a <sha>`: git reads -a as "annotated",
+    // takes the sha as the NAME, and opens an editor for the message — which
+    // hangs us, since git's stdin is closed. It must fail as a bad name instead.
+    const sha = git("rev-parse HEAD").trim();
+    let failure: unknown = null;
+    try {
+      await createTag(root, "-a", sha);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).not.toBeNull();
+    expect(git("tag -l").trim()).toBe("");
+  });
+
+  test("deleteTag removes the ref", async () => {
+    commit("base");
+    await createTag(root, "doomed", "HEAD");
+    await deleteTag(root, "doomed");
+
+    expect(git("tag -l").trim()).toBe("");
+  });
+
+  test("pushTag publishes; re-pushing the SAME tag resolves rather than rejecting", async () => {
+    commit("base");
+    await createTag(root, "v1", "HEAD", "one");
+    await pushTag(root, "v1");
+    expect(git("tag -l", remote).trim()).toBe("v1");
+
+    // Idempotent: an unchanged tag is "Everything up-to-date", not a rejection.
+    // Only a MOVED tag rejects, which is why there is no force path in the UI.
+    await pushTag(root, "v1");
+  });
+
+  test("pushing a tag the remote has pointing elsewhere is a porcelain rejection", async () => {
+    commit("base");
+    await createTag(root, "v1", "HEAD");
+    await pushTag(root, "v1");
+
+    commit("later");
+    git("tag -f v1");
+    let rejection: unknown = null;
+    try {
+      await pushTag(root, "v1");
+    } catch (error) {
+      rejection = error;
+    }
+    expect(rejection).not.toBeNull();
+    expect(isPushRejection(rejection)).toBe(true);
+  });
+
+  test("checkoutTag detaches HEAD at the tag, preferring it over a same-named branch", async () => {
+    commit("first");
+    const first = git("rev-parse HEAD").trim();
+    await createTag(root, "v1", "HEAD");
+    commit("second");
+    // A BRANCH also named v1: `git checkout v1` would pick this one.
+    git(`branch v1 HEAD`);
+
+    await checkoutTag(root, "v1");
+
+    expect(git("rev-parse HEAD").trim()).toBe(first);
+    expect(git("symbolic-ref -q HEAD || true").trim()).toBe("");
   });
 });
 

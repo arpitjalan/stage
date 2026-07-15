@@ -14,6 +14,7 @@ import {
   seedBasicRepo,
   seedCommit,
   seedMergeConflict,
+  seedTag,
   type AppHarness,
 } from "./harness";
 
@@ -49,7 +50,7 @@ describe("branches panel", () => {
 
     await harness.press("3");
     // Two branches; navigate until the preview shows other's log, then check out.
-    await harness.press("g");
+    await harness.press("<");
     if (!harness.screen().includes("other — recent commits")) {
       await harness.press("j");
       await harness.waitForText("other — recent commits");
@@ -66,7 +67,7 @@ describe("branches panel", () => {
     const app = harness!;
     const title = `${branch} — recent commits`;
     await app.press("3");
-    await app.press("g");
+    await app.press("<");
     for (let presses = 0; presses < 3; presses += 1) {
       try {
         await app.waitForText(title, 20);
@@ -208,6 +209,186 @@ describe("branches panel", () => {
   });
 });
 
+describe("tags panel", () => {
+  // Reach the Tags tab: 3 focuses the branches slot, ] cycles to tags.
+  const openTags = async () => {
+    await harness!.press("3");
+    await harness!.press("]");
+    await harness!.waitForText("no tags");
+  };
+
+  test("] cycles the branches slot to tags and [ cycles back", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "v1.0");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    expect(harness.screen()).toContain("main");
+    await harness.press("]");
+    await harness.waitForText("v1.0");
+    await harness.press("[");
+    await harness.waitForText("main");
+  });
+
+  test("tab into the branches slot lands on the tab it is showing, not the slot id", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "v1.0");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("]"); // Tags is now the slot's tab
+    await harness.waitForText("v1.0");
+    await harness.press("2"); // leave for files
+    await harness.press("TAB"); // …and Tab back into the branches slot
+
+    // Focus must follow the DISPLAYED tab. Landing on the slot id would leave
+    // the tags list on screen under the branches key context, where d deletes a
+    // branch the user cannot see.
+    await harness.waitForText("v1.0 — recent commits");
+    expect(harness.screen()).toContain("g reset to");
+    expect(harness.screen()).not.toContain("rebase onto");
+  });
+
+  test("n creates a lightweight tag — enter on the name is the whole flow", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openTags();
+    await harness.press("n");
+    await harness.waitForText("New tag on HEAD");
+    await harness.type("v0.1.0");
+    await harness.press("RETURN");
+    await harness.waitForText("created v0.1.0");
+
+    expect(repo.git("tag -l").trim()).toBe("v0.1.0");
+    // A lightweight tag's ref resolves straight to the commit.
+    expect(repo.git("cat-file -t v0.1.0").trim()).toBe("commit");
+  });
+
+  test("tab to the message field makes it an annotated tag", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openTags();
+    await harness.press("n");
+    await harness.waitForText("New tag on HEAD");
+    await harness.type("v0.2.0");
+    await harness.press("TAB");
+    await harness.type("the release notes");
+    await harness.press("s", { ctrl: true });
+    await harness.waitForText("created v0.2.0");
+
+    expect(repo.git("cat-file -t v0.2.0").trim()).toBe("tag");
+    expect(repo.git("tag -l --format='%(contents)' v0.2.0")).toContain("the release notes");
+  });
+
+  test("esc cancels without creating a tag", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openTags();
+    await harness.press("n");
+    await harness.waitForText("New tag on HEAD");
+    await harness.type("v9.9.9");
+    await harness.press("ESCAPE");
+    await harness.waitForText("no tags");
+
+    expect(repo.git("tag -l").trim()).toBe("");
+  });
+
+  test("space checks out a tag, and the branches tab then shows the detached HEAD", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "later.txt", "l\n", "later work");
+    // Tag the FIRST commit so checking it out visibly moves HEAD.
+    const first = repo.git("rev-parse HEAD~1").trim();
+    seedTag(repo, "v1.0", undefined, first);
+    harness = await launchApp(repo);
+    await harness.waitForText("later work");
+
+    await harness.press("3");
+    await harness.press("]");
+    await harness.waitForText("v1.0");
+    await harness.press(" ");
+    await harness.waitForText("checked out v1.0 (detached)");
+
+    expect(repo.git("rev-parse HEAD").trim()).toBe(first);
+    // The end-to-end proof of the detached port: the stand-in row appears,
+    // labelled with the tag the way git labels it.
+    await harness.press("[");
+    await harness.waitForText("(HEAD detached at v1.0)");
+  });
+
+  test("d deletes the selected tag through the confirm modal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "doomed");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("]");
+    await harness.waitForText("doomed");
+    await harness.press("d");
+    await harness.waitForText("Delete tag?");
+    await harness.press("y");
+    await harness.waitForText("deleted doomed");
+
+    expect(repo.git("tag -l").trim()).toBe("");
+  });
+
+  test("branch-only actions refuse on the detached stand-in row", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "v1.0");
+    repo.git("checkout -q --detach v1.0");
+    harness = await launchApp(repo);
+    await harness.waitForText("(HEAD detached at v1.0)");
+
+    await harness.press("3");
+    await harness.press("<"); // the stand-in sorts first
+    // It is not a ref: renaming would run `git branch -m <sha>` and surface a
+    // raw git error, and neither action should open a modal.
+    await harness.type("R");
+    await harness.waitForText("not a branch — nothing to rename");
+    expect(harness.screen()).not.toContain("Rename ");
+
+    await harness.press("d");
+    await harness.waitForText("not a branch — nothing to delete");
+    expect(harness.screen()).not.toContain("Delete branch?");
+  });
+
+  test("T on a commit tags that commit, not HEAD", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "later.txt", "l\n", "later work");
+    const first = repo.git("rev-parse HEAD~1").trim();
+    harness = await launchApp(repo);
+    await harness.waitForText("later work");
+
+    await harness.press("4"); // commits panel
+    await harness.press("<");
+    await harness.press("j"); // the older commit
+    await harness.type("T");
+    await harness.waitForText("New tag on ");
+    await harness.type("v-old");
+    await harness.press("RETURN");
+    await harness.waitForText("created v-old");
+
+    expect(repo.git("rev-parse v-old^{commit}").trim()).toBe(first);
+  });
+});
+
 describe("history editing", () => {
   test("r rewords HEAD through the prefilled modal", async () => {
     const repo = createFixtureRepo();
@@ -233,7 +414,7 @@ describe("history editing", () => {
     await harness.waitForText("droppable");
 
     await harness.press("4");
-    await harness.press("g"); // newest (droppable)
+    await harness.press("<"); // newest (droppable)
     await harness.press("d");
     await harness.waitForText("Drop commit?");
     await harness.press("y");
@@ -253,7 +434,7 @@ describe("history editing", () => {
     await harness.waitForText("later commit");
 
     await harness.press("4");
-    await harness.press("G"); // oldest row = initial commit
+    await harness.press(">"); // oldest row = initial commit
     await harness.type("A");
     await harness.waitForText("Amend into commit?");
     await harness.press("y");
@@ -291,14 +472,14 @@ describe("history editing", () => {
     await harness.waitForText(`yanked ${repo.git("rev-parse --short HEAD").trim()}`);
   });
 
-  test("x opens the reset menu with a marked-destructive hard option", async () => {
+  test("g opens the reset menu with a marked-destructive hard option", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     harness = await launchApp(repo);
     await harness.waitForText("initial commit");
 
     await harness.press("4");
-    await harness.press("x");
+    await harness.press("g");
     const frame = await harness.waitForText("Reset main to");
     expect(frame).toContain("keep changes staged");
     expect(frame).toContain("DISCARD all changes");
@@ -347,7 +528,7 @@ describe("staging editor depth", () => {
 
     await harness.press("RETURN");
     await harness.waitForText("Staging: src/app.ts");
-    await harness.press("G", { shift: true }); // last row = the second added line
+    await harness.press(">"); // last row = the second added line
     await harness.press(" ");
 
     // Poll the real index until the apply lands.
@@ -418,7 +599,7 @@ describe("history edits that conflict", () => {
     await harness.waitForText("c two");
 
     await harness.press("4");
-    await harness.press("g");
+    await harness.press("<");
     await harness.press("j"); // newest-first: c two → c one
     await harness.type("A");
     await harness.waitForText("Amend into commit?");
@@ -446,7 +627,7 @@ describe("history edits that conflict", () => {
     await harness.waitForText("top f");
 
     await harness.press("4");
-    await harness.press("g");
+    await harness.press("<");
     await harness.press("j"); // top f → mid f
     await harness.press("d");
     await harness.waitForText("Drop commit?");
@@ -476,7 +657,7 @@ describe("staging yank", () => {
 
     await harness.press("RETURN"); // staging editor
     await harness.waitForText("Staging: src/app.ts");
-    await harness.press("G"); // last row
+    await harness.press(">"); // last row
     await harness.press("v"); // anchor
     await harness.press("k"); // extend up one row
     await harness.press("y");
@@ -484,7 +665,7 @@ describe("staging yank", () => {
 
     // A lone cursor on the hunk header yanks the whole hunk: 3 context lines
     // (-U3 over the 8-line fixture) + the 2 added lines = exactly 5.
-    await harness.press("g");
+    await harness.press("<");
     await harness.press("y");
     await harness.waitForText("yanked 5 lines");
   });
@@ -498,7 +679,7 @@ describe("cherry-pick from the branch log", () => {
     const app = harness!;
     const title = `${branch} — recent commits`;
     await app.press("3");
-    await app.press("g");
+    await app.press("<");
     // 20 attempts (~600ms) per row: a tighter budget times out under heavy
     // machine load and the catch would then advance PAST the target branch.
     for (let presses = 0; presses < 3; presses += 1) {

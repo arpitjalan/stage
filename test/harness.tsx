@@ -11,6 +11,7 @@ export {
   seedBasicRepo,
   seedCommit,
   seedMergeConflict,
+  seedTag,
   type FixtureRepo,
 } from "./fixtures";
 import { type FixtureRepo } from "./fixtures";

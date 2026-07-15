@@ -137,6 +137,44 @@ export function mergeBranch(root: string, name: string) {
   return enqueue(() => runGit(["merge", "--no-edit", name], { cwd: root }));
 }
 
+// ── tags ──────────────────────────────────────────────────────────────────────
+
+/**
+ * Annotated when given a message, lightweight otherwise — git's own distinction,
+ * inferred rather than asked. The message goes over stdin like commit(): no argv
+ * length ceiling, and --cleanup=strip matches how we write commit messages.
+ *
+ * `--` before the name is load-bearing: a user-typed name starting with a dash
+ * would otherwise be parsed as a flag, and `-a` in particular turns a
+ * lightweight create into an annotated one that opens an EDITOR and hangs us
+ * (stdin is closed). With the separator git rejects the name outright.
+ */
+export function createTag(root: string, name: string, ref: string, message?: string) {
+  const args = message
+    ? ["tag", "--cleanup=strip", "-a", "-F", "-", "--", name, ref]
+    : ["tag", "--", name, ref];
+  return enqueue(() => runGit(args, { cwd: root, input: message }));
+}
+
+export function deleteTag(root: string, name: string) {
+  return enqueue(() => runGit(["tag", "-d", name], { cwd: root }));
+}
+
+/** Publish one tag. The ref is fully qualified: a bare name is ambiguous with a
+ *  branch of the same name, and git would push the branch. */
+export function pushTag(root: string, name: string) {
+  return enqueue(() =>
+    runGit(["push", "--porcelain", "origin", `refs/tags/${name}`], { cwd: root }),
+  );
+}
+
+/** Check out a tag, detaching HEAD. Fully qualified for the same reason as
+ *  pushTag — `git checkout v1` prefers a BRANCH named v1 over the tag, which is a
+ *  correctness difference, not a naming one. */
+export function checkoutTag(root: string, name: string) {
+  return enqueue(() => runGit(["checkout", `refs/tags/${name}`], { cwd: root }));
+}
+
 export interface ShellCommandResult {
   exitCode: number;
   stdout: string;

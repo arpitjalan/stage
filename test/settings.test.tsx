@@ -145,7 +145,7 @@ test("short terminal: theme list windows around the cursor, footer stays visible
   const frame = await harness.waitForText("Settings");
   expect(frame).toContain("/ filter"); // footer hint row survived the clamp
 
-  await harness.press("G"); // list.last — jumps AND scrolls the window
+  await harness.press(">"); // list.last — jumps AND scrolls the window
   const bottom = await harness.waitForText("▌   vitesse-light");
   expect(bottom).toContain("66/66"); // 65 themes + the auto pseudo-entry
   expect(bottom).toContain("/ filter");

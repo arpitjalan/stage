@@ -61,6 +61,33 @@ export interface Branch {
   /** Upstream divergence; unset when in sync (or no upstream). */
   track?: { ahead: number; behind: number; gone: boolean };
   date: string;
+  /**
+   * Set only on the SYNTHETIC row standing in for a detached HEAD — git reports
+   * no ref as HEAD then, so without it the current-branch marker just vanishes.
+   * `name` holds the resolved label (a tag name or short sha), which keeps it a
+   * usable rev; actions needing a real branch check this and refuse. Distinct
+   * from BranchHeader.detached, which describes porcelain's HEAD line.
+   */
+  detached?: true;
+}
+
+export interface Tag {
+  /** refname:short — may contain "/" ("release/1.0"). */
+  name: string;
+  /** True for tag OBJECTS (git tag -a/-s); false for lightweight refs. */
+  annotated: boolean;
+  /**
+   * The annotation's subject; "" for lightweight tags, whose ref contents are
+   * the TARGET COMMIT's message rather than a tag message of their own.
+   */
+  message: string;
+  /** creatordate:relative — the same key the list is sorted by. */
+  date: string;
+  /**
+   * The commit the tag peels to; undefined when it points straight at a tree or
+   * blob, so checkout/reset/preview refuse instead of surfacing a raw git error.
+   */
+  commit?: { hash: string; shortHash: string };
 }
 
 export interface Commit {

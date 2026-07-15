@@ -1,4 +1,4 @@
-import { runGitText } from "./gitRunner";
+import { runGit, runGitText } from "./gitRunner";
 import { parseDelimited } from "./parse";
 import type { Branch } from "./types";
 
@@ -21,20 +21,75 @@ export async function loadBranches(root: string): Promise<Branch[]> {
     { cwd: root },
   );
 
-  return parseDelimited(raw, "\n", FIELD_SEP).flatMap(([head, name, upstream, track, date]) => {
-    if (!name || date === undefined) {
-      return [];
-    }
-    return [
-      {
-        name,
-        isHead: head === "*",
-        upstream: upstream || undefined,
-        track: parseTrack(track),
-        date,
-      },
-    ];
+  const branches = parseDelimited(raw, "\n", FIELD_SEP).flatMap(
+    ([head, name, upstream, track, date]) => {
+      if (!name || date === undefined) {
+        return [];
+      }
+      return [
+        {
+          name,
+          isHead: head === "*",
+          upstream: upstream || undefined,
+          track: parseTrack(track),
+          date,
+        },
+      ];
+    },
+  );
+
+  if (branches.some((branch) => branch.isHead)) {
+    return branches;
+  }
+  // No ref claimed HEAD: either HEAD is detached, or it is on an unborn branch.
+  // Without a stand-in row the "*" marker would just disappear with nothing
+  // saying why, and nothing would offer the way back.
+  const detached = await detachedHeadBranch(root);
+  return detached ? [detached, ...branches] : branches;
+}
+
+/**
+ * The synthetic row standing in for a detached HEAD, or null when HEAD is on a
+ * branch after all.
+ */
+async function detachedHeadBranch(root: string): Promise<Branch | null> {
+  // The direct question. "No branch reported HEAD" is NOT equivalent: it is also
+  // true for an unborn HEAD — a fresh init, or `checkout --orphan` while other
+  // branches exist — where HEAD is on a branch that simply has no commit yet.
+  // symbolic-ref still names that branch (exit 0), so those never reach here.
+  const symbolic = await runGit(["symbolic-ref", "-q", "HEAD"], {
+    cwd: root,
+    acceptExitCodes: [0, 1],
   });
+  if (symbolic.exitCode === 0) {
+    return null;
+  }
+
+  const [short = "", date = ""] = (
+    await runGitText(["log", "-1", "--format=%h%x00%cr", "HEAD"], { cwd: root })
+  )
+    .trim()
+    .split("\0");
+
+  // git labels a tag checkout "HEAD detached at v1.0" rather than at a sha;
+  // --exact-match is that lookup as plumbing (128 = HEAD is not exactly a tag).
+  // Purely cosmetic, so ANY failure falls back to the sha rather than throwing:
+  // this runs inside the panel refresh, where an exception would blank status,
+  // files, and commits too over a label.
+  const label = (await describeExactTag(root)) ?? short;
+  return label ? { name: label, isHead: true, detached: true, date } : null;
+}
+
+async function describeExactTag(root: string): Promise<string | null> {
+  try {
+    const described = await runGit(["describe", "--tags", "--exact-match", "HEAD"], {
+      cwd: root,
+      acceptExitCodes: [0, 128],
+    });
+    return described.exitCode === 0 ? described.stdout.trim() || null : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Parse `%(upstream:track)` text like "[ahead 1, behind 2]" or "[gone]". */

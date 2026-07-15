@@ -104,7 +104,16 @@ export function useHistoryActions(
     );
   };
 
-  const openResetMenu = (target: Commit) => {
+  /**
+   * Reset onto any commit-ish. Takes the two fields it uses rather than a whole
+   * Commit, so a tag's peeled target passes straight in. Guards itself: every
+   * caller needs the same gate.
+   */
+  const openResetMenu = (target: { hash: string; shortHash: string }) => {
+    if (deps.activity() !== "normal") {
+      ctx.showNotice("finish the current operation first (C continue · x abort)");
+      return;
+    }
     const runReset = (mode: ResetMode) =>
       ctx.runAction(`resetting (${mode})`, `reset (${mode}) to ${target.shortHash}`, () =>
         resetToCommit(ctx.repo.root, target.hash, mode),
@@ -201,14 +210,14 @@ export function useHistoryActions(
         ctx.showNotice(`yanked ${target.shortHash}`);
       }
     },
-    "commits.reset": () =>
-      guardHistory(() => {
-        const target = deps.selectedCommit();
-        if (target) {
-          openResetMenu(target);
-        }
-      }),
+    // openResetMenu guards itself.
+    "commits.reset": () => {
+      const target = deps.selectedCommit();
+      if (target) {
+        openResetMenu(target);
+      }
+    },
   };
 
-  return { handlers, cherryPickCommit };
+  return { handlers, cherryPickCommit, openResetMenu };
 }

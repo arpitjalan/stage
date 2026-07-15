@@ -13,6 +13,7 @@ export function Panel({
   focused,
   hotkey,
   position,
+  tabs,
   theme,
   title,
   width,
@@ -26,6 +27,8 @@ export function Panel({
   hotkey: string | null;
   /** "current/total" marker rendered right-aligned while the panel is focused. */
   position?: string;
+  /** Tabs sharing this slot; the active one replaces the plain title. */
+  tabs?: Array<{ title: string; active: boolean }>;
   theme: StageTheme;
   title: string;
   width: number;
@@ -36,6 +39,11 @@ export function Panel({
   const textWidth = Math.max(1, width - 2);
   const positionText = focused && position ? position : "";
   const titleWidth = Math.max(1, textWidth - positionText.length - (positionText ? 1 : 0));
+  // What the tab row occupies: "[N] " plus the titles and their single gaps.
+  const tabsWidth = tabs
+    ? (hotkey === null ? 0 : hotkey.length + 3) +
+      tabs.reduce((total, tab, index) => total + tab.title.length + (index === 0 ? 0 : 1), 0)
+    : 0;
 
   return (
     <box
@@ -51,9 +59,32 @@ export function Panel({
       onMouseDown={onFocus}
     >
       <box style={{ width: "100%", height: 1, paddingLeft: 1, flexDirection: "row" }}>
-        <text fg={focused ? theme.accent : theme.muted}>
-          {padText(hotkey === null ? title : `[${hotkey}] ${title}`, titleWidth)}
-        </text>
+        {tabs ? (
+          // The tabs ARE the title: the badge addresses the slot, and the active
+          // tab is the one lit, so the row still reads as "what am I looking at".
+          // The trailing pad keeps the position marker right-aligned with every
+          // other panel's — the spans cannot be padded as one string.
+          <text>
+            {hotkey === null ? (
+              ""
+            ) : (
+              <span fg={focused ? theme.accent : theme.muted}>{`[${hotkey}] `}</span>
+            )}
+            {tabs.map((tab, index) => (
+              <span
+                key={tab.title}
+                fg={tab.active ? (focused ? theme.accent : theme.text) : theme.muted}
+              >
+                {index === 0 ? tab.title : ` ${tab.title}`}
+              </span>
+            ))}
+            <span>{" ".repeat(Math.max(0, titleWidth - tabsWidth))}</span>
+          </text>
+        ) : (
+          <text fg={focused ? theme.accent : theme.muted}>
+            {padText(hotkey === null ? title : `[${hotkey}] ${title}`, titleWidth)}
+          </text>
+        )}
         {positionText ? <text fg={theme.muted}>{` ${positionText}`}</text> : null}
       </box>
       {children}

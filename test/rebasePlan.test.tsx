@@ -36,7 +36,7 @@ async function openPlanFromAlpha() {
   await harness.waitForText("commit gamma"); // real commit row loaded, not chrome
 
   await harness.press("4");
-  await harness.press("g"); // top = gamma
+  await harness.press("<"); // top = gamma
   await harness.press("j"); // beta
   await harness.press("j"); // alpha
   await harness.press("i");
@@ -158,7 +158,7 @@ describe("rebase plan editor", () => {
     await harness.waitForText("commit B");
 
     await harness.press("4");
-    await harness.press("g"); // top = B
+    await harness.press("<"); // top = B
     await harness.press("j"); // A → open the plan spanning A..HEAD
     await harness.press("i");
     await harness.waitForText("Rebase plan:");
@@ -178,7 +178,7 @@ describe("rebase plan editor", () => {
     // Stage the resolution: the file leaves UU, but the banner must NOT flip to
     // a false EDITING (there is no `amend` marker — HEAD is the parent).
     await harness.press("2"); // files panel
-    await harness.press("g"); // select the conflicted entry
+    await harness.press("<"); // select the conflicted entry
     await harness.press(" "); // stage it whole (marks resolved)
     await harness.waitForGone("UU src/app.ts");
     expect(harness.screen()).not.toContain("EDITING");

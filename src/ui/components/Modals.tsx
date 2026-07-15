@@ -1,4 +1,4 @@
-import type { TextareaRenderable } from "@opentui/core";
+import type { KeyEvent, TextareaRenderable } from "@opentui/core";
 import { useRef, useState, type ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
 import { isEscapeKey } from "../keys";
@@ -268,6 +268,110 @@ export function InputModal({
 }
 
 /** Commit-message editor (commit, amend, reword): multi-line textarea, Ctrl+S submits. */
+/**
+ * Tag name + optional message. Two fields rather than one free-text box because
+ * a tag name is a ref, not a subject line: git takes it as an argument and the
+ * message separately, so "first line is the name" would be a convention git does
+ * not have. Enter on the name is the whole flow for a lightweight tag; the
+ * message field is what makes it annotated.
+ */
+export function TagModal({
+  terminalHeight,
+  terminalWidth,
+  theme,
+  title,
+  onCancel,
+  onSubmit,
+}: ModalProps & {
+  title: string;
+  onSubmit: (name: string, message: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [field, setField] = useState<"name" | "message">("name");
+  const messageRef = useRef<TextareaRenderable | null>(null);
+  const textWidth = modalTextWidth(72, terminalWidth);
+
+  const submit = () => {
+    const trimmed = name.trim();
+    if (trimmed.length > 0) {
+      onSubmit(trimmed, (messageRef.current?.plainText ?? "").trim());
+    }
+  };
+
+  // Tab moves between fields; ctrl+s submits from either. Shared by both fields
+  // so they cannot disagree about which keys are structural — and both must
+  // swallow tab, or the textarea would insert one instead of moving focus.
+  const fieldKeys = (key: KeyEvent) => {
+    if (isEscapeKey(key)) {
+      key.preventDefault();
+      key.stopPropagation();
+      onCancel();
+      return;
+    }
+    if (key.name === "tab") {
+      key.preventDefault();
+      key.stopPropagation();
+      setField((current) => (current === "name" ? "message" : "name"));
+      return;
+    }
+    if (key.ctrl && (key.name === "s" || key.sequence === "\u0013")) {
+      key.preventDefault();
+      key.stopPropagation();
+      submit();
+    }
+  };
+
+  return (
+    <ModalFrame
+      borderColor={theme.accent}
+      width={72}
+      height={14}
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      onDismiss={onCancel}
+    >
+      <text fg={theme.accent}>{padText(title, textWidth)}</text>
+      <box style={{ width: "100%", height: 1, marginTop: 1 }}>
+        <input
+          width={textWidth}
+          value={name}
+          placeholder="tag name"
+          focused={field === "name"}
+          backgroundColor={theme.panelAlt}
+          textColor={theme.text}
+          onInput={setName}
+          // Enter here is the whole flow for a lightweight tag.
+          onSubmit={submit}
+          onKeyDown={fieldKeys}
+        />
+      </box>
+      <box style={{ width: "100%", flexGrow: 1, flexBasis: 0, marginTop: 1, marginBottom: 1 }}>
+        <textarea
+          ref={messageRef}
+          style={{ width: "100%", height: "100%" }}
+          initialValue=""
+          placeholder="Message (empty = lightweight tag)"
+          focused={field === "message"}
+          backgroundColor={theme.panelAlt}
+          textColor={theme.text}
+          focusedBackgroundColor={theme.panelAlt}
+          focusedTextColor={theme.text}
+          onKeyDown={fieldKeys}
+        />
+      </box>
+      <text>
+        <span fg={theme.accent}>tab</span>
+        <span fg={theme.muted}> field </span>
+        <span fg={theme.accent}>ctrl+s</span>
+        <span fg={theme.muted}> create </span>
+        <span fg={theme.accent}>esc</span>
+        <span fg={theme.muted}> cancel</span>
+      </text>
+    </ModalFrame>
+  );
+}
+
 export function CommitModal({
   ctaLabel,
   initialMessage,
