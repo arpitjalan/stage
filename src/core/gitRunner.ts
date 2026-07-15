@@ -1,3 +1,5 @@
+import { formatCommandLine, isLogging, logCommand } from "./cmdlog";
+
 export interface RunGitOptions {
   cwd: string;
   /** Exit codes to treat as success (git uses 1 for "differences found" in some modes). */
@@ -50,6 +52,12 @@ export const DIFF_PREFIX_ARGS = [
 ];
 
 function spawnGit(args: string[], options: RunGitOptions) {
+  // The command log's single chokepoint: anything spawned inside a runLogged
+  // context (the mutation queue, custom commands) is shown to the user; reads
+  // never enter that context, so refresh traffic can't spam the log.
+  if (isLogging()) {
+    logCommand(formatCommandLine(["git", ...args]));
+  }
   return Bun.spawn(["git", ...args], {
     cwd: options.cwd,
     stdin: options.input !== undefined ? Buffer.from(options.input, "utf8") : "ignore",

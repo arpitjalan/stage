@@ -80,6 +80,8 @@ export interface StageConfig {
   transparentBackground?: boolean;
   /** Files panel as a collapsible directory tree instead of flat paths. */
   fileTree?: boolean;
+  /** Show the command-log strip at startup (@ toggles it for the session). */
+  commandLog?: boolean;
   /**
    * Keybinding overrides: binding id → lazygit-style key notation, e.g.
    * {"files.stage": "x", "global.quit": "<c-q>", "files.stash": "<disabled>"}.
@@ -227,6 +229,7 @@ export async function loadConfig(): Promise<StageConfig> {
     transparentBackground:
       typeof raw.transparentBackground === "boolean" ? raw.transparentBackground : undefined,
     fileTree: typeof raw.fileTree === "boolean" ? raw.fileTree : undefined,
+    commandLog: typeof raw.commandLog === "boolean" ? raw.commandLog : undefined,
     keys: parseKeysSection(raw.keys),
     customCommands: parseCustomCommands(raw.customCommands),
   };

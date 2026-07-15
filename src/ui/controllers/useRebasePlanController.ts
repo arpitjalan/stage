@@ -1,11 +1,6 @@
 import { useRef, useState } from "react";
-import { commitMessage } from "../../core/mutations";
-import {
-  planFromEntries,
-  planRebaseRange,
-  runInteractivePlan,
-  type PlanStep,
-} from "../../core/rebase";
+import { commitMessage, executeInteractivePlan } from "../../core/mutations";
+import { planFromEntries, planRebaseRange, type PlanStep } from "../../core/rebase";
 import { clampIndex } from "../../lib/list";
 import type { BindingHandlers, ControllerContext } from "./context";
 
@@ -212,7 +207,7 @@ export function useRebasePlanController(
         return ctx.runAction(
           "rebasing",
           "rebased",
-          () => runInteractivePlan(ctx.repo.root, executable),
+          () => executeInteractivePlan(ctx.repo.root, executable),
           ctx.conflictInterceptor,
           // An `edit` step parks the rebase (exit 0): name the amend stop
           // instead of reporting "rebased". A conflict throws, so this never

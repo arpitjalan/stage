@@ -62,6 +62,7 @@ export type KeyContext =
   | "resolve"
   | "plan"
   | "filter"
+  | "cmdlog"
   | "log"
   | "main"
   | "files"
@@ -368,6 +369,26 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false },
     ],
 
+    // The focused command-log strip (@ → focus): scroll history, esc back.
+    // Isolated like staging; C/x stay reachable while an operation is paused.
+    cmdlog: [
+      { id: "cmdlog.back", keys: [sp("escape"), ch("q")], label: "back", display: "esc" },
+      { id: "cmdlog.down", keys: DOWN, label: "scroll", display: "j/k" },
+      { id: "cmdlog.up", keys: UP, label: "up", footer: false, help: false },
+      { id: "cmdlog.halfDown", keys: [ch("d"), ctrl("d")], label: "half page", display: "d/u" },
+      {
+        id: "cmdlog.halfUp",
+        keys: [ch("u"), ctrl("u")],
+        label: "half up",
+        footer: false,
+        help: false,
+      },
+      { id: "cmdlog.first", keys: FIRST, label: "top/bottom", display: "</>" },
+      { id: "cmdlog.last", keys: LAST, label: "bottom", footer: false, help: false },
+      { id: "global.help", keys: [ch("?")], label: "help", footer: false },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+    ],
+
     log: [
       { id: "log.pick", keys: [sp("space")], label: "cherry-pick" },
       { id: "log.tree", keys: [ch("t")], label: "browse tree" },
@@ -513,6 +534,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // rebase, commits reword). Rename/reword shadow R in their own panels —
       // the watcher auto-refreshes, so manual refresh is nearly vestigial.
       { id: "global.refresh", keys: [sh("r")], label: "refresh", footer: false },
+      // lazygit's extrasMenu: show/hide/focus the command-log strip.
+      { id: "global.commandLog", keys: [ch("@")], label: "command log", footer: false },
       { id: "global.settings", keys: [ch(",")], label: "settings", footer: false },
       { id: "global.help", keys: [ch("?")], label: "help" },
       { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", display: "q" },
@@ -920,11 +943,18 @@ export function contextChain(state: {
   mainIsLog: boolean;
   inConflict: boolean;
   filterEditing?: boolean;
+  cmdlogFocused?: boolean;
 }): KeyContext[] {
   // A focused filter input owns every printable key; only its own apply/clear
   // rows exist so no stray keystroke can reach panel actions.
   if (state.filterEditing) {
     return ["filter"];
+  }
+  // The focused command log is isolated like staging, and for the same reason:
+  // its scroll keys (j/k, d/u, </>) would otherwise fall through to panel
+  // verbs. C/x stay reachable while an operation is paused.
+  if (state.cmdlogFocused) {
+    return state.inConflict ? ["conflict", "cmdlog"] : ["cmdlog"];
   }
   // Staging swallows everything except its own rows (which include help and
   // ctrl+c). One exception: during a paused conflict, C/x must stay reachable —
@@ -1009,4 +1039,5 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Stash panel", context: "stash" },
   { title: "During conflicts", context: "conflict" },
   { title: "Diff view", context: "main" },
+  { title: "Command log (@)", context: "cmdlog" },
 ];

@@ -1,3 +1,4 @@
+import { logAction } from "../../core/cmdlog";
 import {
   checkoutBranch,
   createBranch,
@@ -178,6 +179,9 @@ export function useBranchActions(
     }
     void (async () => {
       ctx.showNotice(forceWithLease ? "force pushing…" : "pushing…");
+      // Push bypasses runAction (it owns the rejection re-prompt flow), so
+      // the command log's action line is written here.
+      logAction(forceWithLease ? "force pushing" : "pushing");
       try {
         await push(ctx.repo.root, branch.head, {
           hasUpstream: Boolean(branch.upstream),

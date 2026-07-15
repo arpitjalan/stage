@@ -26,6 +26,7 @@ console.error = (...args: unknown[]) => {
   }
   originalConsoleError(...args);
 };
+import { clearEntries as clearCmdlogEntries } from "../src/core/cmdlog";
 import { detectRepo } from "../src/core/repo";
 import { App } from "../src/ui/App";
 import type { CompiledCommand } from "../src/ui/customCommands";
@@ -67,12 +68,18 @@ export async function launchApp(
     customCommands?: CompiledCommand[];
     /** Startup theme selection ("auto" or a theme id); default github-dark-default. */
     themeSelection?: string;
+    /** Show the command-log strip at startup (config commandLog: true). */
+    commandLog?: boolean;
   } = {},
 ): Promise<AppHarness> {
   const info = await detectRepo(repo.root);
   if (!info) {
     throw new Error("fixture repo not detected");
   }
+  // The command log is module-global (one process = one session in prod);
+  // each launched App is a fresh session, so earlier tests' entries must not
+  // bleed into this one's strip.
+  clearCmdlogEntries();
   let quit = false;
   let setup!: Awaited<ReturnType<typeof testRender>>;
   await act(async () => {
@@ -85,6 +92,7 @@ export async function launchApp(
         initialThemeSelection={options.themeSelection}
         keyOverrides={options.keyOverrides}
         initialCustomCommands={options.customCommands}
+        initialCommandLog={options.commandLog}
         onQuit={() => (quit = true)}
       />,
       { width: options.width ?? 120, height: options.height ?? 34 },

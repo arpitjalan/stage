@@ -53,7 +53,8 @@ export type SettingsRowId =
   | "scrollSpeed"
   | "confirmOnQuit"
   | "transparentBackground"
-  | "fileTree";
+  | "fileTree"
+  | "commandLog";
 
 export interface SettingsRow {
   id: SettingsRowId;
@@ -105,6 +106,7 @@ export interface InitialSettings {
   confirmOnQuit: boolean;
   transparentBackground: boolean;
   fileTree: boolean;
+  commandLog: boolean;
 }
 
 /**
@@ -145,6 +147,10 @@ export function useSettings(
   const confirmOnQuit = useSettingState(initial.confirmOnQuit);
   const transparentBackground = useSettingState(initial.transparentBackground);
   const fileTree = useSettingState(initial.fileTree);
+  // The strip's LIVE visibility. The options row toggles AND persists (the
+  // startup default); the @ menu flips only the live value — session-only by
+  // design, so the shell calls commandLog.set directly.
+  const commandLog = useSettingState(initial.commandLog);
 
   /** Flip the files-panel tree view and persist — the ` binding and the
    *  options row share this one write path. */
@@ -209,6 +215,7 @@ export function useSettings(
     confirmOnQuit.set(config.confirmOnQuit ?? false);
     transparentBackground.set(config.transparentBackground ?? false);
     fileTree.set(config.fileTree ?? false);
+    commandLog.set(config.commandLog ?? false);
   };
 
   // The single source for the options-tab rows this render: the modal renders
@@ -243,6 +250,7 @@ export function useSettings(
       value: transparentBackground.value ? "on" : "off",
     },
     { id: "fileTree", label: "File tree", value: fileTree.value ? "on" : "off" },
+    { id: "commandLog", label: "Command log", value: commandLog.value ? "on" : "off" },
   ];
 
   // Keys-tab rows: EVERY binding with its LIVE display (bindingDisplayById —
@@ -308,6 +316,10 @@ export function useSettings(
       void saveConfig({ transparentBackground: next }).catch(onSaveError);
     } else if (row.id === "fileTree") {
       toggleFileTree();
+    } else if (row.id === "commandLog") {
+      const next = !commandLog.ref.current;
+      commandLog.set(next);
+      void saveConfig({ commandLog: next }).catch(onSaveError);
     }
   };
 
@@ -331,6 +343,7 @@ export function useSettings(
     transparentBackground,
     fileTree,
     toggleFileTree,
+    commandLog,
     optionsRows,
     keysRows,
     cycle,

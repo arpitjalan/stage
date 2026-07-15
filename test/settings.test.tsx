@@ -331,6 +331,36 @@ test("transparency toggles and persists", async () => {
   await harness.waitForText("[2] Files");
 });
 
+test("command log: the settings row persists, the @ menu toggle does not", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  // Session-only path first: @ → show writes NOTHING to config.json.
+  await harness.type("@");
+  await harness.waitForText("show command log");
+  await harness.press("RETURN");
+  await harness.waitForText("commands stage runs appear here");
+  expect(savedConfig().commandLog).toBeUndefined();
+
+  // The settings row is the persistent path: toggling it saves the default.
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await harness.waitForText("Command log");
+  for (let i = 0; i < 8; i += 1) {
+    await harness.press("j"); // down to the Command log row (the last one)
+  }
+  await harness.press("l"); // the session toggle above turned it on → off
+  await harness.waitForText("off");
+  expect(savedConfig().commandLog).toBe(false);
+
+  // The row drives the LIVE strip too: hidden as soon as the modal closes.
+  await harness.press("ESCAPE");
+  await harness.waitForGone("commands stage runs appear here");
+});
+
 // ── theme "auto" (follows the terminal's light/dark mode) ────────────────────
 
 /** Mean painted-background brightness (0..1) across the whole frame: every

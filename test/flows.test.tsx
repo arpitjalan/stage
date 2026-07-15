@@ -413,6 +413,67 @@ describe("tags panel", () => {
   });
 });
 
+describe("command log", () => {
+  test("@ shows the strip; mutations stream their commands, reads never appear", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const changed = 1;\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    // Hidden by default: no strip chrome anywhere.
+    expect(harness.screen()).not.toContain("Command log");
+
+    await harness.type("@");
+    await harness.waitForText("show command log");
+    await harness.press("RETURN");
+    await harness.waitForText("commands stage runs appear here");
+
+    // A real mutation streams its action line + the exact git command.
+    await harness.press("2");
+    await harness.press(" ");
+    await harness.waitForText("git add -- src/app.ts");
+    expect(repo.git("diff --cached --name-only")).toContain("src/app.ts");
+
+    // The refresh that followed ran plenty of reads (status, for-each-ref,
+    // log) — none of them may reach the log.
+    expect(harness.screen()).not.toContain("for-each-ref");
+    expect(harness.screen()).not.toContain("porcelain");
+  });
+
+  test("focus isolates the keys; esc returns; hide removes the strip", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // TWO dirty files so the files panel has rows: the isolation assertion
+    // below is only load-bearing if a leaked j would visibly move a selection.
+    repo.write("src/app.ts", "const changed = 1;\n");
+    repo.write("README.md", "# changed\n");
+    // commandLog: true — the config default puts the strip up at startup.
+    harness = await launchApp(repo, { commandLog: true });
+    await harness.waitForText("commands stage runs appear here");
+    await harness.waitForText("1/2"); // files panel populated, row 1 selected
+
+    await harness.type("@");
+    await harness.waitForText("focus command log");
+    await harness.press("j");
+    await harness.press("RETURN");
+    // The isolated cmdlog context owns the footer now.
+    await harness.waitForText("top/bottom");
+    // j must scroll the log, not move the files-panel selection.
+    await harness.press("j");
+    expect(harness.screen()).toContain("1/2");
+
+    await harness.press("ESCAPE");
+    // Back to the panel chain: the footer regained the files-panel hints.
+    await harness.waitForText("stage/unstage");
+
+    await harness.type("@");
+    await harness.waitForText("hide command log");
+    await harness.press("RETURN");
+    await harness.waitForGone("commands stage runs appear here");
+  });
+});
+
 describe("history editing", () => {
   test("r rewords HEAD through the prefilled modal", async () => {
     const repo = createFixtureRepo();

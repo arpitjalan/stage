@@ -139,6 +139,7 @@ async function main() {
       initialConfirmOnQuit={config.confirmOnQuit ?? false}
       initialTransparentBackground={config.transparentBackground ?? false}
       initialFileTree={config.fileTree ?? false}
+      initialCommandLog={config.commandLog ?? false}
       keyOverrides={(config.keys ?? {}) as Record<string, string>}
       initialCustomCommands={customCommands.commands}
       initialNotice={customNotice}

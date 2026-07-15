@@ -1,13 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { runLogged } from "./cmdlog";
 import { GitError, runGit, runGitText } from "./gitRunner";
 import {
   amendRebaseTodo,
   planAmendRebase,
   planCommitRebase,
   PlanError,
+  runInteractivePlan,
   runTodoRebase,
   type HistoryAction,
+  type InteractivePlan,
 } from "./rebase";
 import type { RepoActivity, StatusEntry } from "./types";
 
@@ -19,7 +22,11 @@ import type { RepoActivity, StatusEntry } from "./types";
 let mutationChain: Promise<unknown> = Promise.resolve();
 
 function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-  const next = mutationChain.then(operation, operation);
+  // runLogged: every queued task runs inside the command-log context, so the
+  // log's "every mutation shows" claim holds by the same construction as the
+  // queue's own invariant — a new write cannot forget to opt in.
+  const wrapped = () => runLogged(operation);
+  const next = mutationChain.then(wrapped, wrapped);
   // Keep the chain alive after failures; callers still see their own rejection.
   mutationChain = next.catch(() => undefined);
   return next;
@@ -347,6 +354,16 @@ function historyEdit(root: string, sha: string, action: HistoryAction, message?:
     }
     return runTodoRebase(root, plan, message !== undefined ? { message } : {});
   });
+}
+
+/**
+ * Execute a rebase-plan editor plan. The plan builder/runner lives in
+ * rebase.ts; the QUEUEING lives here — the editor's execute used to call
+ * runInteractivePlan directly, a write outside the queue (and therefore
+ * invisible to the command log, which piggybacks on enqueue's context).
+ */
+export function executeInteractivePlan(root: string, plan: InteractivePlan) {
+  return enqueue(() => runInteractivePlan(root, plan));
 }
 
 /** Rewrite one commit's message (any commit on the branch, not just HEAD). */

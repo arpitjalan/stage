@@ -128,6 +128,22 @@ test("settings modal: tab click switches, row clicks select then activate, wheel
   await harness.waitForGone("Settings");
 });
 
+test("clicking the command-log strip focuses it; a panel click takes focus back", async () => {
+  const repo = seedTwoChangedFiles();
+  harness = await launchApp(repo, { width: 170, commandLog: true });
+  await harness.waitForText("commands stage runs appear here");
+
+  await harness.clickText("commands stage runs appear here");
+  // The isolated cmdlog context owns the footer now.
+  await harness.waitForText("j/k scroll");
+
+  // The pointer wins the other way too: clicking a panel row unfocuses the
+  // strip (focusPanel clears cmdlogFocused) and its hints return.
+  await harness.clickText(" README.md");
+  await harness.waitForText("stage/unstage");
+  await harness.waitForGone("j/k scroll");
+});
+
 test("keys-tab recording ignores clicks and wheel — the capture row cannot be retargeted", async () => {
   const repo = seedTwoChangedFiles();
   harness = await launchApp(repo, { width: 170 });

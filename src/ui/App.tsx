@@ -1,7 +1,18 @@
 import type { KeyEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { loadBranches } from "../core/branches";
+import {
+  getEntries as getCmdlogEntries,
+  getVersion as getCmdlogVersion,
+  logAction,
+  logCommand,
+  subscribe as subscribeCmdlog,
+} from "../core/cmdlog";
+
+// Stable no-op subscription for the hidden command-log strip (a fresh
+// identity per render would make useSyncExternalStore resubscribe endlessly).
+const subscribeNothing = () => () => {};
 import { loadTags } from "../core/tags";
 import { loadCommits } from "../core/commits";
 import { GitError } from "../core/gitRunner";
@@ -62,6 +73,7 @@ import {
   type PanelSelection,
 } from "./panels";
 import { PaneErrorBoundary } from "./components/ErrorBoundary";
+import { CommandLogPane } from "./components/CommandLogPane";
 import { Footer } from "./components/Footer";
 import { HelpModal } from "./components/HelpModal";
 import { LogPane } from "./components/LogPane";
@@ -192,6 +204,7 @@ export function App({
   initialConfirmOnQuit = false,
   initialTransparentBackground = false,
   initialFileTree = false,
+  initialCommandLog = false,
   keyOverrides: initialKeyOverrides = {},
   initialCustomCommands = [],
   initialNotice = null,
@@ -218,6 +231,8 @@ export function App({
   initialTransparentBackground?: boolean;
   /** Files panel as a collapsible directory tree instead of flat paths. */
   initialFileTree?: boolean;
+  /** Show the command-log strip at startup (@ toggles it for the session). */
+  initialCommandLog?: boolean;
   /** Validated key overrides from config.json (the recorder edits them live). */
   keyOverrides?: Record<string, string>;
   /** Compiled custom commands from config.json (recompiled on reload). */
@@ -233,6 +248,7 @@ export function App({
   const resolveScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const planScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const helpScrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const cmdlogScrollRef = useRef<ScrollBoxRenderable | null>(null);
 
   // ── data ────────────────────────────────────────────────────────────────────
 
@@ -251,6 +267,10 @@ export function App({
   const bumpRefresh = useCallback(() => setRefreshToken((token) => token + 1), []);
 
   const [focus, setFocus] = useState<FocusArea>("files");
+  // The command-log strip's focus is a MODE (isolated key context), not a
+  // FocusArea: the sidebar/main focus survives underneath, so esc returns
+  // exactly where the user was.
+  const [cmdlogFocused, setCmdlogFocused] = useState(false);
   const [contentSource, setContentSource] = useState<PanelId>("files");
   const [selection, setSelection] = useState<PanelSelection>(INITIAL_SELECTION);
 
@@ -365,6 +385,7 @@ export function App({
       confirmOnQuit: initialConfirmOnQuit,
       transparentBackground: initialTransparentBackground,
       fileTree: initialFileTree,
+      commandLog: initialCommandLog,
     },
     Object.keys(keyOverrides),
     reportError,
@@ -932,6 +953,11 @@ export function App({
       showNotice("config.json applied");
     }
     settings.applyLoadedConfig(config);
+    // A reload that hides the strip must also drop its focus, or the isolated
+    // key mode survives on an invisible strip (same guard as the @ menu's hide).
+    if (!(config.commandLog ?? false)) {
+      setCmdlogFocused(false);
+    }
     const compiled = compileCustomCommands(config.customCommands);
     setCustomCommands(compiled.commands);
     // A key-override error (shown above) is more important; don't clobber it.
@@ -1016,6 +1042,9 @@ export function App({
         showNotice(text);
       }
     };
+    // The command log's action line (lazygit's yellow grouping row): the same
+    // label the notice shows, so the log and the notice tell one story.
+    logAction(progress);
     notify(`${progress}…`);
     try {
       const result = await action();
@@ -1193,6 +1222,10 @@ export function App({
   const focusPanel = useCallback((panel: PanelId) => {
     setFocus(panel);
     setContentSource(panel);
+    // A mouse click on a panel while reading the command log: the pointer's
+    // focus wins, or the keyboard (still cmdlog-isolated) would desync from
+    // what looks focused.
+    setCmdlogFocused(false);
     // Moving focus (keys or mouse) closes an open filter input, keeping its
     // query — the "apply" semantics, so no half-edited input lingers offscreen.
     setFilterEditing(null);
@@ -1203,7 +1236,10 @@ export function App({
     setLogCursorState(NO_LOG_CURSOR);
   }, []);
 
-  const focusMain = useCallback(() => setFocus("main"), []);
+  const focusMain = useCallback(() => {
+    setFocus("main");
+    setCmdlogFocused(false); // same pointer-wins rule as focusPanel
+  }, []);
 
   /** The tab a slot is currently showing (the slot itself when it has none). */
   const activeTabOf = useCallback((slot: PanelId) => activeTabs[slot] ?? slot, [activeTabs]);
@@ -1245,6 +1281,14 @@ export function App({
   const modeOpenRef = useRef(false);
   modeOpenRef.current =
     staging.staging !== null || resolveCtl.resolve !== null || planCtl.plan !== null;
+
+  // Clicking the strip focuses it — same mode guard as the panel callbacks,
+  // and stable so the memoized pane keeps identity across shell re-renders.
+  const cmdlogMouseFocus = useCallback(() => {
+    if (!modeOpenRef.current) {
+      setCmdlogFocused(true);
+    }
+  }, []);
 
   // External edits to a conflicted file mid-resolve (the user's $EDITOR, a
   // pick of ours) must re-parse the blocks the cursor operates on; every
@@ -1413,6 +1457,8 @@ export function App({
   };
 
   const mainScrollBy = (rows: number) => mainScrollRef.current?.scrollBy(rows);
+  const cmdlogScrollBy = (rows: number) => cmdlogScrollRef.current?.scrollBy(rows);
+  const cmdlogPage = () => Math.max(1, (cmdlogScrollRef.current?.viewport.height ?? 8) - 1);
   const mainPage = () => Math.max(1, (mainScrollRef.current?.viewport.height ?? 21) - 1);
 
   // ── custom commands ──────────────────────────────────────────────────────
@@ -1436,7 +1482,12 @@ export function App({
     // Custom commands run OUTSIDE the mutation queue; draining it first lets
     // in-flight internal writes finish, minimizing an index.lock race.
     await drainMutations();
+    // Custom commands run outside the mutation queue, so gitRunner's logged
+    // context never sees them — log the resolved line explicitly. After the
+    // drain, so in-flight mutations' commands land first (the order they ran).
     if (output === "terminal") {
+      logAction("running command in terminal");
+      logCommand(command);
       // Hand over the real terminal (same suspend/resume dance as $EDITOR).
       try {
         renderer.suspend();
@@ -1465,8 +1516,11 @@ export function App({
       bumpRefresh();
       return;
     }
-    // "none": run detached from the queue, report via the notice.
+    // "none": run detached from the queue, report via the notice. The command
+    // line logs INSIDE the action closure so it lands under runAction's
+    // action line, never before it.
     void runAction("running command", "command finished", async () => {
+      logCommand(command);
       const res = await runCustomShellCommand(repo.root, command);
       if (res.exitCode !== 0) {
         // First line only (notice convention); the throw routes to reportError.
@@ -1769,6 +1823,14 @@ export function App({
     "main.first": () => mainScrollRef.current?.scrollTo(0),
     "main.last": () => mainScrollRef.current?.scrollTo(mainScrollRef.current.scrollHeight),
 
+    "cmdlog.back": () => setCmdlogFocused(false),
+    "cmdlog.down": () => cmdlogScrollBy(scrollSpeed),
+    "cmdlog.up": () => cmdlogScrollBy(-scrollSpeed),
+    "cmdlog.halfDown": () => cmdlogScrollBy(Math.ceil(cmdlogPage() / 2)),
+    "cmdlog.halfUp": () => cmdlogScrollBy(-Math.ceil(cmdlogPage() / 2)),
+    "cmdlog.first": () => cmdlogScrollRef.current?.scrollTo(0),
+    "cmdlog.last": () => cmdlogScrollRef.current?.scrollTo(cmdlogScrollRef.current.scrollHeight),
+
     "list.down": () => focus !== "main" && moveSelection(focus, 1),
     "list.up": () => focus !== "main" && moveSelection(focus, -1),
     "list.first": () => focus !== "main" && moveSelection(focus, "first"),
@@ -1836,6 +1898,34 @@ export function App({
     "branches.nextTab": () => cycleTab(1),
     "branches.prevTab": () => cycleTab(-1),
     "global.refresh": () => bumpRefresh(),
+    // lazygit's extrasMenu shape: a two-item menu, not a bare toggle, so
+    // "focus" is discoverable. Session-only — set(), never saveConfig.
+    "global.commandLog": () => {
+      const visible = settings.commandLog.ref.current;
+      openModal({
+        kind: "menu",
+        title: "Command log",
+        items: [
+          { label: visible ? "hide command log" : "show command log" },
+          { label: "focus command log" },
+        ],
+        selectedIndex: 0,
+        onPick: (index) => {
+          closeModal();
+          if (index === 0) {
+            settings.commandLog.set(!visible);
+            if (visible) {
+              // Hiding while focused would strand the isolated key mode on an
+              // invisible strip — nothing on screen would explain dead keys.
+              setCmdlogFocused(false);
+            }
+          } else {
+            settings.commandLog.set(true);
+            setCmdlogFocused(true);
+          }
+        },
+      });
+    },
     "global.settings": () =>
       openModal({
         kind: "settings",
@@ -2181,6 +2271,7 @@ export function App({
       mainIsLog,
       inConflict,
       filterEditing: filterEditing !== null,
+      cmdlogFocused,
     })) {
       // Custom commands in this context are checked FIRST, so a user's config
       // key deliberately shadows a built-in in that same panel (lazygit-like).
@@ -2262,6 +2353,7 @@ export function App({
       mainIsLog,
       inConflict,
       filterEditing: filterOpen,
+      cmdlogFocused,
     });
     const base = footerHints(chain)
       // files.viewFile is a MODE toggle: the static table label would lie
@@ -2314,6 +2406,7 @@ export function App({
   }, [
     stagingOpen,
     filterOpen,
+    cmdlogFocused,
     focus,
     mainIsLog,
     inConflict,
@@ -2322,6 +2415,25 @@ export function App({
     hintsVersion,
     customCommands,
   ]);
+
+  // The command-log strip: version subscription re-renders on every append —
+  // but only while visible. Hidden, the no-op subscribe means a multi-command
+  // mutation (a rebase, a push's plumbing) costs zero shell re-renders; on
+  // show, useSyncExternalStore resubscribes and reads the live version.
+  const commandLogVisible = settings.commandLog.value;
+  const cmdlogVersion = useSyncExternalStore(
+    commandLogVisible ? subscribeCmdlog : subscribeNothing,
+    getCmdlogVersion,
+  );
+  // lazygit's sizing instinct: a modest tail normally, more room when focused,
+  // and nearly nothing on short terminals (the panels' space matters more).
+  // The focused height leaves at least 10 rows for the panels+footer, so a
+  // 14-row terminal (MIN_TERMINAL_HEIGHT) degrades instead of vanishing.
+  const cmdlogHeight = cmdlogFocused
+    ? Math.max(5, Math.min(Math.floor(terminal.height / 2), terminal.height - 10))
+    : terminal.height < 32
+      ? 5
+      : 10;
 
   // Which sidebar renders: the explorer swaps in WHOLESALE (VS Code's
   // activity-bar model). Focusing the main pane keeps whichever sidebar the
@@ -2557,6 +2669,29 @@ export function App({
           )}
         </PaneErrorBoundary>
       </box>
+
+      {commandLogVisible ? (
+        // Its own boundary like every top-level pane: a strip crash degrades
+        // inline, and the next append (resetKey = version) retries it.
+        <PaneErrorBoundary
+          label="Command log"
+          theme={theme}
+          width={terminal.width}
+          resetKey={cmdlogVersion}
+          compact={true}
+        >
+          <CommandLogPane
+            entries={getCmdlogEntries()}
+            version={cmdlogVersion}
+            focused={cmdlogFocused}
+            height={cmdlogHeight}
+            scrollRef={cmdlogScrollRef}
+            theme={theme}
+            width={terminal.width}
+            onMouseDown={cmdlogMouseFocus}
+          />
+        </PaneErrorBoundary>
+      ) : null}
 
       <Footer
         hints={activeHints}

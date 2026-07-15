@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { logAction } from "../../core/cmdlog";
 import { commit, commitMessage, headCommitMessage, rewordCommit } from "../../core/mutations";
 import type { Commit } from "../../core/types";
 import type { ControllerContext } from "./context";
@@ -77,6 +78,9 @@ export function useCommitController(
       return;
     }
     submitBusyRef.current = true;
+    // Submits bypass runAction (the modal owns the notice flow), so the
+    // command log's action line is written here.
+    logAction(mode === "reword" ? "rewording" : mode === "amend" ? "amending" : "committing");
     try {
       if (mode === "reword" && sha) {
         await rewordCommit(ctx.repo.root, sha, message);
