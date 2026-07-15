@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadBranches } from "./branches";
+import { renameBranch } from "./mutations";
 
 let root: string;
 const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
@@ -56,11 +57,16 @@ test("detached at a tag is labelled with the tag, as git labels it itself", asyn
   expect((await loadBranches(root))[0]?.name).toBe("v1.0");
 });
 
-test("an unborn HEAD in a fresh repo yields no branches and no synthetic row", async () => {
-  expect(await loadBranches(root)).toEqual([]);
+test("an unborn HEAD in a fresh repo yields its branch as an unborn head row", async () => {
+  // for-each-ref lists nothing (the ref has no commit), but HEAD is on a
+  // branch — symbolic-ref names it. Without the stand-in a fresh repo shows
+  // no current branch at all.
+  const branches = await loadBranches(root);
+
+  expect(branches).toEqual([{ name: "main", isHead: true, unborn: true, date: "" }]);
 });
 
-test("an orphan branch alongside real branches is NOT reported as detached", async () => {
+test("an orphan branch alongside real branches is head and NOT detached", async () => {
   // The case a bare "no ref reported HEAD" test gets wrong: for-each-ref lists
   // main with no "*", because HEAD is on `empty` — a branch with no commit yet,
   // not a detached HEAD.
@@ -69,8 +75,21 @@ test("an orphan branch alongside real branches is NOT reported as detached", asy
 
   const branches = await loadBranches(root);
 
+  expect(branches[0]).toMatchObject({ name: "empty", isHead: true, unborn: true });
   expect(branches.some((branch) => branch.detached)).toBe(false);
-  expect(branches.map((branch) => branch.name)).toEqual(["main"]);
+  expect(branches.slice(1)).toMatchObject([{ name: "main", isHead: false }]);
+});
+
+test("renaming an unborn branch works — git special-cases the checked-out one", async () => {
+  // The reason the rename action stays ENABLED on the unborn row: `git branch
+  // -m old new` succeeds for the current branch even before its first commit
+  // (it rewrites the HEAD symref), unlike every other ref-less rename.
+  commit("base");
+  git("checkout -q --orphan draft");
+
+  await renameBranch(root, "draft", "renamed");
+
+  expect((await loadBranches(root))[0]).toMatchObject({ name: "renamed", unborn: true });
 });
 
 test("a paused rebase reports its detached HEAD", async () => {

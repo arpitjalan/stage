@@ -44,25 +44,27 @@ export async function loadBranches(root: string): Promise<Branch[]> {
   // No ref claimed HEAD: either HEAD is detached, or it is on an unborn branch.
   // Without a stand-in row the "*" marker would just disappear with nothing
   // saying why, and nothing would offer the way back.
-  const detached = await detachedHeadBranch(root);
-  return detached ? [detached, ...branches] : branches;
+  const standIn = await syntheticHeadBranch(root);
+  return standIn ? [standIn, ...branches] : branches;
 }
 
 /**
- * The synthetic row standing in for a detached HEAD, or null when HEAD is on a
- * branch after all.
+ * The synthetic row standing in for a HEAD no ref reported: the current branch
+ * when it is UNBORN (for-each-ref omits a ref with no commit), or the resolved
+ * label when HEAD is truly detached.
  */
-async function detachedHeadBranch(root: string): Promise<Branch | null> {
-  // The direct question. "No branch reported HEAD" is NOT equivalent: it is also
-  // true for an unborn HEAD — a fresh init, or `checkout --orphan` while other
-  // branches exist — where HEAD is on a branch that simply has no commit yet.
-  // symbolic-ref still names that branch (exit 0), so those never reach here.
-  const symbolic = await runGit(["symbolic-ref", "-q", "HEAD"], {
+async function syntheticHeadBranch(root: string): Promise<Branch | null> {
+  // The question that splits the two cases. On an unborn HEAD — a fresh init,
+  // or `checkout --orphan` while other branches exist — HEAD is on a branch
+  // that simply has no commit yet, and symbolic-ref still names it (exit 0).
+  const symbolic = await runGit(["symbolic-ref", "-q", "--short", "HEAD"], {
     cwd: root,
     acceptExitCodes: [0, 1],
   });
   if (symbolic.exitCode === 0) {
-    return null;
+    // NOT detached, and no `log -1` — an unborn HEAD has no commit to date.
+    const name = symbolic.stdout.trim();
+    return name ? { name, isHead: true, unborn: true, date: "" } : null;
   }
 
   const [short = "", date = ""] = (

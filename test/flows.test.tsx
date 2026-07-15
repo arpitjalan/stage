@@ -60,6 +60,30 @@ describe("branches panel", () => {
     expect(repo.git("branch --show-current").trim()).toBe("other");
   });
 
+  test("an orphan checkout lists the unborn branch as head, not detached", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -q --orphan draft");
+    harness = await launchApp(repo);
+
+    // The end-to-end proof of the unborn stand-in: HEAD's branch has no ref
+    // yet (for-each-ref omits it), but the panel still marks it current —
+    // and does NOT dress it up as a detached HEAD.
+    await harness.waitForText("* draft");
+    expect(harness.screen()).not.toContain("* main");
+    expect(harness.screen()).not.toContain("HEAD detached");
+
+    // Its preview cannot `git log` a ref that does not exist.
+    await harness.press("3");
+    await harness.press("<"); // the stand-in sorts first
+    await harness.waitForText("no commits yet");
+
+    // Neither can `checkout -b` resolve it as a base rev.
+    await harness.press("n");
+    await harness.waitForText("no commits yet — nothing to branch from");
+    expect(harness.screen()).not.toContain("New branch off");
+  });
+
   // Select `branch`'s row: previews build async, so each candidate row gets a
   // short waitForText window before moving on (same budget story as openLog
   // below — a bare screen poll would overshoot the row under load).

@@ -1702,6 +1702,12 @@ export function App({
       }
     },
     "branches.tree": () => {
+      if (selectedBranch?.unborn) {
+        // Not a rev (no commit yet): the lens would open empty, then auto-drop
+        // with a misleading "no longer exists" notice.
+        showNotice("no commits yet — nothing to browse");
+        return;
+      }
       if (selectedBranch) {
         // Base = the checkout AT PIN TIME (HEAD's sha, from the commits
         // list): a later checkout must not silently change what the

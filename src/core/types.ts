@@ -69,6 +69,14 @@ export interface Branch {
    * from BranchHeader.detached, which describes porcelain's HEAD line.
    */
   detached?: true;
+  /**
+   * Set only on the SYNTHETIC row for an UNBORN current branch (fresh init, or
+   * `checkout --orphan`) — the ref does not exist yet, so for-each-ref omits it
+   * entirely. Unlike the detached stand-in this IS a branch (rename works; git
+   * special-cases the checked-out unborn branch), but `name` is NOT a usable
+   * rev — there is no commit — so anything that would resolve it must refuse.
+   */
+  unborn?: true;
 }
 
 export interface Tag {

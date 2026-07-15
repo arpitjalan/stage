@@ -494,6 +494,10 @@ export async function buildMainContent(
       if (!branch) {
         return { kind: "empty", title: "Branches", message: PANEL_DEFS.branches.emptyText };
       }
+      if (branch.unborn) {
+        // An unborn branch name is not a rev — `git log` on it would fail.
+        return { kind: "empty", title: branch.name, message: "no commits yet" };
+      }
       const branchCommits = await loadCommits(root, branch.name, 100);
       return { kind: "log", title: `${branch.name} — recent commits`, commits: branchCommits };
     }

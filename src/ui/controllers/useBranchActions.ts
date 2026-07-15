@@ -48,6 +48,12 @@ export function useBranchActions(
   };
 
   const openNewBranchModal = (from: Branch | undefined) => {
+    // The unborn stand-in's name is not a rev: `checkout -b x <name>` would
+    // surface a raw "not a valid object name" instead of anything actionable.
+    if (from?.unborn) {
+      ctx.showNotice("no commits yet — nothing to branch from");
+      return;
+    }
     const status = deps.status();
     // On a detached HEAD the porcelain head field is the literal "(detached)",
     // which is not a revision — branch from HEAD itself instead.
