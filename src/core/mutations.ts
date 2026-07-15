@@ -140,6 +140,27 @@ export function mergeBranch(root: string, name: string) {
 // ── tags ──────────────────────────────────────────────────────────────────────
 
 /**
+ * Whether git signs EVERY tag here (tag.gpgSign, from any config scope). A signed
+ * lightweight tag is a contradiction — signing needs a tag OBJECT — so git
+ * answers `git tag <name>` by demanding a message. tag.forceSignAnnotated is
+ * deliberately NOT consulted: it only signs tags that are already annotated, so
+ * it never turns a lightweight create into a message prompt.
+ */
+async function tagSigningEnabled(root: string) {
+  try {
+    const result = await runGit(["config", "--get", "--type=bool", "tag.gpgSign"], {
+      cwd: root,
+      acceptExitCodes: [0, 1], // 1 = unset. --type=bool normalizes yes/on/1.
+    });
+    return result.stdout.trim() === "true";
+  } catch {
+    // A malformed value: let `git tag` itself report it rather than guessing.
+    // The pinned GIT_EDITOR below keeps that fallback from hanging.
+    return false;
+  }
+}
+
+/**
  * Annotated when given a message, lightweight otherwise — git's own distinction,
  * inferred rather than asked. The message goes over stdin like commit(): no argv
  * length ceiling, and --cleanup=strip matches how we write commit messages.
@@ -150,10 +171,26 @@ export function mergeBranch(root: string, name: string) {
  * (stdin is closed). With the separator git rejects the name outright.
  */
 export function createTag(root: string, name: string, ref: string, message?: string) {
-  const args = message
-    ? ["tag", "--cleanup=strip", "-a", "-F", "-", "--", name, ref]
-    : ["tag", "--", name, ref];
-  return enqueue(() => runGit(args, { cwd: root, input: message }));
+  return enqueue(async () => {
+    // With tag.gpgSign set, a lightweight create still has to become a tag object
+    // for the signature to live on — so git wants a message and opens an editor.
+    // That editor would hang us INSIDE the mutation queue, stopping every later
+    // write. Supply the message up front instead (empty is accepted, and keeps
+    // the lightweight intent) so git never asks. This is what lazygit's
+    // `description != "" || GetGpgTagSign()` is really guarding against.
+    const annotate = message !== undefined || (await tagSigningEnabled(root));
+    const args = annotate
+      ? ["tag", "--cleanup=strip", "-a", "-F", "-", "--", name, ref]
+      : ["tag", "--", name, ref];
+    return runGit(args, {
+      cwd: root,
+      input: annotate ? (message ?? "") : undefined,
+      // Belt and braces: no branch above should reach an editor, but a hang here
+      // wedges the whole write chain, so make it impossible rather than unlikely.
+      // `true` exits 0 with no message, turning a hang into "fatal: no tag message?".
+      env: { GIT_EDITOR: "true" },
+    });
+  });
 }
 
 export function deleteTag(root: string, name: string) {

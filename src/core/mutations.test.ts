@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execSync } from "node:child_process";
+import { GitError } from "./gitRunner";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -109,6 +110,41 @@ describe("tags", () => {
     await createTag(root, "onfirst", first);
 
     expect(git("rev-parse onfirst^{commit}").trim()).toBe(first);
+  });
+
+  test("tag.gpgSign=true never reaches an editor (it used to hang the write chain)", async () => {
+    commit("base");
+    git("config tag.gpgSign true");
+
+    // The old lightweight path (`git tag -- name ref`, no message): signing needs
+    // a tag object, so git demanded a message and launched $EDITOR with stdin
+    // closed — inside enqueue, wedging every later mutation.
+    let failure: unknown = null;
+    try {
+      await createTag(root, "signed", "HEAD");
+    } catch (error) {
+      failure = error;
+    }
+
+    if (failure) {
+      // No gpg on this machine: git must fail at SIGNING, never at the editor.
+      expect(failure).toBeInstanceOf(GitError);
+      const reason = (failure as GitError).message;
+      expect(reason).toContain("gpg");
+      expect(reason).not.toContain("editor");
+    } else {
+      // gpg present: a signed tag is necessarily an annotated tag object.
+      expect(git("cat-file -t signed").trim()).toBe("tag");
+    }
+  });
+
+  test("tag.gpgSign=false leaves the lightweight path lightweight", async () => {
+    commit("base");
+    git("config tag.gpgSign false");
+    await createTag(root, "light", "HEAD");
+
+    // The signing check must not accidentally annotate every tag.
+    expect(git("cat-file -t light").trim()).toBe("commit");
   });
 
   test("a dash-leading name is rejected as a name, never parsed as a flag", async () => {
