@@ -523,16 +523,13 @@ describe("cherry-pick from the branch log", () => {
     harness = await launchApp(repo);
     await harness.waitForText("picksource");
 
-    await harness.press("3");
-    await harness.press("g");
-    if (!harness.screen().includes("picksource — recent commits")) {
-      await harness.press("j");
-    }
-    // The branch log loads async; loaded CI runners overran the default
-    // budget (first flake sighting in CI: macos-15 arm, 2026-07-12).
-    await harness.waitForText("picksource — recent commits", 200);
-    await harness.press("RETURN"); // enter the log view
-    await harness.waitForText("cherry-pick"); // log footer hint
+    // openLog WAITS for each row's async preview before advancing. The old
+    // inline nav here used a zero-wait sync screen check: when picksource
+    // sorted first (its commit crossed a second boundary, so -committerdate
+    // put it above main) AND its preview hadn't painted yet, the check pressed
+    // j onto main and then waited forever for picksource's preview — the
+    // ~1-in-6 under-load flake.
+    await openLog("picksource");
     await harness.press(" ");
     await harness.waitForText("Cherry-pick commit?");
     await harness.press("y");
