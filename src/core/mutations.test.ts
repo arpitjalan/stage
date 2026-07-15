@@ -17,7 +17,7 @@ function commit(message: string, cwd = root) {
 }
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-mutations-test-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-mutations-test-"));
   root = path.join(dir, "work");
   remote = path.join(dir, "remote.git");
   fs.mkdirSync(root);

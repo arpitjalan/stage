@@ -1,5 +1,5 @@
 // Chrome palette derivation ported from hunk (https://github.com/modem-dev/hunk, MIT
-// license), src/ui/themes.ts. chunk keeps the same theme ids as hunkdiff/opentui so the
+// license), src/ui/themes.ts. stage keeps the same theme ids as hunkdiff/opentui so the
 // app chrome and the embedded diff renderer always agree on colors.
 
 import type { ThemeMode } from "@opentui/core";
@@ -45,8 +45,8 @@ const FALLBACK_DIFF_COLORS = {
   light: { added: "#0dbe4e", removed: "#ff2e3f", modified: "#009fff" },
 } as const;
 
-/** Everything chunk's own chrome (panels, lists, footer, modals) needs from a theme. */
-export interface ChunkTheme {
+/** Everything stage's own chrome (panels, lists, footer, modals) needs from a theme. */
+export interface StageTheme {
   id: BundledShikiThemeId;
   background: string;
   panel: string;
@@ -61,7 +61,7 @@ export interface ChunkTheme {
   added: string;
   removed: string;
   modified: string;
-  /** Row tints for chunk's own patch editor (hunk derives these the same way). */
+  /** Row tints for stage's own patch editor (hunk derives these the same way). */
   addedBg: string;
   removedBg: string;
   /** Cursor / range-selection row tint in the patch editor. */
@@ -125,10 +125,10 @@ function readableChromeColor(preferred: string, panel: string, panelAlt: string)
   return anchor;
 }
 
-/** Derive one chunk chrome theme from one bundled Shiki editor theme. */
-function buildTheme(themeId: BundledShikiThemeId): ChunkTheme {
+/** Derive one stage chrome theme from one bundled Shiki editor theme. */
+function buildTheme(themeId: BundledShikiThemeId): StageTheme {
   // BACKGROUNDS is a complete Record (unlike the Partial FOREGROUNDS), and
-  // resolveChunkTheme validates the id first — no fallback can ever fire here.
+  // resolveStageTheme validates the id first — no fallback can ever fire here.
   const background = BUNDLED_SHIKI_THEME_BACKGROUNDS[themeId];
   const editorForeground = BUNDLED_SHIKI_THEME_FOREGROUNDS[themeId];
   const diffColors = BUNDLED_SHIKI_THEME_DIFF_COLORS[themeId];
@@ -185,10 +185,10 @@ function buildTheme(themeId: BundledShikiThemeId): ChunkTheme {
   };
 }
 
-const THEME_CACHE = new Map<BundledShikiThemeId, ChunkTheme>();
+const THEME_CACHE = new Map<BundledShikiThemeId, StageTheme>();
 
 /** Resolve a theme id (from --theme or config), falling back to the default. */
-export function resolveChunkTheme(requested?: string): ChunkTheme {
+export function resolveStageTheme(requested?: string): StageTheme {
   const themeId = BUNDLED_SHIKI_THEME_IDS.includes(requested as BundledShikiThemeId)
     ? (requested as BundledShikiThemeId)
     : DEFAULT_THEME_ID;
@@ -205,20 +205,20 @@ export function resolveChunkTheme(requested?: string): ChunkTheme {
  * Resolve a theme SELECTION — a concrete id or "auto" — to a theme. Auto
  * follows the terminal's background mode (OSC 11); an unanswered query
  * (mode null) quietly falls back to dark, and an invalid themeLight/themeDark
- * id falls back to the default for ITS mode (resolveChunkTheme alone would
+ * id falls back to the default for ITS mode (resolveStageTheme alone would
  * send a bad themeLight to the dark default).
  */
 export function resolveThemeSelection(
   selection: string | undefined,
   mode: ThemeMode | null,
   auto?: AutoThemePair,
-): ChunkTheme {
+): StageTheme {
   if (selection !== AUTO_THEME_ID) {
-    return resolveChunkTheme(selection);
+    return resolveStageTheme(selection);
   }
   const preferred = mode === "light" ? auto?.light : auto?.dark;
   const fallback = mode === "light" ? DEFAULT_LIGHT_THEME_ID : DEFAULT_THEME_ID;
-  return resolveChunkTheme(
+  return resolveStageTheme(
     BUNDLED_SHIKI_THEME_IDS.includes(preferred as BundledShikiThemeId) ? preferred : fallback,
   );
 }
@@ -230,7 +230,7 @@ export function resolveThemeSelection(
  * selection highlight (panelAlt), and the opaque modal surface. Foregrounds
  * are untouched — the user picks a base theme that suits their terminal.
  */
-export function withTransparentSurfaces(theme: ChunkTheme): ChunkTheme {
+export function withTransparentSurfaces(theme: StageTheme): StageTheme {
   return { ...theme, background: "transparent", panel: "transparent" };
 }
 

@@ -1,4 +1,4 @@
-// CHUNK: chunk-authored test for the stale-while-revalidate snapshot logic
+// STAGE: stage-authored test for the stale-while-revalidate snapshot logic
 // (theme-preview browsing must not flash diffs to plain text).
 import { describe, expect, test } from "bun:test";
 import { resolveHighlightedSnapshot } from "./useHighlightedDiff";

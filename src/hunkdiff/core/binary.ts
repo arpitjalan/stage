@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { FileDiffMetadata } from "@pierre/diffs";
 import fs from "node:fs";
 

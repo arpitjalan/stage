@@ -1,5 +1,5 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
-// CHUNK: chunk lint runs no-control-regex; sanitizing terminal control characters is this module's purpose
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
+// STAGE: stage lint runs no-control-regex; sanitizing terminal control characters is this module's purpose
 /* oxlint-disable no-control-regex */
 export interface SanitizeTerminalTextOptions {
   /** Preserve line feeds for multiline text fields. Defaults to true. */

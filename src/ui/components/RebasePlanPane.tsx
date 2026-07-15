@@ -4,7 +4,7 @@ import type { PlanRow, PlanRowAction } from "../controllers/useRebasePlanControl
 import { fitText, padText } from "../../lib/text";
 import { useScrollRowIntoView } from "../lib/scroll";
 import { PaneShell } from "./PaneShell";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 
 const ACTION_WIDTH = 8;
 const SUBJECT_WIDTH = 40;
@@ -28,7 +28,7 @@ function actionNote(action: PlanRowAction): string {
   }
 }
 
-function actionColor(action: PlanRowAction, theme: ChunkTheme): string {
+function actionColor(action: PlanRowAction, theme: StageTheme): string {
   switch (action) {
     case "drop":
       return theme.removed;
@@ -56,7 +56,7 @@ export function RebasePlanPane({
   cursor: number;
   baseArgs: string[];
   scrollRef: RefObject<ScrollBoxRenderable | null>;
-  theme: ChunkTheme;
+  theme: StageTheme;
   width: number;
 }) {
   const base = baseArgs[0] === "--root" ? "the root" : (baseArgs[0]?.slice(0, 7) ?? "");

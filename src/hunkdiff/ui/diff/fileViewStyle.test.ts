@@ -1,4 +1,4 @@
-// CHUNK: chunk-authored tests for the file-view presentation styles.
+// STAGE: stage-authored tests for the file-view presentation styles.
 import { describe, expect, test } from "bun:test";
 import { createHunkDiffFilesFromPatch } from "../../opentui";
 import { toInternalDiffFile } from "../../opentui/model";

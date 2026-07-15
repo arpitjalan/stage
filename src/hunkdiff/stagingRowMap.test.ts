@@ -1,6 +1,6 @@
-// CHUNK: chunk-authored test, not vendored from hunk — guards the staging migration
+// STAGE: stage-authored test, not vendored from hunk — guards the staging migration
 // invariant: for a file built from the SAME patch text, the buildStackRows sequence
-// with `collapsed` rows excluded aligns 1:1 with chunk's buildPatchRows sequence
+// with `collapsed` rows excluded aligns 1:1 with stage's buildPatchRows sequence
 // (hunk ↔ hunk-header, line ↔ stack-line with matching kind and line numbers).
 //
 // Finding encoded here (decides the migration design): Pierre's parsePatchFiles
@@ -57,7 +57,7 @@ async function unstagedPatch(file: string) {
 }
 
 beforeEach(async () => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-staging-rowmap-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-staging-rowmap-test-"));
   await git(["init", "-q", "-b", "main"]);
   await git(["config", "user.email", "test@example.com"]);
   await git(["config", "user.name", "Test"]);
@@ -114,7 +114,7 @@ function assertRowAlignment(patchText: string) {
     }
     expect(diffRow.hunkIndex).toBe(patchRow.hunkIndex);
     expect(diffRow.cell.kind).toBe(KIND_MAP[patchRow.kind]);
-    // StackLineCell carries optional oldLineNumber/newLineNumber; chunk's PatchRow
+    // StackLineCell carries optional oldLineNumber/newLineNumber; stage's PatchRow
     // uses explicit nulls. Absent must correspond to null on our side.
     expect(diffRow.cell.oldLineNumber ?? null).toBe(patchRow.oldNo);
     expect(diffRow.cell.newLineNumber ?? null).toBe(patchRow.newNo);

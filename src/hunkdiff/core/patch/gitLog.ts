@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 /**
  * Strip `git log -p` / `git show -p` commit metadata so the surviving text
  * is a plain patch stream that `@pierre/diffs` can parse without spamming

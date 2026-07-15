@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 
 /** One visible slice within a file body, measured in file-local row units. */
 export interface VisibleBodyBounds {
@@ -6,7 +6,7 @@ export interface VisibleBodyBounds {
   height: number;
 }
 
-// CHUNK: genericized from PlannedReviewRow — chunk's opentui path windows
+// STAGE: genericized from PlannedReviewRow — stage's opentui path windows
 // buildStackRows/buildSplitRows output; any array positionally aligned with
 // the geometry rowBounds can be sliced. startIndex lets callers keep using
 // ABSOLUTE row indexes (the staging cursor addresses rows by index).
@@ -17,7 +17,7 @@ export interface VisiblePlannedRowWindow<Row> {
   topSpacerHeight: number;
 }
 
-// CHUNK: the windower only reads top/height per row; accept any bounds
+// STAGE: the windower only reads top/height per row; accept any bounds
 // carrying those (staging's row bounds are not full DiffSectionRowBounds).
 export interface WindowableGeometry {
   rowBounds: Array<{ top: number; height: number }>;

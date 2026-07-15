@@ -17,7 +17,7 @@ import {
 let root: string;
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-diffs-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-diffs-test-"));
 });
 
 afterEach(() => {

@@ -1,5 +1,5 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; substantially rewritten
-// by chunk: agent-note measurement and cache slots excised; the file-view style participates in
+// by stage: agent-note measurement and cache slots excised; the file-view style participates in
 // geometry and cache keys. Inline change markers are not maintained in this file — diff against
 // upstream @059dd13 for exact provenance.
 import type { DiffFile, LayoutMode } from "../../core/types";
@@ -175,7 +175,7 @@ export function measureDiffSectionGeometry(
   wrapLines = false,
   expandedKeys: ReadonlySet<string> = EMPTY_EXPANDED_GAP_KEYS,
   sourceStatus?: FileSourceStatus,
-  // chunk's file-view presentation; participates in the cache key
+  // stage's file-view presentation; participates in the cache key
   // (it changes row COUNT and gutter width, both height-relevant).
   fileViewStyle?: FileViewStyle,
 ): DiffSectionGeometry {

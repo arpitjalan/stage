@@ -1,5 +1,5 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; substantially rewritten
-// by chunk: only the diff-model and theme-config types remain (CustomThemeConfig keeps its note-*
+// by stage: only the diff-model and theme-config types remain (CustomThemeConfig keeps its note-*
 // fields — part of upstream's theme shape, not the excised agent-notes feature); agent/comment,
 // CLI, and session plumbing types are excised. Inline change markers are not maintained in this
 // file — diff against upstream @059dd13 for exact provenance.

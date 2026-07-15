@@ -1,8 +1,8 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { FileViewStyle } from "../ui/diff/pierre";
 import type { HunkDiffThemeName } from "./themes";
-// CHUNK: theme props also accept a pre-resolved AppTheme (transparency etc.).
+// STAGE: theme props also accept a pre-resolved AppTheme (transparency etc.).
 import type { AppTheme } from "../ui/themes/types";
 
 export type HunkDiffLayout = "split" | "stack";
@@ -39,7 +39,7 @@ export interface HunkDiffSelection {
 }
 
 /** Public props shared by single-file diff body and view components. */
-// CHUNK: row windowing — one visible interval in body-local row units.
+// STAGE: row windowing — one visible interval in body-local row units.
 export interface DiffViewportBounds {
   top: number;
   height: number;
@@ -56,10 +56,10 @@ export interface HunkDiffBodyProps {
   horizontalOffset?: number;
   highlight?: boolean;
   selectedHunkIndex?: number;
-  // CHUNK: when set, only rows intersecting this body-local interval mount;
+  // STAGE: when set, only rows intersecting this body-local interval mount;
   // the skipped height renders as spacer boxes (row windowing).
   visibleBodyBounds?: DiffViewportBounds;
-  // CHUNK: chunk's file-view presentation (single gutter / gutter hints).
+  // STAGE: stage's file-view presentation (single gutter / gutter hints).
   fileViewStyle?: FileViewStyle;
 }
 
@@ -90,13 +90,13 @@ export interface HunkReviewStreamProps {
   horizontalOffset?: number;
   highlight?: boolean;
   onSelectionChange?: (selection: HunkDiffSelection) => void;
-  // CHUNK: row windowing — the scrollbox viewport (content coordinates) and
+  // STAGE: row windowing — the scrollbox viewport (content coordinates) and
   // this stream's own starting row within that content. When present, each
   // file body mounts only its visible rows and offscreen files collapse to
   // spacers; highlight loading is gated to near-viewport files.
   viewport?: DiffViewportBounds;
   contentOffset?: number;
-  // CHUNK: chunk's file-view presentation (single gutter / gutter hints).
+  // STAGE: stage's file-view presentation (single gutter / gutter hints).
   fileViewStyle?: FileViewStyle;
 }
 

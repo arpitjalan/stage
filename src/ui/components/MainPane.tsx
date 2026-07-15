@@ -10,7 +10,7 @@ import { useScrollViewport } from "../lib/scrollViewport";
 import { fitText, padText, wrapText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
 import { PaneShell } from "./PaneShell";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 
 /** One warning row above a view whose patch was cut at the display budget. */
 function TruncationBanner({
@@ -20,7 +20,7 @@ function TruncationBanner({
   hintsView = false,
 }: {
   truncation: DiffViewTruncation | undefined;
-  theme: ChunkTheme;
+  theme: StageTheme;
   width: number;
   /** Hints hides deletion rows, so the budget's row counts would overstate
    *  what is on screen — say "truncated" without the numbers. */
@@ -89,7 +89,7 @@ function SectionLabel({
   width,
 }: {
   label: string;
-  theme: ChunkTheme;
+  theme: StageTheme;
   width: number;
 }) {
   return (
@@ -121,7 +121,7 @@ function MainPaneComponent({
   diffTheme: AppTheme;
   focused: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
-  theme: ChunkTheme;
+  theme: StageTheme;
   width: number;
   /** Wrap long lines (diff rows via the renderer, commit bodies here). */
   wrap?: boolean;

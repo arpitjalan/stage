@@ -1,7 +1,7 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { useMemo } from "react";
 import { findMaxLineNumber } from "../ui/diff/codeColumns";
-// CHUNK: geometry + windower imported for the row-windowed render path.
+// STAGE: geometry + windower imported for the row-windowed render path.
 import { measureDiffSectionGeometry } from "../ui/diff/diffSectionGeometry";
 import { buildSplitRows, buildStackRows } from "../ui/diff/pierre";
 import { diffMessage, DiffRowView, fitText } from "../ui/diff/renderRows";
@@ -28,7 +28,7 @@ export function HunkDiffBody({
 }: HunkDiffBodyProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
-  // CHUNK: giant files render plain — row windowing bounds what MOUNTS,
+  // STAGE: giant files render plain — row windowing bounds what MOUNTS,
   // not what shiki builds (see fileWithinHighlightBudget).
   const resolvedHighlighted = useHighlightedDiff({
     file: internalFile,
@@ -49,7 +49,7 @@ export function HunkDiffBody({
     [internalFile],
   );
 
-  // CHUNK: row windowing. The geometry measures EXACTLY what DiffRowView
+  // STAGE: row windowing. The geometry measures EXACTLY what DiffRowView
   // mounts (same inputs feed both), and its rowBounds align positionally
   // with the built rows — the windower itself falls back to a full render
   // on any count mismatch, so misalignment degrades to the old behavior
@@ -109,7 +109,7 @@ export function HunkDiffBody({
     );
   }
 
-  // CHUNK: with a window, mount only the visible slice and stand in for the
+  // STAGE: with a window, mount only the visible slice and stand in for the
   // skipped rows with fixed-height spacers so scroll geometry is unchanged.
   const mountedRows = window ? window.plannedRows : rows;
 

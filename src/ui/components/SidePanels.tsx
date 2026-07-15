@@ -3,7 +3,7 @@ import { fitText, measureTextWidth, padText } from "../../lib/text";
 import type { RebaseStop } from "../../core/repo";
 import type { Branch, Commit, RepoActivity, StashEntry, StatusModel } from "../../core/types";
 import { PANEL_DEFS, type FileRow, type ListPanelId, type PanelItems } from "../panels";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 import { Panel, PanelMessage, SelectableList } from "./Panel";
 
 interface ListPanelProps<T> {
@@ -21,7 +21,7 @@ interface ListPanelProps<T> {
   filterQuery: string;
   filterEditing: boolean;
   onFilterInput: (value: string) => void;
-  theme: ChunkTheme;
+  theme: StageTheme;
   width: number;
   onFocus: () => void;
   onSelect: (index: number) => void;
@@ -54,7 +54,7 @@ function trackGlyphs(track: Branch["track"]) {
 }
 
 /** Status color for one porcelain letter code, mirroring hunk's file badges. */
-function statusCharColor(char: string, theme: ChunkTheme) {
+function statusCharColor(char: string, theme: StageTheme) {
   switch (char) {
     case "A":
     case "?":
@@ -91,7 +91,7 @@ function StatusPanelComponent({
   /** See ListPanelProps.hotkey — App owns the live-binding read. */
   hotkey: string | null;
   status: StatusModel | null;
-  theme: ChunkTheme;
+  theme: StageTheme;
   width: number;
   onFocus: () => void;
 }) {
@@ -186,7 +186,7 @@ function ListPanelComponent<Id extends ListPanelId>({
   filterQuery: string;
   filterEditing: boolean;
   onFilterInput: (value: string) => void;
-  theme: ChunkTheme;
+  theme: StageTheme;
   width: number;
   onFocus: () => void;
   onSelect: (index: number) => void;
@@ -254,7 +254,7 @@ function useFileRowRenderer(
   /** Per-file +/- decorations: worktree numstat for Files, the lens stats
    *  (commit touches / branch divergence) for a pinned Explorer. */
   statsByPath: ReadonlyMap<string, { additions: number; deletions: number }> | undefined,
-  theme: ChunkTheme,
+  theme: StageTheme,
   width: number,
 ) {
   const textWidth = Math.max(1, width - 2);

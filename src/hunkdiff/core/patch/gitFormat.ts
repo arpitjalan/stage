@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 /**
  * Helpers for normalizing Git-format patch syntax.
  *
@@ -97,7 +97,7 @@ function rewriteGitDiffHeader(
 
   const quotedMatch = rest.match(/^"((?:\\.|[^"\\])*)" "((?:\\.|[^"\\])*)"$/);
   if (quotedMatch) {
-    // CHUNK: decode the escapes, not just the quotes (see unquoteGitPath).
+    // STAGE: decode the escapes, not just the quotes (see unquoteGitPath).
     const oldPath = unquoteGitPath(quotedMatch[1] ?? "");
     const newPath = unquoteGitPath(quotedMatch[2] ?? "");
     const pair = canonicalizeGitPathPair(oldPath, newPath, blockLines);
@@ -154,7 +154,7 @@ function splitGitMnemonicPrefix(path: string) {
   return { prefix, path: rest.join("/") };
 }
 
-// CHUNK: git C-quotes header paths that contain backslashes, quotes, control
+// STAGE: git C-quotes header paths that contain backslashes, quotes, control
 // characters, or (under core.quotePath) non-ASCII bytes as octal escapes.
 // Upstream stripped the quotes but left the escapes ENCODED, so a file named
 // back\slash.txt rendered as back\\slash.txt and café.txt as caf\303\251.txt.
@@ -231,7 +231,7 @@ function unquoteGitPath(inner: string): string {
 /** Remove Git's outer quotes from one path-like metadata value. */
 function stripGitPathQuotes(path: string) {
   const inner = path.match(/^"((?:\\.|[^"\\])*)"$/)?.[1];
-  // CHUNK: decode the escapes, not just the quotes (see unquoteGitPath).
+  // STAGE: decode the escapes, not just the quotes (see unquoteGitPath).
   return inner !== undefined ? unquoteGitPath(inner) : path;
 }
 
@@ -325,7 +325,7 @@ function rewriteUnifiedFileLine(
 ) {
   const path = line.slice(marker.length);
   const quotedPath = path.match(/^"((?:\\.|[^"\\])*)"(.*)$/);
-  // CHUNK: decode the escapes, not just the quotes (see unquoteGitPath).
+  // STAGE: decode the escapes, not just the quotes (see unquoteGitPath).
   const pathName = quotedPath?.[1] !== undefined ? unquoteGitPath(quotedPath[1]) : path;
   const suffix = quotedPath?.[2] ?? "";
 

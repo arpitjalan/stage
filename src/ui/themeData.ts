@@ -1,5 +1,5 @@
 // Theme data tables copied from hunk (https://github.com/modem-dev/hunk, MIT license),
-// src/ui/lib/shikiThemes.ts, so chunk's chrome palette matches hunk's diff rendering
+// src/ui/lib/shikiThemes.ts, so stage's chrome palette matches hunk's diff rendering
 // for every bundled theme id that hunkdiff/opentui accepts.
 
 export const BUNDLED_SHIKI_THEME_IDS = [

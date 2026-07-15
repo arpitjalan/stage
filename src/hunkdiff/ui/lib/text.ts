@@ -1,5 +1,5 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
-// CHUNK: Bun.stringWidth replaces the stringWidth npm package (same call shape: string in, cell width out)
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
+// STAGE: Bun.stringWidth replaces the stringWidth npm package (same call shape: string in, cell width out)
 const stringWidth = (text: string) => Bun.stringWidth(text);
 import { sanitizeTerminalLine } from "../../lib/terminalText";
 

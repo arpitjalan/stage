@@ -24,7 +24,7 @@ let restoreConfigHome: () => void;
 
 // The tree toggle persists config; keep it out of the real ~/.config.
 beforeEach(() => {
-  restoreConfigHome = claimTempConfigHome("chunk-fileview-");
+  restoreConfigHome = claimTempConfigHome("stage-fileview-");
 });
 
 afterEach(() => {

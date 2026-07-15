@@ -56,7 +56,7 @@ function worktreeContent(file: string) {
 }
 
 beforeEach(async () => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-patch-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-patch-test-"));
   await git(["init", "-q", "-b", "main"]);
   await git(["config", "user.email", "test@example.com"]);
   await git(["config", "user.name", "Test"]);

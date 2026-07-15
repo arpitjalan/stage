@@ -1,4 +1,4 @@
-// Geometry/mapping between chunk's staging cursor (PatchRow indexes from
+// Geometry/mapping between stage's staging cursor (PatchRow indexes from
 // buildPatchRows) and the vendored diff renderer's stack rows. One module
 // consumed by BOTH useStagingController (wrap-aware page strides) and
 // StagingPane (rendering + scroll-follow) so the two sides can never derive
@@ -7,7 +7,7 @@
 // Alignment invariant (golden-tested in src/hunkdiff/stagingRowMap.test.ts,
 // fuzz-tested in src/core/patch.fuzz.test.ts): for a file built from the same
 // patch text, buildStackRows minus its `collapsed` gap rows aligns 1:1 with
-// chunk's buildPatchRows — hunk ↔ hunk-header, line ↔ stack-line, same order.
+// stage's buildPatchRows — hunk ↔ hunk-header, line ↔ stack-line, same order.
 // Collapsed rows are pure gap markers that only ever sit immediately before a
 // hunk-header, so skipping them can never desynchronize the line mapping.
 
@@ -24,7 +24,7 @@ import {
   type InternalDiffFile,
 } from "../../hunkdiff/opentui";
 
-/** One row's visual placement, indexed 1:1 with chunk's PatchRow list. */
+/** One row's visual placement, indexed 1:1 with stage's PatchRow list. */
 export interface StagingRowBounds {
   top: number;
   height: number;
@@ -72,7 +72,7 @@ export function stagingLineNumberDigits(file: HunkDiffFile) {
   return String(findMaxLineNumber(stagingInternalFile(file))).length;
 }
 
-// The renderer's stack-cell kinds, keyed by chunk's PatchRow line kinds.
+// The renderer's stack-cell kinds, keyed by stage's PatchRow line kinds.
 const STACK_KIND: Record<string, string> = {
   context: "context",
   add: "addition",
@@ -118,7 +118,7 @@ export function stagingAlignmentError(
 }
 
 /**
- * Per-row {top, height} aligned 1:1 with chunk's PatchRow indexes. Heights come
+ * Per-row {top, height} aligned 1:1 with stage's PatchRow indexes. Heights come
  * from the renderer's measured geometry; tops are prefix sums over the FILTERED
  * sequence, because the staging editor does not render collapsed gap rows.
  *

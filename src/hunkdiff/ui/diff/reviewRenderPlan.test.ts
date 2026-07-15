@@ -1,5 +1,5 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
-// CHUNK: inline agent-note test cases excised (agent notes feature removed); the hunk-anchor test remains
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
+// STAGE: inline agent-note test cases excised (agent notes feature removed); the hunk-anchor test remains
 import { describe, expect, test } from "bun:test";
 import { parseDiffFromFile } from "@pierre/diffs";
 import type { DiffFile } from "../../core/types";
@@ -47,7 +47,7 @@ function createDiffFile(id: string, path: string, before: string, after: string)
     language: "typescript",
     stats: { additions, deletions },
     metadata,
-    // CHUNK: agent field excised from DiffFile (agent notes feature removed)
+    // STAGE: agent field excised from DiffFile (agent notes feature removed)
   };
 }
 

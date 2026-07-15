@@ -1,7 +1,7 @@
 import { Component, type ReactNode } from "react";
 import { fitText } from "../../lib/text";
 import { bindingDisplayById } from "../keys";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 
 /**
  * Contains one pane's render/effect errors so a buggy subtree degrades to an
@@ -25,7 +25,7 @@ export class PaneErrorBoundary extends Component<
   {
     /** Names the crashed pane in the fallback ("Sidebar crashed"). */
     label: string;
-    theme: ChunkTheme;
+    theme: StageTheme;
     width: number;
     /** Any change (Object.is) clears the error and retries the children. */
     resetKey: unknown;

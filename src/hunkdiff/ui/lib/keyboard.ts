@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { KeyEvent } from "@opentui/core";
 
 const CTRL_S = "\u0013";

@@ -9,7 +9,7 @@ let root: string;
 let dispose: (() => void) | null = null;
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-watcher-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-watcher-test-"));
   execSync("git init -q", { cwd: root });
 });
 

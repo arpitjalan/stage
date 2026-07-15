@@ -11,9 +11,9 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
 import { act, useEffect, useState } from "react";
 import { PaneErrorBoundary } from "../src/ui/components/ErrorBoundary";
-import { resolveChunkTheme } from "../src/ui/theme";
+import { resolveStageTheme } from "../src/ui/theme";
 
-const theme = resolveChunkTheme("github-dark-default");
+const theme = resolveStageTheme("github-dark-default");
 
 // React reports boundary-caught errors via console.error; that log is the
 // expected outcome here, not a defect signal.

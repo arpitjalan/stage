@@ -9,7 +9,7 @@ import {
   type SettingsRow,
   type SettingsTab,
 } from "../controllers/useSettings";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 import { ModalFrame, modalTextWidth } from "./Modals";
 
 // 78: the widest footer (theme tab, L/D hint, kept filter) must fit on one
@@ -40,7 +40,7 @@ function TabBar({
   onEditConfig,
 }: {
   active: SettingsTab;
-  theme: ChunkTheme;
+  theme: StageTheme;
   onSelectTab: (tab: SettingsTab) => void;
   onEditConfig: () => void;
 }) {
@@ -78,7 +78,7 @@ function TabBar({
   );
 }
 
-function FooterHints({ hints, theme }: { hints: [string, string][]; theme: ChunkTheme }) {
+function FooterHints({ hints, theme }: { hints: [string, string][]; theme: StageTheme }) {
   return (
     <text>
       {hints.map(([key, label], index) => (
@@ -144,7 +144,7 @@ export function SettingsModal({
   autoDark?: string;
   terminalHeight: number;
   terminalWidth: number;
-  theme: ChunkTheme;
+  theme: StageTheme;
   onClose: () => void;
   onSelectTab: (tab: SettingsTab) => void;
   onRowClick: (index: number) => void;

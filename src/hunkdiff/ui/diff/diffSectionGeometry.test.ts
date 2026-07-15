@@ -1,7 +1,7 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
-// CHUNK: inline agent-note test cases excised and call sites updated for the removed
-// CHUNK: visibleAgentNotes/reserveAddNoteColumn parameters (agent notes feature removed);
-// CHUNK: helper import path adjusted for the vendored tree
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
+// STAGE: inline agent-note test cases excised and call sites updated for the removed
+// STAGE: visibleAgentNotes/reserveAddNoteColumn parameters (agent notes feature removed);
+// STAGE: helper import path adjusted for the vendored tree
 import { describe, expect, test } from "bun:test";
 import { measureDiffSectionGeometry } from "./diffSectionGeometry";
 import { resolveTheme } from "../themes";
@@ -233,8 +233,8 @@ describe("measureDiffSectionGeometry", () => {
     expect(wrappedGeometry.bodyHeight).toBe(nowrapGeometry.bodyHeight + 1);
   });
 
-  // CHUNK: originally exercised note-aware geometry; the same-length source fingerprint
-  // CHUNK: invalidation it guards is note-independent, so the test survives without notes
+  // STAGE: originally exercised note-aware geometry; the same-length source fingerprint
+  // STAGE: invalidation it guards is note-independent, so the test survives without notes
   test("same-length source edits invalidate expanded geometry", () => {
     const beforeLines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`);
     const afterLines = [...beforeLines];

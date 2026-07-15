@@ -20,7 +20,7 @@ let harness: AppHarness | null = null;
 let restoreConfigHome: () => void;
 
 beforeEach(() => {
-  restoreConfigHome = claimTempConfigHome("chunk-tree-");
+  restoreConfigHome = claimTempConfigHome("stage-tree-");
 });
 
 afterEach(() => {

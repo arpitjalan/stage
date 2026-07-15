@@ -1,6 +1,6 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { type FileDiffMetadata } from "@pierre/diffs";
-// CHUNK: findAgentFileContext import excised (core/agent.ts not vendored)
+// STAGE: findAgentFileContext import excised (core/agent.ts not vendored)
 import { patchLooksBinary } from "./binary";
 import { getFiletypeFromFileName } from "./fileLanguage";
 import { normalizeDiffMetadataPaths, normalizeDiffPath } from "./diffPaths";
@@ -49,7 +49,7 @@ export function buildDiffFile(
   patch: string,
   index: number,
   sourcePrefix: string,
-  // CHUNK: agentContext parameter excised (agent notes feature removed)
+  // STAGE: agentContext parameter excised (agent notes feature removed)
   {
     isUntracked,
     previousPath,
@@ -82,7 +82,7 @@ export function buildDiffFile(
     stats: stats ?? countDiffStats(normalizedMetadata),
     metadata: normalizedMetadata,
     lineMoveKinds,
-    // CHUNK: agent field excised (agent notes feature removed)
+    // STAGE: agent field excised (agent notes feature removed)
     isUntracked,
     isBinary: resolvedIsBinary,
     isTooLarge,

@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { DiffFile } from "../../../core/types";
 import { fileLabelParts } from "../../lib/files";
 import { fitText } from "../../lib/text";

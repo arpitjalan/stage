@@ -4,7 +4,7 @@ import type { Commit } from "../../core/types";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
 import { useScrollRowIntoView } from "../lib/scroll";
 import { PaneShell } from "./PaneShell";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 
 /** Log-row cells outside the subject: selection marker + hash gap + date gap + margin. */
 const LOG_ROW_CHROME_W = 4;
@@ -20,7 +20,7 @@ const LogRow = memo(function LogRow({
   commit: Commit;
   contentWidth: number;
   selected: boolean;
-  theme: ChunkTheme;
+  theme: StageTheme;
 }) {
   // Cell measurement, not .length — width math must not assume ASCII (the
   // rest of the codebase measures via measureTextWidth for the same reason).
@@ -74,7 +74,7 @@ function LogPaneComponent({
   cursor: number;
   focused: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
-  theme: ChunkTheme;
+  theme: StageTheme;
   title: string;
   width: number;
   onFocus: () => void;

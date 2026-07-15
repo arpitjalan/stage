@@ -1,5 +1,5 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
-// CHUNK: inline-note and note-guide test fixtures/assertions excised (agent notes feature removed)
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
+// STAGE: inline-note and note-guide test fixtures/assertions excised (agent notes feature removed)
 import { describe, expect, test } from "bun:test";
 import { reviewRowId } from "../lib/ids";
 import type { PlannedReviewRow } from "./reviewRenderPlan";

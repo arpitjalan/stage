@@ -1,6 +1,6 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
-// CHUNK: createGitFileSourceFetcher tests excised — core/vcs/gitSource.ts is not part of the
-// CHUNK: vendored diff renderer; only the createFileSourceFetcher (fs/none) tests remain
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
+// STAGE: createGitFileSourceFetcher tests excised — core/vcs/gitSource.ts is not part of the
+// STAGE: vendored diff renderer; only the createFileSourceFetcher (fs/none) tests remain
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,7 +74,7 @@ describe("createFileSourceFetcher", () => {
       { maxSourceBytes: 5 },
     );
 
-    // CHUNK: restructured from `await expect(...).rejects` to satisfy chunk lint (await-thenable)
+    // STAGE: restructured from `await expect(...).rejects` to satisfy stage lint (await-thenable)
     let thrown: unknown = null;
     try {
       await fetcher.getFullText("old");

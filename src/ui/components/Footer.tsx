@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { fitText } from "../../lib/text";
 import type { KeyHint } from "../keys";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 
 const SEPARATOR = "  ·  ";
 
@@ -18,7 +18,7 @@ export function Footer({
 }: {
   hints: KeyHint[];
   notice?: string;
-  theme: ChunkTheme;
+  theme: StageTheme;
   width: number;
 }) {
   const budget = Math.max(4, width - 2);

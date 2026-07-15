@@ -1,5 +1,5 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
-// CHUNK: moved from the repo-level test/helpers/ into the vendored tree; import paths adjusted
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
+// STAGE: moved from the repo-level test/helpers/ into the vendored tree; import paths adjusted
 import { parseDiffFromFile } from "@pierre/diffs";
 import type { FileSourceFetcher, FileSourceSide } from "../../core/fileSource";
 import type { DiffFile } from "../../core/types";
@@ -24,7 +24,7 @@ export function lines(...values: string[]) {
   return `${values.join("\n")}\n`;
 }
 
-// CHUNK: createTestAgentFileContext and the `agent` option excised (agent notes feature removed)
+// STAGE: createTestAgentFileContext and the `agent` option excised (agent notes feature removed)
 export function createTestDiffFile({
   after = "const alpha = 10;\nconst beta = 2;\nconst gamma = 30;\nconst stable = true;\n",
   before = "const alpha = 1;\nconst beta = 2;\nconst gamma = 3;\nconst stable = true;\n",

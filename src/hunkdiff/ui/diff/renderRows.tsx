@@ -1,5 +1,5 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; substantially rewritten
-// by chunk: agent notes, add-note affordances, and copy-selection highlighting excised throughout;
+// by stage: agent notes, add-note affordances, and copy-selection highlighting excised throughout;
 // staging cursor/range rendering and the file-view gutter added. Inline change markers are not
 // maintained in this file — diff against upstream @059dd13 for exact provenance.
 import { memo, type ReactNode } from "react";

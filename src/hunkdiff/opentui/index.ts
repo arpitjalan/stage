@@ -1,7 +1,7 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 export { parseDiffFromFile, parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
 export { HUNK_DIFF_THEME_NAMES, type HunkDiffThemeName } from "./themes";
-// CHUNK: expose theme resolution so the host app can pass modified theme
+// STAGE: expose theme resolution so the host app can pass modified theme
 // objects (transparent surfaces) through the components' theme prop.
 export { resolveTheme, withTransparentSurfaces } from "../ui/themes";
 export type { AppTheme } from "../ui/themes/types";
@@ -10,11 +10,11 @@ export { HunkDiffFileHeader } from "./HunkDiffFileHeader";
 export { HunkDiffView } from "./HunkDiffView";
 export { HunkFileNav } from "./HunkFileNav";
 export { HunkReviewStream } from "./HunkReviewStream";
-// CHUNK: row-windowing surface (stream offsets for the shell's scroll math).
+// STAGE: row-windowing surface (stream offsets for the shell's scroll math).
 export { measureReviewStreamGeometry } from "./streamGeometry";
 export type { DiffViewportBounds } from "./types";
 export { countHunkDiffStats, createHunkDiffFile, createHunkDiffFilesFromPatch } from "./model";
-// CHUNK: staging surface — chunk's staging editor renders through the row primitives
+// STAGE: staging surface — stage's staging editor renders through the row primitives
 // directly (cursor on our own PatchRow model), so the pieces below are public here.
 export { toInternalDiffFile } from "./model";
 export { DiffRowView } from "../ui/diff/renderRows";

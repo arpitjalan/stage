@@ -1,6 +1,6 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
-// CHUNK: inline agent-note planning excised (agentAnnotations import, VisibleAgentNote placements,
-// CHUNK: the "inline-note" PlannedReviewRow variant, noteGuideSide, and annotation matching helpers)
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
+// STAGE: inline agent-note planning excised (agentAnnotations import, VisibleAgentNote placements,
+// STAGE: the "inline-note" PlannedReviewRow variant, noteGuideSide, and annotation matching helpers)
 import { diffHunkId } from "../lib/ids";
 import type { DiffRow } from "./pierre";
 

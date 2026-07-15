@@ -9,7 +9,7 @@ let root: string;
 const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-status-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-status-test-"));
   git("init -q -b main");
   git("config user.email t@t");
   git("config user.name t");

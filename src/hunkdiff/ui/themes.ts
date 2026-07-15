@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { ThemeMode } from "@opentui/core";
 import type { CustomThemeConfig } from "../core/types";
 import { blendHex, contrastRatio, relativeLuminance } from "./lib/color";
@@ -318,14 +318,14 @@ export function availableThemes(customTheme?: CustomThemeConfig): AppTheme[] {
 
 /** Resolve a named theme, including terminal-background auto mode and custom themes. */
 export function resolveTheme(
-  // CHUNK: also accept a pre-resolved AppTheme so callers can pass modified
+  // STAGE: also accept a pre-resolved AppTheme so callers can pass modified
   // themes (e.g. withTransparentSurfaces) straight through component props.
   requested: string | AppTheme | undefined,
   themeMode: ThemeMode | null,
   customTheme?: CustomThemeConfig,
 ) {
   if (typeof requested === "object" && requested !== null) {
-    return requested; // CHUNK: object pass-through
+    return requested; // STAGE: object pass-through
   }
   if (requested === "auto") {
     return fallbackTheme(themeMode);

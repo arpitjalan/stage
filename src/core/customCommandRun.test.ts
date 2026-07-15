@@ -14,7 +14,7 @@ import { runCustomShellCommand } from "./mutations";
 let root: string;
 
 beforeEach(async () => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-cc-run-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-cc-run-"));
   await runGit(["init", "-q", "-b", "main"], { cwd: root });
   await runGit(["config", "user.email", "t@e.com"], { cwd: root });
   await runGit(["config", "user.name", "T"], { cwd: root });

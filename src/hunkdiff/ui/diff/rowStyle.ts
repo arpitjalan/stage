@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { AppTheme } from "../themes";
 import { blendHex } from "../lib/color";
 import type { SplitLineCell, StackLineCell } from "./pierre";
@@ -113,7 +113,7 @@ export function stackCellPalette(
   kind: StackLineCell["kind"],
   theme: AppTheme,
   moveKind?: StackLineCell["moveKind"],
-  // CHUNK: hint cells render PLAIN row backgrounds — the gutter sign is the
+  // STAGE: hint cells render PLAIN row backgrounds — the gutter sign is the
   // whole signal (▎ added/modified, ◂ deletion point), VS Code editor style.
   hint?: StackLineCell["hint"],
 ) {
@@ -174,7 +174,7 @@ export function stackGutterText(
     return `${cell.sign} `;
   }
 
-  // CHUNK: file views use a single editor-style gutter — the file's own
+  // STAGE: file views use a single editor-style gutter — the file's own
   // (new-side) numbers; rows without one (deletions in the in-place style,
   // no-newline markers) get a blank cell.
   if (cell.singleGutter) {
@@ -186,7 +186,7 @@ export function stackGutterText(
   return `${oldNumber} ${newNumber} ${cell.sign}`;
 }
 
-/** CHUNK: where the one-char sign sits inside the stack gutter text, so the
+/** STAGE: where the one-char sign sits inside the stack gutter text, so the
  *  renderer can color it with palette.signColor separately from the numbers
  *  (hint cells have plain backgrounds — the sign color IS the signal). */
 export function stackGutterSignIndex(

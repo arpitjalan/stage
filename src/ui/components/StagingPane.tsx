@@ -20,7 +20,7 @@ import {
   stagingViewWidth,
 } from "../lib/stagingView";
 import { PaneShell } from "./PaneShell";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 
 /** Rows kept mounted beyond the staging viewport (cursor jumps land ready). */
 const STAGING_OVERSCAN_ROWS = 40;
@@ -50,7 +50,7 @@ export function StagingPane({
   wrap: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   side: "unstaged" | "staged";
-  theme: ChunkTheme;
+  theme: StageTheme;
   diffTheme: AppTheme;
   width: number;
 }) {
@@ -108,7 +108,7 @@ function StagingView({
   rowCount: number;
   wrap: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
-  theme: ChunkTheme;
+  theme: StageTheme;
   diffTheme: AppTheme;
   width: number;
 }) {

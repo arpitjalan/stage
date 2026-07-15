@@ -1,6 +1,6 @@
-# chunk
+# stage
 
-**A lazygit-style git TUI with review-grade diffs.** chunk puts lazygit's daily
+**A lazygit-style git TUI with review-grade diffs.** stage puts lazygit's daily
 workflow — staging, committing, branching, history editing — behind
 [hunk](https://github.com/modem-dev/hunk)'s diff renderer, so every diff you act on is
 syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
@@ -70,7 +70,7 @@ Press `?` in the app for the always-current reference. Highlights:
 
 ## Configuration
 
-`~/.config/chunk/config.json`:
+`~/.config/stage/config.json`:
 
 ```json
 {
@@ -124,7 +124,7 @@ to unbind. (`<c-i>`/`<c-m>`/`<c-h>`/`<c-j>` are rejected — terminals deliver
 those as tab/enter/backspace/linefeed, so such a binding could never fire.)
 The binding ids are the left column of the help modal's source table
 (`src/ui/keys.ts`) — `files.stage`, `branches.checkout`, `commits.reword`, and so
-on. The footer and `?` help always show the effective keys, and chunk refuses to
+on. The footer and `?` help always show the effective keys, and stage refuses to
 start (with a precise error) rather than run with a key config it can't parse.
 Modal-local keys (`y`/`n` confirms, `esc`, `ctrl+c`) are deliberately fixed.
 
@@ -140,7 +140,7 @@ src/lib    color math and terminal-cell text helpers
 ```
 
 Diff rendering is hunk's, vendored into `src/hunkdiff` (MIT, attribution in
-file headers) so chunk can extend it — first use: full background transparency.
+file headers) so stage can extend it — first use: full background transparency.
 Everything that *mutates* a repo shells out to the git binary through one serialized
 queue; partial staging works by building minimal unified diffs and piping them to
 `git apply --cached [--reverse]`.

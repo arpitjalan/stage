@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { describe, expect, test } from "bun:test";
 import { sanitizeTerminalSpans, sanitizeTerminalText } from "./terminalText";
 
@@ -20,7 +20,7 @@ function expectNoUnsafeTerminalControls(text: string) {
   expect(text).not.toContain("\x0b");
   expect(text).not.toContain("\x0c");
   expect(text).not.toContain("\x0d");
-  // CHUNK: chunk lint runs no-control-regex; the assertion is that control chars were stripped
+  // STAGE: stage lint runs no-control-regex; the assertion is that control chars were stripped
   // oxlint-disable-next-line no-control-regex
   expect(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text)).toBe(false);
 }

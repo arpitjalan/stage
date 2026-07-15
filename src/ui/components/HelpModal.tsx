@@ -10,7 +10,7 @@ import {
 import type { CompiledCommand } from "../customCommands";
 import { fitText, padText } from "../../lib/text";
 import { scrollboxChrome } from "../lib/scroll";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 import { ModalFrame } from "./Modals";
 
 // Rendered straight from the LIVE dispatch table (config overrides mutate it
@@ -53,7 +53,7 @@ export function HelpModal({
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   terminalHeight: number;
   terminalWidth: number;
-  theme: ChunkTheme;
+  theme: StageTheme;
   customCommands: CompiledCommand[];
   onClose: () => void;
 }) {
@@ -82,7 +82,7 @@ export function HelpModal({
     >
       <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
         <text fg={theme.text}>
-          {padText("chunk — keyboard reference", Math.max(1, textWidth - 6))}
+          {padText("stage — keyboard reference", Math.max(1, textWidth - 6))}
         </text>
         <text fg={theme.muted}>[Esc]</text>
       </box>

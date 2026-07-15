@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 /** Build the stable DOM-like id used for sidebar file rows. */
 export function fileRowId(fileId: string) {
   return `file-row:${fileId}`;

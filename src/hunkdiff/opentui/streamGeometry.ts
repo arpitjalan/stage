@@ -1,4 +1,4 @@
-// CHUNK: chunk-authored companion to HunkReviewStream — the row-windowed
+// STAGE: stage-authored companion to HunkReviewStream — the row-windowed
 // stream and its callers must agree on every section's position, so the
 // arithmetic lives in exactly one place. Geometry calls hit the shared
 // measure cache, making repeated calls per render cheap.
@@ -25,7 +25,7 @@ export interface StreamGeometry {
 
 export interface StreamGeometryOptions {
   layout?: HunkDiffLayout;
-  /** CHUNK: chunk's file-view presentation (changes row heights). */
+  /** STAGE: stage's file-view presentation (changes row heights). */
   fileViewStyle?: FileViewStyle;
   width: number;
   theme?: HunkDiffThemeName | AppTheme;

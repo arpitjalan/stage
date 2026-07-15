@@ -23,7 +23,7 @@ let savedVisual: string | undefined;
 let savedEditor: string | undefined;
 
 beforeEach(() => {
-  restoreConfigHome = claimTempConfigHome("chunk-editor-");
+  restoreConfigHome = claimTempConfigHome("stage-editor-");
   savedVisual = process.env.VISUAL;
   savedEditor = process.env.EDITOR;
   delete process.env.VISUAL; // VISUAL outranks EDITOR — tests pin EDITOR

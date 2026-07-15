@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { memo } from "react";
 import { fileRowId } from "../../lib/ids";
 import { sidebarEntryStats, type FileGroupEntry, type FileListEntry } from "../../lib/files";
@@ -122,7 +122,7 @@ export const FileListItem = memo(function FileListItem({
                 style={{ height: 1, flexDirection: "row", backgroundColor: rowBackground }}
               >
                 {index > 0 && <text fg={selected ? theme.text : theme.muted}> </text>}
-                {/* CHUNK: agent-comment badge color branch excised (agent notes feature removed) */}
+                {/* STAGE: agent-comment badge color branch excised (agent notes feature removed) */}
                 <text fg={stat.kind === "addition" ? theme.badgeAdded : theme.badgeRemoved}>
                   {stat.text}
                 </text>

@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import {
   cleanLastNewline,
   getHighlighterOptions,
@@ -128,7 +128,7 @@ export interface StackLineCell {
   newLineNumber?: number;
   moveKind?: DiffLineMoveKind;
   spans: RenderSpan[];
-  // CHUNK: file-view presentation, stamped by buildStackRows so every
+  // STAGE: file-view presentation, stamped by buildStackRows so every
   // render/measure site derives the mode from the CELL instead of threading
   // a prop through each layer.
   /** Single editor-style gutter: new-side line number only. */
@@ -903,7 +903,7 @@ export function buildSplitRows(
 }
 
 /** Expand Pierre metadata into the flat stack-view row stream consumed by the renderer. */
-// CHUNK: file-view presentation styles (chunk's v-cycle). Both use the
+// STAGE: file-view presentation styles (stage's v-cycle). Both use the
 // single editor-style gutter; "hints" additionally REWRITES the row stream:
 // deletion rows disappear and gutter decorations mark the changes, VS Code
 // editor style. Living inside the builder keeps render and geometry in
@@ -911,7 +911,7 @@ export function buildSplitRows(
 export type FileViewStyle = "hints" | "inplace";
 
 /**
- * CHUNK: the hints transform. Deletion rows are dropped; within each change
+ * STAGE: the hints transform. Deletion rows are dropped; within each change
  * segment additions PAIRED with dropped deletions mark "modified" (a change
  * in place), excess additions mark "added", and a deletion run with no
  * paired additions puts a "deleted-above" wedge on the next surviving line
@@ -972,7 +972,7 @@ export function buildStackRows(
   file: DiffFile,
   highlighted: HighlightedDiffCode | null,
   theme: AppTheme,
-  // CHUNK: see FileViewStyle above.
+  // STAGE: see FileViewStyle above.
   fileViewStyle?: FileViewStyle,
 ): DiffRow[] {
   const rows: DiffRow[] = [];
@@ -1088,7 +1088,7 @@ export function buildStackRows(
     });
   }
 
-  // CHUNK: file-view presentation — stamp the single gutter on every cell
+  // STAGE: file-view presentation — stamp the single gutter on every cell
   // (render/measure sites read the CELL), then apply the hints rewrite.
   if (fileViewStyle) {
     const stamped = rows.map((row) =>

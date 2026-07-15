@@ -15,7 +15,7 @@ import { useScrollViewport } from "../lib/scrollViewport";
 import { resolveRowBounds, resolveRows } from "../lib/resolveView";
 import { stagingInternalFile, stagingLineNumberDigits, stagingViewWidth } from "../lib/stagingView";
 import { PaneShell } from "./PaneShell";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 
 /** Rows kept mounted beyond the viewport (block jumps land ready). */
 const RESOLVE_OVERSCAN_ROWS = 40;
@@ -50,7 +50,7 @@ export function ResolvePane({
   theirsLabel: string;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   wrap: boolean;
-  theme: ChunkTheme;
+  theme: StageTheme;
   diffTheme: AppTheme;
   width: number;
 }) {
@@ -121,7 +121,7 @@ function ResolveView({
   side: "ours" | "theirs";
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   wrap: boolean;
-  theme: ChunkTheme;
+  theme: StageTheme;
   diffTheme: AppTheme;
   width: number;
 }) {

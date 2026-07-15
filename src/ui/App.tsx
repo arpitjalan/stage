@@ -122,7 +122,7 @@ import {
   resolveDiffTheme,
   withTransparentSurfaces,
   type AutoThemePair,
-  type ChunkTheme,
+  type StageTheme,
 } from "./theme";
 
 // Settings modal-local cycle keys, fixed by design (like confirm y/n).
@@ -191,7 +191,7 @@ export function App({
 }: {
   repo: RepoInfo;
   /** Resolved startup theme; the settings modal can switch it live. */
-  theme: ChunkTheme;
+  theme: StageTheme;
   /** The picked selection when it isn't the resolved id — i.e. "auto". */
   initialThemeSelection?: string;
   /** Config themeLight/themeDark targets for the auto selection. */
@@ -245,7 +245,7 @@ export function App({
 
   const [mainContent, setMainContent] = useState<MainContent>({
     kind: "empty",
-    title: "chunk",
+    title: "stage",
     message: "loading repository…",
   });
   // Cursor inside the branch-log main view (cherry-pick target). See
@@ -1769,7 +1769,7 @@ export function App({
     "global.quit": (key) => {
       // ctrl+c is the force path and always quits immediately, like lazygit.
       if (confirmOnQuit && !key.ctrl) {
-        ctx.confirm("Quit chunk?", "Exit and return to the shell.", () => onQuit());
+        ctx.confirm("Quit stage?", "Exit and return to the shell.", () => onQuit());
       } else {
         onQuit();
       }

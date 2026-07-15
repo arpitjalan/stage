@@ -1,6 +1,6 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { LayoutMode } from "../../core/types";
-// CHUNK: inline-note height helper import excised (agent notes feature removed)
+// STAGE: inline-note height helper import excised (agent notes feature removed)
 import type { SectionGeometry, VerticalBounds } from "../lib/diffSpatial";
 import { reviewRowId } from "../lib/ids";
 import type { PlannedReviewRow } from "./reviewRenderPlan";
@@ -27,7 +27,7 @@ export type PlannedSectionGeometry = SectionGeometry<PlannedHunkBounds>;
 
 /** Return whether this planned row should count toward a hunk's own visible extent. */
 export function plannedReviewRowContributesToHunkBounds(row: PlannedReviewRow) {
-  // CHUNK: inline-note early return excised (agent notes feature removed)
+  // STAGE: inline-note early return excised (agent notes feature removed)
   // Collapsed gap rows sit outside hunk bodies, so they affect total section height but not a
   // hunk's own visible extent. Expanded rows share that property: they fill a gap, not a hunk.
   if (row.row.type === "collapsed") {
@@ -47,10 +47,10 @@ export function plannedReviewRowContributesToHunkBounds(row: PlannedReviewRow) {
 /** Measure how many terminal rows one planned review row will occupy once rendered. */
 export function plannedReviewRowHeight(
   row: PlannedReviewRow,
-  // CHUNK: layout/width only fed the excised inline-note measurement; kept in the options type
+  // STAGE: layout/width only fed the excised inline-note measurement; kept in the options type
   { showHunkHeaders }: PlannedReviewRowLayoutOptions,
 ) {
-  // CHUNK: inline-note height branch excised (agent notes feature removed)
+  // STAGE: inline-note height branch excised (agent notes feature removed)
   if (row.row.type === "hunk-header") {
     return showHunkHeaders ? 1 : 0;
   }

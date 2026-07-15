@@ -1,5 +1,5 @@
 /**
- * Non-interactive interactive-rebase: chunk computes the todo list itself and
+ * Non-interactive interactive-rebase: stage computes the todo list itself and
  * injects it through GIT_SEQUENCE_EDITOR (the same trick lazygit uses). The
  * "editor" is `cp <our-todo-file>` — git invokes it as `<editor> <todo-path>`,
  * so cp overwrites git's generated todo with ours. GIT_EDITOR is either `true`
@@ -191,7 +191,7 @@ export interface InteractivePlan {
 }
 
 /** Message-file directory name under the git dir. */
-const REBASE_MSG_DIR = "chunk-rebase-msgs";
+const REBASE_MSG_DIR = "stage-rebase-msgs";
 
 /** One commit as the plan editor shows it. */
 export interface PlanCommit {
@@ -341,7 +341,7 @@ export async function runInteractivePlan(root: string, plan: InteractivePlan): P
   }
 
   const todo = renderInteractiveTodo(plan.steps, (index) => path.join(msgDir, `msg-${index}`));
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "chunk-rebase-"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "stage-rebase-"));
   const todoPath = path.join(dir, "todo");
   await fs.writeFile(todoPath, todo);
   try {
@@ -380,7 +380,7 @@ export async function runTodoRebase(
   plan: RebasePlan,
   options: { message?: string } = {},
 ): Promise<GitResult> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "chunk-rebase-"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "stage-rebase-"));
   const todoPath = path.join(dir, "todo");
   await fs.writeFile(todoPath, plan.todo);
 

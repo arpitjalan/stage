@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { parsePatchFiles } from "@pierre/diffs";
 import { patchLooksBinary } from "../core/binary";
 import { normalizeDiffMetadataPaths, normalizeDiffPath } from "../core/diffPaths";
@@ -46,7 +46,7 @@ export function toInternalDiffFile(diff: HunkDiffFileInput): DiffFile {
   const patch = normalized.patch ?? "";
 
   return {
-    // CHUNK: agent field excised from DiffFile (agent notes feature removed)
+    // STAGE: agent field excised from DiffFile (agent notes feature removed)
     id: normalized.id,
     isBinary: normalized.isBinary ?? patchLooksBinary(patch),
     isTooLarge: normalized.isTooLarge,

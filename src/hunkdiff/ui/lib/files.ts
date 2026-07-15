@@ -1,5 +1,5 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; substantially rewritten
-// by chunk: every agent-notes field, badge, and merge helper is excised. Inline change markers are
+// by stage: every agent-notes field, badge, and merge helper is excised. Inline change markers are
 // not maintained in this file — diff against upstream @059dd13 for exact provenance.
 import { basename, dirname } from "node:path/posix";
 import type { FileDiffMetadata } from "@pierre/diffs";

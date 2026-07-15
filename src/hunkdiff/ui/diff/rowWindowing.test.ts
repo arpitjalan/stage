@@ -1,16 +1,16 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { describe, expect, test } from "bun:test";
 import type { DiffSectionGeometry } from "./diffSectionGeometry";
 import { resolveVisiblePlannedRowWindow } from "./rowWindowing";
 
 /** Build one minimal planned row for row-window slicing tests. */
-// CHUNK: the windower is generic now; a bare keyed object stands in.
+// STAGE: the windower is generic now; a bare keyed object stands in.
 function createTestPlannedRow(key: string): { key: string } {
   return { key };
 }
 
 /** Build one geometry object with explicit row bounds for row-window tests. */
-// CHUNK: the windower needs only rowBounds + bodyHeight now (generic Pick).
+// STAGE: the windower needs only rowBounds + bodyHeight now (generic Pick).
 function createTestSectionGeometry(
   rowBounds: Array<{ key: string; top: number; height: number }>,
   bodyHeight: number,

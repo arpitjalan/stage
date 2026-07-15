@@ -36,11 +36,11 @@ jobs:
       - run: bun run lint
       - run: bun test --timeout 15000
       - run: bun run build
-      - run: mv dist/chunk "dist/chunk-${{ matrix.target }}"
+      - run: mv dist/stage "dist/stage-${{ matrix.target }}"
       - uses: actions/upload-artifact@v7
         with:
-          name: chunk-${{ matrix.target }}
-          path: dist/chunk-${{ matrix.target }}
+          name: stage-${{ matrix.target }}
+          path: dist/stage-${{ matrix.target }}
           if-no-files-found: error
 
   publish:
@@ -61,6 +61,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
-            --title "chunk ${GITHUB_REF_NAME}" \
+            --title "stage ${GITHUB_REF_NAME}" \
             --generate-notes \
-            artifacts/chunk-*
+            artifacts/stage-*

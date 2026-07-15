@@ -19,7 +19,7 @@ let restoreConfigHome: () => void;
 
 beforeEach(() => {
   // Toggling wrap persists config; XDG keeps it away from the real ~/.config.
-  restoreConfigHome = claimTempConfigHome("chunk-wrap-");
+  restoreConfigHome = claimTempConfigHome("stage-wrap-");
 });
 
 afterEach(() => {

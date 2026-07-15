@@ -27,7 +27,7 @@ export function openConfigInEditor(): { ok: true } | { ok: false; error: string 
   // not an argv[0]. The path rides as a positional so it needs no quoting.
   let result: ReturnType<typeof Bun.spawnSync>;
   try {
-    result = Bun.spawnSync(["/bin/sh", "-c", `${editor} "$1"`, "chunk-editor", file], {
+    result = Bun.spawnSync(["/bin/sh", "-c", `${editor} "$1"`, "stage-editor", file], {
       stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",

@@ -12,7 +12,7 @@ import path from "node:path";
 import { rewriteWorktreeFile } from "./mutations";
 
 function tempDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "chunk-rewrite-"));
+  return fs.mkdtempSync(path.join(os.tmpdir(), "stage-rewrite-"));
 }
 
 describe("rewriteWorktreeFile", () => {

@@ -1,7 +1,7 @@
-// Terminal-cell text helpers for chunk's chrome (panel rows, footer, modals).
+// Terminal-cell text helpers for stage's chrome (panel rows, footer, modals).
 // Measurement, slicing, and truncation delegate to the vendored renderer's
 // modules — the single source of width truth, so panel math can never drift
-// from diff math. This module adds chunk's single-line policy on top: tabs
+// from diff math. This module adds stage's single-line policy on top: tabs
 // expand to two spaces (panel rows never render real tabs) and control
 // sequences are stripped the way the renderer strips them.
 

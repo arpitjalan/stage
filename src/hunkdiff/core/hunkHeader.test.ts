@@ -1,4 +1,4 @@
-// CHUNK: chunk-authored test for the vendored formatHunkHeader (double-context fix).
+// STAGE: stage-authored test for the vendored formatHunkHeader (double-context fix).
 import { describe, expect, test } from "bun:test";
 import type { Hunk } from "@pierre/diffs";
 import { formatHunkHeader } from "./hunkHeader";

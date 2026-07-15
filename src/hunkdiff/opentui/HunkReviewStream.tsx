@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { useMemo } from "react";
 import { resolveTheme } from "../ui/themes";
 import { HunkDiffBody } from "./HunkDiffBody";
@@ -6,7 +6,7 @@ import { HunkDiffFileHeader } from "./HunkDiffFileHeader";
 import { measureReviewStreamGeometry } from "./streamGeometry";
 import type { HunkDiffFileInput, HunkDiffSelection, HunkReviewStreamProps } from "./types";
 
-// CHUNK: row-windowing tuning. Overscan keeps a margin of mounted rows so
+// STAGE: row-windowing tuning. Overscan keeps a margin of mounted rows so
 // key-repeat scrolling hits ready rows; the highlight prefetch is wider so
 // syntax colors are usually loaded by the time a file scrolls into view.
 const WINDOW_OVERSCAN_ROWS = 30;
@@ -44,7 +44,7 @@ export function HunkReviewStream({
   const resolvedTheme = resolveTheme(theme, null);
   const activeSelection = resolveSelection(files, selection);
 
-  // CHUNK: row windowing — where each section sits within this stream, in
+  // STAGE: row windowing — where each section sits within this stream, in
   // the same units the scrollbox scrolls. Skipped when no viewport is given
   // (small views render whole, exactly the old behavior).
   const streamGeometry = useMemo(
@@ -91,7 +91,7 @@ export function HunkReviewStream({
         const selectedHunkIndex =
           activeSelection?.fileId === file.id ? activeSelection.hunkIndex : -1;
 
-        // CHUNK: translate the scrollbox viewport into this file's
+        // STAGE: translate the scrollbox viewport into this file's
         // body-local interval; a file entirely outside it mounts as pure
         // spacer (the windower returns an empty slice with full spacers).
         const section = streamGeometry?.sections[index];

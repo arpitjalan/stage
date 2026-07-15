@@ -14,7 +14,7 @@ const write = (rel: string, content: string | Buffer) => {
 };
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-blob-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-blob-test-"));
   git("init -q -b main");
   git("config user.email t@t");
   git("config user.name t");

@@ -9,7 +9,7 @@ import {
   SCROLL_SPEED_MAX,
   SIDEBAR_WIDTHS,
   saveConfig,
-  type ChunkConfig,
+  type StageConfig,
   type DiffLayoutMode,
 } from "../../core/config";
 import { allBindingIds, bindingDisplayById } from "../keys";
@@ -19,7 +19,7 @@ import {
   isThemeSelection,
   resolveThemeSelection,
   type AutoThemePair,
-  type ChunkTheme,
+  type StageTheme,
 } from "../theme";
 
 /** The settings modal's sections; tab/[/] cycle through them in this order. */
@@ -92,7 +92,7 @@ function useSettingState<T>(initial: T) {
 }
 
 export interface InitialSettings {
-  theme: ChunkTheme;
+  theme: StageTheme;
   /** What the user PICKED: a theme id, or "auto" (theme above is its resolution). */
   themeSelection: string;
   /** Config-defined themeLight/themeDark targets for the auto selection. */
@@ -190,7 +190,7 @@ export function useSettings(
    * (same fallbacks main.tsx applies at startup). Nothing is saved back:
    * echoing the file into itself would clobber a concurrent hand edit.
    */
-  const applyLoadedConfig = (config: ChunkConfig) => {
+  const applyLoadedConfig = (config: StageConfig) => {
     // No theme key ≠ "reset to default": the session theme may come from the
     // --theme flag or an in-modal commit, neither of which the file records.
     // A file WITH a theme wins (editing it is the explicit gesture).

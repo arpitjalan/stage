@@ -2,7 +2,7 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { memo, useRef, type ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
 import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
-import type { ChunkTheme } from "../theme";
+import type { StageTheme } from "../theme";
 
 /**
  * One side-column panel with hunk's flat chrome: a thin top border and a one-line
@@ -26,7 +26,7 @@ export function Panel({
   hotkey: string | null;
   /** "current/total" marker rendered right-aligned while the panel is focused. */
   position?: string;
-  theme: ChunkTheme;
+  theme: StageTheme;
   title: string;
   width: number;
   height?: number;
@@ -78,7 +78,7 @@ export function SelectableList<T>({
   items: T[];
   selectedIndex: number;
   focused: boolean;
-  theme: ChunkTheme;
+  theme: StageTheme;
   renderItem: (item: T, selected: boolean, index: number) => ReactNode;
   itemKey: (item: T, index: number) => string;
   onSelect: (index: number) => void;
@@ -133,7 +133,7 @@ function ListRowComponent<T>({
   index: number;
   selected: boolean;
   focused: boolean;
-  theme: ChunkTheme;
+  theme: StageTheme;
   renderItem: (item: T, selected: boolean, index: number) => ReactNode;
   onSelect: (index: number) => void;
 }) {
@@ -170,7 +170,7 @@ export function PanelMessage({
   width,
 }: {
   text: string;
-  theme: ChunkTheme;
+  theme: StageTheme;
   width: number;
 }) {
   return (

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_THEME_ID,
-  resolveChunkTheme,
+  resolveStageTheme,
   resolveThemeSelection,
   withTransparentSurfaces,
 } from "./theme";
@@ -22,7 +22,7 @@ describe("resolveThemeSelection", () => {
     const auto = { light: "catppuccin-latte", dark: "catppuccin-mocha" };
     expect(resolveThemeSelection("auto", "light", auto).id).toBe("catppuccin-latte");
     expect(resolveThemeSelection("auto", "dark", auto).id).toBe("catppuccin-mocha");
-    // A typo'd themeLight must land on the LIGHT default — resolveChunkTheme
+    // A typo'd themeLight must land on the LIGHT default — resolveStageTheme
     // alone would send it to the dark one.
     expect(resolveThemeSelection("auto", "light", { light: "no-such-theme" }).id).toBe(
       DEFAULT_LIGHT_THEME_ID,
@@ -35,7 +35,7 @@ describe("resolveThemeSelection", () => {
 
 describe("withTransparentSurfaces", () => {
   test("clears neutral surfaces, keeps everything semantic", () => {
-    const base = resolveChunkTheme("github-dark-default");
+    const base = resolveStageTheme("github-dark-default");
     const transparent = withTransparentSurfaces(base);
 
     expect(transparent.background).toBe("transparent");
@@ -54,7 +54,7 @@ describe("withTransparentSurfaces", () => {
   });
 
   test("the base theme stays pristine (cached objects are shared)", () => {
-    const base = resolveChunkTheme("github-dark-default");
+    const base = resolveStageTheme("github-dark-default");
     withTransparentSurfaces(base);
     expect(base.background).not.toBe("transparent");
     expect(base.panel).not.toBe("transparent");

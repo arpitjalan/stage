@@ -1,6 +1,6 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; substantially rewritten
-// by chunk: stale-while-revalidate across theme switches and the whole-file highlight budget are
-// chunk's. Inline change markers are not maintained in this file — diff against upstream @059dd13
+// by stage: stale-while-revalidate across theme switches and the whole-file highlight budget are
+// stage's. Inline change markers are not maintained in this file — diff against upstream @059dd13
 // for exact provenance.
 import { useLayoutEffect, useState } from "react";
 import type { DiffFile } from "../../core/types";
@@ -14,7 +14,7 @@ import { loadHighlightedDiff, type HighlightedDiffCode } from "./pierre";
  * cache can dominate memory while navigating large changesets. Keep a viewport-local working set
  * instead of retaining every file the user has visited in the current review.
  */
-// raised from 40 — chunk's theme picker previews live while j/k walks
+// raised from 40 — stage's theme picker previews live while j/k walks
 // ~65 themes, and each (theme × file) result is one entry; 40 evicted the
 // start of a full crawl before the user got back to it.
 const MAX_CACHE_ENTRIES = 80;

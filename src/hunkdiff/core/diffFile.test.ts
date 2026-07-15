@@ -1,8 +1,8 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { describe, expect, test } from "bun:test";
 import { parseDiffFromFile, type FileDiffMetadata } from "@pierre/diffs";
 import { buildDiffFile, countDiffStats, createSkippedLargeMetadata } from "./diffFile";
-// CHUNK: buildDiffFile calls below drop the removed agentContext argument
+// STAGE: buildDiffFile calls below drop the removed agentContext argument
 
 /** Parse real Pierre metadata for a small before/after pair. */
 function metadataFor(before: string, after: string, name = "foo.ts"): FileDiffMetadata {

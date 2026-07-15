@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { DiffFile, LayoutMode } from "../../core/types";
 import { measureTextWidth } from "../lib/text";
 import type { DiffRow } from "./pierre";
@@ -115,12 +115,12 @@ export function resolveStackCellGeometry(
   lineNumberDigits: number,
   showLineNumbers: boolean,
   prefixWidth = DIFF_RAIL_PREFIX_WIDTH,
-  // CHUNK: file views stamp cells with singleGutter; callers pass it here so
+  // STAGE: file views stamp cells with singleGutter; callers pass it here so
   // wrap math and the rendered gutter can never disagree.
   singleGutter = false,
 ) {
   const availableWidth = Math.max(0, width - prefixWidth);
-  // CHUNK: singleGutter = one number column (file views), like the split cell.
+  // STAGE: singleGutter = one number column (file views), like the split cell.
   const gutterWidth = Math.min(
     availableWidth,
     showLineNumbers ? (singleGutter ? lineNumberDigits + 4 : lineNumberDigits * 2 + 5) : 2,

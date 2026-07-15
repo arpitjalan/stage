@@ -21,7 +21,7 @@ let harness: AppHarness | null = null;
 let restoreConfigHome: () => void;
 
 beforeEach(() => {
-  restoreConfigHome = claimTempConfigHome("chunk-recorder-");
+  restoreConfigHome = claimTempConfigHome("stage-recorder-");
   // Recorder actions mutate the shared table; start from a clean baseline.
   expect(setKeyOverrides({})).toEqual([]);
 });

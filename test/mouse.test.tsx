@@ -22,7 +22,7 @@ let harness: AppHarness | null = null;
 let restoreConfigHome: () => void;
 
 beforeEach(() => {
-  restoreConfigHome = claimTempConfigHome("chunk-mouse-");
+  restoreConfigHome = claimTempConfigHome("stage-mouse-");
 });
 
 afterEach(() => {

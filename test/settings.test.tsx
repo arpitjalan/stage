@@ -21,7 +21,7 @@ let harness: AppHarness | null = null;
 let restoreConfigHome: () => void;
 
 beforeEach(() => {
-  restoreConfigHome = claimTempConfigHome("chunk-settings-");
+  restoreConfigHome = claimTempConfigHome("stage-settings-");
 });
 
 afterEach(() => {
@@ -261,13 +261,13 @@ test("confirm-on-quit gates q behind a confirm modal", async () => {
   expect(savedConfig().confirmOnQuit).toBe(true);
 
   await harness.press("q");
-  await harness.waitForText("Quit chunk?");
+  await harness.waitForText("Quit stage?");
   await harness.press("ESCAPE"); // n/esc stays
-  await harness.waitForGone("Quit chunk?");
+  await harness.waitForGone("Quit stage?");
   expect(harness.quitCalled()).toBe(false);
 
   await harness.press("q");
-  await harness.waitForText("Quit chunk?");
+  await harness.waitForText("Quit stage?");
   await harness.press("y");
   expect(harness.quitCalled()).toBe(true);
 });

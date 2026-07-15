@@ -34,7 +34,7 @@ async function subjects() {
 }
 
 beforeEach(async () => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-rebase-test-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-rebase-test-"));
   await git(["init", "-q", "-b", "main"]);
   await git(["config", "user.email", "test@example.com"]);
   await git(["config", "user.name", "Test"]);
@@ -405,7 +405,7 @@ describe("interactive plan execution", () => {
     });
 
     expect(await subjects()).toEqual(["base", "B", "A"]);
-    expect(fs.existsSync(path.join(root, ".git", "chunk-rebase-msgs"))).toBe(false);
+    expect(fs.existsSync(path.join(root, ".git", "stage-rebase-msgs"))).toBe(false);
   });
 
   test("two rewords each get their own message; content is verbatim (not shell-eval'd)", async () => {

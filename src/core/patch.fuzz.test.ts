@@ -36,7 +36,7 @@ let root: string;
 const git = (args: string[]) => runGit(args, { cwd: root });
 
 beforeAll(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "chunk-fuzz-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-fuzz-"));
   execSync("git init -q -b main && git config user.email t@t && git config user.name t", {
     cwd: root,
   });
@@ -101,7 +101,7 @@ const ROW_MAP_THEME = resolveTheme(undefined, null);
 
 /**
  * Staging-migration invariant: hunkdiff's buildStackRows for the same patch text, with
- * `collapsed` gap rows excluded, must align 1:1 with chunk's buildPatchRows — same
+ * `collapsed` gap rows excluded, must align 1:1 with stage's buildPatchRows — same
  * hunk indexes, matching line kinds (context/add→addition/del→deletion), and identical
  * old/new line numbers (absent on their side ↔ null on ours). Collapsed rows are pure
  * inter-hunk gap markers (see src/hunkdiff/stagingRowMap.test.ts) and are skipped.

@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { describe, expect, test } from "bun:test";
 import { normalizeGitPatchPrefixes } from "./gitFormat";
 
@@ -104,7 +104,7 @@ describe("normalizeGitPatchPrefixes", () => {
     );
   });
 
-  // CHUNK: chunk-authored tests for unquoteGitPath (backslash-doubling fix).
+  // STAGE: stage-authored tests for unquoteGitPath (backslash-doubling fix).
   test("decodes escaped backslashes in quoted paths instead of doubling them", () => {
     const input = patch(
       'diff --git "a/back\\\\slash.txt" "b/back\\\\slash.txt"',

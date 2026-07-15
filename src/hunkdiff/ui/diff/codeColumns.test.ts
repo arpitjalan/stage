@@ -1,7 +1,7 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { describe, expect, test } from "bun:test";
 import type { DiffFile } from "../../core/types";
-// CHUNK: agent: null removed from DiffFile fixtures (agent field excised)
+// STAGE: agent: null removed from DiffFile fixtures (agent field excised)
 import { findMaxLineNumberInRows, maxFileCodeLineWidth } from "./codeColumns";
 import type { DiffRow } from "./pierre";
 

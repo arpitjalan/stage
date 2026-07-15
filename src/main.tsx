@@ -28,10 +28,10 @@ function parseArgs(argv: string[]) {
   return args;
 }
 
-const HELP_TEXT = `chunk — a lazygit-style git TUI with hunk's diff rendering
+const HELP_TEXT = `stage — a lazygit-style git TUI with hunk's diff rendering
 
 Usage:
-  chunk [--theme <id>]
+  stage [--theme <id>]
 
 Options:
   --theme, -t <id>   Any hunkdiff theme id, or "auto" to follow the terminal's
@@ -50,7 +50,7 @@ async function main() {
 
   const repo = await detectRepo(process.cwd());
   if (!repo) {
-    process.stderr.write("chunk: not a git repository (run inside a work tree)\n");
+    process.stderr.write("stage: not a git repository (run inside a work tree)\n");
     process.exit(1);
   }
 
@@ -61,7 +61,7 @@ async function main() {
   const keyErrors = setKeyOverrides(config.keys ?? {});
   if (keyErrors.length > 0) {
     process.stderr.write(
-      `chunk: invalid "keys" in config.json\n${keyErrors.map((error) => `  - ${error}`).join("\n")}\n`,
+      `stage: invalid "keys" in config.json\n${keyErrors.map((error) => `  - ${error}`).join("\n")}\n`,
     );
     process.exit(1);
   }
@@ -118,7 +118,7 @@ async function main() {
       // Already broken; exiting is all that matters now.
     }
     process.stderr.write(
-      `chunk crashed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+      `stage crashed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
     );
     process.exit(1);
   };
@@ -148,6 +148,6 @@ async function main() {
 }
 
 await main().catch((error) => {
-  process.stderr.write(`chunk: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.stderr.write(`stage: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exit(1);
 });

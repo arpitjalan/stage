@@ -1,4 +1,4 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { normalizeGitPatchPrefixes } from "./gitFormat";
 import { stripGitLogMetadata } from "./gitLog";
 
@@ -12,7 +12,7 @@ export function escapeUntrackedPatchPath(path: string) {
 }
 
 /** Remove terminal escape sequences so Git-colored pager input still parses as plain patch text. */
-// CHUNK: chunk lint runs no-control-regex; stripping terminal escapes is the point here
+// STAGE: stage lint runs no-control-regex; stripping terminal escapes is the point here
 /* oxlint-disable no-control-regex */
 export function stripTerminalControl(text: string) {
   return text

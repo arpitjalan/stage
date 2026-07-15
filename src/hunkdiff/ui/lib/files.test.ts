@@ -1,6 +1,6 @@
-// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked CHUNK:.
+// Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { describe, expect, test } from "bun:test";
-// CHUNK: helper import path adjusted for the vendored tree (test/helpers now lives inside hunkdiff/)
+// STAGE: helper import path adjusted for the vendored tree (test/helpers now lives inside hunkdiff/)
 import { createTestDiffFile, lines } from "../../test/helpers/diff-helpers";
 import { buildSidebarEntries, fileLabelParts } from "./files";
 
@@ -45,7 +45,7 @@ describe("files helpers", () => {
       (entry) => entry.kind === "file",
     );
 
-    // CHUNK: agentCommentsText expectations excised (agent notes feature removed)
+    // STAGE: agentCommentsText expectations excised (agent notes feature removed)
     expect(entries).toHaveLength(3);
     expect(entries[0]).toMatchObject({
       name: "only-add.ts",
@@ -64,7 +64,7 @@ describe("files helpers", () => {
     });
   });
 
-  // CHUNK: sidebar agent-comment count tests excised (agent notes feature removed)
+  // STAGE: sidebar agent-comment count tests excised (agent notes feature removed)
 
   test("fileLabelParts strips parser-added line endings from rename labels", () => {
     const renamedAcrossDirectories = {
