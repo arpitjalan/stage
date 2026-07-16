@@ -15,7 +15,7 @@ import {
 const subscribeNothing = () => () => {};
 import { loadTags } from "../core/tags";
 import { loadCommits } from "../core/commits";
-import { GitError } from "../core/gitRunner";
+import { GitError, runGit } from "../core/gitRunner";
 import {
   abortOperation,
   canContinueOperation,
@@ -75,7 +75,9 @@ import {
   type PanelSelection,
 } from "./panels";
 import { PaneErrorBoundary } from "./components/ErrorBoundary";
+import { usePatchBuilder } from "./controllers/usePatchBuilder";
 import { CommandLogPane } from "./components/CommandLogPane";
+import { PatchBuildPane } from "./components/PatchBuildPane";
 import { Footer } from "./components/Footer";
 import { HelpModal } from "./components/HelpModal";
 import { LogPane } from "./components/LogPane";
@@ -251,6 +253,7 @@ export function App({
   const planScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const helpScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const cmdlogScrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const patchScrollRef = useRef<ScrollBoxRenderable | null>(null);
 
   // ── data ────────────────────────────────────────────────────────────────────
 
@@ -1184,6 +1187,9 @@ export function App({
     selectedBranch: () => selectedBranch,
     status: () => status,
     activity: () => activity,
+    // Lazy: patchCtl is declared below (hook order keeps its handlers near
+    // the other main-slot modes); the guard only reads it at keypress time.
+    patchActive: () => patchCtl.isActive(),
   });
 
   const stashActions = useStashActions(ctx, { selectedStash: () => selectedStash });
@@ -1193,13 +1199,59 @@ export function App({
     activity: () => activity,
   });
 
+  const patchCtl = usePatchBuilder(ctx, {
+    onEnterMode: () => setFocus("main"),
+    onExitMode: () => setFocus("commits"),
+    diffTheme: () =>
+      resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
+    commits: () => commits,
+    activity: () => activity,
+    // TRACKED changes only: untracked files never block a rebase, and
+    // counting them hid every verb behind a stray scratch file.
+    treeClean: () => files.every((entry) => entry.isUntracked),
+  });
+
   const historyActions = useHistoryActions(ctx, {
     selectedCommit: () => selectedCommit,
     activity: () => activity,
     status: () => status,
     stagedCount: () => stagedCount,
     openRewordModal: commitCtl.openRewordModal,
+    patchActive: patchCtl.isActive,
   });
+
+  // A history rewrite (or branch switch) orphans the custom patch: its sha
+  // is no longer an ancestor of HEAD. Plumbing check, never log scraping;
+  // guarded actions make this rare, but external tools can always rewrite.
+  // Checkout is DELIBERATELY not guarded (blocking navigation over a pending
+  // patch would be hostile): switching away drops the patch with this
+  // effect's notice instead.
+  const patchBuilderSha = patchCtl.builder?.sha;
+  const dropIfStaleRef = useRef(patchCtl.dropIfStale);
+  dropIfStaleRef.current = patchCtl.dropIfStale;
+  useEffect(() => {
+    // NEVER during a paused operation: a verb's own conflict pause has
+    // already amended the source sha out of HEAD's ancestry — dropping here
+    // would destroy the builder at exactly the moment the conflict contract
+    // (patchBuild.ts) promises to keep it. The check resumes once the rebase
+    // finishes or aborts.
+    if (!patchBuilderSha || activity !== "normal") {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const ancestor = await runGit(["merge-base", "--is-ancestor", patchBuilderSha, "HEAD"], {
+        cwd: repo.root,
+        acceptExitCodes: [0, 1, 128],
+      });
+      if (!cancelled && ancestor.exitCode !== 0) {
+        dropIfStaleRef.current(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshToken, patchBuilderSha, activity, repo.root]);
 
   // ── main pane content ───────────────────────────────────────────────────────
 
@@ -1337,7 +1389,11 @@ export function App({
   // same way they isolate the keyboard.
   const modeOpenRef = useRef(false);
   modeOpenRef.current =
-    staging.staging !== null || resolveCtl.resolve !== null || planCtl.plan !== null;
+    staging.staging !== null ||
+    resolveCtl.resolve !== null ||
+    planCtl.plan !== null ||
+    patchCtl.picker !== null ||
+    patchCtl.edit !== null;
 
   // Clicking the strip focuses it — same mode guard as the panel callbacks,
   // and stable so the memoized pane keeps identity across shell re-renders.
@@ -1759,6 +1815,7 @@ export function App({
     ...stashActions.handlers,
     ...tagActions.handlers,
     ...historyActions.handlers,
+    ...patchCtl.handlers,
 
     // Cross-domain wiring the shell owns.
     "staging.commit": () => void commitCtl.openCommitModal(false),
@@ -1818,11 +1875,31 @@ export function App({
         toggleDirCollapse(selectedDir);
       }
     },
+    // lazygit's ctrl+p: start (or reopen) the custom patch builder here.
+    "commits.buildPatch": () => {
+      if (activity !== "normal") {
+        showNotice("finish the current operation first (C continue \u00b7 x abort)");
+        return;
+      }
+      if (selectedCommit) {
+        void patchCtl.enterPicker(selectedCommit);
+      } else {
+        showNotice("no commit selected");
+      }
+    },
+    // ctrl+p anywhere else: the options menu over the ACTIVE patch.
+    "global.patchOptions": () => patchCtl.openOptionsMenu(),
     "commits.rebasePlan": () => {
       // Same gate as the one-shot history edits (guardHistory): a plan
       // executes a rebase, which can't start while another op is paused.
       if (activity !== "normal") {
         showNotice("finish the current operation first (C continue · x abort)");
+        return;
+      }
+      // The same custom-patch rule as guardHistory: the plan editor is a
+      // history rewrite that would orphan the patch's anchor commit.
+      if (patchCtl.isActive()) {
+        showNotice("custom patch active — use ctrl+p (or reset it) first");
         return;
       }
       if (selectedCommit) {
@@ -2421,6 +2498,8 @@ export function App({
       inConflict,
       filterEditing: filterEditing !== null,
       cmdlogFocused,
+      patchPicker: patchCtl.picker !== null,
+      patchEdit: patchCtl.edit !== null,
     })) {
       // Custom commands in this context are checked FIRST, so a user's config
       // key deliberately shadows a built-in in that same panel (lazygit-like).
@@ -2493,6 +2572,8 @@ export function App({
   // re-render App but never change which hints apply.
   const stagingOpen = staging.staging !== null;
   const filterOpen = filterEditing !== null;
+  const patchPickerOpen = patchCtl.picker !== null;
+  const patchEditOpen = patchCtl.edit !== null;
   const activeHints = useMemo(() => {
     const chain = contextChain({
       staging: stagingOpen,
@@ -2503,6 +2584,8 @@ export function App({
       inConflict,
       filterEditing: filterOpen,
       cmdlogFocused,
+      patchPicker: patchPickerOpen,
+      patchEdit: patchEditOpen,
     });
     const base = footerHints(chain)
       // files.viewFile is a MODE toggle: the static table label would lie
@@ -2556,6 +2639,8 @@ export function App({
     stagingOpen,
     filterOpen,
     cmdlogFocused,
+    patchPickerOpen,
+    patchEditOpen,
     focus,
     mainIsLog,
     inConflict,
@@ -2704,6 +2789,11 @@ export function App({
                 <CommitsPanel
                   focused={focus === "commits"}
                   hotkey={panelHotkey("commits")}
+                  title={
+                    patchCtl.builder && patchCtl.isActive()
+                      ? `Commits \u00b7 patch @ ${patchCtl.builder.shortHash}`
+                      : undefined
+                  }
                   items={visibleItems.commits}
                   selectedIndex={selection.commits}
                   filterQuery={panelFilters.commits}
@@ -2741,7 +2831,14 @@ export function App({
           label="Main pane"
           theme={theme}
           width={mainWidth}
-          resetKey={staging.staging ?? resolveCtl.resolve ?? planCtl.plan ?? mainContent}
+          resetKey={
+            staging.staging ??
+            resolveCtl.resolve ??
+            planCtl.plan ??
+            patchCtl.edit ??
+            patchCtl.picker ??
+            mainContent
+          }
           // Modes isolate the key chain (global.refresh is inert): esc is
           // the working escape hatch and must lead the crash hints.
           extraHint={
@@ -2749,10 +2846,38 @@ export function App({
               ? ["esc", "closes the editor"]
               : planCtl.plan
                 ? ["esc", "cancels the plan"]
-                : undefined
+                : patchCtl.edit || patchCtl.picker
+                  ? ["esc", "leaves the patch builder"]
+                  : undefined
           }
         >
-          {planCtl.plan ? (
+          {patchCtl.edit && patchCtl.builder ? (
+            <StagingPane
+              cursor={patchCtl.edit.cursor}
+              anchor={patchCtl.edit.anchor}
+              path={patchCtl.edit.path}
+              file={patchCtl.edit.file}
+              rowCount={patchCtl.edit.rows.length}
+              wrap={wrapLines}
+              scrollRef={patchScrollRef}
+              side="staged"
+              theme={theme}
+              diffTheme={diffTheme}
+              width={mainWidth}
+              title={`Custom patch @ ${patchCtl.builder.shortHash}: ${patchCtl.edit.path}`}
+              badge={{ label: "PATCH", color: theme.modified }}
+              includedRows={patchCtl.includedEditRows()}
+            />
+          ) : patchCtl.picker && patchCtl.builder ? (
+            <PatchBuildPane
+              rows={patchCtl.pickerRows()}
+              cursor={patchCtl.picker.cursor}
+              title={`Custom patch @ ${patchCtl.builder.shortHash} — ${patchCtl.builder.subject}`}
+              scrollRef={patchScrollRef}
+              theme={theme}
+              width={mainWidth}
+            />
+          ) : planCtl.plan ? (
             <RebasePlanPane
               entries={planCtl.plan.entries}
               cursor={planCtl.plan.cursor}

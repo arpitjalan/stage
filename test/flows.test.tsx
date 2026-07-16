@@ -644,6 +644,84 @@ describe("paper-cut batch (lazygit parity)", () => {
   });
 });
 
+describe("custom patch building", () => {
+  /** base → target (adds ALPHA+OMEGA) → tip, and the app parked on the log. */
+  const seedPatchRepo = () => {
+    const repo = createFixtureRepo();
+    seedCommit(repo, "a.txt", "one\ntwo\nthree\n", "base");
+    seedCommit(repo, "a.txt", "one\nALPHA\ntwo\nthree\nOMEGA\n", "target adds two lines");
+    seedCommit(repo, "b.txt", "unrelated\n", "tip");
+    return repo;
+  };
+
+  test("select one line of an old commit, remove it from that commit", async () => {
+    const repo = seedPatchRepo();
+    harness = await launchApp(repo);
+    await harness.waitForText("target adds two lines");
+
+    await harness.press("4"); // commits panel: tip / target / base
+    await harness.press("j"); // the target commit
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("Custom patch @"); // the file picker
+    await harness.waitForText("a.txt");
+    await harness.press("RETURN"); // line editor
+    await harness.waitForText("toggle lines");
+    await harness.press("j");
+    await harness.press("j"); // the +ALPHA row (header, context, +ALPHA)
+    await harness.press(" ");
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("remove from commit");
+    for (let step = 0; step < 3; step += 1) {
+      await harness.press("j");
+    }
+    // Never fire a destructive pick by COUNT alone: prove the cursor sits on
+    // the intended item first (menu items may be reordered/gated later).
+    await harness.waitForText("▌ remove from commit");
+    await harness.press("RETURN");
+    await harness.waitForText("removed patch from");
+
+    // The rewritten target lost ALPHA, kept OMEGA; the tip survived.
+    expect(repo.git("show HEAD~1:a.txt")).toBe("one\ntwo\nthree\nOMEGA\n");
+    expect(repo.git("log --format=%s -1").trim()).toBe("tip");
+    expect(repo.git("status --porcelain").trim()).toBe("");
+  });
+
+  test("esc keeps the patch (indicator + guard); reset clears it", async () => {
+    const repo = seedPatchRepo();
+    harness = await launchApp(repo);
+    await harness.waitForText("target adds two lines");
+
+    await harness.press("4");
+    await harness.press("j");
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("a.txt");
+    await harness.press(" "); // whole file into the patch
+    await harness.waitForText("●"); // the async toggle landed (glyph = whole)
+    await harness.press("ESCAPE");
+    // Await the EXIT observable (the picker footer leaving) before the next
+    // key — and the patch SURVIVED: the commits panel indicator stays.
+    await harness.waitForGone("toggle file");
+    await harness.waitForText("patch @");
+
+    // History rewrites are guarded off while a patch is active.
+    await harness.press("d");
+    await harness.waitForText("custom patch active");
+    expect(harness.screen()).not.toContain("Drop commit?");
+
+    // ctrl+p on the same commit REOPENS the picker (building continues);
+    // ctrl+p inside is the options menu, whose first item resets. The pane
+    // TITLE is the observable — the guard notice above owns the footer line
+    // for its 3s, so footer hints can't be waited on here.
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("Custom patch @");
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("reset the custom patch");
+    await harness.press("RETURN");
+    await harness.waitForText("custom patch reset");
+    await harness.waitForGone("patch @");
+  });
+});
+
 describe("history editing", () => {
   test("r rewords HEAD through the prefilled modal", async () => {
     const repo = createFixtureRepo();

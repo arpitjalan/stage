@@ -26,6 +26,8 @@ export function useBranchActions(
     selectedBranch: () => Branch | undefined;
     status: () => StatusModel | null;
     activity: () => RepoActivity;
+    /** True while a custom patch is being built (blocks history rewrites). */
+    patchActive?: () => boolean;
   },
 ) {
   // Same gate as the commits panel's guardHistory: starting a merge, rebase,
@@ -35,6 +37,11 @@ export function useBranchActions(
   const guardOperation = (action: () => void) => {
     if (deps.activity() !== "normal") {
       ctx.showNotice("finish the current operation first (C continue · x abort)");
+      return;
+    }
+    // Merges/rebases/pulls rewrite what a custom patch is anchored to.
+    if (deps.patchActive?.()) {
+      ctx.showNotice("custom patch active — use ctrl+p (or reset it) first");
       return;
     }
     action();

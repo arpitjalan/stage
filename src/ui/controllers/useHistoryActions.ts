@@ -23,12 +23,20 @@ export function useHistoryActions(
     activity: () => RepoActivity;
     status: () => StatusModel | null;
     stagedCount: () => number;
+    /** True while a custom patch is being built (blocks history rewrites). */
+    patchActive?: () => boolean;
     openRewordModal: (target: Commit) => Promise<void>;
   },
 ) {
   const guardHistory = (action: () => void) => {
     if (deps.activity() !== "normal") {
       ctx.showNotice("finish the current operation first (C continue · x abort)");
+      return;
+    }
+    // lazygit's rule while a custom patch is active: history rewrites would
+    // orphan the patch's commit — the builder's own verbs (or a reset) first.
+    if (deps.patchActive?.()) {
+      ctx.showNotice("custom patch active — use ctrl+p (or reset it) first");
       return;
     }
     action();
@@ -112,6 +120,12 @@ export function useHistoryActions(
   const openResetMenu = (target: { hash: string; shortHash: string }) => {
     if (deps.activity() !== "normal") {
       ctx.showNotice("finish the current operation first (C continue · x abort)");
+      return;
+    }
+    // A reset moves HEAD off the custom patch's anchor — same rule as
+    // guardHistory (this menu self-gates, so the guard repeats here).
+    if (deps.patchActive?.()) {
+      ctx.showNotice("custom patch active — use ctrl+p (or reset it) first");
       return;
     }
     const runReset = (mode: ResetMode) =>

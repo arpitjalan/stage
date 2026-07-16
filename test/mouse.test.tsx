@@ -154,7 +154,7 @@ test("keys-tab recording ignores clicks and wheel — the capture row cannot be 
   await harness.clickText(" keys  ");
   await harness.waitForText("[ keys ]");
 
-  await harness.type("/files."); // several files.* rows
+  await harness.type("/files.st"); // files.stage/stageAll/stash (never pbfiles.*)
   await harness.press("RETURN"); // keep the filter
   await harness.press("RETURN"); // record the selected (first) row
   const recording = await harness.waitForText("press a key…");

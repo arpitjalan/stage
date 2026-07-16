@@ -172,6 +172,13 @@ export function buildSelectionPatch(
   patch: ParsedPatch,
   selections: HunkSelection[],
   transform: PatchTransform,
+  options: {
+    /** Keep the `index` header line. The STAGING flow strips it (stale after a
+     *  previous partial apply); the patch BUILDER keeps it — its diffs come
+     *  from immutable commits, and --3way needs the blob ids to merge onto
+     *  content that matches neither side. */
+    keepIndexLine?: boolean;
+  } = {},
 ): string | null {
   if (!patch.isEditable) {
     return null;
@@ -259,11 +266,15 @@ export function buildSelectionPatch(
   }
 
   // Keep only the headers git needs to locate the file; "index" lines can go
-  // stale after a previous partial apply and are not required.
+  // stale after a previous partial apply and are not required — unless the
+  // caller vouches for them (see keepIndexLine).
   const header = patch.headerLines
     .filter(
       (line) =>
-        line.startsWith("diff --git ") || line.startsWith("--- ") || line.startsWith("+++ "),
+        line.startsWith("diff --git ") ||
+        line.startsWith("--- ") ||
+        line.startsWith("+++ ") ||
+        (options.keepIndexLine === true && line.startsWith("index ")),
     )
     .join("\n");
 

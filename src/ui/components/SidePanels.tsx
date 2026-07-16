@@ -17,6 +17,8 @@ interface ListPanelProps<T> {
   hotkey: string | null;
   /** Tabs sharing this slot, when it has any; computed by App like `hotkey`. */
   tabs?: Array<{ title: string; active: boolean }>;
+  /** Title override (the commits panel appends the custom-patch indicator). */
+  title?: string;
   items: T[];
   selectedIndex: number;
   /** Live `/` filter state, as primitives so memoized panels compare by value. */

@@ -3,6 +3,15 @@ import path from "node:path";
 import { runLogged } from "./cmdlog";
 import { GitError, runGit, runGitText } from "./gitRunner";
 import {
+  isRebaseInProgress,
+  runApplyCustomPatch,
+  runMoveToCommit,
+  runMoveToIndex,
+  runMoveToNewCommit,
+  runMoveToNewCommitBefore,
+  runRemoveFromCommit,
+} from "./patchBuild";
+import {
   amendRebaseTodo,
   planAmendRebase,
   planCommitRebase,
@@ -458,6 +467,81 @@ function historyEdit(root: string, sha: string, action: HistoryAction, message?:
  */
 export function executeInteractivePlan(root: string, plan: InteractivePlan) {
   return enqueue(() => runInteractivePlan(root, plan));
+}
+
+// ── custom patch building (the verbs; choreography in patchBuild.ts) ─────────
+
+/** The rebase verbs demand a clean tree (see patchBuild.ts's header): the
+ *  UI refuses first, this is the belt for direct/API callers. */
+async function requireCleanTree(root: string) {
+  // A paused rebase also dirties the tree — name the real blocker first, or
+  // the "commit or stash" advice would be actively wrong mid-conflict.
+  if (await isRebaseInProgress(root)) {
+    throw new Error("finish the current operation first (C continue \u00b7 x abort)");
+  }
+  // --untracked-files=no: untracked files provably do not interfere (git
+  // rebases straight past them and leaves them alone — verified), and
+  // counting them made a stray scratch file silently disable every verb.
+  const status = await runGitText(["status", "--porcelain", "--untracked-files=no"], {
+    cwd: root,
+  });
+  if (status.trim() !== "") {
+    throw new Error("commit or stash your changes first");
+  }
+}
+
+export function applyCustomPatch(root: string, patchText: string, reverse: boolean) {
+  return enqueue(() => runApplyCustomPatch(root, patchText, reverse));
+}
+
+export function removePatchFromCommit(root: string, sha: string, patchText: string) {
+  return enqueue(async () => {
+    await requireCleanTree(root);
+    await runRemoveFromCommit(root, sha, patchText);
+  });
+}
+
+export function movePatchToIndex(root: string, sha: string, patchText: string) {
+  return enqueue(async () => {
+    await requireCleanTree(root);
+    await runMoveToIndex(root, sha, patchText);
+  });
+}
+
+export function movePatchToNewCommit(
+  root: string,
+  sha: string,
+  patchText: string,
+  message: string,
+) {
+  return enqueue(async () => {
+    await requireCleanTree(root);
+    await runMoveToNewCommit(root, sha, patchText, message);
+  });
+}
+
+export function movePatchToNewCommitBefore(
+  root: string,
+  sha: string,
+  patchText: string,
+  message: string,
+) {
+  return enqueue(async () => {
+    await requireCleanTree(root);
+    await runMoveToNewCommitBefore(root, sha, patchText, message);
+  });
+}
+
+export function movePatchToCommit(
+  root: string,
+  sourceSha: string,
+  destSha: string,
+  patchText: { forward: string; reverse: string },
+) {
+  return enqueue(async () => {
+    await requireCleanTree(root);
+    await runMoveToCommit(root, sourceSha, destSha, patchText);
+  });
 }
 
 /** Rewrite one commit's message (any commit on the branch, not just HEAD). */

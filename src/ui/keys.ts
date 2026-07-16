@@ -63,6 +63,8 @@ export type KeyContext =
   | "plan"
   | "filter"
   | "cmdlog"
+  | "pbfiles"
+  | "pbedit"
   | "log"
   | "main"
   | "files"
@@ -371,6 +373,49 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false },
     ],
 
+    // Custom patch builder, file picker (ctrl+p on a commit). Isolated like
+    // staging; C/x stay reachable if a verb's replay paused on conflicts.
+    pbfiles: [
+      {
+        id: "pbfiles.back",
+        keys: [sp("escape"), ch("q")],
+        label: "back (patch kept)",
+        display: "esc",
+      },
+      { id: "pbfiles.toggle", keys: [sp("space")], label: "toggle file" },
+      { id: "pbfiles.open", keys: [sp("enter")], label: "select lines" },
+      { id: "pbfiles.options", keys: [ctrl("p")], label: "patch options" },
+      { id: "pbfiles.down", keys: DOWN, label: "navigate", display: "j/k" },
+      { id: "pbfiles.up", keys: UP, label: "up", footer: false, help: false },
+      { id: "pbfiles.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
+      { id: "pbfiles.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "global.help", keys: [ch("?")], label: "help", footer: false },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+    ],
+
+    // Custom patch builder, line selection (enter on a picker file). The
+    // staging editor's nav plus space = toggle into the patch.
+    pbedit: [
+      { id: "pbedit.back", keys: [sp("escape"), ch("q")], label: "back to files", display: "esc" },
+      { id: "pbedit.toggle", keys: [sp("space")], label: "toggle lines" },
+      { id: "pbedit.select", keys: [ch("v")], label: "select" },
+      { id: "pbedit.options", keys: [ctrl("p")], label: "patch options" },
+      { id: "pbedit.nextHunk", keys: [ch("]"), sh("j")], label: "hunk", display: "]/[" },
+      {
+        id: "pbedit.prevHunk",
+        keys: [ch("["), sh("k")],
+        label: "prev hunk",
+        footer: false,
+        help: false,
+      },
+      { id: "pbedit.down", keys: DOWN, label: "move", display: "j/k" },
+      { id: "pbedit.up", keys: UP, label: "up", footer: false, help: false },
+      { id: "pbedit.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
+      { id: "pbedit.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "global.help", keys: [ch("?")], label: "help", footer: false },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+    ],
+
     // The focused command-log strip (@ → focus): scroll history, esc back.
     // Isolated like staging; C/x stay reachable while an operation is paused.
     cmdlog: [
@@ -491,6 +536,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.yank", keys: [ch("y")], label: "yank sha", footer: false },
       // The revision lens: the explorer pinned to this commit's tree.
       { id: "commits.tree", keys: [ch("t")], label: "browse tree" },
+      // lazygit's custom patch building: select lines from THIS commit.
+      { id: "commits.buildPatch", keys: [ctrl("p")], label: "build patch", footer: false },
     ],
 
     stash: [
@@ -547,6 +594,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.refresh", keys: [sh("r")], label: "refresh", footer: false },
       // lazygit's extrasMenu: show/hide/focus the command-log strip.
       { id: "global.commandLog", keys: [ch("@")], label: "command log", footer: false },
+      // The custom-patch options menu, reachable while a patch is ACTIVE
+      // (the commits-panel row above starts one; this one operates on it).
+      { id: "global.patchOptions", keys: [ctrl("p")], label: "patch options", footer: false },
       // lazygit's :. Resolve/preview/run through the custom-command machinery.
       { id: "global.shellCommand", keys: [ch(":")], label: "shell command", footer: false },
       // lazygit's <c-z>: hand the terminal back to the shell (fg resumes).
@@ -970,6 +1020,8 @@ export function contextChain(state: {
   inConflict: boolean;
   filterEditing?: boolean;
   cmdlogFocused?: boolean;
+  patchPicker?: boolean;
+  patchEdit?: boolean;
 }): KeyContext[] {
   // A focused filter input owns every printable key; only its own apply/clear
   // rows exist so no stray keystroke can reach panel actions.
@@ -998,6 +1050,14 @@ export function contextChain(state: {
   // (it can only open when activity is normal), so its chain is just itself.
   if (state.plan) {
     return ["plan"];
+  }
+  // The patch builder's two layers, staging-style isolation. C/x stay
+  // reachable: a patch VERB can pause on conflicts with the mode reopenable.
+  if (state.patchEdit) {
+    return state.inConflict ? ["conflict", "pbedit"] : ["pbedit"];
+  }
+  if (state.patchPicker) {
+    return state.inConflict ? ["conflict", "pbfiles"] : ["pbfiles"];
   }
   const chain: KeyContext[] = [];
   if (state.inConflict) {
@@ -1066,4 +1126,6 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "During conflicts", context: "conflict" },
   { title: "Diff view", context: "main" },
   { title: "Command log (@)", context: "cmdlog" },
+  { title: "Custom patch: files (ctrl+p on a commit)", context: "pbfiles" },
+  { title: "Custom patch: lines (enter on a file)", context: "pbedit" },
 ];

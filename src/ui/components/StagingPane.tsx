@@ -38,6 +38,9 @@ export function StagingPane({
   theme,
   diffTheme,
   width,
+  title,
+  badge,
+  includedRows,
 }: {
   cursor: number;
   anchor: number | null;
@@ -53,9 +56,15 @@ export function StagingPane({
   theme: StageTheme;
   diffTheme: AppTheme;
   width: number;
+  /** Title override (the patch builder reuses this pane over a COMMIT's diff). */
+  title?: string;
+  /** Corner badge override; defaults to the side's label/color. */
+  badge?: { label: string; color: string };
+  /** Rows already IN the custom patch — painted with a persistent tint. */
+  includedRows?: ReadonlySet<number>;
 }) {
-  const sideLabel = side === "unstaged" ? "UNSTAGED" : "STAGED";
-  const sideColor = side === "unstaged" ? theme.modified : theme.added;
+  const sideLabel = badge?.label ?? (side === "unstaged" ? "UNSTAGED" : "STAGED");
+  const sideColor = badge?.color ?? (side === "unstaged" ? theme.modified : theme.added);
   const titleWidth = Math.max(1, width - 2 - sideLabel.length - 3);
 
   return (
@@ -65,7 +74,7 @@ export function StagingPane({
       scrollRef={scrollRef}
       header={
         <>
-          <text fg={theme.text}>{padText(`Staging: ${path}`, titleWidth)}</text>
+          <text fg={theme.text}>{padText(title ?? `Staging: ${path}`, titleWidth)}</text>
           <text fg={sideColor}>{`  ${sideLabel} `}</text>
         </>
       }
@@ -80,6 +89,7 @@ export function StagingPane({
         theme={theme}
         diffTheme={diffTheme}
         width={stagingViewWidth(width)}
+        includedRows={includedRows}
       />
     </PaneShell>
   );
@@ -101,6 +111,7 @@ function StagingView({
   theme,
   diffTheme,
   width,
+  includedRows,
 }: {
   cursor: number;
   anchor: number | null;
@@ -111,6 +122,7 @@ function StagingView({
   theme: StageTheme;
   diffTheme: AppTheme;
   width: number;
+  includedRows?: ReadonlySet<number>;
 }) {
   const internal = stagingInternalFile(file);
   const highlight = useHighlightedDiff({
@@ -234,7 +246,15 @@ function StagingView({
                 theme={diffTheme}
                 selected={false}
                 lineCursorColor={index === cursor ? theme.accent : undefined}
-                lineRangeBg={index >= rangeStart && index <= rangeEnd ? theme.cursorBg : undefined}
+                // The live v-range wins over the persistent "in the patch"
+                // tint — the range is what the next keypress operates on.
+                lineRangeBg={
+                  index >= rangeStart && index <= rangeEnd
+                    ? theme.cursorBg
+                    : includedRows?.has(index)
+                      ? theme.panelAlt
+                      : undefined
+                }
               />
             );
           })}
