@@ -2,9 +2,11 @@ import {
   amendIntoCommit,
   cherryPick,
   dropCommit,
+  editCommitRange,
   fixupCommit,
   resetToCommit,
   revertCommit,
+  revertCommits,
   squashCommit,
   type ResetMode,
 } from "../../core/mutations";
@@ -20,6 +22,10 @@ export function useHistoryActions(
   ctx: ControllerContext,
   deps: {
     selectedCommit: () => Commit | undefined;
+    /** Range selection (panel order, newest first); null = none active. */
+    selectedRangeCommits?: () => Commit[] | null;
+    /** Drop the active range (called when a range verb actually runs). */
+    clearRange?: () => void;
     activity: () => RepoActivity;
     status: () => StatusModel | null;
     stagedCount: () => number;
@@ -40,6 +46,64 @@ export function useHistoryActions(
       return;
     }
     action();
+  };
+
+  /** The active multi-commit range, or null (no range / a one-row range —
+   *  which falls through to the single-commit paths, anchor cleared). */
+  const activeRange = (): Commit[] | null => {
+    const range = deps.selectedRangeCommits?.() ?? null;
+    if (range !== null && range.length <= 1) {
+      deps.clearRange?.();
+      return null;
+    }
+    return range;
+  };
+
+  /** "3 commits (abc1234‥def5678)" — ranges are contiguous panel rows, so
+   *  first/last name the span. */
+  const spanLabel = (targets: Commit[]) =>
+    `${targets.length} commits (${targets[0]!.shortHash}‥${targets[targets.length - 1]!.shortHash})`;
+
+  const confirmDropRange = (targets: Commit[]) => {
+    ctx.confirm("Drop commits?", `Remove ${spanLabel(targets)} from history (one rebase).`, () => {
+      deps.clearRange?.();
+      return ctx.runAction(
+        `dropping ${targets.length} commits`,
+        `dropped ${targets.length} commits`,
+        () =>
+          editCommitRange(
+            ctx.repo.root,
+            targets.map((commit) => commit.hash),
+            "drop",
+          ),
+        ctx.conflictInterceptor,
+      );
+    });
+  };
+
+  /** Meld the whole span into the commit below it — lazygit's range squash.
+   *  Confirmed (unlike the single squash) because it rewrites N commits. */
+  const confirmSquashRange = (targets: Commit[], mode: "squash" | "fixup") => {
+    ctx.confirm(
+      `${mode === "squash" ? "Squash" : "Fix up"} commits?`,
+      `Meld ${spanLabel(targets)} into the commit below the selection${
+        mode === "fixup" ? ", discarding their messages" : ""
+      }.`,
+      () => {
+        deps.clearRange?.();
+        return ctx.runAction(
+          `${mode === "squash" ? "squashing" : "fixing up"} ${targets.length} commits`,
+          `${mode === "squash" ? "squashed" : "fixed up"} ${targets.length} commits`,
+          () =>
+            editCommitRange(
+              ctx.repo.root,
+              targets.map((commit) => commit.hash),
+              mode,
+            ),
+          ctx.conflictInterceptor,
+        );
+      },
+    );
   };
 
   const confirmDrop = (target: Commit) => {
@@ -112,6 +176,28 @@ export function useHistoryActions(
     );
   };
 
+  /** lazygit reverts the whole span (its revert is range-capable); a `t`
+   *  under a highlight that only reverted the cursor would lie. */
+  const confirmRevertRange = (targets: Commit[]) => {
+    ctx.confirm(
+      "Revert commits?",
+      `Create ${targets.length} new commits reverting ${spanLabel(targets)}, newest first.`,
+      () => {
+        deps.clearRange?.();
+        return ctx.runAction(
+          `reverting ${targets.length} commits`,
+          `reverted ${targets.length} commits`,
+          () =>
+            revertCommits(
+              ctx.repo.root,
+              targets.map((commit) => commit.hash),
+            ),
+          ctx.conflictInterceptor,
+        );
+      },
+    );
+  };
+
   /**
    * Reset onto any commit-ish. Takes the two fields it uses rather than a whole
    * Commit, so a tag's peeled target passes straight in. Guards itself: every
@@ -128,6 +214,9 @@ export function useHistoryActions(
       ctx.showNotice("custom patch active — use ctrl+p (or reset it) first");
       return;
     }
+    // Reset is single-target by nature; drop an active range so the menu
+    // doesn't open under a highlight suggesting a multi-commit operation.
+    deps.clearRange?.();
     const runReset = (mode: ResetMode) =>
       ctx.runAction(`resetting (${mode})`, `reset (${mode}) to ${target.shortHash}`, () =>
         resetToCommit(ctx.repo.root, target.hash, mode),
@@ -191,6 +280,11 @@ export function useHistoryActions(
       }),
     "commits.squash": () =>
       guardHistory(() => {
+        const range = activeRange();
+        if (range) {
+          confirmSquashRange(range, "squash");
+          return;
+        }
         const target = deps.selectedCommit();
         if (target) {
           squashSelected(target, "squash");
@@ -198,6 +292,11 @@ export function useHistoryActions(
       }),
     "commits.fixup": () =>
       guardHistory(() => {
+        const range = activeRange();
+        if (range) {
+          confirmSquashRange(range, "fixup");
+          return;
+        }
         const target = deps.selectedCommit();
         if (target) {
           squashSelected(target, "fixup");
@@ -205,6 +304,11 @@ export function useHistoryActions(
       }),
     "commits.drop": () =>
       guardHistory(() => {
+        const range = activeRange();
+        if (range) {
+          confirmDropRange(range);
+          return;
+        }
         const target = deps.selectedCommit();
         if (target) {
           confirmDrop(target);
@@ -212,12 +316,26 @@ export function useHistoryActions(
       }),
     "commits.revert": () =>
       guardHistory(() => {
+        const range = activeRange();
+        if (range) {
+          confirmRevertRange(range);
+          return;
+        }
         const target = deps.selectedCommit();
         if (target) {
           confirmRevert(target);
         }
       }),
     "commits.yank": () => {
+      // Through activeRange so a one-row range collapses (anchor cleared)
+      // exactly like every other range verb.
+      const range = activeRange();
+      if (range) {
+        // Newline-joined, panel order — pasteable into `git rebase`/scripts.
+        copyToClipboard(range.map((commit) => commit.hash).join("\n"));
+        ctx.showNotice(`yanked ${range.length} shas`);
+        return;
+      }
       const target = deps.selectedCommit();
       if (target) {
         copyToClipboard(target.hash);

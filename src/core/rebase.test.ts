@@ -9,6 +9,7 @@ import {
   PlanError,
   planCommitRebase,
   planFromEntries,
+  planRangeRebase,
   planRebaseRange,
   renderInteractiveTodo,
   runInteractivePlan,
@@ -42,6 +43,149 @@ beforeEach(async () => {
 
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("range edits via planned rebase (multi-select)", () => {
+  // Panel order = newest first, which is how the controller passes shas.
+  test("drop range removes the whole span in ONE rebase", async () => {
+    await commitFile("a.txt", "a\n", "add a");
+    const b = await commitFile("b.txt", "b\n", "add b");
+    const c = await commitFile("c.txt", "c\n", "add c");
+    await commitFile("d.txt", "d\n", "add d");
+
+    const plan = await planRangeRebase(root, [c, b], "drop");
+    if ("error" in plan) throw new Error(plan.error);
+    await runTodoRebase(root, plan);
+
+    expect(await subjects()).toEqual(["add a", "add d"]);
+    expect(fs.existsSync(path.join(root, "b.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "c.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "d.txt"))).toBe(true);
+  });
+
+  test("drop tolerates a NON-adjacent set (a filtered panel selects gaps)", async () => {
+    await commitFile("a.txt", "a\n", "add a");
+    const b = await commitFile("b.txt", "b\n", "add b");
+    await commitFile("c.txt", "c\n", "add c");
+    const d = await commitFile("d.txt", "d\n", "add d");
+
+    const plan = await planRangeRebase(root, [d, b], "drop");
+    if ("error" in plan) throw new Error(plan.error);
+    await runTodoRebase(root, plan);
+
+    expect(await subjects()).toEqual(["add a", "add c"]);
+  });
+
+  test("squash range melds the span into the commit below it", async () => {
+    await commitFile("a.txt", "a\n", "add a");
+    await commitFile("b.txt", "b\n", "add b");
+    const c = await commitFile("c.txt", "c\n", "add c");
+    const d = await commitFile("d.txt", "d\n", "add d");
+
+    const plan = await planRangeRebase(root, [d, c], "squash");
+    if ("error" in plan) throw new Error(plan.error);
+    await runTodoRebase(root, plan);
+
+    expect(await subjects()).toEqual(["add a", "add b"]);
+    // Content survives; the combined message keeps every subject.
+    expect(fs.existsSync(path.join(root, "d.txt"))).toBe(true);
+    const message = await runGitText(["log", "-1", "--format=%B"], { cwd: root });
+    expect(message).toContain("add b");
+    expect(message).toContain("add c");
+    expect(message).toContain("add d");
+  });
+
+  test("fixup range keeps only the below-commit's message", async () => {
+    await commitFile("a.txt", "a\n", "add a");
+    await commitFile("b.txt", "b\n", "add b");
+    const c = await commitFile("c.txt", "c\n", "add c");
+    const d = await commitFile("d.txt", "d\n", "add d");
+
+    const plan = await planRangeRebase(root, [d, c], "fixup");
+    if ("error" in plan) throw new Error(plan.error);
+    await runTodoRebase(root, plan);
+
+    expect(await subjects()).toEqual(["add a", "add b"]);
+    const message = (await runGitText(["log", "-1", "--format=%B"], { cwd: root })).trim();
+    expect(message).toBe("add b");
+    expect(fs.existsSync(path.join(root, "d.txt"))).toBe(true);
+  });
+
+  test("squash refuses a non-adjacent selection instead of melding wrongly", async () => {
+    await commitFile("a.txt", "a\n", "add a");
+    const b = await commitFile("b.txt", "b\n", "add b");
+    await commitFile("c.txt", "c\n", "add c");
+    const d = await commitFile("d.txt", "d\n", "add d");
+
+    const plan = await planRangeRebase(root, [d, b], "squash");
+    expect("error" in plan && plan.error).toContain("adjacent");
+    expect(await subjects()).toEqual(["add a", "add b", "add c", "add d"]);
+  });
+
+  test("a mis-ordered sha list fails honestly instead of rebasing the wrong span", async () => {
+    await commitFile("a.txt", "a\n", "add a");
+    const b = await commitFile("b.txt", "b\n", "add b");
+    const c = await commitFile("c.txt", "c\n", "add c");
+    await commitFile("d.txt", "d\n", "add d");
+
+    // Oldest-first (wrong): the computed base sits ABOVE c, so c falls
+    // outside the replay range and the plan must refuse.
+    const plan = await planRangeRebase(root, [b, c], "drop");
+    expect("error" in plan && plan.error).toContain("not a range");
+  });
+
+  test("a mis-ordered SQUASH refuses too — the grandparent base gave it headroom", async () => {
+    await commitFile("a.txt", "a\n", "add a");
+    await commitFile("b.txt", "b\n", "add b");
+    const c = await commitFile("c.txt", "c\n", "add c");
+    const d = await commitFile("d.txt", "d\n", "add d");
+
+    // Reversed pair: both shas sit inside the squash replay range (base =
+    // grandparent), so the membership check alone would pass — and the todo
+    // would START with `squash`, which git refuses mid-rebase, leaving the
+    // repo detached in an in-progress rebase instead of untouched.
+    const plan = await planRangeRebase(root, [c, d], "squash");
+    expect("error" in plan && plan.error).toContain("newest-first");
+    expect(await subjects()).toEqual(["add a", "add b", "add c", "add d"]);
+    expect(fs.existsSync(path.join(root, ".git", "rebase-merge"))).toBe(false);
+  });
+
+  test("dropping EVERY commit refuses instead of minting a phantom empty root", async () => {
+    const a = await commitFile("a.txt", "a\n", "add a");
+    const b = await commitFile("b.txt", "b\n", "add b");
+
+    // git's --root rebase with zero picks exits 0 having created an empty,
+    // message-less root commit — junk history reported as success.
+    const plan = await planRangeRebase(root, [b, a], "drop");
+    expect("error" in plan && plan.error).toContain("every commit");
+    expect(await subjects()).toEqual(["add a", "add b"]);
+  });
+
+  test("a drop range reaching the root commit rebases --root", async () => {
+    const a = await commitFile("a.txt", "a\n", "add a");
+    const b = await commitFile("b.txt", "b\n", "add b");
+    await commitFile("c.txt", "c\n", "add c");
+
+    const plan = await planRangeRebase(root, [b, a], "drop");
+    if ("error" in plan) throw new Error(plan.error);
+    expect(plan.baseArgs).toEqual(["--root"]);
+    await runTodoRebase(root, plan);
+    expect(await subjects()).toEqual(["add c"]);
+  });
+
+  test("squashing a span whose below-commit is the root works", async () => {
+    const a = await commitFile("a.txt", "a\n", "add a");
+    const b = await commitFile("b.txt", "b\n", "add b");
+
+    const plan = await planRangeRebase(root, [b], "squash");
+    if ("error" in plan) throw new Error(plan.error);
+    await runTodoRebase(root, plan);
+    expect(await subjects()).toHaveLength(1);
+    const message = await runGitText(["log", "-1", "--format=%B"], { cwd: root });
+    expect(message).toContain("add a");
+    expect(message).toContain("add b");
+    expect(a).toBeTruthy();
+  });
 });
 
 describe("history edits via planned rebase", () => {

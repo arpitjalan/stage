@@ -39,12 +39,29 @@ export const INITIAL_SELECTION: PanelSelection = {
   explorer: 0,
 };
 
+/** Range-select anchors (lazygit's v / shift+j): null = no active range.
+ *  The RANGE is derived — anchor..cursor — so plain j/k extends it (sticky). */
+export type RangeAnchors = Record<ListPanelId, number | null>;
+
+export const NO_RANGE_ANCHORS: RangeAnchors = {
+  files: null,
+  branches: null,
+  remotes: null,
+  tags: null,
+  commits: null,
+  stash: null,
+  explorer: null,
+};
+
 interface PanelDef<Id extends ListPanelId> {
   title: string;
   /** Sidebar height share (Panel's flexGrow). */
   flexGrow: number;
   /** Placeholder for an empty list. */
   emptyText: string;
+  /** Panels with range-aware verbs allow v/shift+j range selection; the rest
+   *  refuse — a highlighted span no verb consumes would be a lie. */
+  rangeSelect: boolean;
   /** Identity key: what "the same item" means across refreshes (selection restore). */
   itemKey: (item: PanelItems[Id][number]) => string;
   /** The text a `/` filter matches against. */
@@ -67,6 +84,7 @@ interface PanelDef<Id extends ListPanelId> {
 export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   files: {
     title: "Files",
+    rangeSelect: true,
     flexGrow: 4,
     emptyText: "working tree clean",
     // Kind participates: a dir and a file can briefly share a path. The key
@@ -78,6 +96,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   branches: {
     title: "Branches",
+    rangeSelect: true,
     flexGrow: 3,
     emptyText: "no branches",
     // The detached stand-in has no ref name to key by, and its label moves per
@@ -89,6 +108,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   remotes: {
     title: "Remotes",
+    rangeSelect: false,
     // Shares the branches slot as a tab (see tags below): equal shares keep
     // the tab swap invisible.
     flexGrow: 3,
@@ -104,6 +124,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   tags: {
     title: "Tags",
+    rangeSelect: false,
     // Shares the branches slot as a tab, so only one of the two is ever
     // measured; keeping the shares equal makes the swap invisible.
     flexGrow: 3,
@@ -113,6 +134,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   commits: {
     title: "Commits",
+    rangeSelect: true,
     flexGrow: 4,
     emptyText: "no commits yet",
     itemKey: (commit) => commit.hash,
@@ -120,6 +142,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   stash: {
     title: "Stash",
+    rangeSelect: true,
     flexGrow: 2,
     emptyText: "no stashes",
     itemKey: (stash) => stash.ref,
@@ -127,6 +150,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   explorer: {
     title: "Explorer",
+    rangeSelect: false,
     // Rendered alone (the sidebar swaps wholesale), so flexGrow is moot —
     // it fills whatever height it gets.
     flexGrow: 1,
@@ -184,6 +208,41 @@ export function filterPanelItems(items: PanelItems, filters: PanelFilters): Pane
  * item disappeared. Returns `current` untouched when nothing moved, so React
  * state updates can bail out.
  */
+/**
+ * The anchor's twin of restoreSelection, and load-bearing for safety: the
+ * CURSOR is remapped by item identity on every refresh, so an index-frozen
+ * anchor would silently swing the highlighted span onto items the user never
+ * selected — and a range DISCARD on that drifted span is unrecoverable. The
+ * anchor follows its item; an anchor whose item vanished drops the range
+ * (null) rather than guessing.
+ */
+export function restoreRangeAnchors(
+  current: RangeAnchors,
+  previous: PanelItems,
+  next: PanelItems,
+): RangeAnchors {
+  const result = { ...current };
+  let changed = false;
+  for (const id of LIST_PANEL_ORDER) {
+    const anchor = current[id];
+    if (anchor === null) {
+      continue;
+    }
+    const itemKey = PANEL_DEFS[id].itemKey as (item: unknown) => string;
+    const previousItem = previous[id][anchor];
+    const found =
+      previousItem === undefined
+        ? -1
+        : next[id].findIndex((item) => itemKey(item) === itemKey(previousItem));
+    const index = found >= 0 ? found : null;
+    if (index !== anchor) {
+      result[id] = index;
+      changed = true;
+    }
+  }
+  return changed ? result : current;
+}
+
 export function restoreSelection(
   current: PanelSelection,
   previous: PanelItems,

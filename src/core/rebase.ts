@@ -135,6 +135,93 @@ async function validatedReplayRange(
   return { baseArgs, range };
 }
 
+/**
+ * Plan one rebase applying `action` to EVERY commit in `shas` (a range
+ * selection). `shas` arrive in PANEL order (newest first) — the oldest
+ * anchors the base — but the plan self-validates: every sha must sit in the
+ * replay range, so a mis-ordered call fails honestly instead of rebasing the
+ * wrong span. Semantics match lazygit's range verbs:
+ *  · drop — any set of commits (a filtered panel can select non-adjacent
+ *    rows; dropping them in one todo is still well-defined);
+ *  · squash/fixup — the whole span melds into the commit directly BELOW the
+ *    oldest selected, so the selection must be CONTIGUOUS in history (a
+ *    squash line folds into whatever precedes it in the todo — gaps would
+ *    silently meld into the wrong commit).
+ */
+export async function planRangeRebase(
+  root: string,
+  shas: readonly string[],
+  action: "squash" | "fixup" | "drop",
+): Promise<RebasePlan | { error: string }> {
+  if (shas.length === 0) {
+    return { error: "nothing selected" };
+  }
+  const oldest = shas[shas.length - 1]!;
+  const target = await resolveRebaseTarget(root, oldest, `cannot ${action} a merge commit`);
+  if ("error" in target) {
+    return target;
+  }
+
+  let baseSha: string | undefined;
+  if (action === "squash" || action === "fixup") {
+    // The span melds INTO the commit below it, which must be replayed too.
+    const belowSha = target.parents[0];
+    if (!belowSha) {
+      return { error: "cannot squash the root commit into anything" };
+    }
+    const [below] = await revListParents(root, ["--no-walk", belowSha]);
+    if (below && below.parents.length > 1) {
+      return { error: "cannot squash into a merge commit" };
+    }
+    baseSha = below?.parents[0];
+  } else {
+    baseSha = target.parents[0];
+  }
+
+  const validated = await validatedReplayRange(root, oldest, baseSha);
+  if ("error" in validated) {
+    return validated;
+  }
+  const selected = new Set(shas);
+  if (selected.size !== shas.length) {
+    return { error: "selection contains a duplicate commit" };
+  }
+  const indexBySha = new Map(validated.range.map((entry, index) => [entry.sha, index]));
+  // Positions in the CALLER's order, so the newest-first contract is checked
+  // directly (strictly descending below). The base derivation only gives drop
+  // zero headroom — a mis-ordered squash/fixup call would otherwise pass the
+  // membership check and emit a todo STARTING with `squash`, which git
+  // refuses mid-rebase ("cannot 'squash' without a previous commit"), leaving
+  // the repo detached in an in-progress rebase instead of untouched.
+  const positions = shas.map((sha) => indexBySha.get(sha) ?? -1);
+  if (positions.some((position) => position < 0)) {
+    // A selected commit below the base or off the branch.
+    return { error: "selection is not a range on the current branch" };
+  }
+  if (positions.some((position, index) => index > 0 && position >= positions[index - 1]!)) {
+    return { error: "selection is not in newest-first order" };
+  }
+  if (
+    (action === "squash" || action === "fixup") &&
+    positions.some((position, index) => index > 0 && position !== positions[index - 1]! - 1)
+  ) {
+    return { error: "squash/fixup needs adjacent commits — clear the filter and reselect" };
+  }
+  if (action === "drop" && !baseSha && selected.size === validated.range.length) {
+    // Dropping EVERY commit down to the root: git's --root rebase then
+    // manufactures a phantom empty, message-less root commit and exits 0 —
+    // "success" that leaves junk history. Refuse; emptying a branch is a
+    // reset's job.
+    return { error: "cannot drop every commit on the branch" };
+  }
+
+  const todo = `${validated.range
+    .map((entry) => (selected.has(entry.sha) ? `${action} ${entry.sha}` : `pick ${entry.sha}`))
+    .join("\n")}\n`;
+
+  return { baseArgs: validated.baseArgs, todo };
+}
+
 /** A validated amend replay: everything but the fixup commit's sha, which
  *  only exists after the caller commits the index (see amendRebaseTodo). */
 export interface AmendPlan {

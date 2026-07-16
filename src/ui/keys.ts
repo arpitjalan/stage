@@ -448,7 +448,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
 
     log: [
       { id: "log.pick", keys: [sp("space")], label: "cherry-pick" },
-      { id: "log.tree", keys: [ch("t")], label: "browse tree" },
+      // `b` like the other lens contexts. No collision with main.pageUp's b:
+      // the log context replaces `main` in the chain, and it has no page keys.
+      { id: "log.tree", keys: [ch("b")], label: "browse tree" },
       { id: "log.down", keys: DOWN, label: "move", display: "j/k" },
       { id: "log.up", keys: UP, label: "up", footer: false, help: false },
       { id: "log.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
@@ -498,8 +500,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
 
     branches: [
       { id: "branches.checkout", keys: [sp("space")], label: "checkout" },
-      // The revision lens: the explorer pinned to this branch's tree.
-      { id: "branches.tree", keys: [ch("t")], label: "browse tree" },
+      // The revision lens: the explorer pinned to this branch's tree. `b` in
+      // every lens context (commits, log too) — `t` went to commits.revert for
+      // lazygit parity, and a lens key that moves per panel would be worse.
+      { id: "branches.tree", keys: [ch("b")], label: "browse tree" },
       { id: "branches.new", keys: [ch("n")], label: "new" },
       { id: "branches.delete", keys: [ch("d")], label: "delete" },
       // Shadows global.refresh (R) while this panel is focused — the same
@@ -567,13 +571,15 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.squash", keys: [ch("s")], label: "squash" },
       { id: "commits.fixup", keys: [ch("f")], label: "fixup" },
       { id: "commits.drop", keys: [ch("d")], label: "drop" },
-      { id: "commits.revert", keys: [ch("v")], label: "revert" },
+      // lazygit's key. `v` (its old home) is the range-select toggle now.
+      { id: "commits.revert", keys: [ch("t")], label: "revert" },
       // lazygit's binding, in both panels that reset. Shadows list.first only in
       // the sense that it once did: top/bottom is </> now, so `g` is free.
       { id: "commits.reset", keys: [ch("g")], label: "reset" },
       { id: "commits.yank", keys: [ch("y")], label: "yank sha", footer: false },
-      // The revision lens: the explorer pinned to this commit's tree.
-      { id: "commits.tree", keys: [ch("t")], label: "browse tree" },
+      // The revision lens: the explorer pinned to this commit's tree (see
+      // branches.tree for why `b`).
+      { id: "commits.tree", keys: [ch("b")], label: "browse tree" },
       // lazygit's custom patch building: select lines from THIS commit.
       { id: "commits.buildPatch", keys: [ctrl("p")], label: "build patch", footer: false },
     ],
@@ -608,6 +614,28 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "list.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "list.last", keys: LAST, label: "last", footer: false, help: false },
       { id: "list.open", keys: [sp("enter"), ch("l"), sp("right")], label: "focus diff" },
+      // lazygit's range select: v anchors (sticky — j/k then extends), esc
+      // clears. In the files/explorer panels their own `v` (view cycle) wins
+      // by dispatch precedence; shift+j/k still selects ranges there.
+      { id: "list.rangeToggle", keys: [ch("v")], label: "select", footer: false },
+      // Starts a range when none is active, then behaves like the v anchor.
+      // DELIBERATE collapse of lazygit's two modes: its shift+arrow range is
+      // "non-sticky" (a plain movement CANCELS it); ours stays sticky either
+      // way — one model, and esc is the one cancel gesture.
+      {
+        id: "list.rangeDown",
+        keys: [sh("j"), sp("down", true)],
+        label: "extend selection",
+        display: "J/K",
+        footer: false,
+      },
+      {
+        id: "list.rangeUp",
+        keys: [sh("k"), sp("up", true)],
+        label: "extend up",
+        footer: false,
+        help: false,
+      },
       { id: "list.filter", keys: [ch("/")], label: "filter", footer: false },
       // Only meaningful while a committed filter is active (handler no-ops
       // otherwise), so it stays out of the footer to keep hints truthful.

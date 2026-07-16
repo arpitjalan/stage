@@ -224,18 +224,18 @@ describe("modals and help", () => {
     await app.waitForText("[2] Files");
     await app.press("?");
     const frame = await app.waitForText("keyboard reference");
-    expect(frame).toContain("Filter input");
     // The reference outgrows the default test terminal, so the scroll hint
     // must advertise it (it only renders when content is clipped).
     expect(frame).toContain("j/k scroll");
     // The reference outgrows the default test terminal; j scrolls the rest
     // in. Adaptive (new sections keep shifting the fold): press until seen.
     const scrollTo = async (needle: string) => {
-      for (let step = 0; step < 40 && !app.screen().includes(needle); step += 1) {
+      for (let step = 0; step < 60 && !app.screen().includes(needle); step += 1) {
         await app.press("j");
       }
       await app.waitForText(needle);
     };
+    await scrollTo("Filter input");
     await scrollTo("Files panel");
     await scrollTo("Staging editor");
     await app.press("");

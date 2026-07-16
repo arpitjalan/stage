@@ -105,6 +105,7 @@ export function SelectableList<T>({
   renderItem,
   itemKey,
   onSelect,
+  range,
 }: {
   items: T[];
   selectedIndex: number;
@@ -113,6 +114,8 @@ export function SelectableList<T>({
   renderItem: (item: T, selected: boolean, index: number) => ReactNode;
   itemKey: (item: T, index: number) => string;
   onSelect: (index: number) => void;
+  /** Range-select span (inclusive); rows inside render selected-style. */
+  range?: { start: number; end: number } | null;
 }) {
   const scrollRef = useRef<ScrollBoxRenderable | null>(null);
   useScrollRowIntoView(scrollRef, selectedIndex, { contentVersion: items.length });
@@ -132,6 +135,9 @@ export function SelectableList<T>({
             item={item}
             index={index}
             selected={index === selectedIndex}
+            // A primitive per row (not the range object): only rows whose
+            // membership flips re-render when the span moves.
+            inRange={range != null && index >= range.start && index <= range.end}
             focused={focused}
             theme={theme}
             renderItem={renderItem}
@@ -155,6 +161,7 @@ function ListRowComponent<T>({
   item,
   index,
   selected,
+  inRange = false,
   focused,
   theme,
   renderItem,
@@ -163,6 +170,8 @@ function ListRowComponent<T>({
   item: T;
   index: number;
   selected: boolean;
+  /** Inside an active range-select span (the cursor row is also `selected`). */
+  inRange?: boolean;
   focused: boolean;
   theme: StageTheme;
   renderItem: (item: T, selected: boolean, index: number) => ReactNode;
@@ -174,7 +183,9 @@ function ListRowComponent<T>({
         width: "100%",
         height: 1,
         flexDirection: "row",
-        backgroundColor: selected ? theme.panelAlt : theme.panel,
+        // Range rows share the selected background; the cursor row keeps its
+        // brighter marker cell, so the cursor stays findable inside the span.
+        backgroundColor: selected || inRange ? theme.panelAlt : theme.panel,
       }}
       onMouseUp={() => onSelect(index)}
     >
@@ -182,7 +193,13 @@ function ListRowComponent<T>({
         style={{
           width: 1,
           height: 1,
-          backgroundColor: selected ? (focused ? theme.accent : theme.border) : theme.panel,
+          backgroundColor: selected
+            ? focused
+              ? theme.accent
+              : theme.border
+            : inRange
+              ? theme.border
+              : theme.panel,
         }}
       />
       <box style={{ flexGrow: 1, height: 1, paddingLeft: 1, flexDirection: "row" }}>

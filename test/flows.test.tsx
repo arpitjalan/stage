@@ -1105,6 +1105,281 @@ describe("remotes panel", () => {
   });
 });
 
+describe("range select", () => {
+  test("v anchors in commits; j extends; d drops the span in one rebase", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    seedCommit(repo, "c.txt", "c\n", "add c");
+    seedCommit(repo, "d.txt", "d\n", "add d");
+    harness = await launchApp(repo);
+    await harness.waitForText("add d");
+
+    await harness.press("4");
+    await harness.press("<"); // newest (add d)
+    await harness.press("v");
+    await harness.waitForText("1 selected");
+    await harness.press("j"); // sticky: plain movement extends
+    await harness.waitForText("2 selected");
+    await harness.press("d");
+    await harness.waitForText("Drop commits?");
+    await harness.waitForText("2 commits");
+    await harness.press("y");
+    await harness.waitForText("dropped 2 commits");
+
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual(["add b", "initial commit"]);
+    // The range cleared with the verb.
+    expect(harness.screen()).not.toContain("selected");
+  });
+
+  test("s on a span squashes it into the commit below with messages combined", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    seedCommit(repo, "c.txt", "c\n", "add c");
+    seedCommit(repo, "d.txt", "d\n", "add d");
+    harness = await launchApp(repo);
+    await harness.waitForText("add d");
+
+    await harness.press("4");
+    await harness.press("<");
+    await harness.press("j", { shift: true }); // J starts the range without v
+    await harness.waitForText("2 selected");
+    await harness.press("s");
+    await harness.waitForText("Squash commits?");
+    await harness.press("y");
+    await harness.waitForText("squashed 2 commits");
+
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual(["add b", "initial commit"]);
+    const message = repo.git("log -1 --format=%B");
+    expect(message).toContain("add c");
+    expect(message).toContain("add d");
+    expect(fs.existsSync(path.join(repo.root, "d.txt"))).toBe(true);
+  });
+
+  test("space stages a file span; esc clears the range before the filter", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "changed a\n");
+    repo.write("README.md", "changed b\n");
+    repo.write("zz.txt", "new\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("zz.txt");
+
+    await harness.press("2");
+    await harness.press("<"); // rows sort deterministically by path
+    // In the FILES panel v is the view cycle (its own binding wins), so the
+    // range gesture here is shift+j — by design.
+    await harness.press("j", { shift: true });
+    await harness.waitForText("2 selected");
+    await harness.press(" ");
+    await harness.waitForText("staged 2 selected files");
+    const staged = repo.git("diff --cached --name-only").trim().split("\n").sort();
+    expect(staged).toEqual(["README.md", "src/app.ts"]);
+
+    // esc peel order: an active range goes first, the filter survives it.
+    await harness.press("/");
+    await harness.type("zz");
+    await harness.press("RETURN");
+    await harness.press("j", { shift: true });
+    await harness.waitForText("1 selected"); // one visible row: J clamps to it
+    await harness.press("ESCAPE");
+    await harness.waitForGone("1 selected");
+    expect(harness.screen()).toContain("zz"); // the filter is still applied
+  });
+
+  test("d discards a file span behind one counted confirm", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "dirty\n");
+    repo.write("README.md", "dirty\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("README.md");
+
+    await harness.press("2");
+    await harness.press("<");
+    await harness.press("j", { shift: true }); // files-panel range gesture
+    await harness.waitForText("2 selected");
+    await harness.press("d");
+    await harness.waitForText("Discard selected files?");
+    await harness.waitForText("2 files");
+    await harness.press("y");
+    await harness.waitForText("discarded 2 files");
+
+    expect(repo.git("status --porcelain").trim()).toBe("");
+    expect(fs.readFileSync(path.join(repo.root, "README.md"), "utf8")).toBe("# fixture\n");
+  });
+
+  test("the anchor follows its ITEM across a refresh that inserts rows above it", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("mm.txt", "m\n");
+    repo.write("nn.txt", "n\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("nn.txt");
+
+    // Anchor a 2-row span on mm+nn (rows sort by path: README, mm, nn, src/…
+    // — wait: flat rows sort untracked with the rest by path; select by
+    // filter to be exact).
+    await harness.press("2");
+    await harness.press("/");
+    await harness.type("txt");
+    await harness.press("RETURN"); // narrowed: mm.txt, nn.txt
+    await harness.press("<");
+    await harness.press("j", { shift: true }); // files-panel range gesture
+    await harness.waitForText("2 selected");
+
+    // A new file that sorts FIRST lands via the fs watcher: with an
+    // index-frozen anchor the span would silently swing onto it, and the
+    // stage below would grab a file the user never selected.
+    // Generous budget: this wait races the fs watcher, which lags under
+    // full-suite load (the openLog budget story).
+    repo.write("aa.txt", "a\n");
+    await harness.waitForText("aa.txt", 200);
+    await harness.waitForText("2 selected"); // span survived, same size
+
+    await harness.press(" ");
+    await harness.waitForText("staged 2 selected files");
+    const staged = repo.git("diff --cached --name-only").trim().split("\n").sort();
+    expect(staged).toEqual(["mm.txt", "nn.txt"]); // NOT aa.txt
+  });
+
+  test("tree mode: an expanded dir row in the span contributes nothing extra", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "one\n");
+    repo.write("src/other.ts", "two\n");
+    repo.write("src/third.ts", "three\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    await harness.press("2");
+    await harness.press("`"); // tree view: src/ dir row + its three children
+    await harness.waitForText("▾  src/");
+    await harness.press("<"); // the dir row
+    await harness.press("j", { shift: true }); // span = [src/ (expanded), app.ts]
+    await harness.waitForText("2 selected");
+    await harness.press(" ");
+    // Only the highlighted FILE row stages: the expanded dir's other children
+    // render as their own (unhighlighted) rows and must not ride along.
+    await harness.waitForText("staged 1 selected file");
+    expect(repo.git("diff --cached --name-only").trim()).toBe("src/app.ts");
+  });
+
+  test("t on a span reverts every commit in it", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    seedCommit(repo, "c.txt", "c\n", "add c");
+    harness = await launchApp(repo);
+    await harness.waitForText("add c");
+
+    await harness.press("4");
+    await harness.press("<");
+    await harness.press("v");
+    await harness.press("j");
+    await harness.waitForText("2 selected");
+    await harness.press("t");
+    await harness.waitForText("Revert commits?");
+    await harness.press("y");
+    await harness.waitForText("reverted 2 commits");
+
+    const log = repo.git("log --format=%s").trim().split("\n");
+    expect(log[0]).toContain('Revert "add b"');
+    expect(log[1]).toContain('Revert "add c"');
+    expect(fs.existsSync(path.join(repo.root, "b.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(repo.root, "c.txt"))).toBe(false);
+  });
+
+  test("v in the files panel still cycles the view (its own binding wins)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "changed\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    await harness.press("2");
+    await harness.press("v");
+    // The 3-state view cycle fired — no range anchor appeared.
+    await harness.waitForText("src/app.ts (file)");
+    expect(harness.screen()).not.toContain("selected");
+  });
+
+  test("d deletes a branch span, force-flagging the unmerged ones", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch doomed-merged");
+    repo.git("checkout -qb doomed-ahead");
+    seedCommit(repo, "extra.txt", "x\n", "unmerged work");
+    repo.git("checkout -q main");
+    harness = await launchApp(repo);
+    await harness.waitForText("doomed-merged");
+
+    await harness.press("3");
+    // Narrow to the doomed pair: the range covers the WHOLE narrowed list,
+    // so same-second branch-order ties can't change what gets deleted.
+    await harness.press("/");
+    await harness.type("doomed");
+    await harness.press("RETURN");
+    await harness.press("<");
+    await harness.press("v");
+    await harness.press("j");
+    await harness.waitForText("2 selected");
+    await harness.press("d");
+    await harness.waitForText("Delete branches?");
+    await harness.waitForText("doomed-ahead"); // named as the unmerged one
+    await harness.press("y");
+    await harness.waitForText("deleted 2 branches");
+
+    expect(repo.git("branch --format='%(refname:short)'").trim()).toBe("main");
+  });
+
+  test("d drops a stash span in descending order", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "one\n");
+    repo.git("stash push -q -m first");
+    repo.write("src/app.ts", "two\n");
+    repo.git("stash push -q -m second");
+    harness = await launchApp(repo);
+    await harness.waitForText("second");
+
+    await harness.press("5");
+    await harness.press("<");
+    await harness.press("v");
+    await harness.press("j");
+    await harness.waitForText("2 selected");
+    await harness.press("d");
+    await harness.waitForText("Drop stashes?");
+    await harness.press("y");
+    await harness.waitForText("dropped 2 stashes");
+
+    expect(repo.git("stash list").trim()).toBe("");
+  });
+
+  test("t reverts (lazygit's key); v no longer does", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    harness = await launchApp(repo);
+    await harness.waitForText("add b");
+
+    await harness.press("4");
+    await harness.press("v"); // range toggle now
+    await harness.waitForText("1 selected");
+    expect(harness.screen()).not.toContain("Revert commit?");
+    await harness.press("ESCAPE");
+    // Await esc's observable before the next key (the recorded esc-window
+    // alt-chord hazard), or esc+t can merge and both vanish.
+    await harness.waitForGone("1 selected");
+    await harness.press("t");
+    await harness.waitForText("Revert commit?");
+    await harness.press("y");
+    await harness.waitForText("reverted");
+    expect(repo.git("log -1 --format=%s")).toContain("Revert");
+  });
+});
+
 describe("stash panel", () => {
   test("stash → apply → drop round trip", async () => {
     const repo = createFixtureRepo();

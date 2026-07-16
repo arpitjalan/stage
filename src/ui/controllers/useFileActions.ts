@@ -14,6 +14,7 @@ import {
   unstageFile,
 } from "../../core/mutations";
 import type { StatusEntry } from "../../core/types";
+import type { FileRow } from "../panels";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /**
@@ -32,6 +33,10 @@ export function useFileActions(
     /** What the files panel currently shows (narrowed by an active filter). */
     visibleFiles: () => StatusEntry[];
     filesFiltered: () => boolean;
+    /** Range-selected ROWS (panel order); null = no range active. */
+    selectedRangeRows?: () => FileRow[] | null;
+    /** Drop the active range (called when a range verb actually runs). */
+    clearRange?: () => void;
     /** Run an external command (editor, OS opener): the shell owns the
      *  terminal handover for suspend=true and the detached spawn otherwise. */
     runExternal: (command: string, options: { suspend: boolean }) => Promise<void>;
@@ -88,6 +93,80 @@ export function useFileActions(
     return toggleEntriesStaged(
       visible,
       (count) => `${count} matching ${count === 1 ? "file" : "files"}`,
+    );
+  };
+
+  /** The active multi-row range, or null (one-row ranges fall through to the
+   *  single paths, anchor cleared — same collapse as the commits panel). */
+  const activeRange = (): FileRow[] | null => {
+    const range = deps.selectedRangeRows?.() ?? null;
+    if (range !== null && range.length <= 1) {
+      deps.clearRange?.();
+      return null;
+    }
+    return range;
+  };
+
+  /** Every entry a row span covers, deduped by path. Only a COLLAPSED dir
+   *  row contributes its descendants — its row is all that stands for them —
+   *  while an expanded dir contributes nothing: its children render as their
+   *  own rows, and counting the whole subtree would act on rows OUTSIDE the
+   *  highlight (the visibleFiles rule). Conflicted entries stay out, same
+   *  rule as the dir-row stage. */
+  const rangeEntries = (rows: FileRow[]) => {
+    const byPath = new Map<string, StatusEntry>();
+    for (const row of rows) {
+      const entries = row.kind === "file" ? [row.item] : row.collapsed ? row.items : [];
+      for (const entry of entries) {
+        if (!entry.isUnmerged) {
+          byPath.set(entry.path, entry);
+        }
+      }
+    }
+    return [...byPath.values()];
+  };
+
+  const stageRange = (rows: FileRow[]) => {
+    const targets = rangeEntries(rows);
+    if (targets.length === 0) {
+      ctx.showNotice("conflicted files — stage each one individually");
+      return;
+    }
+    deps.clearRange?.();
+    void toggleEntriesStaged(
+      targets,
+      (count) => `${count} selected ${count === 1 ? "file" : "files"}`,
+    );
+  };
+
+  const confirmDiscardRange = (rows: FileRow[]) => {
+    // Directory rows are refused in a discard span, mirroring the single-row
+    // rule: a folded dir hides how much a d would destroy.
+    if (rows.some((row) => row.kind === "dir")) {
+      ctx.showNotice("range contains a directory — discard files individually");
+      return;
+    }
+    const targets = rangeEntries(rows);
+    if (targets.length === 0) {
+      ctx.showNotice("nothing discardable in the selection");
+      return;
+    }
+    const untracked = targets.filter((entry) => entry.isUntracked).length;
+    ctx.confirm(
+      "Discard selected files?",
+      `Permanently ${
+        untracked > 0
+          ? `discard changes in ${targets.length} files (deleting ${untracked} untracked)`
+          : `revert unstaged changes in ${targets.length} files`
+      }.`,
+      () => {
+        deps.clearRange?.();
+        return ctx.runAction("discarding", `discarded ${targets.length} files`, async () => {
+          for (const entry of targets) {
+            await discardFile(ctx.repo.root, entry);
+          }
+        });
+      },
     );
   };
 
@@ -180,6 +259,11 @@ export function useFileActions(
 
   const handlers: BindingHandlers = {
     "files.stage": () => {
+      const range = activeRange();
+      if (range) {
+        stageRange(range);
+        return;
+      }
       const entry = deps.selectedEntry();
       if (entry) {
         void toggleFileStaged(entry);
@@ -205,6 +289,11 @@ export function useFileActions(
     },
     "files.stageAll": () => void toggleAllStaged(),
     "files.discard": () => {
+      const range = activeRange();
+      if (range) {
+        confirmDiscardRange(range);
+        return;
+      }
       const entry = deps.selectedEntry();
       if (entry) {
         confirmDiscardFile(entry);

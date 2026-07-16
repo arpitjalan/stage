@@ -71,13 +71,16 @@ import {
   INITIAL_SELECTION,
   LIST_PANEL_ORDER,
   NO_FILTERS,
+  NO_RANGE_ANCHORS,
   PANEL_DEFS,
   panelHotkey,
+  restoreRangeAnchors,
   restoreSelection,
   type PanelFilters,
   type PanelItems,
   type ListPanelId,
   type PanelSelection,
+  type RangeAnchors,
 } from "./panels";
 import { PaneErrorBoundary } from "./components/ErrorBoundary";
 import { usePatchBuilder } from "./controllers/usePatchBuilder";
@@ -292,7 +295,25 @@ export function App({
   // exactly where the user was.
   const [cmdlogFocused, setCmdlogFocused] = useState(false);
   const [contentSource, setContentSource] = useState<PanelId>("files");
-  const [selection, setSelection] = useState<PanelSelection>(INITIAL_SELECTION);
+  const [selection, setSelectionState] = useState<PanelSelection>(INITIAL_SELECTION);
+  // State+ref lockstep (the applyModal idiom): the range-select anchor reads
+  // the CURSOR at keypress time, and batched keystrokes ("jv" from key
+  // repeat) must anchor at where the previous handler moved it, not this
+  // render's snapshot. Every selection write goes through setSelection.
+  const selectionRef = useRef(selection);
+  const setSelection = (updater: (current: PanelSelection) => PanelSelection) => {
+    selectionRef.current = updater(selectionRef.current);
+    setSelectionState(selectionRef.current);
+  };
+  // Range-select anchors (lazygit's v / shift+j). Same lockstep, same reason:
+  // a batched "vd" must see the anchor v just set. Ranges are DERIVED from
+  // anchor+cursor, so plain j/k extends an active range with no extra state.
+  const [rangeAnchors, setRangeAnchorsState] = useState<RangeAnchors>(NO_RANGE_ANCHORS);
+  const rangeAnchorsRef = useRef(rangeAnchors);
+  const setRangeAnchors = (updater: (current: RangeAnchors) => RangeAnchors) => {
+    rangeAnchorsRef.current = updater(rangeAnchorsRef.current);
+    setRangeAnchorsState(rangeAnchorsRef.current);
+  };
 
   const [mainContent, setMainContent] = useState<MainContent>({
     kind: "empty",
@@ -810,6 +831,10 @@ export function App({
     const previous = previousItemsRef.current;
     previousItemsRef.current = visibleItems;
     setSelection((current) => restoreSelection(current, previous, visibleItems));
+    // The anchor must follow its ITEM exactly like the cursor does, or the
+    // two endpoints drift apart on refresh and a destructive range verb acts
+    // on rows the user never highlighted (see restoreRangeAnchors).
+    setRangeAnchors((current) => restoreRangeAnchors(current, previous, visibleItems));
   }, [visibleItems]);
 
   const selectedFileRow = visibleItems.files[selection.files];
@@ -819,6 +844,53 @@ export function App({
   const selectedExplorerFile =
     selectedExplorerRow?.kind === "file" ? selectedExplorerRow.item : undefined;
   const selectedExplorerDir = selectedExplorerRow?.kind === "dir" ? selectedExplorerRow : undefined;
+  // ── range select ────────────────────────────────────────────────────────────
+  // The span is DERIVED per render from anchor+cursor (both clamped to the
+  // visible list), so refreshes can shrink it but never crash it, and sticky
+  // extension needs no movement plumbing.
+  const rangeOf = (panel: ListPanelId): { start: number; end: number } | null => {
+    const anchor = rangeAnchors[panel];
+    const length = visibleItems[panel].length;
+    if (anchor === null || length === 0) {
+      return null;
+    }
+    const a = clampIndex(anchor, length);
+    const cursor = clampIndex(selection[panel], length);
+    return { start: Math.min(a, cursor), end: Math.max(a, cursor) };
+  };
+  /** The selected span's items (panel order), or null when no range is active.
+   *  Reads the REFS so a batched "v d" sees the anchor v just set. */
+  const rangeItems = <P extends ListPanelId>(panel: P): PanelItems[P] | null => {
+    const anchor = rangeAnchorsRef.current[panel];
+    const items = visibleItems[panel];
+    if (anchor === null || items.length === 0) {
+      return null;
+    }
+    const a = clampIndex(anchor, items.length);
+    const cursor = clampIndex(selectionRef.current[panel], items.length);
+    return items.slice(Math.min(a, cursor), Math.max(a, cursor) + 1) as PanelItems[P];
+  };
+  const clearRange = (panel: ListPanelId) => {
+    if (rangeAnchorsRef.current[panel] !== null) {
+      setRangeAnchors((current) => ({ ...current, [panel]: null }));
+    }
+  };
+  const toggleRangeAnchor = (panel: ListPanelId) => {
+    // Registry-gated: only panels with range-aware verbs may anchor — a
+    // highlighted span nothing consumes would advertise a lie.
+    if (!PANEL_DEFS[panel].rangeSelect) {
+      showNotice("no range actions in this panel");
+      return;
+    }
+    if (visibleItems[panel].length === 0) {
+      return;
+    }
+    setRangeAnchors((current) => ({
+      ...current,
+      [panel]: current[panel] === null ? selectionRef.current[panel] : null,
+    }));
+  };
+
   const selectedBranch = visibleItems.branches[selection.branches];
   const selectedRemoteRow = visibleItems.remotes[selection.remotes];
   const selectedTag = visibleItems.tags[selection.tags];
@@ -1299,11 +1371,15 @@ export function App({
         row.kind === "file" ? [row.item] : row.collapsed ? row.items : [],
       ),
     filesFiltered: () => panelFilters.files !== "",
+    selectedRangeRows: () => rangeItems("files"),
+    clearRange: () => clearRange("files"),
     runExternal,
   });
 
   const branchActions = useBranchActions(ctx, {
     selectedBranch: () => selectedBranch,
+    selectedRangeBranches: () => rangeItems("branches"),
+    clearRange: () => clearRange("branches"),
     status: () => status,
     activity: () => activity,
     // Lazy: patchCtl is declared below (hook order keeps its handlers near
@@ -1311,7 +1387,11 @@ export function App({
     patchActive: () => patchCtl.isActive(),
   });
 
-  const stashActions = useStashActions(ctx, { selectedStash: () => selectedStash });
+  const stashActions = useStashActions(ctx, {
+    selectedStash: () => selectedStash,
+    selectedRangeStashes: () => rangeItems("stash"),
+    clearRange: () => clearRange("stash"),
+  });
 
   const remoteActions = useRemoteActions(ctx, {
     selectedRow: () => selectedRemoteRow,
@@ -1340,6 +1420,8 @@ export function App({
 
   const historyActions = useHistoryActions(ctx, {
     selectedCommit: () => selectedCommit,
+    selectedRangeCommits: () => rangeItems("commits"),
+    clearRange: () => clearRange("commits"),
     activity: () => activity,
     status: () => status,
     stagedCount: () => stagedCount,
@@ -2174,12 +2256,46 @@ export function App({
     // No cursor reset here: reaching a panel (the only place list.open fires)
     // already cleared the log cursor in focusPanel.
     "list.open": () => setFocus("main"),
+    // lazygit's v: anchor a range at the cursor (sticky — j/k then extends);
+    // pressing it again cancels.
+    "list.rangeToggle": () => {
+      if (focus !== "main" && focus !== "status") {
+        toggleRangeAnchor(focus);
+      }
+    },
+    // lazygit's shift+↓/↑ (and our J/K): one-off extend, starting the range
+    // at the cursor when none is active.
+    "list.rangeDown": () => {
+      if (focus !== "main" && focus !== "status") {
+        // Panels without range verbs degrade to plain movement (no notice —
+        // shift+j is a reasonable "move" habit to bring from other panels).
+        if (PANEL_DEFS[focus].rangeSelect && rangeAnchorsRef.current[focus] === null) {
+          toggleRangeAnchor(focus);
+        }
+        moveSelection(focus, 1);
+      }
+    },
+    "list.rangeUp": () => {
+      if (focus !== "main" && focus !== "status") {
+        if (PANEL_DEFS[focus].rangeSelect && rangeAnchorsRef.current[focus] === null) {
+          toggleRangeAnchor(focus);
+        }
+        moveSelection(focus, -1);
+      }
+    },
     "list.filter": () => {
       if (focus !== "main" && focus !== "status") {
+        // The narrowing rows reshuffle under an anchored span; drop it.
+        clearRange(focus);
         setFilterEditing(focus);
       }
     },
     "list.clearFilter": () => {
+      // esc peels the range first — it is the most recently added layer.
+      if (focus !== "main" && focus !== "status" && rangeAnchorsRef.current[focus] !== null) {
+        clearRange(focus);
+        return;
+      }
       if (focus !== "main" && focus !== "status" && panelFilters[focus].trim() !== "") {
         setPanelFilters((current) => ({ ...current, [focus]: "" }));
         return;
@@ -2881,6 +2997,7 @@ export function App({
                 selectedIndex={selection.explorer}
                 filterQuery={panelFilters.explorer}
                 filterEditing={filterEditing === "explorer"}
+                range={rangeOf("explorer")}
                 onFilterInput={filterInputHandlers.explorer}
                 statsByPath={explorerStats}
                 title={explorerRev ? `Explorer @ ${explorerRev.label}` : undefined}
@@ -2910,6 +3027,7 @@ export function App({
                   selectedIndex={selection.files}
                   filterQuery={panelFilters.files}
                   filterEditing={filterEditing === "files"}
+                  range={rangeOf("files")}
                   onFilterInput={filterInputHandlers.files}
                   status={status}
                   theme={theme}
@@ -2926,6 +3044,7 @@ export function App({
                     selectedIndex={selection.remotes}
                     filterQuery={panelFilters.remotes}
                     filterEditing={filterEditing === "remotes"}
+                    range={rangeOf("remotes")}
                     onFilterInput={filterInputHandlers.remotes}
                     theme={theme}
                     width={sidebarWidth}
@@ -2941,6 +3060,7 @@ export function App({
                     selectedIndex={selection.tags}
                     filterQuery={panelFilters.tags}
                     filterEditing={filterEditing === "tags"}
+                    range={rangeOf("tags")}
                     onFilterInput={filterInputHandlers.tags}
                     theme={theme}
                     width={sidebarWidth}
@@ -2956,6 +3076,7 @@ export function App({
                     selectedIndex={selection.branches}
                     filterQuery={panelFilters.branches}
                     filterEditing={filterEditing === "branches"}
+                    range={rangeOf("branches")}
                     onFilterInput={filterInputHandlers.branches}
                     theme={theme}
                     width={sidebarWidth}
@@ -2975,6 +3096,7 @@ export function App({
                   selectedIndex={selection.commits}
                   filterQuery={panelFilters.commits}
                   filterEditing={filterEditing === "commits"}
+                  range={rangeOf("commits")}
                   onFilterInput={filterInputHandlers.commits}
                   theme={theme}
                   width={sidebarWidth}
@@ -2988,6 +3110,7 @@ export function App({
                   selectedIndex={selection.stash}
                   filterQuery={panelFilters.stash}
                   filterEditing={filterEditing === "stash"}
+                  range={rangeOf("stash")}
                   onFilterInput={filterInputHandlers.stash}
                   theme={theme}
                   width={sidebarWidth}

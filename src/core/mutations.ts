@@ -15,6 +15,7 @@ import {
   amendRebaseTodo,
   planAmendRebase,
   planCommitRebase,
+  planRangeRebase,
   PlanError,
   runInteractivePlan,
   runTodoRebase,
@@ -564,6 +565,22 @@ export function dropCommit(root: string, sha: string) {
   return historyEdit(root, sha, "drop");
 }
 
+/** Apply one action to a RANGE selection in a single rebase (lazygit's range
+ *  verbs). `shas` in panel order (newest first); the plan self-validates. */
+export function editCommitRange(
+  root: string,
+  shas: readonly string[],
+  action: "squash" | "fixup" | "drop",
+) {
+  return enqueue(async () => {
+    const plan = await planRangeRebase(root, shas, action);
+    if ("error" in plan) {
+      throw new PlanError(plan.error);
+    }
+    return runTodoRebase(root, plan);
+  });
+}
+
 /**
  * Meld the staged changes into an arbitrary commit (lazygit's amend-into):
  * validate the replay first (a refused plan touches nothing), commit the
@@ -611,6 +628,14 @@ export function resetToCommit(root: string, sha: string, mode: ResetMode) {
 /** Create a new commit that reverts the given one. */
 export function revertCommit(root: string, sha: string) {
   return enqueue(() => runGit(["revert", "--no-edit", sha], { cwd: root }));
+}
+
+/** Revert a whole range selection (lazygit's range revert): one `git revert`
+ *  with every sha, newest first — each revert then applies onto a tree the
+ *  previous one already unwound, so intra-range dependencies can't conflict
+ *  with themselves. */
+export function revertCommits(root: string, shas: readonly string[]) {
+  return enqueue(() => runGit(["revert", "--no-edit", ...shas], { cwd: root }));
 }
 
 /** Apply one commit from another branch onto the current one. */
@@ -862,4 +887,56 @@ export function stashPop(root: string, ref: string) {
 
 export function stashDrop(root: string, ref: string) {
   return enqueue(() => runGit(["stash", "drop", "-q", ref], { cwd: root }));
+}
+
+/**
+ * Drop several stash entries in one queue slot. DESCENDING index order is
+ * load-bearing: dropping stash@{0} renumbers every higher entry, so an
+ * ascending pass would delete the wrong stashes after the first.
+ *
+ * stash@{n} refs are POSITIONAL — an external `git stash` while the confirm
+ * modal sat open renumbers everything, and the captured refs would silently
+ * delete DIFFERENT stashes. So each entry carries the summary it was selected
+ * as, and the whole batch aborts (before dropping anything) unless every ref
+ * still lists that summary. The check runs inside the queue slot, so internal
+ * writes can't slip between it and the drops.
+ */
+export function stashDropMany(
+  root: string,
+  entries: ReadonlyArray<{ ref: string; summary: string }>,
+) {
+  const index = (ref: string) => Number(/^stash@\{(\d+)\}$/.exec(ref)?.[1] ?? Number.NaN);
+  if (entries.some((entry) => Number.isNaN(index(entry.ref)))) {
+    return Promise.reject(new Error("unrecognized stash ref"));
+  }
+  const ordered = [...entries].sort((a, b) => index(b.ref) - index(a.ref));
+  return enqueue(async () => {
+    // %gd = the stash@{n} selector, %gs = the subject the panel showed.
+    const raw = await runGitText(["stash", "list", "--format=%gd%x00%gs"], { cwd: root });
+    const current = new Map(
+      raw
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          const [ref = "", ...subject] = line.split("\0");
+          return [ref, subject.join("\0")] as const;
+        }),
+    );
+    // Exact match: loadStashes reads the same %gs, so any drift IS a change.
+    for (const entry of ordered) {
+      if (current.get(entry.ref) !== entry.summary) {
+        throw new Error("stash list changed underneath the selection — reselect and retry");
+      }
+    }
+    let dropped = 0;
+    for (const entry of ordered) {
+      try {
+        await runGit(["stash", "drop", "-q", entry.ref], { cwd: root });
+        dropped += 1;
+      } catch (error) {
+        const first = error instanceof GitError ? error.message.split("\n")[0] : String(error);
+        throw new Error(`dropped ${dropped} of ${entries.length} stashes, then: ${first}`);
+      }
+    }
+  });
 }

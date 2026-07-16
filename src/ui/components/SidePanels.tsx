@@ -30,6 +30,8 @@ interface ListPanelProps<T> {
   width: number;
   onFocus: () => void;
   onSelect: (index: number) => void;
+  /** Active range-select span (anchor..cursor, inclusive); null = none. */
+  range?: { start: number; end: number } | null;
 }
 
 // Row width budget: ListRow's shell spends 1 cell on the selection marker and 1
@@ -178,6 +180,7 @@ function ListPanelComponent<Id extends ListPanelId>({
   width,
   onFocus,
   onSelect,
+  range,
   renderItem,
 }: {
   id: Id;
@@ -198,6 +201,8 @@ function ListPanelComponent<Id extends ListPanelId>({
   width: number;
   onFocus: () => void;
   onSelect: (index: number) => void;
+  /** See ListPanelProps.range. */
+  range?: { start: number; end: number } | null;
   renderItem: (item: PanelItems[Id][number], selected: boolean, index: number) => ReactNode;
 }) {
   const def = PANEL_DEFS[id];
@@ -208,7 +213,11 @@ function ListPanelComponent<Id extends ListPanelId>({
     <Panel
       focused={focused}
       hotkey={hotkey}
-      position={positionLabel(selectedIndex, items.length)}
+      position={
+        range
+          ? `${range.end - range.start + 1} selected · ${positionLabel(selectedIndex, items.length)}`
+          : positionLabel(selectedIndex, items.length)
+      }
       tabs={tabs}
       theme={theme}
       title={title ?? def.title}
@@ -247,6 +256,7 @@ function ListPanelComponent<Id extends ListPanelId>({
           theme={theme}
           itemKey={PANEL_DEFS[id].itemKey as (item: PanelItems[Id][number]) => string}
           onSelect={onSelect}
+          range={range}
           renderItem={renderItem}
         />
       )}

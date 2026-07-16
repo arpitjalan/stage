@@ -14,6 +14,7 @@ import {
   renameBranch,
   stashApply,
   stashDrop,
+  stashDropMany,
   stashPop,
 } from "../../core/mutations";
 import type { Branch, RepoActivity, StashEntry, StatusModel } from "../../core/types";
@@ -24,6 +25,10 @@ export function useBranchActions(
   ctx: ControllerContext,
   deps: {
     selectedBranch: () => Branch | undefined;
+    /** Range selection (panel order); null = none active. */
+    selectedRangeBranches?: () => Branch[] | null;
+    /** Drop the active range (called when a range verb actually runs). */
+    clearRange?: () => void;
     status: () => StatusModel | null;
     activity: () => RepoActivity;
     /** True while a custom patch is being built (blocks history rewrites). */
@@ -108,6 +113,46 @@ export function useBranchActions(
         deleteBranch(ctx.repo.root, branch.name),
       );
     });
+  };
+
+  /** Delete a whole span of branches: one confirm (naming the unmerged ones,
+   *  which get -D) and one serialized action. HEAD/synthetic rows refuse the
+   *  span outright — silently skipping them would delete a DIFFERENT set than
+   *  the highlight shows. */
+  const confirmDeleteRange = async (targets: Branch[]) => {
+    if (targets.some((branch) => branch.isHead || branch.detached || branch.unborn)) {
+      ctx.showNotice("range includes the checked-out row — shrink the selection");
+      return;
+    }
+    const merged = await Promise.all(
+      targets.map((branch) => isBranchMerged(ctx.repo.root, branch.name)),
+    );
+    const unmergedNames = targets.filter((_, index) => !merged[index]).map((b) => b.name);
+    // Name a few, count the rest — a long span must not overflow the modal.
+    const named =
+      unmergedNames.length > 3
+        ? `${unmergedNames.slice(0, 3).join(", ")} +${unmergedNames.length - 3} more`
+        : unmergedNames.join(", ");
+    ctx.confirm(
+      "Delete branches?",
+      unmergedNames.length === 0
+        ? `Delete ${targets.length} branches.`
+        : `Delete ${targets.length} branches — ${named} ${
+            unmergedNames.length === 1 ? "is" : "are"
+          } NOT fully merged and will lose commits.`,
+      () => {
+        deps.clearRange?.();
+        return ctx.runAction(
+          `deleting ${targets.length} branches`,
+          `deleted ${targets.length} branches`,
+          async () => {
+            for (const [index, branch] of targets.entries()) {
+              await deleteBranch(ctx.repo.root, branch.name, { force: !merged[index] });
+            }
+          },
+        );
+      },
+    );
   };
 
   const openRenameModal = (branch: Branch) => {
@@ -218,6 +263,14 @@ export function useBranchActions(
     },
     "branches.new": () => openNewBranchModal(deps.selectedBranch()),
     "branches.delete": () => {
+      const range = deps.selectedRangeBranches?.() ?? null;
+      if (range && range.length > 1) {
+        void confirmDeleteRange(range);
+        return;
+      }
+      if (range) {
+        deps.clearRange?.(); // a one-row range collapses to the single path
+      }
       const branch = deps.selectedBranch();
       if (branch) {
         confirmDelete(branch);
@@ -278,7 +331,13 @@ export function useBranchActions(
 /** Stash-panel actions. */
 export function useStashActions(
   ctx: ControllerContext,
-  deps: { selectedStash: () => StashEntry | undefined },
+  deps: {
+    selectedStash: () => StashEntry | undefined;
+    /** Range selection (panel order); null = none active. */
+    selectedRangeStashes?: () => StashEntry[] | null;
+    /** Drop the active range (called when a range verb actually runs). */
+    clearRange?: () => void;
+  },
 ) {
   const handlers: BindingHandlers = {
     "stash.apply": () => {
@@ -298,6 +357,27 @@ export function useStashActions(
       }
     },
     "stash.drop": () => {
+      const range = deps.selectedRangeStashes?.() ?? null;
+      if (range && range.length > 1) {
+        ctx.confirm(
+          "Drop stashes?",
+          `Permanently delete ${range.length} stashes (${range[0]!.ref}‥${range[range.length - 1]!.ref}).`,
+          () => {
+            deps.clearRange?.();
+            return ctx.runAction(
+              `dropping ${range.length} stashes`,
+              `dropped ${range.length} stashes`,
+              // ref AND summary: the mutation verifies each positional ref
+              // still means the stash the panel showed before dropping any.
+              () => stashDropMany(ctx.repo.root, range),
+            );
+          },
+        );
+        return;
+      }
+      if (range) {
+        deps.clearRange?.(); // a one-row range collapses to the single path
+      }
       const stash = deps.selectedStash();
       if (stash) {
         ctx.confirm("Drop stash?", `Permanently delete ${stash.ref}: ${stash.summary}`, () =>
