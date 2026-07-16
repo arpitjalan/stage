@@ -309,9 +309,9 @@ export function deleteTag(root: string, name: string) {
 
 /** Publish one tag. The ref is fully qualified: a bare name is ambiguous with a
  *  branch of the same name, and git would push the branch. */
-export function pushTag(root: string, name: string) {
+export function pushTag(root: string, remote: string, name: string) {
   return enqueue(() =>
-    runGit(["push", "--porcelain", "origin", `refs/tags/${name}`], { cwd: root }),
+    runGit(["push", "--porcelain", "--", remote, `refs/tags/${name}`], { cwd: root }),
   );
 }
 
@@ -661,6 +661,89 @@ export async function commitMessage(root: string, ref: string) {
 
 export function fetchAll(root: string) {
   return enqueue(() => runGit(["fetch", "--all", "--prune"], { cwd: root }));
+}
+
+/**
+ * Add a remote. `--` lets git accept the arguments verbatim — but git (2.50)
+ * then swallows a LEADING-DASH name too, which would wedge every later
+ * `fetch <name>` / `push <name>` (argv would read it as a flag), so that one
+ * shape is refused here rather than deferred to a confusing failure later.
+ */
+export function addRemote(root: string, name: string, url: string) {
+  if (name.startsWith("-")) {
+    return Promise.reject(new Error(`invalid remote name "${name}"`));
+  }
+  return enqueue(() => runGit(["remote", "add", "--", name, url], { cwd: root }));
+}
+
+// Every consumer below passes the remote name behind `--`: our own addRemote
+// refuses leading-dash names, but git itself accepts them (`remote add -- -x`
+// works on 2.50), so a remote created by another tool must stay manageable
+// here rather than parse as a flag. All five subcommands, fetch, and push
+// accept the separator (verified against a literal "-x" remote).
+
+export function removeRemote(root: string, name: string) {
+  return enqueue(() => runGit(["remote", "remove", "--", name], { cwd: root }));
+}
+
+export function renameRemote(root: string, oldName: string, newName: string) {
+  if (newName.startsWith("-")) {
+    return Promise.reject(new Error(`invalid remote name "${newName}"`));
+  }
+  return enqueue(() => runGit(["remote", "rename", "--", oldName, newName], { cwd: root }));
+}
+
+/** Replace the remote's (fetch) URL. */
+export function setRemoteUrl(root: string, name: string, url: string) {
+  return enqueue(() => runGit(["remote", "set-url", "--", name, url], { cwd: root }));
+}
+
+/** Fetch one remote, pruning refs deleted on it (fetchAll's flags, scoped). */
+export function fetchRemote(root: string, name: string) {
+  return enqueue(() => runGit(["fetch", "--prune", "--", name], { cwd: root }));
+}
+
+/** The unambiguous ref for a remote branch — `git checkout origin/x` would
+ *  prefer a LOCAL branch literally named "origin/x" (same correctness rule as
+ *  checkoutTag/pushTag). */
+function remoteBranchRef(remote: string, branch: string) {
+  return `refs/remotes/${remote}/${branch}`;
+}
+
+/**
+ * Create a local branch off a remote one and check it out. `--track` is
+ * explicit: the default only auto-tracks under branch.autoSetupMerge's stock
+ * value, and a config that turned it off would silently produce a branch
+ * `push`/`pull` can't work with.
+ */
+export function checkoutTrackingBranch(root: string, name: string, remote: string, branch: string) {
+  return enqueue(() =>
+    runGit(["checkout", "-b", name, "--track", remoteBranchRef(remote, branch)], { cwd: root }),
+  );
+}
+
+/** Check out the remote branch itself, detaching HEAD. */
+export function checkoutRemoteDetached(root: string, remote: string, branch: string) {
+  return enqueue(() =>
+    runGit(["checkout", "--detach", remoteBranchRef(remote, branch)], { cwd: root }),
+  );
+}
+
+/** Delete a branch ON the remote. Fully qualified, lazygit's form: a bare name
+ *  in a delete refspec could ambiguously match a tag of the same name. */
+export function deleteRemoteBranch(root: string, remote: string, branch: string) {
+  return enqueue(() =>
+    runGit(["push", "--porcelain", "--delete", "--", remote, `refs/heads/${branch}`], {
+      cwd: root,
+    }),
+  );
+}
+
+/** Delete a tag ON the remote (the local tag stays). */
+export function deleteRemoteTag(root: string, remote: string, name: string) {
+  return enqueue(() =>
+    runGit(["push", "--porcelain", "--delete", "--", remote, `refs/tags/${name}`], { cwd: root }),
+  );
 }
 
 export function pull(root: string) {

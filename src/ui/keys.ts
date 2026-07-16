@@ -1,7 +1,15 @@
 import type { KeyEvent } from "@opentui/core";
 
 /** Where keyboard focus lives. Side panels share the "list" bindings. */
-export type PanelId = "status" | "files" | "branches" | "tags" | "commits" | "stash" | "explorer";
+export type PanelId =
+  | "status"
+  | "files"
+  | "branches"
+  | "remotes"
+  | "tags"
+  | "commits"
+  | "stash"
+  | "explorer";
 export type FocusArea = PanelId | "main";
 
 /**
@@ -24,6 +32,7 @@ export const ALL_PANELS: PanelId[] = [
   "status",
   "files",
   "branches",
+  "remotes",
   "tags",
   "commits",
   "stash",
@@ -38,7 +47,7 @@ export const ALL_PANELS: PanelId[] = [
 // Values exclude "status" (panels.ts's ListPanelId, inlined to keep this module
 // free of a cycle): a tab has a list body, and PANEL_DEFS has no status entry.
 export const PANEL_TABS: Partial<Record<PanelId, Array<Exclude<PanelId, "status">>>> = {
-  branches: ["branches", "tags"],
+  branches: ["branches", "remotes", "tags"], // lazygit's order: Local · Remotes · Tags
 };
 
 /** The jump slot a panel renders in — itself, unless it is someone's tab. */
@@ -69,6 +78,7 @@ export type KeyContext =
   | "main"
   | "files"
   | "branches"
+  | "remotes"
   | "tags"
   | "commits"
   | "stash"
@@ -503,6 +513,34 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.fetch", keys: [ch("f")], label: "fetch" },
       // lazygit's -: back to the branch checked out before this one (@{-1}).
       { id: "branches.previous", keys: [ch("-")], label: "prev branch", footer: false },
+      ...TAB_ROWS,
+    ],
+
+    // Shares the branches slot as a tab (lazygit's branches window). Rows are
+    // two-level (remote rows + their branch rows); handlers branch on the
+    // selected row's kind, the files panel's dir/file precedent.
+    remotes: [
+      // Remote row: expand/collapse. Branch row: check out (menu — new local
+      // tracking branch or detached; a same-named local checks out directly).
+      { id: "remotes.checkout", keys: [sp("space")], label: "checkout" },
+      // Enter mirrors space on remote rows (the files-panel dir gesture) and
+      // opens the branch log on branch rows. Carries list.open's FULL key set:
+      // the footer dedupe drops a whole shadowed row (not just the shared
+      // key), so l/→ must live here too or they'd silently fall through to
+      // list.open on remote headers while the footer advertised nothing.
+      {
+        id: "remotes.open",
+        keys: [sp("enter"), ch("l"), sp("right")],
+        label: "expand/open",
+        display: "enter",
+      },
+      // Remote row (or empty panel): add a remote. Branch row: new local
+      // branch off it — lazygit's n in each of its two contexts.
+      { id: "remotes.new", keys: [ch("n")], label: "new" },
+      // Remote row: remove the remote. Branch row: delete ON the remote.
+      { id: "remotes.delete", keys: [ch("d")], label: "delete" },
+      { id: "remotes.edit", keys: [ch("e")], label: "edit remote" },
+      { id: "remotes.fetch", keys: [ch("f")], label: "fetch" },
       ...TAB_ROWS,
     ],
 
@@ -1119,7 +1157,8 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Resolve conflicts (enter on a conflicted file)", context: "resolve" },
   { title: "Rebase plan (i on a commit)", context: "plan" },
   { title: "Branches panel", context: "branches" },
-  { title: "Tags panel (] from branches)", context: "tags" },
+  { title: "Remotes panel (] from branches)", context: "remotes" },
+  { title: "Tags panel (] ] from branches)", context: "tags" },
   { title: "Commits panel (history editing)", context: "commits" },
   { title: "Branch log (enter on a branch)", context: "log" },
   { title: "Stash panel", context: "stash" },

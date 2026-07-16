@@ -178,24 +178,24 @@ describe("tags", () => {
   test("pushTag publishes; re-pushing the SAME tag resolves rather than rejecting", async () => {
     commit("base");
     await createTag(root, "v1", "HEAD", "one");
-    await pushTag(root, "v1");
+    await pushTag(root, "origin", "v1");
     expect(git("tag -l", remote).trim()).toBe("v1");
 
     // Idempotent: an unchanged tag is "Everything up-to-date", not a rejection.
     // Only a MOVED tag rejects, which is why there is no force path in the UI.
-    await pushTag(root, "v1");
+    await pushTag(root, "origin", "v1");
   });
 
   test("pushing a tag the remote has pointing elsewhere is a porcelain rejection", async () => {
     commit("base");
     await createTag(root, "v1", "HEAD");
-    await pushTag(root, "v1");
+    await pushTag(root, "origin", "v1");
 
     commit("later");
     git("tag -f v1");
     let rejection: unknown = null;
     try {
-      await pushTag(root, "v1");
+      await pushTag(root, "origin", "v1");
     } catch (error) {
       rejection = error;
     }

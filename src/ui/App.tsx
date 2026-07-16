@@ -14,6 +14,7 @@ import {
 // identity per render would make useSyncExternalStore resubscribe endlessly).
 const subscribeNothing = () => () => {};
 import { loadTags } from "../core/tags";
+import { loadRemotes } from "../core/remotes";
 import { loadCommits } from "../core/commits";
 import { GitError, runGit } from "../core/gitRunner";
 import {
@@ -38,6 +39,7 @@ import type {
   Branch,
   Commit,
   FileStats,
+  Remote,
   RepoActivity,
   RepoInfo,
   StashEntry,
@@ -61,6 +63,7 @@ import { clampIndex } from "../lib/list";
 import type { PatchRow } from "./lib/patchLayout";
 import { listRepoFiles, listTreeFiles, revExists } from "../core/blob";
 import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
+import { buildRemoteRows, defaultRemoteExpansion } from "./lib/remoteRows";
 import {
   filterPanelItems,
   INITIAL_SELECTION,
@@ -92,6 +95,7 @@ import {
   CommitsPanel,
   ExplorerPanel,
   FilesPanel,
+  RemotesPanel,
   StashPanel,
   StatusPanel,
   TagsPanel,
@@ -99,6 +103,7 @@ import {
 import type { ActiveModal, ControllerContext } from "./controllers/context";
 import { buildMainContent, type MainContent } from "./controllers/mainContent";
 import { useBranchActions, useStashActions } from "./controllers/useBranchActions";
+import { useRemoteActions } from "./controllers/useRemoteActions";
 import { useTagActions } from "./controllers/useTagActions";
 import { COMMIT_KIND_META, useCommitController } from "./controllers/useCommitController";
 import { useFileActions } from "./controllers/useFileActions";
@@ -259,6 +264,7 @@ export function App({
 
   const [status, setStatus] = useState<StatusModel | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [remotes, setRemotes] = useState<Remote[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   // Which tab each tabbed slot is showing; unset = the slot's own first tab.
   const [activeTabs, setActiveTabs] = useState<Partial<Record<PanelId, PanelId>>>({});
@@ -453,20 +459,29 @@ export function App({
     let cancelled = false;
     void (async () => {
       try {
-        const [nextStatus, nextBranches, nextTags, nextCommits, nextStashes, nextRepoPaths] =
-          await Promise.all([
-            loadStatus(repo.root),
-            loadBranches(repo.root),
-            loadTags(repo.root),
-            loadCommits(repo.root),
-            loadStashes(repo.root),
-            listRepoFiles(repo.root),
-          ]);
+        const [
+          nextStatus,
+          nextBranches,
+          nextRemotes,
+          nextTags,
+          nextCommits,
+          nextStashes,
+          nextRepoPaths,
+        ] = await Promise.all([
+          loadStatus(repo.root),
+          loadBranches(repo.root),
+          loadRemotes(repo.root),
+          loadTags(repo.root),
+          loadCommits(repo.root),
+          loadStashes(repo.root),
+          listRepoFiles(repo.root),
+        ]);
         if (cancelled) {
           return;
         }
         setStatus(nextStatus);
         setBranches(nextBranches);
+        setRemotes(nextRemotes);
         setTags(nextTags);
         setCommits(nextCommits);
         setStashes(nextStashes);
@@ -681,9 +696,46 @@ export function App({
     explorerStats,
   ]);
 
+  // Remotes tab: which remote headers are open. null = the auto default (a
+  // lone remote opens itself); the first toggle materializes the set, so the
+  // user's collapse survives refreshes instead of re-deriving against them.
+  const [remotesExpanded, setRemotesExpanded] = useState<ReadonlySet<string> | null>(null);
+  const remotesDefaultExpansion = useMemo(() => defaultRemoteExpansion(remotes), [remotes]);
+  // Ref, not a dependency: toggles resolve the base set inside the functional
+  // update, so two toggles batched into one tick chain instead of clobbering.
+  const remotesDefaultRef = useRef(remotesDefaultExpansion);
+  remotesDefaultRef.current = remotesDefaultExpansion;
+  const toggleRemoteExpand = useCallback((name: string) => {
+    setRemotesExpanded((current) => {
+      const next = new Set(current ?? remotesDefaultRef.current);
+      if (next.has(name)) {
+        next.delete(name);
+      } else {
+        next.add(name);
+      }
+      return next;
+    });
+  }, []);
+  const remoteRows = useMemo(
+    () =>
+      buildRemoteRows(remotes, remotesExpanded ?? remotesDefaultExpansion, {
+        // An active filter must reach every branch row, whatever is folded.
+        flatten: panelFilters.remotes.trim() !== "",
+      }),
+    [remotes, remotesExpanded, remotesDefaultExpansion, panelFilters.remotes],
+  );
+
   const panelItems: PanelItems = useMemo(
-    () => ({ files: fileRows, branches, tags, commits, stash: stashes, explorer: explorerRows }),
-    [fileRows, branches, tags, commits, stashes, explorerRows],
+    () => ({
+      files: fileRows,
+      branches,
+      remotes: remoteRows,
+      tags,
+      commits,
+      stash: stashes,
+      explorer: explorerRows,
+    }),
+    [fileRows, branches, remoteRows, tags, commits, stashes, explorerRows],
   );
   const visibleItems = useMemo(
     () => filterPanelItems(panelItems, panelFilters),
@@ -711,6 +763,7 @@ export function App({
     selectedExplorerRow?.kind === "file" ? selectedExplorerRow.item : undefined;
   const selectedExplorerDir = selectedExplorerRow?.kind === "dir" ? selectedExplorerRow : undefined;
   const selectedBranch = visibleItems.branches[selection.branches];
+  const selectedRemoteRow = visibleItems.remotes[selection.remotes];
   const selectedTag = visibleItems.tags[selection.tags];
   const selectedCommit = visibleItems.commits[selection.commits];
   const selectedStash = visibleItems.stash[selection.stash];
@@ -721,7 +774,16 @@ export function App({
 
   // ── controller context ──────────────────────────────────────────────────────
 
-  const openModal = (modal: ActiveModal) => applyModal(() => modal);
+  // Bumped on every openModal and used as the stateful modals' React key:
+  // chained same-kind modals (add-remote's name → URL, a prompt chain's two
+  // inputs) otherwise REUSE the mounted component, whose useState(initial)
+  // never re-runs — the second modal opens holding the first one's text.
+  // applyModal-only updates (settings transitions) deliberately keep the seq.
+  const modalSeqRef = useRef(0);
+  const openModal = (modal: ActiveModal) => {
+    modalSeqRef.current += 1;
+    applyModal(() => modal);
+  };
   const closeModal = () => applyModal(() => null);
 
   // ── settings-modal transitions ──────────────────────────────────────────────
@@ -1194,8 +1256,16 @@ export function App({
 
   const stashActions = useStashActions(ctx, { selectedStash: () => selectedStash });
 
+  const remoteActions = useRemoteActions(ctx, {
+    selectedRow: () => selectedRemoteRow,
+    branches: () => branches,
+    activity: () => activity,
+    toggleExpand: toggleRemoteExpand,
+  });
+
   const tagActions = useTagActions(ctx, {
     selectedTag: () => selectedTag,
+    remotes: () => remotes,
     activity: () => activity,
   });
 
@@ -1283,6 +1353,7 @@ export function App({
           explorerViewMode,
           explorerRev: explorerRev ?? undefined,
           selectedBranch,
+          selectedRemoteRow,
           selectedTag,
           selectedCommit,
           selectedStash,
@@ -1322,6 +1393,12 @@ export function App({
     explorerRev?.rev,
     explorerRev?.base,
     selectedBranch?.name,
+    // The registry's identity key: one dep that changes exactly when the
+    // selected row means a different remote or branch.
+    selectedRemoteRow && PANEL_DEFS.remotes.itemKey(selectedRemoteRow),
+    // Was missing before the remotes arc: with a single tag it never showed,
+    // but j/k between two tags left the previous tag's log on screen.
+    selectedTag?.name,
     selectedCommit?.hash,
     selectedStash?.ref,
   ]);
@@ -1471,6 +1548,23 @@ export function App({
       setSelection((current) => ({ ...current, files: index }));
     },
     [focusPanel, visibleItems.files, toggleDirCollapse],
+  );
+
+  // Remotes rows: a click on a REMOTE header row also expands/collapses it —
+  // the same gesture as a files-panel directory row.
+  const remotesRowClick = useCallback(
+    (index: number) => {
+      if (modeOpenRef.current) {
+        return;
+      }
+      focusPanel("remotes");
+      const row = visibleItems.remotes[index];
+      if (row?.kind === "remote") {
+        toggleRemoteExpand(row.remote.name);
+      }
+      setSelection((current) => ({ ...current, remotes: index }));
+    },
+    [focusPanel, visibleItems.remotes, toggleRemoteExpand],
   );
 
   // Per-panel filter onInput handlers, created once: filter state reaches the
@@ -1813,6 +1907,7 @@ export function App({
     ...fileActions.handlers,
     ...branchActions.handlers,
     ...stashActions.handlers,
+    ...remoteActions.handlers,
     ...tagActions.handlers,
     ...historyActions.handlers,
     ...patchCtl.handlers,
@@ -1918,6 +2013,16 @@ export function App({
         toggleExplorerDir(selectedExplorerDir);
       } else if (selectedExplorerFile) {
         setFocus("main"); // read the file: scroll keys move the pane
+      }
+    },
+    // Enter in the remotes panel: the files-panel dir gesture on a remote
+    // header, the ordinary focus-the-log on a branch row. Shell-wired because
+    // focus belongs to the shell.
+    "remotes.open": () => {
+      if (selectedRemoteRow?.kind === "remote") {
+        toggleRemoteExpand(selectedRemoteRow.remote.name);
+      } else if (selectedRemoteRow) {
+        setFocus("main");
       }
     },
     "explorer.viewFile": () =>
@@ -2755,7 +2860,22 @@ export function App({
                   onFocus={panelCallbacks.files.onFocus}
                   onSelect={filesRowClick}
                 />
-                {activeTabOf("branches") === "tags" ? (
+                {activeTabOf("branches") === "remotes" ? (
+                  <RemotesPanel
+                    focused={focus === "remotes"}
+                    hotkey={panelHotkey("remotes")}
+                    tabs={branchSlotTabs}
+                    items={visibleItems.remotes}
+                    selectedIndex={selection.remotes}
+                    filterQuery={panelFilters.remotes}
+                    filterEditing={filterEditing === "remotes"}
+                    onFilterInput={filterInputHandlers.remotes}
+                    theme={theme}
+                    width={sidebarWidth}
+                    onFocus={panelCallbacks.remotes.onFocus}
+                    onSelect={remotesRowClick}
+                  />
+                ) : activeTabOf("branches") === "tags" ? (
                   <TagsPanel
                     focused={focus === "tags"}
                     hotkey={panelHotkey("tags")}
@@ -3031,6 +3151,9 @@ export function App({
 
         {activeModal?.kind === "input" ? (
           <InputModal
+            // Remount per OPEN (see modalSeqRef): chained inputs must not
+            // inherit the previous modal's text.
+            key={modalSeqRef.current}
             title={activeModal.title}
             placeholder={activeModal.placeholder}
             initialValue={activeModal.initial}
@@ -3058,6 +3181,7 @@ export function App({
 
         {activeModal?.kind === "tag" ? (
           <TagModal
+            key={modalSeqRef.current} // same remount rule as InputModal
             title={activeModal.title}
             terminalHeight={terminal.height}
             terminalWidth={terminal.width}
@@ -3069,6 +3193,7 @@ export function App({
 
         {activeModal?.kind === "commit" ? (
           <CommitModal
+            key={modalSeqRef.current} // same remount rule as InputModal
             title={
               activeModal.mode === "amend"
                 ? "Amend last commit"

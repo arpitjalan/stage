@@ -8,6 +8,7 @@ import { testRender } from "@opentui/react/test-utils";
 export {
   claimTempConfigHome,
   createFixtureRepo,
+  seedBareRemote,
   seedBasicRepo,
   seedCommit,
   seedMergeConflict,

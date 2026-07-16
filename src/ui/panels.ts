@@ -1,5 +1,6 @@
 import type { Branch, Commit, StashEntry, StatusEntry, Tag } from "../core/types";
 import { fileRowKey, type FileTreeRow } from "./lib/fileTree";
+import { remoteBranchFullName, type RemoteRow } from "./lib/remoteRows";
 import { clampIndex } from "../lib/list";
 import { ALL_PANELS, panelJumpDisplay, PANEL_ORDER, slotOf, type PanelId } from "./keys";
 
@@ -17,6 +18,7 @@ export const LIST_PANEL_ORDER = ALL_PANELS.filter((id): id is ListPanelId => id 
 export interface PanelItems {
   files: FileRow[];
   branches: Branch[];
+  remotes: RemoteRow[];
   tags: Tag[];
   commits: Commit[];
   stash: StashEntry[];
@@ -30,6 +32,7 @@ export type PanelSelection = Record<ListPanelId, number>;
 export const INITIAL_SELECTION: PanelSelection = {
   files: 0,
   branches: 0,
+  remotes: 0,
   tags: 0,
   commits: 0,
   stash: 0,
@@ -84,6 +87,21 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     itemKey: (branch) => (branch.detached ? "\0detached" : branch.name),
     filterText: (branch) => branch.name,
   },
+  remotes: {
+    title: "Remotes",
+    // Shares the branches slot as a tab (see tags below): equal shares keep
+    // the tab swap invisible.
+    flexGrow: 3,
+    emptyText: "no remotes — n adds one",
+    // NUL-prefixed remote keys cannot collide with branch keys ("origin/main"):
+    // ref names never contain NUL. Same trick as the detached stand-in.
+    itemKey: (row) =>
+      row.kind === "remote" ? `\0remote\0${row.remote.name}` : remoteBranchFullName(row.branch),
+    // Branch rows match on the FULL name so "origin" narrows to a remote's
+    // branches instead of hiding them under their filtered-out header.
+    filterText: (row) =>
+      row.kind === "remote" ? row.remote.name : remoteBranchFullName(row.branch),
+  },
   tags: {
     title: "Tags",
     // Shares the branches slot as a tab, so only one of the two is ever
@@ -133,6 +151,7 @@ export type PanelFilters = Record<ListPanelId, string>;
 export const NO_FILTERS: PanelFilters = {
   files: "",
   branches: "",
+  remotes: "",
   tags: "",
   commits: "",
   stash: "",

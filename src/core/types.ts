@@ -98,6 +98,26 @@ export interface Tag {
   commit?: { hash: string; shortHash: string };
 }
 
+/** One branch under refs/remotes/<remote>/ (the HEAD symref excluded). */
+export interface RemoteBranch {
+  /** Name without the remote prefix ("main" of "origin/main"). */
+  name: string;
+  /** The owning remote's name — kept so rows can rebuild the full ref. */
+  remote: string;
+  /** committerdate:relative — the same key the list is sorted by. */
+  date: string;
+}
+
+export interface Remote {
+  name: string;
+  /** Fetch URLs (set-url --add allows several). */
+  urls: string[];
+  /** Push-specific URLs; empty when pushes use `urls`. */
+  pushUrls: string[];
+  /** This remote's tracking branches, most recently committed first. */
+  branches: RemoteBranch[];
+}
+
 export interface Commit {
   hash: string;
   shortHash: string;

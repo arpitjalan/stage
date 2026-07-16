@@ -21,6 +21,7 @@ import {
 } from "../../core/diffs";
 import type { Branch, Commit, CommitDetails, StashEntry, StatusEntry, Tag } from "../../core/types";
 import { sanitizeLine } from "../../lib/text";
+import { remoteBranchFullName, type RemoteRow } from "../lib/remoteRows";
 import type { PanelId } from "../keys";
 
 /** One labeled group of diff files (e.g. "Unstaged changes" vs "Staged changes"). */
@@ -81,6 +82,7 @@ export interface MainContentInputs {
    *  branch lens (v shows divergence from the checkout). */
   explorerRev?: { rev: string; label: string; base?: string };
   selectedBranch?: Branch;
+  selectedRemoteRow?: RemoteRow;
   selectedTag?: Tag;
   selectedCommit?: Commit;
   selectedStash?: StashEntry;
@@ -500,6 +502,30 @@ export async function buildMainContent(
       }
       const branchCommits = await loadCommits(root, branch.name, 100);
       return { kind: "log", title: `${branch.name} — recent commits`, commits: branchCommits };
+    }
+
+    case "remotes": {
+      const row = inputs.selectedRemoteRow;
+      if (!row) {
+        return { kind: "empty", title: "Remotes", message: PANEL_DEFS.remotes.emptyText };
+      }
+      if (row.kind === "remote") {
+        // What lazygit's remote view shows: the name and its URLs. Push URLs
+        // only render when they diverge from the fetch ones.
+        const urls = row.remote.urls.join(" · ") || "no URL configured";
+        const push =
+          row.remote.pushUrls.length > 0 ? ` — push: ${row.remote.pushUrls.join(" · ")}` : "";
+        return { kind: "empty", title: `${row.remote.name} (remote)`, message: `${urls}${push}` };
+      }
+      const full = remoteBranchFullName(row.branch);
+      // Fully qualified: a LOCAL branch named "origin/main" would win the
+      // bare name (same rule as the checkout/push mutations).
+      const branchCommits = await loadCommits(
+        root,
+        `refs/remotes/${row.branch.remote}/${row.branch.name}`,
+        100,
+      );
+      return { kind: "log", title: `${full} — recent commits`, commits: branchCommits };
     }
 
     case "tags": {

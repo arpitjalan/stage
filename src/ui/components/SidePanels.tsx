@@ -3,6 +3,7 @@ import { fitText, measureTextWidth, padText } from "../../lib/text";
 import type { RebaseStop } from "../../core/repo";
 import type { Branch, Commit, RepoActivity, StashEntry, StatusModel, Tag } from "../../core/types";
 import { PANEL_DEFS, type FileRow, type ListPanelId, type PanelItems } from "../panels";
+import type { RemoteRow } from "../lib/remoteRows";
 import type { StageTheme } from "../theme";
 import { Panel, PanelMessage, SelectableList } from "./Panel";
 
@@ -445,6 +446,63 @@ function BranchesPanelComponent(props: ListPanelProps<Branch>) {
   return <ListPanel id="branches" {...props} renderItem={renderBranchRow} />;
 }
 
+/** [3] Remotes — the branches slot's second tab: remote header rows with
+ *  their tracking branches nested beneath while expanded. */
+function RemotesPanelComponent(props: ListPanelProps<RemoteRow>) {
+  const { theme, width } = props;
+  const textWidth = Math.max(1, width - 2);
+
+  const renderRemoteRow = useCallback(
+    (row: RemoteRow) => {
+      if (row.kind === "remote") {
+        // "▾  name  url" — the URL is decoration and only renders in leftover
+        // columns, same budget rule as a branch row's date.
+        const glyph = `${row.expanded ? "▾" : "▸"}  `;
+        const url = row.remote.urls[0] ?? "";
+        const available = Math.max(1, textWidth - ROW_MARGIN_W - glyph.length);
+        const nameWidth = Math.min(
+          measureTextWidth(row.remote.name),
+          url ? Math.max(8, available - 8) : available,
+        );
+        const urlWidth = Math.min(
+          measureTextWidth(url),
+          Math.max(0, available - nameWidth - GAP_W),
+        );
+        return (
+          <text>
+            <span fg={theme.muted}>{glyph}</span>
+            <span fg={theme.accent}>{padText(fitText(row.remote.name, nameWidth), nameWidth)}</span>
+            {urlWidth > 3 ? <span fg={theme.muted}>{` ${fitText(url, urlWidth)}`}</span> : null}
+          </text>
+        );
+      }
+      // Branch rows indent under their remote and show the short name — the
+      // header already says which remote — with the date in leftover columns.
+      const indent = "   ";
+      const available = Math.max(1, textWidth - ROW_MARGIN_W - indent.length);
+      const nameWidth = Math.min(measureTextWidth(row.branch.name), Math.max(8, available - 8));
+      const dateWidth = Math.min(
+        measureTextWidth(row.branch.date),
+        Math.max(0, available - nameWidth - GAP_W),
+      );
+      return (
+        <text>
+          <span fg={theme.text}>
+            {indent}
+            {padText(fitText(row.branch.name, nameWidth), nameWidth)}
+          </span>
+          {dateWidth > 3 ? (
+            <span fg={theme.muted}>{` ${fitText(row.branch.date, dateWidth)}`}</span>
+          ) : null}
+        </text>
+      );
+    },
+    [textWidth, theme],
+  );
+
+  return <ListPanel id="remotes" {...props} renderItem={renderRemoteRow} />;
+}
+
 /** [3] Tags — the branches slot's second tab, lazygit's layout. */
 function TagsPanelComponent(props: ListPanelProps<Tag>) {
   const { theme, width } = props;
@@ -523,6 +581,7 @@ export const FilesPanel = memo(FilesPanelComponent);
 export const ExplorerPanel = memo(ExplorerPanelComponent);
 
 export const BranchesPanel = memo(BranchesPanelComponent);
+export const RemotesPanel = memo(RemotesPanelComponent);
 export const TagsPanel = memo(TagsPanelComponent);
 
 export const CommitsPanel = memo(CommitsPanelComponent);

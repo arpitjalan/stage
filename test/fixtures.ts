@@ -54,6 +54,23 @@ export function seedTag(repo: FixtureRepo, name: string, message?: string, ref =
 }
 
 /**
+ * A bare repo registered on the fixture as remote `name`, returned as its
+ * path. -b main keeps its HEAD machine-independent (CI runners default to
+ * master). Removed by the fixture's own dispose, so tests can't leak it.
+ */
+export function seedBareRemote(repo: FixtureRepo, name: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `stage-bare-${name}-`));
+  execSync(`git init -q -b main --bare ${JSON.stringify(dir)}`);
+  repo.git(`remote add ${name} ${JSON.stringify(dir)}`);
+  const disposeRepo = repo.dispose;
+  repo.dispose = () => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    disposeRepo();
+  };
+  return dir;
+}
+
+/**
  * Sandbox XDG_CONFIG_HOME in a fresh temp dir (config reads/writes stay out of
  * the real ~/.config). Returns the cleanup that restores the previous value.
  */
