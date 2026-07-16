@@ -128,7 +128,12 @@ test("branches attach by LONGEST remote-name match, not first slash", async () =
   // git accepts a remote literally named "a/b"; its refs live under
   // refs/remotes/a/b/… and a naive first-slash split would invent a remote "a".
   git(`remote add -- a/b ${JSON.stringify(remote)}`);
-  git(`remote add -- a ${JSON.stringify(remote)}`);
+  // Newer git REFUSES `remote add a` beside a/b ("superset of existing
+  // remote") — the CI runner does, git 2.50 doesn't. The nested shape still
+  // reaches the loader from configs written by older gits or other tools, so
+  // construct it the way they would: straight into config.
+  git(`config remote.a.url ${JSON.stringify(remote)}`);
+  git('config remote.a.fetch "+refs/heads/*:refs/remotes/a/*"');
   git("push -q a/b main");
   git("fetch -q a/b");
 
