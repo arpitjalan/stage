@@ -35,6 +35,7 @@ import { runShellCommandInTerminal } from "./lib/shellCommand";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
 import { loadStashes } from "../core/stash";
 import { diffIgnoresWhitespace, loadRevStats, setIgnoreWhitespace } from "../core/diffs";
+import { findFixupBase } from "../core/fixup";
 import { loadStatus, sortStatusEntries, statusCounts } from "../core/status";
 import type {
   Branch,
@@ -821,6 +822,11 @@ export function App({
     () => filterPanelItems(panelItems, panelFilters),
     [panelItems, panelFilters],
   );
+  // Render-time mirror (the modeOpenRef idiom): async handlers that resume
+  // after awaits (find-fixup-base's blame spawns) must read the LIVE lists,
+  // not their keypress closure's snapshot.
+  const panelItemsRef = useRef(panelItems);
+  panelItemsRef.current = panelItems;
 
   // After a refresh reshuffles a list, keep the same item selected (identity
   // keys live in the panel registry); restoreSelection returns `current` when
@@ -2088,6 +2094,59 @@ export function App({
             ) as Extract<PatchRow, { type: "line" }> | undefined);
       const line = lineRow ? (lineRow.newNo ?? lineRow.oldNo) : null;
       void fileActions.editFile(state.path, line ?? undefined).then(() => staging.reloadIfOpen());
+    },
+    // lazygit's <c-f>: blame the staged changes for their base commit, then
+    // JUMP the commits panel to it — selection + focus are shell property,
+    // which is why this cross-domain handler lives here. Finds, never amends:
+    // the destructive step stays behind the existing A/f verbs.
+    "commits.findFixupBase": () => {
+      if (activity !== "normal") {
+        showNotice("finish the current operation first (C continue · x abort)");
+        return;
+      }
+      void (async () => {
+        const result = await findFixupBase(repo.root, commits);
+        if ("error" in result) {
+          showNotice(`✗ ${result.error}`);
+          return;
+        }
+        const jump = () => {
+          // LIVE list via the ref, not the keypress closure: the blame spawns
+          // above take real time, and a watcher refresh mid-await would make
+          // a captured index point at the wrong live row.
+          const liveCommits = panelItemsRef.current.commits;
+          const index = liveCommits.findIndex((commit) => commit.hash === result.sha);
+          if (index < 0) {
+            showNotice("✗ base commit vanished — refresh and retry");
+            return;
+          }
+          if (panelFilters.commits.trim() !== "") {
+            // Clearing the filter reshapes visibleItems, and the
+            // restoreSelection effect would remap our UNFILTERED index
+            // against the old FILTERED snapshot — landing the cursor one row
+            // off while the notice names the right base (and A would amend
+            // the wrong commit). Hand the effect the unfiltered snapshot so
+            // identity restore keeps the index we set.
+            setPanelFilters((current) => ({ ...current, commits: "" }));
+            previousItemsRef.current = { ...previousItemsRef.current, commits: liveCommits };
+          }
+          setSelection((current) => ({ ...current, commits: index }));
+          focusSlot("commits");
+          const target = liveCommits[index]!;
+          showNotice(`base ${target.shortHash} — A amends staged into it, f fixups`);
+        };
+        if (result.addedHunksIgnored) {
+          // lazygit's warning: added-only hunks were ignored (their neighbor
+          // heuristic is weaker), so the base may be incomplete.
+          ctx.confirm(
+            "Find fixup base?",
+            "Hunks with only added lines were ignored — the base may be incomplete.",
+            jump,
+          );
+          return;
+        }
+        jump();
+      })();
     },
     // A commits-panel key whose action belongs to the tags domain.
     "commits.tag": () => {

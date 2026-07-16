@@ -499,6 +499,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's files-panel f: fetch all remotes (moved from branches,
       // whose f is fast-forward now — both are lazygit's own layout).
       { id: "files.fetch", keys: [ch("f")], label: "fetch", footer: false },
+      // lazygit's <c-f>: blame the staged changes to find which commit they
+      // belong to, and jump the commits panel there. Bound in files AND
+      // commits (one id — a config override moves both).
+      { id: "commits.findFixupBase", keys: [ctrl("f")], label: "find fixup base", footer: false },
       // lazygit's S: the stash-variant menu; plain s stays the quick
       // include-untracked stash.
       { id: "files.stashMenu", keys: [sh("s")], label: "stash options", footer: false },
@@ -590,6 +594,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.tree", keys: [ch("b")], label: "browse tree" },
       // lazygit's custom patch building: select lines from THIS commit.
       { id: "commits.buildPatch", keys: [ctrl("p")], label: "build patch", footer: false },
+      // Also bound in the files context (same id): find the staged changes'
+      // base commit and jump to it.
+      { id: "commits.findFixupBase", keys: [ctrl("f")], label: "find fixup base", footer: false },
     ],
 
     stash: [

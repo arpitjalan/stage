@@ -111,9 +111,14 @@ test("t on a branch browses its tree with divergence-from-HEAD decorations", asy
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("marker.txt");
 
-  await harness.press("3"); // branches: * main first, side below
-  await harness.waitForText("side");
-  await harness.press("j");
+  await harness.press("3");
+  // Select side by FILTER, never position: main and side commit within the
+  // same second on a fast run, and the -committerdate tie makes which sorts
+  // first nondeterministic (the recorded hazard — this exact line was the
+  // session's phantom ~1-in-N full-suite flake before it was root-caused).
+  await harness.press("/");
+  await harness.type("side");
+  await harness.press("RETURN");
   await harness.press("b");
   const lens = await harness.waitForText("side-only.txt"); // tree row, loaded
   expect(lens).toContain("Explorer @ side");

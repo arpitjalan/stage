@@ -1214,6 +1214,90 @@ describe("paper cuts: fast-forward, stash menu, universal yank", () => {
   });
 });
 
+describe("find fixup base (ctrl+f)", () => {
+  test("jumps the commits panel to the staged changes' owner", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const alpha = 2;\n");
+    repo.git("commit -qam 'edit alpha'");
+    const target = repo.git("rev-parse --short HEAD").trim();
+    seedCommit(repo, "later.txt", "l\n", "later work");
+    // Re-edit the line "edit alpha" owns, and stage it.
+    repo.write("src/app.ts", "const alpha = 3;\n");
+    repo.git("add src/app.ts");
+    harness = await launchApp(repo);
+    await harness.waitForText("later work");
+
+    await harness.press("2"); // fires from the FILES context binding
+    await harness.press("f", { ctrl: true });
+    await harness.waitForText(`base ${target}`);
+    await harness.waitForText("A amends staged into it");
+    // The commits panel is FOCUSED with the base row under the cursor — the
+    // position marker only renders on the focused panel. (The footer hint
+    // text is hidden behind the notice; the recorded footer-owning hazard.)
+    expect(harness.screen()).toContain("[4] Commits");
+    expect(harness.screen()).toContain("2/3");
+  });
+
+  test("a commits filter that hides the base clears, and the cursor lands ON the base", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const alpha = 2;\n");
+    repo.git("commit -qam 'edit alpha'");
+    const target = repo.git("rev-parse --short HEAD").trim();
+    seedCommit(repo, "later.txt", "l\n", "later work xx");
+    seedCommit(repo, "later2.txt", "l\n", "more work xx");
+    repo.write("src/app.ts", "const alpha = 3;\n");
+    repo.git("add src/app.ts");
+    harness = await launchApp(repo);
+    await harness.waitForText("more work xx");
+
+    // Narrow commits to rows that EXCLUDE the base, then find it.
+    await harness.press("4");
+    await harness.press("/");
+    await harness.type("xx");
+    await harness.press("RETURN");
+    await harness.press("f", { ctrl: true });
+    await harness.waitForText(`base ${target}`);
+
+    // The cursor sits on the BASE row, not one row off (the restoreSelection
+    // remap bug): A's confirm must name the base sha.
+    await harness.type("A");
+    await harness.waitForText("Amend into commit?");
+    await harness.waitForText(`into ${target}`);
+    await harness.press("ESCAPE");
+  });
+
+  test("ambiguous staged changes refuse with the candidate list", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const alpha = 2;\nconst bravo = 1;\n");
+    repo.git("commit -qam 'first edit'");
+    repo.write("src/app.ts", "const alpha = 2;\nconst bravo = 2;\n");
+    repo.git("commit -qam 'second edit'");
+    repo.write("src/app.ts", "const alpha = 9;\nconst bravo = 9;\n");
+    repo.git("add src/app.ts");
+    harness = await launchApp(repo);
+    await harness.waitForText("second edit");
+
+    await harness.press("4"); // the commits-context binding, same id
+    await harness.press("f", { ctrl: true });
+    await harness.waitForText("span 2 commits");
+  });
+
+  test("nothing staged refuses", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "unstaged\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    await harness.press("2");
+    await harness.press("f", { ctrl: true });
+    await harness.waitForText("nothing staged");
+  });
+});
+
 describe("reflog undo", () => {
   test("z undoes a commit as a soft reset; the changes come back staged", async () => {
     const repo = createFixtureRepo();
