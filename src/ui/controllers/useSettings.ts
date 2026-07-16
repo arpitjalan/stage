@@ -1,6 +1,7 @@
 import type { ThemeMode } from "@opentui/core";
 import { useCallback, useRef, useState } from "react";
 import {
+  DEFAULT_AUTO_FETCH_INTERVAL,
   DEFAULT_DIFF_CONTEXT,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
@@ -54,7 +55,8 @@ export type SettingsRowId =
   | "confirmOnQuit"
   | "transparentBackground"
   | "fileTree"
-  | "commandLog";
+  | "commandLog"
+  | "autoFetch";
 
 export interface SettingsRow {
   id: SettingsRowId;
@@ -107,6 +109,8 @@ export interface InitialSettings {
   transparentBackground: boolean;
   fileTree: boolean;
   commandLog: boolean;
+  autoFetch: boolean;
+  autoFetchInterval: number;
 }
 
 /**
@@ -151,6 +155,12 @@ export function useSettings(
   // startup default); the @ menu flips only the live value — session-only by
   // design, so the shell calls commandLog.set directly.
   const commandLog = useSettingState(initial.commandLog);
+  // The background-fetch timer's live switch: the shell's effect re-arms on
+  // every change, so the toggle applies immediately, no restart. The interval
+  // has no settings row (config-file only) but still lives HERE so the
+  // config-editor reload applies it live like every other numeric pref.
+  const autoFetch = useSettingState(initial.autoFetch);
+  const autoFetchInterval = useSettingState(initial.autoFetchInterval);
 
   /** Flip the files-panel tree view and persist — the ` binding and the
    *  options row share this one write path. */
@@ -216,6 +226,8 @@ export function useSettings(
     transparentBackground.set(config.transparentBackground ?? false);
     fileTree.set(config.fileTree ?? false);
     commandLog.set(config.commandLog ?? false);
+    autoFetch.set(config.autoFetch ?? true);
+    autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
   };
 
   // The single source for the options-tab rows this render: the modal renders
@@ -251,6 +263,7 @@ export function useSettings(
     },
     { id: "fileTree", label: "File tree", value: fileTree.value ? "on" : "off" },
     { id: "commandLog", label: "Command log", value: commandLog.value ? "on" : "off" },
+    { id: "autoFetch", label: "Auto fetch", value: autoFetch.value ? "on" : "off" },
   ];
 
   // Keys-tab rows: EVERY binding with its LIVE display (bindingDisplayById —
@@ -320,6 +333,10 @@ export function useSettings(
       const next = !commandLog.ref.current;
       commandLog.set(next);
       void saveConfig({ commandLog: next }).catch(onSaveError);
+    } else if (row.id === "autoFetch") {
+      const next = !autoFetch.ref.current;
+      autoFetch.set(next);
+      void saveConfig({ autoFetch: next }).catch(onSaveError);
     }
   };
 
@@ -344,6 +361,8 @@ export function useSettings(
     fileTree,
     toggleFileTree,
     commandLog,
+    autoFetch,
+    autoFetchInterval,
     optionsRows,
     keysRows,
     cycle,

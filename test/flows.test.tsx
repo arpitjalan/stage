@@ -1042,6 +1042,37 @@ describe("remotes panel", () => {
     expect(remoteBranches).toContain("main");
   });
 
+  test("background auto-fetch surfaces the remote's advance without pressing f", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    // Advance the remote from a SECOND clone: only a fetch can learn of it.
+    // Cleanup chains into the fixture's dispose so a failed wait can't leak it.
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "stage-autofetch-other-"));
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(other, { recursive: true, force: true });
+      disposeRepo();
+    };
+    execSync(`git clone -q ${JSON.stringify(origin)} ${JSON.stringify(other)}`);
+    execSync("git config user.email t@t && git config user.name t", {
+      cwd: other,
+      shell: "/bin/sh",
+    });
+    fs.writeFileSync(path.join(other, "advance.txt"), "x\n");
+    execSync("git add -A && git commit -qm advance && git push -q origin main", {
+      cwd: other,
+      shell: "/bin/sh",
+    });
+
+    harness = await launchApp(repo, { autoFetch: true, autoFetchInterval: 1 });
+    // The behind marker can only come from the fetch the app ran itself —
+    // no key was ever pressed. Status panel and branch row both render ↓1.
+    await harness.waitForText("↓1", 200);
+    expect(repo.git("rev-parse origin/main").trim()).not.toBe(repo.git("rev-parse main").trim());
+  });
+
   test("e edits the remote's name and URL through chained inputs", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);

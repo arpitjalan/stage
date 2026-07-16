@@ -664,6 +664,50 @@ export function fetchAll(root: string) {
 }
 
 /**
+ * The background auto-fetch tick. DELIBERATELY NOT enqueued — the second
+ * documented exception to the queue invariant (runCustomShellCommand is the
+ * first): fetch never touches the index (refs only, which git locks per-ref
+ * itself), so it cannot cause the index.lock races the queue exists to
+ * prevent — while a stalled network INSIDE the queue would freeze every
+ * write (staging, commits) until the TCP timeout, on every tick. The drain
+ * is best-effort politeness (writes queued BEFORE the tick finish first);
+ * safety does not rest on it — a write landing mid-fetch worst-cases as a
+ * quiet per-ref lock error, retried next tick.
+ *
+ * --no-write-fetch-head is lazygit's flag (a concurrent pull must not trip
+ * over the background fetch's FETCH_HEAD). No --prune: pruning stays a
+ * deliberate USER gesture (our fetchAll) — lazygit itself never prunes on
+ * either fetch, so this is stage's own split, not a lazygit one.
+ *
+ * Exit 1 is accepted: `fetch --all` keeps going past a failing remote and
+ * exits 1 if ANY failed, so a dead remote must not make the tick discard the
+ * refs the live remotes DID update.
+ *
+ * The env blocks interactive prompts — a background command must never wait
+ * for credentials (lazygit's FailOnCredentialRequest, done as env instead of
+ * its PTY sniffing): GIT_TERMINAL_PROMPT=0 fails HTTPS auth fast, and
+ * SSH_ASKPASS_REQUIRE=force routes ssh passphrase/host-key prompts into a
+ * failing askpass instead of /dev/tty — which ssh reads DIRECTLY (not stdin),
+ * so without this a passphrase-protected key would hijack the TUI's terminal
+ * on every tick. Known residual (lazygit shares it): a GUI credential helper
+ * the user configured (git-credential-manager, an askpass dialog) is invoked
+ * regardless and can still pop; ancient openssh (<8.4) ignores the REQUIRE
+ * knob and may still try the tty. Accepted.
+ */
+export async function fetchBackground(root: string) {
+  await drainMutations();
+  return runGit(["fetch", "--all", "--no-write-fetch-head"], {
+    cwd: root,
+    acceptExitCodes: [0, 1],
+    env: {
+      GIT_TERMINAL_PROMPT: "0",
+      SSH_ASKPASS: "false",
+      SSH_ASKPASS_REQUIRE: "force",
+    },
+  });
+}
+
+/**
  * Add a remote. `--` lets git accept the arguments verbatim — but git (2.50)
  * then swallows a LEADING-DASH name too, which would wedge every later
  * `fetch <name>` / `push <name>` (argv would read it as a flag), so that one

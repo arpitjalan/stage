@@ -3,6 +3,7 @@
 import { createCliRenderer } from "@opentui/core";
 import { createRoot } from "@opentui/react";
 import {
+  DEFAULT_AUTO_FETCH_INTERVAL,
   DEFAULT_DIFF_CONTEXT,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
@@ -140,6 +141,8 @@ async function main() {
       initialTransparentBackground={config.transparentBackground ?? false}
       initialFileTree={config.fileTree ?? false}
       initialCommandLog={config.commandLog ?? false}
+      initialAutoFetch={config.autoFetch ?? true}
+      initialAutoFetchInterval={config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL}
       keyOverrides={(config.keys ?? {}) as Record<string, string>}
       initialCustomCommands={customCommands.commands}
       initialNotice={customNotice}

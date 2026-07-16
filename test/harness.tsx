@@ -71,6 +71,12 @@ export async function launchApp(
     themeSelection?: string;
     /** Show the command-log strip at startup (config commandLog: true). */
     commandLog?: boolean;
+    /** Background auto-fetch (config autoFetch; ships default-on, but the
+     *  harness defaults it OFF — a hermetic test must not fire wall-clock
+     *  network-ish spawns unless it is the thing under test). */
+    autoFetch?: boolean;
+    /** Seconds between background fetches (config autoFetchInterval). */
+    autoFetchInterval?: number;
   } = {},
 ): Promise<AppHarness> {
   const info = await detectRepo(repo.root);
@@ -94,6 +100,8 @@ export async function launchApp(
         keyOverrides={options.keyOverrides}
         initialCustomCommands={options.customCommands}
         initialCommandLog={options.commandLog}
+        initialAutoFetch={options.autoFetch ?? false}
+        initialAutoFetchInterval={options.autoFetchInterval}
         onQuit={() => (quit = true)}
       />,
       { width: options.width ?? 120, height: options.height ?? 34 },

@@ -22,6 +22,7 @@ import {
   canContinueOperation,
   continueOperation,
   drainMutations,
+  fetchBackground,
   runCustomShellCommand,
 } from "../core/mutations";
 import {
@@ -48,6 +49,7 @@ import type {
   Tag,
 } from "../core/types";
 import {
+  DEFAULT_AUTO_FETCH_INTERVAL,
   DEFAULT_DIFF_CONTEXT,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
@@ -214,6 +216,8 @@ export function App({
   initialTransparentBackground = false,
   initialFileTree = false,
   initialCommandLog = false,
+  initialAutoFetch = true,
+  initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
   keyOverrides: initialKeyOverrides = {},
   initialCustomCommands = [],
   initialNotice = null,
@@ -242,6 +246,11 @@ export function App({
   initialFileTree?: boolean;
   /** Show the command-log strip at startup (@ toggles it for the session). */
   initialCommandLog?: boolean;
+  /** Background fetch on (the settings row toggles it live). */
+  initialAutoFetch?: boolean;
+  /** Seconds between background fetches (config-file only; the config-editor
+   *  reload applies changes live — it seeds useSettings state). */
+  initialAutoFetchInterval?: number;
   /** Validated key overrides from config.json (the recorder edits them live). */
   keyOverrides?: Record<string, string>;
   /** Compiled custom commands from config.json (recompiled on reload). */
@@ -397,6 +406,8 @@ export function App({
       transparentBackground: initialTransparentBackground,
       fileTree: initialFileTree,
       commandLog: initialCommandLog,
+      autoFetch: initialAutoFetch,
+      autoFetchInterval: initialAutoFetchInterval,
     },
     Object.keys(keyOverrides),
     reportError,
@@ -507,6 +518,52 @@ export function App({
   useEffect(() => {
     return watchRepo(repo.root, repo.gitDir, repo.commonDir, bumpRefresh, setWatchWarning);
   }, [repo.root, repo.gitDir, repo.commonDir, bumpRefresh]);
+
+  // Background auto-fetch: an immediate fetch on arm (lazygit's startup
+  // fetch), then one per interval. QUIET by design — offline is normal, so
+  // failures produce no notice and nothing logs to the command log (the
+  // fetch runs outside the queue's logged context; see fetchBackground for
+  // why it must not be enqueued). The in-flight guard keeps a slow network
+  // from stacking ticks; a completed tick refreshes (exit 1 = a remote
+  // failed but the others' refs may have updated) so ahead/behind stays
+  // live even when the fs watcher is degraded. Both settings come through
+  // useSettings state, so the row toggle AND a config-editor reload re-arm
+  // via the deps. A remote-less repo's tick is one instant no-op spawn.
+  const autoFetchEnabled = settings.autoFetch.value;
+  const autoFetchSeconds = settings.autoFetchInterval.value;
+  const autoFetchBusyRef = useRef(false);
+  useEffect(() => {
+    if (!autoFetchEnabled) {
+      return;
+    }
+    let disposed = false;
+    const tick = async () => {
+      if (disposed || autoFetchBusyRef.current) {
+        return;
+      }
+      autoFetchBusyRef.current = true;
+      try {
+        await fetchBackground(repo.root);
+        if (!disposed) {
+          bumpRefresh();
+        }
+      } catch {
+        // Quiet: spawn failure or an unexpected exit — the next tick retries,
+        // and the user-facing `f` fetch reports errors loudly.
+      } finally {
+        autoFetchBusyRef.current = false;
+      }
+    };
+    void tick();
+    // Finite-guard, not just a floor: Math.max(1, NaN) is NaN, and
+    // setInterval(fn, NaN) busy-spins at 0ms.
+    const seconds = Number.isFinite(autoFetchSeconds) ? Math.max(1, autoFetchSeconds) : 60;
+    const timer = setInterval(() => void tick(), seconds * 1000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [autoFetchEnabled, autoFetchSeconds, repo.root, bumpRefresh]);
 
   // `/` filters: one live query per panel, narrowing as the user types. All
   // selection machinery below operates on the NARROWED lists, so every action

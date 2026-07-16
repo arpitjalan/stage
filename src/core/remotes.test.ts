@@ -9,12 +9,14 @@ import {
   checkoutTrackingBranch,
   deleteRemoteBranch,
   deleteRemoteTag,
+  fetchBackground,
   fetchRemote,
   pushTag,
   removeRemote,
   renameRemote,
   setRemoteUrl,
 } from "./mutations";
+import { GitError } from "./gitRunner";
 import { loadRemotes } from "./remotes";
 
 let root: string;
@@ -234,6 +236,74 @@ test("deleteRemoteTag removes the tag on the remote and keeps the local one", as
   await deleteRemoteTag(root, "origin", "v1");
   expect(git("tag -l", remote).trim()).toBe("");
   expect(git("tag -l").trim()).toBe("v1");
+});
+
+test("fetchBackground updates tracking refs and writes no FETCH_HEAD", async () => {
+  const remote = bareRemote("bg");
+  commit("one");
+  git(`remote add origin ${JSON.stringify(remote)}`);
+  git("push -q origin main");
+  // A second clone advances the remote; only a fetch can see it.
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "stage-remotes-other-"));
+  dirs.push(other);
+  git(`clone -q ${JSON.stringify(remote)} ${JSON.stringify(other)}`, os.tmpdir());
+  git("config user.email t@t", other);
+  git("config user.name t", other);
+  commit("two", other);
+  git("push -q origin main", other);
+
+  await fetchBackground(root);
+  expect(git("rev-parse origin/main").trim()).toBe(git("rev-parse main", other).trim());
+  // --no-write-fetch-head is load-bearing: a concurrent pull must not trip
+  // over a background fetch's FETCH_HEAD.
+  expect(fs.existsSync(path.join(root, ".git", "FETCH_HEAD"))).toBe(false);
+});
+
+test("fetchBackground on a remote-less repo is a quiet no-op", async () => {
+  commit("one");
+  const result = await fetchBackground(root);
+  expect(result.exitCode).toBe(0);
+});
+
+test("fetchBackground fails fast at a REAL auth wall instead of prompting", async () => {
+  commit("one");
+  // A local HTTP server demanding Basic auth: unlike a refused connection,
+  // this genuinely reaches git's credential path — without the env pins git
+  // would try to read a username from /dev/tty (NOT stdin, so the runner's
+  // closed stdin alone cannot stop it), which in the app would hang a tick
+  // against the TUI's terminal.
+  const server = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response("auth required", {
+        status: 401,
+        headers: { "WWW-Authenticate": 'Basic realm="wall"' },
+      }),
+  });
+  try {
+    git(`remote add origin http://127.0.0.1:${server.port}/repo.git`);
+    // Neutralize ambient credential helpers (osxkeychain could answer, a GUI
+    // helper could pop a dialog mid-test) — the empty value clears the list.
+    git("config credential.helper ''");
+    const started = Date.now();
+    // git consults SSH_ASKPASS for HTTP credentials too (askpass=false fails),
+    // then the disabled terminal — a hard 128, which throws (only exit 1, the
+    // partial --all failure, is a quiet-tick outcome).
+    let failure: unknown = null;
+    try {
+      await fetchBackground(root);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(GitError);
+    // Proof the auth wall (not the network) was hit AND that the prompt was
+    // constructionally refused. LC_ALL=C is pinned, so the text is stable.
+    expect((failure as GitError).stderr).toContain("could not read Username");
+    expect((failure as GitError).stderr).toContain("terminal prompts disabled");
+    expect(Date.now() - started).toBeLessThan(10000);
+  } finally {
+    void server.stop(true);
+  }
 });
 
 test("pushTag publishes to the NAMED remote, not a hardcoded origin", async () => {

@@ -82,6 +82,11 @@ export interface StageConfig {
   fileTree?: boolean;
   /** Show the command-log strip at startup (@ toggles it for the session). */
   commandLog?: boolean;
+  /** Background `git fetch` on an interval (lazygit's git.autoFetch; default on).
+   *  Quiet on failure and constructionally unable to prompt for credentials. */
+  autoFetch?: boolean;
+  /** Seconds between background fetches (lazygit's refresher.fetchInterval). */
+  autoFetchInterval?: number;
   /**
    * Keybinding overrides: binding id → lazygit-style key notation, e.g.
    * {"files.stage": "x", "global.quit": "<c-q>", "files.stash": "<disabled>"}.
@@ -198,6 +203,12 @@ export const DIFF_CONTEXT_MAX = 12;
 export const DEFAULT_SCROLL_SPEED = 2;
 export const SCROLL_SPEED_MAX = 10;
 
+export const DEFAULT_AUTO_FETCH_INTERVAL = 60; // lazygit's refresher.fetchInterval
+// The floor exists for sanity (a 0/negative interval would spin); the ceiling
+// (1 day) only rejects obvious typos — anything slower is "off".
+const AUTO_FETCH_INTERVAL_MIN = 1;
+const AUTO_FETCH_INTERVAL_MAX = 86400;
+
 /** An integer in [min, max], or undefined (bad values fall back to defaults). */
 function integerInRange(value: unknown, min: number, max: number): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max
@@ -230,6 +241,12 @@ export async function loadConfig(): Promise<StageConfig> {
       typeof raw.transparentBackground === "boolean" ? raw.transparentBackground : undefined,
     fileTree: typeof raw.fileTree === "boolean" ? raw.fileTree : undefined,
     commandLog: typeof raw.commandLog === "boolean" ? raw.commandLog : undefined,
+    autoFetch: typeof raw.autoFetch === "boolean" ? raw.autoFetch : undefined,
+    autoFetchInterval: integerInRange(
+      raw.autoFetchInterval,
+      AUTO_FETCH_INTERVAL_MIN,
+      AUTO_FETCH_INTERVAL_MAX,
+    ),
     keys: parseKeysSection(raw.keys),
     customCommands: parseCustomCommands(raw.customCommands),
   };
