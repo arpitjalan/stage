@@ -88,6 +88,67 @@ export function discardFile(root: string, entry: StatusEntry) {
   });
 }
 
+/**
+ * A gitignore pattern for one literal path, lazygit's escapeFilename with two
+ * deliberate additions: `?` (an fnmatch wildcard — `file?abc` would also
+ * ignore `file1abc`) and `\` (a file `a\b` would yield `\b` = an escaped b).
+ * The leading `/` anchors to the repo root — without it `/foo` also matches
+ * `bar/foo`. Anchoring also makes a leading `!`/`#` harmless, but they are
+ * escaped anyway (lazygit's regex shape, and belt over suspenders).
+ */
+export function gitignorePattern(filePath: string): string {
+  return "/" + filePath.replace(/^[!#]|[[\]*?\\]/g, (match) => `\\${match}`);
+}
+
+/**
+ * lazygit's `i`: append the file's pattern to .gitignore (or the repo's
+ * private .git/info/exclude). An already-TRACKED file needs the real work —
+ * gitignore does nothing to tracked files, so it is unstaged and dropped from
+ * the index first (`git rm -r --cached`; the file itself stays on disk). The
+ * UI confirms that case before calling.
+ */
+export function addToIgnoreFile(
+  root: string,
+  filePath: string,
+  options: { exclude: boolean; tracked: boolean },
+) {
+  return enqueue(async () => {
+    if (options.tracked) {
+      await runGit(["reset", "-q", "--", filePath], { cwd: root, acceptExitCodes: [0, 1, 128] });
+      // 128 tolerated: a STAGED-BUT-UNCOMMITTED file (index A) is already
+      // fully unstaged by the reset above, so the rm finds no index entry —
+      // that is success, not failure. (Deliberately better than lazygit,
+      // which classifies A/AM as untracked and leaves them IN the index:
+      // an "ignored" file that still commits.)
+      await runGit(["rm", "-r", "--cached", "-q", "--", filePath], {
+        cwd: root,
+        acceptExitCodes: [0, 128],
+      });
+    }
+    let target: string;
+    if (options.exclude) {
+      // --absolute-git-dir is worktree-safe (rebase.ts precedent); .git/info
+      // may not exist in a fresh clone.
+      const gitDir = (await runGitText(["rev-parse", "--absolute-git-dir"], { cwd: root })).trim();
+      const infoDir = path.join(gitDir, "info");
+      await fs.mkdir(infoDir, { recursive: true });
+      target = path.join(infoDir, "exclude");
+    } else {
+      target = path.join(root, ".gitignore");
+    }
+    // The append must start on its OWN line: a file without a trailing
+    // newline would otherwise concatenate the pattern onto the last entry.
+    let existing = "";
+    try {
+      existing = await fs.readFile(target, "utf8");
+    } catch {
+      // Missing file: created by the write below.
+    }
+    const separator = existing !== "" && !existing.endsWith("\n") ? "\n" : "";
+    await fs.appendFile(target, `${separator}${gitignorePattern(filePath)}\n`);
+  });
+}
+
 export interface ApplyPatchOptions {
   cached?: boolean;
   reverse?: boolean;
@@ -107,10 +168,19 @@ export function applyPatch(root: string, patchText: string, options: ApplyPatchO
 }
 
 /** Create (or amend) a commit with the given message, passed via stdin. */
-export function commit(root: string, message: string, options: { amend?: boolean } = {}) {
+export function commit(
+  root: string,
+  message: string,
+  options: { amend?: boolean; skipHooks?: boolean } = {},
+) {
   const args = ["commit", "--cleanup=strip", "-F", "-"];
   if (options.amend) {
     args.push("--amend");
+  }
+  // EXPLICIT-ONLY (the `w` binding): unlike lazygit, a message prefix never
+  // silently routes a plain commit around its hooks.
+  if (options.skipHooks) {
+    args.push("--no-verify");
   }
   return enqueue(() => runGit(args, { cwd: root, input: message }));
 }
@@ -129,6 +199,30 @@ export function checkoutBranch(root: string, name: string) {
 /** Create a branch off `from` and check it out. */
 export function createBranch(root: string, name: string, from: string) {
   return enqueue(() => runGit(["checkout", "-b", name, from], { cwd: root }));
+}
+
+/**
+ * lazygit's `-`: check out the branch you were on before this one. @{-1}
+ * resolved via --symbolic-full-name names a BRANCH when the previous checkout
+ * was one (empty/failing output = it was detached, or there is no history);
+ * the bare `checkout -` fallback then restores whatever it was, exactly as
+ * lazygit falls back. Returns the label for the notice.
+ */
+export function checkoutPreviousBranch(root: string): Promise<string> {
+  return enqueue(async () => {
+    const previous = await runGit(["rev-parse", "--symbolic-full-name", "@{-1}"], {
+      cwd: root,
+      acceptExitCodes: [0, 128], // 128 = no previous checkout to name
+    });
+    const ref = previous.exitCode === 0 ? previous.stdout.trim() : "";
+    if (ref.startsWith("refs/heads/")) {
+      const name = ref.slice("refs/heads/".length);
+      await runGit(["checkout", name], { cwd: root });
+      return name;
+    }
+    await runGit(["checkout", "-"], { cwd: root });
+    return "previous location";
+  });
 }
 
 export function deleteBranch(root: string, name: string, options: { force?: boolean } = {}) {

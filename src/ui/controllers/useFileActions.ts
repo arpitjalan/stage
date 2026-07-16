@@ -1,4 +1,11 @@
 import {
+  editFileAtLineCommand,
+  editFileCommand,
+  guessEditorCommand,
+  openFileCommand,
+} from "../../core/editor";
+import {
+  addToIgnoreFile,
   discardFile,
   stageAll,
   stageFile,
@@ -25,6 +32,9 @@ export function useFileActions(
     /** What the files panel currently shows (narrowed by an active filter). */
     visibleFiles: () => StatusEntry[];
     filesFiltered: () => boolean;
+    /** Run an external command (editor, OS opener): the shell owns the
+     *  terminal handover for suspend=true and the detached spawn otherwise. */
+    runExternal: (command: string, options: { suspend: boolean }) => Promise<void>;
   },
 ) {
   const toggleFileStaged = (entry: StatusEntry) => {
@@ -114,6 +124,60 @@ export function useFileActions(
     });
   };
 
+  /** Open in the user's editor, lazygit's shape: preset template + suspend
+   *  flag (core/editor). Shared with the staging editor's at-line `e`. */
+  const editFile = async (path: string, line?: number) => {
+    const editor = await guessEditorCommand(ctx.repo.root);
+    const cmd =
+      line === undefined
+        ? editFileCommand(editor, path)
+        : editFileAtLineCommand(editor, path, line);
+    await deps.runExternal(cmd.command, { suspend: cmd.suspend });
+  };
+
+  /** lazygit's i: a two-item menu, then the tracked-file confirm when needed. */
+  const openIgnoreMenu = (entry: StatusEntry) => {
+    // lazygit's own refusal: ignoring the ignore file is a footgun.
+    if (entry.path === ".gitignore") {
+      ctx.showNotice("cannot ignore .gitignore");
+      return;
+    }
+    ctx.openModal({
+      kind: "menu",
+      title: `Ignore ${entry.path}`,
+      items: [
+        { label: "add to .gitignore" },
+        { label: "add to .git/info/exclude (not committed)" },
+      ],
+      selectedIndex: 0,
+      onPick: (index) => {
+        ctx.closeModal();
+        const exclude = index === 1;
+        const tracked = !entry.isUntracked;
+        const run = () =>
+          ctx.runAction("ignoring", `ignored ${entry.path}`, () =>
+            addToIgnoreFile(ctx.repo.root, entry.path, { exclude, tracked }),
+          );
+        if (tracked) {
+          // gitignore does NOTHING to a tracked file — the real change is
+          // dropping it from the index, and that deserves a confirm. This
+          // confirm opens from the MENU's Enter, so it requires a literal
+          // `y`: a repeat/double Enter must not carry the pick into the
+          // index change (the custom-command preview's precedent).
+          ctx.openModal({
+            kind: "confirm",
+            title: "Ignore tracked file?",
+            message: `${entry.path} is tracked: it will be removed from the index (the file stays on disk), then ignored.`,
+            requireYes: true,
+            action: run,
+          });
+          return;
+        }
+        void run();
+      },
+    });
+  };
+
   const handlers: BindingHandlers = {
     "files.stage": () => {
       const entry = deps.selectedEntry();
@@ -151,7 +215,32 @@ export function useFileActions(
       }
     },
     "files.stash": () => openStashModal(),
+    "files.open": () => {
+      const entry = deps.selectedEntry();
+      if (!entry) {
+        ctx.showNotice("select a file to open");
+        return;
+      }
+      // Fire-and-forget like lazygit's os.open: never suspends.
+      void deps.runExternal(openFileCommand(entry.path), { suspend: false });
+    },
+    "files.edit": () => {
+      const entry = deps.selectedEntry();
+      if (!entry) {
+        ctx.showNotice("select a file to edit");
+        return;
+      }
+      void editFile(entry.path);
+    },
+    "files.ignore": () => {
+      const entry = deps.selectedEntry();
+      if (!entry) {
+        ctx.showNotice("select a file to ignore");
+        return;
+      }
+      openIgnoreMenu(entry);
+    },
   };
 
-  return { handlers };
+  return { handlers, editFile };
 }

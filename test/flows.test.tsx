@@ -6,7 +6,9 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { execSync } from "node:child_process";
+import { setIgnoreWhitespace } from "../src/core/diffs";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   createFixtureRepo,
@@ -471,6 +473,174 @@ describe("command log", () => {
     await harness.waitForText("hide command log");
     await harness.press("RETURN");
     await harness.waitForGone("commands stage runs appear here");
+  });
+});
+
+describe("paper-cut batch (lazygit parity)", () => {
+  // The ctrl+w toggle flips MODULE state in core/diffs: a test failing
+  // between its two presses must not leak "hide whitespace" into later tests.
+  afterEach(() => {
+    setIgnoreWhitespace(false);
+  });
+
+  test("w commits through a failing pre-commit hook; plain c cannot", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // Pin hooksPath so an ambient global core.hooksPath can't bypass the hook.
+    repo.git("config core.hooksPath .git/hooks");
+    const hookDir = path.join(repo.root, ".git", "hooks");
+    fs.mkdirSync(hookDir, { recursive: true });
+    fs.writeFileSync(path.join(hookDir, "pre-commit"), "#!/bin/sh\nexit 1\n");
+    fs.chmodSync(path.join(hookDir, "pre-commit"), 0o755);
+    repo.write("src/app.ts", "const changed = 1;\n");
+    repo.git("add -A");
+    harness = await launchApp(repo);
+    await harness.waitForText("1 staged");
+
+    // The hook blocks a plain commit (the modal stays open on failure).
+    await harness.press("2");
+    await harness.press("c");
+    await harness.waitForText("Commit 1 staged file");
+    await harness.type("blocked");
+    await harness.press("s", { ctrl: true });
+    await harness.waitForText("✗");
+    await harness.press("ESCAPE");
+    // Await esc's observable before the next key (the alt-chord merge hazard).
+    await harness.waitForGone("Commit 1 staged file");
+
+    // w: prefilled WIP, --no-verify, and the title says hooks are skipped.
+    await harness.press("w");
+    await harness.waitForText("hooks skipped");
+    expect(harness.screen()).toContain("WIP");
+    await harness.press("s", { ctrl: true });
+    await harness.waitForText("committed: WIP");
+    expect(repo.git("log --format=%s -1").trim()).toBe("WIP");
+  });
+
+  test("i on a tracked file confirms, then unindexes and ignores it", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("README.md", "# changed\n"); // a tracked file with a visible row
+    harness = await launchApp(repo);
+    await harness.waitForText("README.md");
+
+    await harness.press("2");
+    await harness.press("i");
+    await harness.waitForText("add to .gitignore");
+    await harness.press("RETURN"); // .gitignore (item 1)
+    await harness.waitForText("Ignore tracked file?");
+    await harness.press("y");
+    await harness.waitForText("ignored README.md");
+
+    expect(repo.git("ls-files README.md").trim()).toBe("");
+    expect(fs.readFileSync(path.join(repo.root, ".gitignore"), "utf8")).toContain("/README.md");
+    expect(fs.existsSync(path.join(repo.root, "README.md"))).toBe(true);
+  });
+
+  test("- checks out the previous branch from the branches panel", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature");
+
+    await harness.press("3");
+    await harness.press("-");
+    await harness.waitForText("checked out main");
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+  });
+
+  test(": runs an ad-hoc shell command in the repo root", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.type(":");
+    await harness.waitForText("Shell command");
+    await harness.type("touch from-shell.txt");
+    await harness.press("RETURN");
+    await harness.waitForText("command finished");
+    expect(fs.existsSync(path.join(repo.root, "from-shell.txt"))).toBe(true);
+  });
+
+  test("} and { nudge the diff context for the session, clamping at 0", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.type("}");
+    await harness.waitForText("diff context: 4 lines");
+    // Down through the floor: 4 → 0 in four presses, then one more { must
+    // not go negative (the clamp swallows it — still 0 on a later }).
+    for (const expected of ["3", "2", "1", "0"]) {
+      await harness.type("{");
+      await harness.waitForText(`diff context: ${expected} line`);
+    }
+    await harness.type("{");
+    await harness.type("}");
+    await harness.waitForText("diff context: 1 line");
+  });
+
+  test("ctrl+w hides whitespace-only changes in the diff view", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("README.md", "#  fixture\n"); // whitespace-only edit
+    harness = await launchApp(repo);
+    // The working-tree overview shows the whitespace-only hunk.
+    await harness.waitForText("#  fixture");
+
+    await harness.press("w", { ctrl: true });
+    await harness.waitForText("hiding whitespace changes");
+    await harness.waitForGone("#  fixture");
+
+    await harness.press("w", { ctrl: true });
+    await harness.waitForText("showing whitespace changes");
+    await harness.waitForText("#  fixture");
+  });
+
+  test("e opens the resolved editor on the file; staging e passes the cursor line", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // A fake editor recording its argv, installed as repo-local core.editor
+    // (the top of the guess chain, so ambient $EDITOR can't interfere). Both
+    // files live OUTSIDE the repo so they never show up as untracked rows.
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "stage-fake-editor-"));
+    const marker = path.join(outside, "editor-args.txt");
+    const fake = path.join(outside, "fake-editor.sh");
+    fs.writeFileSync(fake, `#!/bin/sh\necho "$@" > ${JSON.stringify(marker)}\n`);
+    fs.chmodSync(fake, 0o755);
+    repo.git(`config core.editor ${JSON.stringify(fake)}`);
+    repo.write("src/app.ts", "const changed = 1;\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    // The handler resolves the editor asynchronously (a real `git config`
+    // spawn) — poll the marker instead of trusting one settled frame.
+    const markerContent = async (expected: string) => {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (fs.existsSync(marker) && fs.readFileSync(marker, "utf8").trim() === expected) {
+          return fs.readFileSync(marker, "utf8").trim();
+        }
+        await Bun.sleep(20);
+      }
+      return fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").trim() : "<no marker>";
+    };
+
+    await harness.press("2");
+    await harness.press("e");
+    expect(await markerContent("-- src/app.ts")).toBe("-- src/app.ts");
+
+    // The staging editor's e edits at the CURSOR's line. "other side" is a
+    // staging-only footer hint — "@@" already shows in the browse diff, so it
+    // can't prove the editor opened.
+    await harness.press("RETURN");
+    await harness.waitForText("other side");
+    await harness.press("j"); // off the hunk header onto its first line
+    await harness.press("e");
+    expect(await markerContent("+1 -- src/app.ts")).toBe("+1 -- src/app.ts");
+    fs.rmSync(outside, { recursive: true, force: true });
   });
 });
 

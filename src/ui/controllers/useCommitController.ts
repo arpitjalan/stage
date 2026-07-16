@@ -55,6 +55,15 @@ export function useCommitController(
     }
   };
 
+  /** lazygit's `w` (HandleWIPCommitPress): prefill "WIP", skip hooks. */
+  const openWipCommitModal = () => {
+    if (deps.stagedCount() === 0) {
+      ctx.showNotice("nothing staged to commit");
+      return;
+    }
+    ctx.openModal({ kind: "commit", mode: "commit", initial: "WIP", skipHooks: true });
+  };
+
   const openRewordModal = async (target: Commit) => {
     if (openBusyRef.current) {
       return;
@@ -73,7 +82,12 @@ export function useCommitController(
   // Close the modal only after git succeeds: a failed commit (pre-commit hook,
   // gpg) must keep the editor open so the typed message survives. The busy
   // guard stops a second Ctrl+S from double-committing while the first runs.
-  const submitCommit = async (mode: CommitKind, sha: string | undefined, message: string) => {
+  const submitCommit = async (
+    mode: CommitKind,
+    sha: string | undefined,
+    message: string,
+    skipHooks = false,
+  ) => {
     if (submitBusyRef.current) {
       return;
     }
@@ -85,7 +99,7 @@ export function useCommitController(
       if (mode === "reword" && sha) {
         await rewordCommit(ctx.repo.root, sha, message);
       } else {
-        await commit(ctx.repo.root, message, { amend: mode === "amend" });
+        await commit(ctx.repo.root, message, { amend: mode === "amend", skipHooks });
       }
       ctx.closeModal();
       ctx.showNotice(`${COMMIT_KIND_META[mode].doneVerb}: ${message.split("\n")[0]!.slice(0, 60)}`);
@@ -99,5 +113,5 @@ export function useCommitController(
     }
   };
 
-  return { openCommitModal, openRewordModal, submitCommit };
+  return { openCommitModal, openWipCommitModal, openRewordModal, submitCommit };
 }

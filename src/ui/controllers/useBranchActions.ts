@@ -1,6 +1,7 @@
 import { logAction } from "../../core/cmdlog";
 import {
   checkoutBranch,
+  checkoutPreviousBranch,
   createBranch,
   deleteBranch,
   fetchAll,
@@ -246,6 +247,20 @@ export function useBranchActions(
           ),
       ),
     "branches.push": () => pushCurrent(),
+    // lazygit's -: like checkoutSelected, no operation guard — git itself
+    // refuses a checkout mid-rebase and the error surfaces honestly.
+    "branches.previous": () => {
+      let name = "previous branch";
+      void ctx.runAction(
+        "checking out previous branch",
+        "checked out previous branch",
+        async () => {
+          name = await checkoutPreviousBranch(ctx.repo.root);
+        },
+        undefined,
+        () => `checked out ${name}`,
+      );
+    },
     "branches.fetch": () =>
       void ctx.runAction("fetching", "fetched all remotes", () => fetchAll(ctx.repo.root)),
   };

@@ -32,7 +32,7 @@ import { compileCustomCommands, type CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
 import { loadStashes } from "../core/stash";
-import { loadRevStats } from "../core/diffs";
+import { diffIgnoresWhitespace, loadRevStats, setIgnoreWhitespace } from "../core/diffs";
 import { loadStatus, sortStatusEntries, statusCounts } from "../core/status";
 import type {
   Branch,
@@ -49,6 +49,7 @@ import {
   DEFAULT_DIFF_CONTEXT,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
+  DIFF_CONTEXT_MAX,
   flushConfigWrites,
   loadConfig,
   saveKeyOverrides,
@@ -57,6 +58,7 @@ import {
 import { configFileIsParseable, openConfigInEditor } from "./lib/configEditor";
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
+import type { PatchRow } from "./lib/patchLayout";
 import { listRepoFiles, listTreeFiles, revExists } from "../core/blob";
 import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
 import {
@@ -924,9 +926,9 @@ export function App({
     } catch {
       // Not suspendable (tests, pipes): the editor still gets the terminal.
     }
-    let result: ReturnType<typeof openConfigInEditor>;
+    let result: Awaited<ReturnType<typeof openConfigInEditor>>;
     try {
-      result = openConfigInEditor();
+      result = await openConfigInEditor(repo.root);
     } finally {
       try {
         renderer.resume();
@@ -1109,6 +1111,60 @@ export function App({
     onCommitted: staging.reloadIfOpen,
   });
 
+  /**
+   * Run an external file verb (editor, OS opener) — outside the queue like a
+   * custom command (drained first), logged to the command log. suspend=true
+   * hands the terminal over and blocks (terminal editors); false fires a
+   * detached background process (GUI editors, `open`).
+   */
+  const runExternal = async (command: string, options: { suspend: boolean }) => {
+    await drainMutations();
+    logCommand(command);
+    if (!options.suspend) {
+      try {
+        const child = Bun.spawn(["/bin/sh", "-c", command], {
+          cwd: repo.root,
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+        });
+        // /bin/sh always spawns, so the REAL failure mode is the child: a
+        // missing GUI editor / opener exits 127 and would otherwise be a
+        // silent no-op with no notice at all.
+        void child.exited.then((code) => {
+          if (code !== 0) {
+            showNotice(`✗ command exited ${code}`);
+          }
+        });
+      } catch (error) {
+        reportError(error);
+      }
+      return;
+    }
+    try {
+      renderer.suspend();
+    } catch {
+      // Not suspendable (tests/pipes): the command still gets the terminal.
+    }
+    let result: ReturnType<typeof runShellCommandInTerminal>;
+    try {
+      result = runShellCommandInTerminal(repo.root, command);
+    } finally {
+      try {
+        renderer.resume();
+      } catch {
+        // Nothing to resume when suspend was a no-op.
+      }
+    }
+    if (!result.ok) {
+      showNotice(`✗ ${result.error}`);
+    } else if (result.exitCode !== 0 && result.exitCode !== null) {
+      // :cq / a failed editor: say so, in the config-editor session's idiom.
+      showNotice(`✗ editor exited ${result.exitCode}`);
+    }
+    bumpRefresh();
+  };
+
   const fileActions = useFileActions(ctx, {
     selectedEntry: () => selectedFile,
     selectedDirEntries: () => selectedDir?.items,
@@ -1121,6 +1177,7 @@ export function App({
         row.kind === "file" ? [row.item] : row.collapsed ? row.items : [],
       ),
     filesFiltered: () => panelFilters.files !== "",
+    runExternal,
   });
 
   const branchActions = useBranchActions(ctx, {
@@ -1459,6 +1516,18 @@ export function App({
   const mainScrollBy = (rows: number) => mainScrollRef.current?.scrollBy(rows);
   const cmdlogScrollBy = (rows: number) => cmdlogScrollRef.current?.scrollBy(rows);
   const cmdlogPage = () => Math.max(1, (cmdlogScrollRef.current?.viewport.height ?? 8) - 1);
+  /** }/{: bounded live diff-context change, announced like lazygit's toast.
+   *  Deliberately capped at DIFF_CONTEXT_MAX (the settings row's own bound);
+   *  lazygit grows unbounded, but past ~12 lines the full-file `v` view is
+   *  the better tool. */
+  const nudgeDiffContext = (delta: 1 | -1) => {
+    const next = Math.max(0, Math.min(DIFF_CONTEXT_MAX, settings.diffContext.ref.current + delta));
+    if (next === settings.diffContext.ref.current) {
+      return;
+    }
+    settings.diffContext.set(next);
+    showNotice(`diff context: ${next} line${next === 1 ? "" : "s"}`);
+  };
   const mainPage = () => Math.max(1, (mainScrollRef.current?.viewport.height ?? 21) - 1);
 
   // ── custom commands ──────────────────────────────────────────────────────
@@ -1693,6 +1762,34 @@ export function App({
 
     // Cross-domain wiring the shell owns.
     "staging.commit": () => void commitCtl.openCommitModal(false),
+    // A files-panel key whose action belongs to the commit domain (lazygit's w).
+    "files.commitNoHooks": () => commitCtl.openWipCommitModal(),
+    // lazygit's staging-view e: the editor at the CURSOR's line. New-side
+    // line when it exists (adds/context), old-side for a deletion row, and
+    // a hunk-header cursor falls back to the hunk's first visible line.
+    // The editor round-trip ends by reloading the OPEN staging view: the
+    // rows must reflect the user's own edit, or the next selection maps a
+    // stale snapshot onto the changed file (git apply refuses — no
+    // corruption — but the edit-then-continue flow would dead-end). A
+    // detached GUI editor returns immediately, so its reload is a no-op —
+    // same limitation as lazygit's non-waiting presets.
+    "staging.edit": () => {
+      const state = staging.staging;
+      if (!state) {
+        return;
+      }
+      const row = state.rows[state.cursor];
+      // A hunk-header cursor borrows its hunk's first line row; both branches
+      // fall back new-side → old-side so a pure-deletion hunk still lands near.
+      const lineRow =
+        row?.type === "line"
+          ? row
+          : (state.rows.find(
+              (candidate) => candidate.type === "line" && candidate.hunkIndex === row?.hunkIndex,
+            ) as Extract<PatchRow, { type: "line" }> | undefined);
+      const line = lineRow ? (lineRow.newNo ?? lineRow.oldNo) : null;
+      void fileActions.editFile(state.path, line ?? undefined).then(() => staging.reloadIfOpen());
+    },
     // A commits-panel key whose action belongs to the tags domain.
     "commits.tag": () => {
       if (selectedCommit) {
@@ -1898,6 +1995,58 @@ export function App({
     "branches.nextTab": () => cycleTab(1),
     "branches.prevTab": () => cycleTab(-1),
     "global.refresh": () => bumpRefresh(),
+    // lazygit's :. The run reuses the custom-command terminal path — same
+    // preview-free semantics as lazygit (its prompt runs on confirm), same
+    // suspend/refresh/log plumbing. History (lazygit keeps 1000 entries in
+    // state.yml) is deliberately absent until a state file exists.
+    "global.shellCommand": () =>
+      openModal({
+        kind: "input",
+        title: "Shell command",
+        placeholder: "command",
+        initial: "",
+        onSubmit: (command) => {
+          closeModal();
+          if (command.trim() !== "") {
+            void executeCustomCommand(command, "terminal");
+          }
+        },
+      }),
+    // lazygit's <c-z>: hand the terminal back to the shell. SIGCONT (fg)
+    // resumes the renderer and repaints via the refresh. SIGSTOP, not
+    // lazygit's SIGTSTP: bun swallows TSTP (self-sent AND external — measured
+    // 2026-07-16, process stays running), while STOP is unblockable and the
+    // shell's fg sends CONT either way.
+    "global.suspend": () => {
+      try {
+        renderer.suspend();
+      } catch {
+        // Not suspendable (tests/pipes): don't stop a process we can't restore.
+        return;
+      }
+      process.once("SIGCONT", () => {
+        try {
+          renderer.resume();
+        } catch {
+          // Nothing to resume when suspend was a no-op.
+        }
+        bumpRefresh();
+      });
+      process.kill(process.pid, "SIGSTOP");
+    },
+    // lazygit's <c-w>: session-only, read views only. Unreachable while the
+    // staging editor is open (its isolated context) — which is exactly
+    // lazygit's own refusal, minus the toast.
+    "global.whitespace": () => {
+      const next = !diffIgnoresWhitespace();
+      setIgnoreWhitespace(next);
+      showNotice(next ? "hiding whitespace changes in diffs" : "showing whitespace changes");
+      bumpRefresh();
+    },
+    // lazygit's }/{: session-only (set() without saveConfig — the settings
+    // row is the persistent path, same split as the command log's @).
+    "global.moreContext": () => nudgeDiffContext(1),
+    "global.lessContext": () => nudgeDiffContext(-1),
     // lazygit's extrasMenu shape: a two-item menu, not a bare toggle, so
     // "focus" is discoverable. Session-only — set(), never saveConfig.
     "global.commandLog": () => {
@@ -2800,7 +2949,9 @@ export function App({
                 ? "Amend last commit"
                 : activeModal.mode === "reword"
                   ? `Reword ${activeModal.sha?.slice(0, 7) ?? ""}`
-                  : `Commit ${stagedCount} staged file${stagedCount === 1 ? "" : "s"}`
+                  : `Commit ${stagedCount} staged file${stagedCount === 1 ? "" : "s"}${
+                      activeModal.skipHooks ? " — hooks skipped" : ""
+                    }`
             }
             ctaLabel={COMMIT_KIND_META[activeModal.mode].cta}
             initialMessage={activeModal.initial}
@@ -2811,7 +2962,12 @@ export function App({
             onSubmit={(message) =>
               activeModal.onCapture
                 ? activeModal.onCapture(message)
-                : void commitCtl.submitCommit(activeModal.mode, activeModal.sha, message)
+                : void commitCtl.submitCommit(
+                    activeModal.mode,
+                    activeModal.sha,
+                    message,
+                    activeModal.skipHooks,
+                  )
             }
           />
         ) : null}

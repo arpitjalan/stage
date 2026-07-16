@@ -5,10 +5,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  addToIgnoreFile,
+  checkoutPreviousBranch,
   checkoutTag,
+  commit as commitMutation,
   commitMessage,
   createTag,
   deleteTag,
+  gitignorePattern,
   isBranchMerged,
   isPushRejection,
   push,
@@ -240,5 +244,115 @@ describe("isBranchMerged (locale-independent unmerged detection)", () => {
     git("branch keep");
     git("checkout -q --orphan empty");
     expect(await isBranchMerged(root, "keep")).toBe(false);
+  });
+});
+
+describe("paper-cut batch: ignore, previous branch, hookless commit", () => {
+  test("gitignorePattern anchors and escapes (incl. ? and \\, beyond lazygit)", () => {
+    expect(gitignorePattern("plain.txt")).toBe("/plain.txt");
+    expect(gitignorePattern("!lead.txt")).toBe("/\\!lead.txt");
+    expect(gitignorePattern("#lead.txt")).toBe("/\\#lead.txt");
+    expect(gitignorePattern("mid!bang.txt")).toBe("/mid!bang.txt"); // ! only matters at start
+    expect(gitignorePattern("a[1]*b.txt")).toBe("/a\\[1\\]\\*b.txt");
+    expect(gitignorePattern("file?abc")).toBe("/file\\?abc");
+    expect(gitignorePattern("a\\b")).toBe("/a\\\\b");
+  });
+
+  test("ignoring an untracked file appends to .gitignore; git then ignores it", async () => {
+    commit("base");
+    // No trailing newline: the append must not concatenate onto this line.
+    fs.writeFileSync(path.join(root, ".gitignore"), "existing.txt");
+    fs.writeFileSync(path.join(root, "junk.log"), "j\n");
+
+    await addToIgnoreFile(root, "junk.log", { exclude: false, tracked: false });
+
+    expect(fs.readFileSync(path.join(root, ".gitignore"), "utf8")).toBe(
+      "existing.txt\n/junk.log\n",
+    );
+    expect(git("status --porcelain")).not.toContain("junk.log");
+  });
+
+  test("ignoring a TRACKED file drops it from the index but keeps it on disk", async () => {
+    commit("base");
+    await addToIgnoreFile(root, "f.txt", { exclude: false, tracked: true });
+
+    // Gone from the index, present on disk, and ignored (status shows only
+    // the .gitignore we just created — never f.txt as untracked).
+    expect(git("ls-files f.txt").trim()).toBe("");
+    expect(fs.existsSync(path.join(root, "f.txt"))).toBe(true);
+    expect(git("check-ignore f.txt").trim()).toBe("f.txt");
+  });
+
+  test("ignoring a STAGED-BUT-UNCOMMITTED file unstages it and still ignores (index A)", async () => {
+    // The case lazygit gets wrong (leaves it staged): reset drops the A entry,
+    // so the rm finds nothing — which must read as success, not exit 128.
+    commit("base");
+    fs.writeFileSync(path.join(root, "new.txt"), "n\n");
+    git("add new.txt");
+    expect(git("status --porcelain").trim()).toBe("A  new.txt");
+
+    await addToIgnoreFile(root, "new.txt", { exclude: false, tracked: true });
+
+    expect(git("ls-files new.txt").trim()).toBe("");
+    expect(git("check-ignore new.txt").trim()).toBe("new.txt");
+    expect(fs.existsSync(path.join(root, "new.txt"))).toBe(true);
+  });
+
+  test("exclude writes to .git/info/exclude, creating info/ when missing", async () => {
+    commit("base");
+    fs.rmSync(path.join(root, ".git", "info"), { recursive: true, force: true });
+    fs.writeFileSync(path.join(root, "private.txt"), "p\n");
+
+    await addToIgnoreFile(root, "private.txt", { exclude: true, tracked: false });
+
+    expect(fs.readFileSync(path.join(root, ".git", "info", "exclude"), "utf8")).toBe(
+      "/private.txt\n",
+    );
+    expect(git("status --porcelain")).not.toContain("private.txt");
+    expect(fs.existsSync(path.join(root, ".gitignore"))).toBe(false);
+  });
+
+  test("checkoutPreviousBranch returns to the branch checked out before", async () => {
+    commit("base");
+    git("checkout -qb feature");
+    expect(await checkoutPreviousBranch(root)).toBe("main");
+    expect(git("branch --show-current").trim()).toBe("main");
+    // And back again: @{-1} now names feature.
+    expect(await checkoutPreviousBranch(root)).toBe("feature");
+  });
+
+  test("skipHooks commits through a failing pre-commit hook; a plain commit cannot", async () => {
+    commit("base");
+    // Pin hooksPath: an ambient global core.hooksPath (pre-commit framework,
+    // husky-global) would silently bypass the repo-local hook below.
+    git("config core.hooksPath .git/hooks");
+    const hookDir = path.join(root, ".git", "hooks");
+    fs.mkdirSync(hookDir, { recursive: true });
+    const hook = path.join(hookDir, "pre-commit");
+    fs.writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+    fs.chmodSync(hook, 0o755);
+    fs.appendFileSync(path.join(root, "f.txt"), "more\n");
+    git("add -A");
+
+    let blocked: unknown = null;
+    try {
+      await commitMutation(root, "blocked");
+    } catch (error) {
+      blocked = error;
+    }
+    expect(blocked).not.toBeNull();
+
+    // The DELIBERATE lazygit divergence, pinned: a "WIP"-prefixed MESSAGE
+    // alone never routes a plain commit around its hooks.
+    let prefixBlocked: unknown = null;
+    try {
+      await commitMutation(root, "WIP: still runs hooks");
+    } catch (error) {
+      prefixBlocked = error;
+    }
+    expect(prefixBlocked).not.toBeNull();
+
+    await commitMutation(root, "WIP", { skipHooks: true });
+    expect(git("log --format=%s -1").trim()).toBe("WIP");
   });
 });

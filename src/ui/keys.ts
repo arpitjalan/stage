@@ -362,6 +362,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "staging.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "staging.last", keys: LAST, label: "last", footer: false, help: false },
       { id: "staging.yank", keys: [ch("y")], label: "yank selection", footer: false },
+      // lazygit's staging-view e: the editor at the CURSOR's line.
+      { id: "staging.edit", keys: [ch("e")], label: "edit at line", footer: false },
       { id: "staging.commit", keys: [ch("c")], label: "commit" },
       // Staging is deliberately isolated from the global context (contextChain);
       // only help and force-quit reach through, mirroring the pre-table behavior.
@@ -430,6 +432,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's toggle key. Enter doubles as expand/collapse on directory
       // rows (the shell branches on the selected row's kind).
       { id: "files.toggleTree", keys: [ch("`")], label: "tree view", footer: false },
+      // lazygit's o/e split: o = the OS opener (background), e = the editor.
+      { id: "files.open", keys: [ch("o")], label: "open", footer: false },
+      { id: "files.edit", keys: [ch("e")], label: "edit", footer: false },
+      // lazygit's i: append to .gitignore / .git/info/exclude via a menu.
+      { id: "files.ignore", keys: [ch("i")], label: "ignore", footer: false },
+      // lazygit's w: a WIP commit — prefilled "WIP", hooks skipped.
+      { id: "files.commitNoHooks", keys: [ch("w")], label: "commit w/o hooks", footer: false },
     ],
 
     branches: [
@@ -447,6 +456,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.pull", keys: [ch("p")], label: "pull/push", display: "p/P" },
       { id: "branches.push", keys: [sh("p")], label: "push", footer: false, help: false },
       { id: "branches.fetch", keys: [ch("f")], label: "fetch" },
+      // lazygit's -: back to the branch checked out before this one (@{-1}).
+      { id: "branches.previous", keys: [ch("-")], label: "prev branch", footer: false },
       ...TAB_ROWS,
     ],
 
@@ -536,6 +547,21 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.refresh", keys: [sh("r")], label: "refresh", footer: false },
       // lazygit's extrasMenu: show/hide/focus the command-log strip.
       { id: "global.commandLog", keys: [ch("@")], label: "command log", footer: false },
+      // lazygit's :. Resolve/preview/run through the custom-command machinery.
+      { id: "global.shellCommand", keys: [ch(":")], label: "shell command", footer: false },
+      // lazygit's <c-z>: hand the terminal back to the shell (fg resumes).
+      { id: "global.suspend", keys: [ctrl("z")], label: "suspend", footer: false },
+      // lazygit's <c-w>: session-only, view diffs only (staging stays exact).
+      { id: "global.whitespace", keys: [ctrl("w")], label: "toggle whitespace", footer: false },
+      // lazygit's }/{: session-only diff context nudges (the settings row persists).
+      { id: "global.moreContext", keys: [ch("}")], label: "more diff context", footer: false },
+      {
+        id: "global.lessContext",
+        keys: [ch("{")],
+        label: "less diff context",
+        footer: false,
+        help: false,
+      },
       { id: "global.settings", keys: [ch(",")], label: "settings", footer: false },
       { id: "global.help", keys: [ch("?")], label: "help" },
       { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", display: "q" },

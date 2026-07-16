@@ -1,19 +1,24 @@
 import fs from "node:fs";
 import path from "node:path";
 import { configPath } from "../../core/config";
+import { editFileAndWaitCommand, guessEditorCommand } from "../../core/editor";
 
 /**
- * The blocking editor session for config.json: resolve $VISUAL/$EDITOR (vi as
- * the last resort, like git), seed an empty file on first use, and run the
- * editor attached to the real terminal. The CALLER owns suspending/resuming
- * the renderer around this — spawnSync blocks the event loop deliberately so
- * the render loop cannot paint over the editor.
+ * The blocking editor session for config.json: the shared editor resolution
+ * (core/editor — core.editor → GIT_EDITOR → VISUAL → EDITOR, preset
+ * templates), through each preset's edit-and-WAIT shape: the reload on return
+ * only makes sense when the editor blocked until the edit was done, which is
+ * what the GUI presets' --wait flags buy (a bare `code` returns immediately
+ * and the reload would fire before the user typed anything). The CALLER owns
+ * suspending/resuming the renderer around this — spawnSync blocks the event
+ * loop deliberately so the render loop cannot paint over the editor.
  *
  * A non-zero exit is reported, not treated as success: `:cq` is the editor
  * idiom for "abort, change nothing", so the caller must skip the reload.
  */
-export function openConfigInEditor(): { ok: true } | { ok: false; error: string } {
-  const editor = (process.env.VISUAL || process.env.EDITOR || "").trim() || "vi";
+export async function openConfigInEditor(
+  root: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   const file = configPath();
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -23,11 +28,11 @@ export function openConfigInEditor(): { ok: true } | { ok: false; error: string 
   } catch (error) {
     return { ok: false, error: `cannot create ${file}: ${(error as Error).message}` };
   }
-  // Through the shell: $EDITOR is a COMMAND LINE ("code -w", "emacsclient -t"),
-  // not an argv[0]. The path rides as a positional so it needs no quoting.
+  const editor = await guessEditorCommand(root);
+  const command = editFileAndWaitCommand(editor, file);
   let result: ReturnType<typeof Bun.spawnSync>;
   try {
-    result = Bun.spawnSync(["/bin/sh", "-c", `${editor} "$1"`, "stage-editor", file], {
+    result = Bun.spawnSync(["/bin/sh", "-c", command], {
       stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",

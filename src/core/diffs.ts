@@ -300,11 +300,29 @@ export function languageForPath(path: string | undefined) {
 const DIFF_BASE_ARGS = ["diff", "--no-ext-diff", "--no-color", "--find-renames"];
 
 /**
+ * Session-only whitespace suppression (lazygit's ctrl+w; never persisted).
+ * Module state like the key table: one flag, flipped by the shell, read at
+ * spawn time. It rides contextArgs because "a context was passed" is exactly
+ * "this is a view diff" — engine loads pass no context and MUST stay
+ * whitespace-exact (a -w patch does not apply).
+ */
+let ignoreWhitespace = false;
+
+export function setIgnoreWhitespace(on: boolean) {
+  ignoreWhitespace = on;
+}
+
+export function diffIgnoresWhitespace(): boolean {
+  return ignoreWhitespace;
+}
+
+/**
  * `-U<n>` for view diffs; omitted = git's default. The staging editor MUST
  * load without it: the patch engine's hunk math is golden-tested against the
  * default context, and selections are built from those hunks.
  */
-const contextArgs = (context?: number) => (context === undefined ? [] : [`-U${context}`]);
+const contextArgs = (context?: number) =>
+  context === undefined ? [] : [`-U${context}`, ...(ignoreWhitespace ? ["-w"] : [])];
 
 /** Raw unstaged patch text for one file (feeds both rendering and the patch engine). */
 export function loadRawUnstagedPatch(root: string, path: string, context?: number) {

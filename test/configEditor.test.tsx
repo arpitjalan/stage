@@ -21,12 +21,15 @@ let harness: AppHarness | null = null;
 let restoreConfigHome: () => void;
 let savedVisual: string | undefined;
 let savedEditor: string | undefined;
+let savedGitEditor: string | undefined;
 
 beforeEach(() => {
   restoreConfigHome = claimTempConfigHome("stage-editor-");
   savedVisual = process.env.VISUAL;
   savedEditor = process.env.EDITOR;
-  delete process.env.VISUAL; // VISUAL outranks EDITOR — tests pin EDITOR
+  savedGitEditor = process.env.GIT_EDITOR;
+  delete process.env.VISUAL; // VISUAL and GIT_EDITOR outrank EDITOR — tests pin EDITOR
+  delete process.env.GIT_EDITOR;
   // These tests assert default footer keys, so force the shared table to a
   // clean baseline instead of trusting every other file's afterEach.
   expect(setKeyOverrides({})).toEqual([]);
@@ -37,8 +40,10 @@ afterEach(() => {
   harness = null;
   process.env.VISUAL = savedVisual;
   process.env.EDITOR = savedEditor;
+  process.env.GIT_EDITOR = savedGitEditor;
   if (savedVisual === undefined) delete process.env.VISUAL;
   if (savedEditor === undefined) delete process.env.EDITOR;
+  if (savedGitEditor === undefined) delete process.env.GIT_EDITOR;
   // A reload may have mutated the shared binding table; never leak it.
   expect(setKeyOverrides({})).toEqual([]);
   restoreConfigHome();
@@ -46,7 +51,9 @@ afterEach(() => {
 
 function installEditor(root: string, script: string): void {
   const file = path.join(root, "fake-editor.sh");
-  fs.writeFileSync(file, `#!/bin/sh\n${script}\n`);
+  // Editors are invoked like real ones — `editor [flags] -- <file>` — so the
+  // fake binds the LAST argument as $1 before running the script body.
+  fs.writeFileSync(file, `#!/bin/sh\nfor _arg; do :; done\nset -- "$_arg"\n${script}\n`);
   fs.chmodSync(file, 0o755);
   process.env.EDITOR = file;
 }

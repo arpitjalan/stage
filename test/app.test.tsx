@@ -224,12 +224,15 @@ describe("modals and help", () => {
     await app.waitForText("[2] Files");
     await app.press("?");
     const frame = await app.waitForText("keyboard reference");
-    expect(frame).toContain("Files panel");
     expect(frame).toContain("Filter input");
     // The reference outgrows the default test terminal, so the scroll hint
     // must advertise it (it only renders when content is clipped).
     expect(frame).toContain("j/k scroll");
     // The reference outgrows the default test terminal; j scrolls the rest in.
+    for (let step = 0; step < 8; step += 1) {
+      await app.press("j");
+    }
+    await app.waitForText("Files panel");
     for (let step = 0; step < 12; step += 1) {
       await app.press("j");
     }

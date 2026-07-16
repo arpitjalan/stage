@@ -37,6 +37,9 @@ export type ActiveModal =
       mode: "commit" | "amend" | "reword";
       sha?: string;
       initial: string;
+      /** The `w` WIP commit: --no-verify, and the title says so. Explicit-only —
+       *  a message prefix never routes a plain commit around its hooks. */
+      skipHooks?: true;
       /** When set, submit returns the message here instead of committing —
        *  the rebase-plan editor captures a reword message without writing. */
       onCapture?: (message: string) => void;

@@ -5,11 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import {
   fileContentToDiffFiles,
+  loadFullUnstagedDiff,
+  loadRawUnstagedPatch,
   loadRevSliceDiff,
   loadRevStats,
   newDiffViewBudget,
   patchRenderCost,
   patchToDiffFiles,
+  setIgnoreWhitespace,
   synthesizeAddedFilePatch,
   viewTruncation,
 } from "./diffs";
@@ -334,5 +337,35 @@ describe("revision lens loaders against real git", () => {
     const slice = await loadRevSliceDiff(root, "side", "HEAD", "a.txt", newDiffViewBudget());
     expect(slice).toHaveLength(1);
     expect(slice[0]!.stats).toMatchObject({ additions: 1 });
+  });
+});
+
+describe("ignore-whitespace toggle (ctrl+w)", () => {
+  const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
+
+  afterEach(() => {
+    setIgnoreWhitespace(false); // module state must never leak between tests
+  });
+
+  test("view diffs drop whitespace-only hunks; the engine's raw patch stays exact", async () => {
+    git("init -q -b main");
+    git("config user.email t@t");
+    git("config user.name t");
+    fs.writeFileSync(path.join(root, "f.txt"), "const a = 1;\n");
+    git("add -A");
+    git('commit -qm "base"');
+    fs.writeFileSync(path.join(root, "f.txt"), "const  a  =  1;\n"); // whitespace-only
+
+    const before = await loadFullUnstagedDiff(root, newDiffViewBudget(), 3);
+    expect(before).toHaveLength(1);
+
+    setIgnoreWhitespace(true);
+    const after = await loadFullUnstagedDiff(root, newDiffViewBudget(), 3);
+    expect(after).toHaveLength(0);
+
+    // The staging engine's loader passes NO context and must stay -w-free:
+    // a whitespace-suppressed patch would not apply.
+    const raw = await loadRawUnstagedPatch(root, "f.txt");
+    expect(raw).toContain("+const  a  =  1;");
   });
 });
