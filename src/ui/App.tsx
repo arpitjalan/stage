@@ -109,6 +109,7 @@ import type { ActiveModal, ControllerContext } from "./controllers/context";
 import { buildMainContent, type MainContent } from "./controllers/mainContent";
 import { useBranchActions, useStashActions } from "./controllers/useBranchActions";
 import { useRemoteActions } from "./controllers/useRemoteActions";
+import { useUndoActions } from "./controllers/useUndoActions";
 import { useTagActions } from "./controllers/useTagActions";
 import { COMMIT_KIND_META, useCommitController } from "./controllers/useCommitController";
 import { useFileActions } from "./controllers/useFileActions";
@@ -1418,6 +1419,11 @@ export function App({
     treeClean: () => files.every((entry) => entry.isUntracked),
   });
 
+  const undoActions = useUndoActions(ctx, {
+    activity: () => activity,
+    patchActive: () => patchCtl.isActive(),
+  });
+
   const historyActions = useHistoryActions(ctx, {
     selectedCommit: () => selectedCommit,
     selectedRangeCommits: () => rangeItems("commits"),
@@ -2048,6 +2054,7 @@ export function App({
     ...stashActions.handlers,
     ...remoteActions.handlers,
     ...tagActions.handlers,
+    ...undoActions.handlers,
     ...historyActions.handlers,
     ...patchCtl.handlers,
 

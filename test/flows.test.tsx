@@ -1105,6 +1105,153 @@ describe("remotes panel", () => {
   });
 });
 
+describe("reflog undo", () => {
+  test("z undoes a commit as a soft reset; the changes come back staged", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    harness = await launchApp(repo);
+    await harness.waitForText("add b");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.waitForText("Soft-reset to");
+    await harness.press("y");
+    await harness.waitForText("undone");
+
+    expect(repo.git("log --format=%s").trim()).toBe("initial commit");
+    // Soft: b.txt is staged again, not lost.
+    expect(repo.git("diff --cached --name-only").trim()).toBe("b.txt");
+  });
+
+  test("z after a range drop restores the commits via ONE hard reset", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    seedCommit(repo, "c.txt", "c\n", "add c");
+    harness = await launchApp(repo);
+    await harness.waitForText("add c");
+
+    // Drop a 2-commit span (the multi-select arc), then undo the whole rebase.
+    await harness.press("4");
+    await harness.press("<");
+    await harness.press("v");
+    await harness.press("j");
+    await harness.waitForText("2 selected");
+    await harness.press("d");
+    await harness.waitForText("Drop commits?");
+    await harness.press("y");
+    await harness.waitForText("dropped 2 commits");
+    expect(repo.git("log --format=%s").trim()).toBe("initial commit");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.waitForText("Hard-reset to");
+    await harness.press("y");
+    await harness.waitForText("undone");
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "add c",
+      "add b",
+      "initial commit",
+    ]);
+    expect(fs.existsSync(path.join(repo.root, "c.txt"))).toBe(true);
+  });
+
+  test("z undoes a checkout; Z redoes it", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature");
+
+    await harness.press("z");
+    await harness.waitForText("Check out main.");
+    await harness.press("y");
+    await harness.waitForText("undone");
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+
+    await harness.type("Z");
+    await harness.waitForText("Check out feature.");
+    await harness.press("y");
+    await harness.waitForText("redone");
+    expect(repo.git("branch --show-current").trim()).toBe("feature");
+  });
+
+  test("repeated z unwinds one action at a time", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    seedCommit(repo, "c.txt", "c\n", "add c");
+    harness = await launchApp(repo);
+    await harness.waitForText("add c");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.press("y");
+    await harness.waitForText("undone");
+    await harness.waitForGone("Undo?");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.press("y");
+    // Both commits unwound, one per keypress.
+    await harness.waitForText("initial commit");
+    expect(repo.git("log --format=%s").trim()).toBe("initial commit");
+  });
+
+  test("a conflicting autostash restore shows the ⚠ done-but tone, stash kept", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // The commit to be restored rewrites src/app.ts; the dirty edit rewrites
+    // it too — the post-undo pop cannot apply cleanly.
+    repo.write("src/app.ts", "committed change\n");
+    repo.git("commit -qam rewrite-app");
+    const before = repo.git("rev-parse HEAD").trim();
+    harness = await launchApp(repo);
+    await harness.waitForText("rewrite-app");
+
+    // Drop the commit (a rebase — undoable by hard reset), then dirty the
+    // same file so the autostash overlaps what the undo restores.
+    await harness.press("4");
+    await harness.press("<");
+    await harness.press("d");
+    await harness.waitForText("Drop commit?");
+    await harness.press("y");
+    await harness.waitForText("dropped");
+    repo.write("src/app.ts", "conflicting dirty edit\n");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.press("y");
+    await harness.waitForText("⚠ undo done");
+    // Both halves are true: the undo landed AND the original edit is safe.
+    expect(repo.git("rev-parse HEAD").trim()).toBe(before);
+    expect(repo.git("stash list")).toContain("stage undo autostash");
+  });
+
+  test("z refuses while an operation is paused", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("MERGING");
+
+    await harness.press("z");
+    await harness.waitForText("finish the current operation first");
+    expect(harness.screen()).not.toContain("Undo?");
+  });
+
+  test("Z with nothing undone refuses", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.type("Z");
+    await harness.waitForText("nothing to redo");
+  });
+});
+
 describe("range select", () => {
   test("v anchors in commits; j extends; d drops the span in one rebase", async () => {
     const repo = createFixtureRepo();

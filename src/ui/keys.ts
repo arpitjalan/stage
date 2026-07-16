@@ -665,6 +665,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.patchOptions", keys: [ctrl("p")], label: "patch options", footer: false },
       // lazygit's :. Resolve/preview/run through the custom-command machinery.
       { id: "global.shellCommand", keys: [ch(":")], label: "shell command", footer: false },
+      // lazygit's z: invert the newest reflog action (typed confirm first).
+      { id: "global.undo", keys: [ch("z")], label: "undo", footer: false },
+      // Z is lazygit's own redo default too (user_config.go) — full parity.
+      { id: "global.redo", keys: [sh("z")], label: "redo", footer: false },
       // lazygit's <c-z>: hand the terminal back to the shell (fg resumes).
       { id: "global.suspend", keys: [ctrl("z")], label: "suspend", footer: false },
       // lazygit's <c-w>: session-only, view diffs only (staging stays exact).

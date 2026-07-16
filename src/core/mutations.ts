@@ -22,6 +22,7 @@ import {
   type HistoryAction,
   type InteractivePlan,
 } from "./rebase";
+import { REDO_REFLOG_ACTION, UNDO_REFLOG_ACTION } from "./reflog";
 import type { RepoActivity, StatusEntry } from "./types";
 
 /**
@@ -483,9 +484,12 @@ async function requireCleanTree(root: string) {
   // --untracked-files=no: untracked files provably do not interfere (git
   // rebases straight past them and leaves them alone — verified), and
   // counting them made a stray scratch file silently disable every verb.
-  const status = await runGitText(["status", "--porcelain", "--untracked-files=no"], {
-    cwd: root,
-  });
+  const status = await runGitText(
+    ["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"],
+    {
+      cwd: root,
+    },
+  );
   if (status.trim() !== "") {
     throw new Error("commit or stash your changes first");
   }
@@ -680,6 +684,87 @@ export async function commitMessage(root: string, ref: string) {
     }
     throw error;
   }
+}
+
+// ── reflog undo ───────────────────────────────────────────────────────────────
+
+/** The env that makes an undo/redo tag ITSELF in the reflog, so the counter
+ *  walk (core/reflog.ts) can skip already-undone actions. */
+function undoEnv(tag: "undo" | "redo") {
+  return { GIT_REFLOG_ACTION: tag === "undo" ? UNDO_REFLOG_ACTION : REDO_REFLOG_ACTION };
+}
+
+/** Undo/redo a checkout: check the other end of the reflog entry out again.
+ *  `ref` is whatever the reflog named — a branch or a bare sha (detaches). */
+export function undoCheckout(root: string, ref: string, tag: "undo" | "redo") {
+  return enqueue(() => runGit(["checkout", ref], { cwd: root, env: undoEnv(tag) }));
+}
+
+/** Undo a commit/reset/pull: soft reset — the changes return to the index,
+ *  nothing is lost. */
+export function undoSoftReset(root: string, sha: string, tag: "undo" | "redo") {
+  return enqueue(() => runGit(["reset", "--soft", sha], { cwd: root, env: undoEnv(tag) }));
+}
+
+/**
+ * Undo/redo a rebase: hard reset, autostashing dirty TRACKED files around it
+ * (lazygit's hardResetWithAutoStash; untracked files survive a hard reset
+ * untouched, and `git stash push` without -u matches). One queue slot end to
+ * end, so nothing interleaves between the stash and the reset that would
+ * strand it. A conflicting pop throws with the stash entry KEPT — the caller
+ * says so.
+ *
+ * Two safeguards the naive shape lacks (review-caught, both proven live):
+ * --ignore-submodules=all mirrors lazygit's IsWorkingTreeDirtyExceptSubmodules
+ * (a submodule pointer looks dirty but `stash push` DECLINES it with exit 0),
+ * and the pop only runs if the push verifiably CREATED a stash — otherwise a
+ * declined push followed by `stash pop` would pop the user's UNRELATED top
+ * stash after the reset. refs/stash is compared before/after, never inferred.
+ */
+export function undoHardReset(root: string, sha: string, tag: "undo" | "redo") {
+  const stashTip = async (root_: string) =>
+    (
+      await runGit(["rev-parse", "-q", "--verify", "refs/stash"], {
+        cwd: root_,
+        acceptExitCodes: [0, 1],
+      })
+    ).stdout.trim();
+  return enqueue(async () => {
+    const dirty =
+      (
+        await runGit(["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"], {
+          cwd: root,
+        })
+      ).stdout.trim() !== "";
+    let stashed = false;
+    if (dirty) {
+      const before = await stashTip(root);
+      try {
+        await runGit(["stash", "push", "-m", `stage ${tag} autostash`], { cwd: root });
+      } catch (error) {
+        // e.g. an intent-to-add entry ("Entry not uptodate. Cannot merge."):
+        // git refuses to stash, HEAD is untouched — refuse the whole undo
+        // with guidance instead of git's cryptic line.
+        const first = error instanceof GitError ? error.message.split("\n")[0] : String(error);
+        throw new Error(`cannot autostash the dirty tree (${first}) — stash or commit first`);
+      }
+      stashed = (await stashTip(root)) !== before;
+    }
+    await runGit(["reset", "--hard", sha], { cwd: root, env: undoEnv(tag) });
+    if (stashed) {
+      try {
+        return await runGit(["stash", "pop", "-q"], { cwd: root });
+      } catch {
+        // The reset LANDED; only the restore conflicted (the dirty edit
+        // overlapped what the undo rewrote). Git keeps the stash entry and
+        // leaves UU markers — say both, never a bare exit-code message.
+        throw new Error(
+          `${tag} done, but restoring your uncommitted changes conflicted — resolve the UU files (original kept in stash)`,
+        );
+      }
+    }
+    return undefined;
+  });
 }
 
 // ── remotes ───────────────────────────────────────────────────────────────────
