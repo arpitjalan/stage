@@ -496,6 +496,12 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "files.ignore", keys: [ch("i")], label: "ignore", footer: false },
       // lazygit's w: a WIP commit — prefilled "WIP", hooks skipped.
       { id: "files.commitNoHooks", keys: [ch("w")], label: "commit w/o hooks", footer: false },
+      // lazygit's files-panel f: fetch all remotes (moved from branches,
+      // whose f is fast-forward now — both are lazygit's own layout).
+      { id: "files.fetch", keys: [ch("f")], label: "fetch", footer: false },
+      // lazygit's S: the stash-variant menu; plain s stays the quick
+      // include-untracked stash.
+      { id: "files.stashMenu", keys: [sh("s")], label: "stash options", footer: false },
     ],
 
     branches: [
@@ -514,7 +520,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.rebase", keys: [ch("r")], label: "rebase onto" },
       { id: "branches.pull", keys: [ch("p")], label: "pull/push", display: "p/P" },
       { id: "branches.push", keys: [sh("p")], label: "push", footer: false, help: false },
-      { id: "branches.fetch", keys: [ch("f")], label: "fetch" },
+      // lazygit's branches f: fast-forward the SELECTED branch without
+      // checking it out. Fetch-all moved to the files panel's f (also lazygit).
+      { id: "branches.fastForward", keys: [ch("f")], label: "fast-forward" },
       // lazygit's -: back to the branch checked out before this one (@{-1}).
       { id: "branches.previous", keys: [ch("-")], label: "prev branch", footer: false },
       ...TAB_ROWS,
@@ -636,6 +644,11 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         footer: false,
         help: false,
       },
+      // One universal copy key (lazygit's <c-o> idea on our y): each panel's
+      // registry says what its row yanks. Panels with bespoke yanks (commits'
+      // sha/range) shadow this by dispatch order; panels with no yankText
+      // no-op.
+      { id: "list.yank", keys: [ch("y")], label: "yank", footer: false },
       { id: "list.filter", keys: [ch("/")], label: "filter", footer: false },
       // Only meaningful while a committed filter is active (handler no-ops
       // otherwise), so it stays out of the footer to keep hints truthful.

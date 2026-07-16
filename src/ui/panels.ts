@@ -66,6 +66,9 @@ interface PanelDef<Id extends ListPanelId> {
   itemKey: (item: PanelItems[Id][number]) => string;
   /** The text a `/` filter matches against. */
   filterText: (item: PanelItems[Id][number]) => string;
+  /** What `y` copies for a row; absent = no registry yank (commits keeps its
+   *  bespoke sha/range yank, which shadows list.yank by dispatch order). */
+  yankText?: (item: PanelItems[Id][number]) => string;
 }
 
 /**
@@ -84,6 +87,7 @@ interface PanelDef<Id extends ListPanelId> {
 export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   files: {
     title: "Files",
+    yankText: (row) => row.path,
     rangeSelect: true,
     flexGrow: 4,
     emptyText: "working tree clean",
@@ -96,6 +100,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   branches: {
     title: "Branches",
+    yankText: (branch) => branch.name,
     rangeSelect: true,
     flexGrow: 3,
     emptyText: "no branches",
@@ -108,6 +113,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   remotes: {
     title: "Remotes",
+    yankText: (row) => (row.kind === "remote" ? row.remote.name : remoteBranchFullName(row.branch)),
     rangeSelect: false,
     // Shares the branches slot as a tab (see tags below): equal shares keep
     // the tab swap invisible.
@@ -124,6 +130,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   tags: {
     title: "Tags",
+    yankText: (tag) => tag.name,
     rangeSelect: false,
     // Shares the branches slot as a tab, so only one of the two is ever
     // measured; keeping the shares equal makes the swap invisible.
@@ -142,6 +149,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   stash: {
     title: "Stash",
+    yankText: (stash) => stash.ref,
     rangeSelect: true,
     flexGrow: 2,
     emptyText: "no stashes",
@@ -150,6 +158,7 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
   },
   explorer: {
     title: "Explorer",
+    yankText: (row) => row.path,
     rangeSelect: false,
     // Rendered alone (the sidebar swaps wholesale), so flexGrow is moot —
     // it fills whatever height it gets.

@@ -7,11 +7,14 @@ import {
 import {
   addToIgnoreFile,
   discardFile,
+  fetchAll,
   stageAll,
   stageFile,
   stashPush,
+  stashPushMode,
   unstageAll,
   unstageFile,
+  type StashMode,
 } from "../../core/mutations";
 import type { StatusEntry } from "../../core/types";
 import type { FileRow } from "../panels";
@@ -203,6 +206,60 @@ export function useFileActions(
     });
   };
 
+  /** lazygit's S: the stash-variant menu. Each pick chains into the message
+   *  input (the modal-seq remount keeps chained inputs clean), then one
+   *  mutation on git's native flags. */
+  const openStashMenu = () => {
+    if (deps.files().length === 0) {
+      ctx.showNotice("nothing to stash");
+      return;
+    }
+    const variants: Array<{ label: string; description?: string; mode: StashMode; done: string }> =
+      [
+        {
+          label: "stash all changes",
+          description: "tracked files only",
+          mode: "all",
+          done: "stashed tracked changes",
+        },
+        {
+          label: "stash including untracked",
+          description: "what plain s does",
+          mode: "includeUntracked",
+          done: "stashed working tree",
+        },
+        {
+          label: "stash, keep index",
+          description: "staged changes stay staged (and are in the stash too)",
+          mode: "keepIndex",
+          done: "stashed (index kept)",
+        },
+        { label: "stash staged only", mode: "staged", done: "stashed staged changes" },
+      ];
+    ctx.openModal({
+      kind: "menu",
+      title: "Stash options",
+      selectedIndex: 0,
+      items: variants.map(({ label, description }) => ({ label, description })),
+      onPick: (index) => {
+        const variant = variants[index]!;
+        ctx.openModal({
+          kind: "input",
+          title: variant.label,
+          placeholder: "stash message (optional)",
+          initial: "",
+          allowEmpty: true,
+          onSubmit: (message) => {
+            ctx.closeModal();
+            void ctx.runAction("stashing", variant.done, () =>
+              stashPushMode(ctx.repo.root, message, variant.mode),
+            );
+          },
+        });
+      },
+    });
+  };
+
   /** Open in the user's editor, lazygit's shape: preset template + suspend
    *  flag (core/editor). Shared with the staging editor's at-line `e`. */
   const editFile = async (path: string, line?: number) => {
@@ -304,6 +361,11 @@ export function useFileActions(
       }
     },
     "files.stash": () => openStashModal(),
+    "files.stashMenu": () => openStashMenu(),
+    // Fetch-all lives HERE now (lazygit's files-panel f); the branches f is
+    // fast-forward.
+    "files.fetch": () =>
+      void ctx.runAction("fetching", "fetched all remotes", () => fetchAll(ctx.repo.root)),
     "files.open": () => {
       const entry = deps.selectedEntry();
       if (!entry) {

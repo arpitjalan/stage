@@ -1105,6 +1105,115 @@ describe("remotes panel", () => {
   });
 });
 
+describe("paper cuts: fast-forward, stash menu, universal yank", () => {
+  test("f fast-forwards a behind branch without checking it out", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "feat.txt", "f\n", "feature work");
+    repo.git("push -q -u origin feature");
+    // Advance feature on the remote from a second clone…
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "stage-ff-other-"));
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(other, { recursive: true, force: true });
+      disposeRepo();
+    };
+    execSync(`git clone -q ${JSON.stringify(origin)} ${JSON.stringify(other)}`);
+    execSync(
+      "git config user.email t@t && git config user.name t && git checkout -q feature && echo more >> feat.txt && git commit -qam remote-advance && git push -q",
+      { cwd: other, shell: "/bin/sh" },
+    );
+    // …and sit back on main knowing about it (fetched, behind 1).
+    repo.git("checkout -q main");
+    repo.git("fetch -q origin");
+    harness = await launchApp(repo);
+    // Sync on the ↓1 TRACK GLYPH, not a commit subject: the main-pane log
+    // races the panel-data refresh, and the handler reads the panel's data —
+    // a subject match can fire while the branch row still lacks its track.
+    await harness.waitForText("↓1");
+
+    await harness.press("3");
+    await harness.press("/");
+    await harness.type("feature");
+    await harness.press("RETURN");
+    await harness.press("f");
+    await harness.waitForText("fast-forwarded feature to origin/feature");
+
+    expect(repo.git("rev-parse feature").trim()).toBe(repo.git("rev-parse origin/feature").trim());
+    expect(repo.git("branch --show-current").trim()).toBe("main"); // stayed put
+  });
+
+  test("f refuses an up-to-date branch and one with commits to push", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("f");
+    await harness.waitForText("main is already up to date");
+
+    seedCommit(repo, "ahead.txt", "a\n", "unpushed work");
+    // Same sync rule as above: wait for the ↑1 glyph the guard actually reads.
+    await harness.waitForText("↑1");
+    await harness.press("f");
+    await harness.waitForText("main has commits to push");
+  });
+
+  test("S offers the stash variants; staged-only leaves the worktree edit", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("staged.txt", "s\n");
+    repo.git("add staged.txt");
+    repo.write("src/app.ts", "worktree edit\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("staged.txt");
+
+    await harness.press("2");
+    await harness.type("S");
+    await harness.waitForText("Stash options");
+    await harness.waitForText("stash staged only");
+    await harness.press("j");
+    await harness.press("j");
+    await harness.press("j"); // 4th row: staged only
+    await harness.press("RETURN");
+    await harness.waitForText("stash staged only"); // the message input's title
+    await harness.press("RETURN"); // empty message
+    await harness.waitForText("stashed staged changes");
+
+    expect(repo.git("stash list").trim()).not.toBe("");
+    expect(repo.git("diff --cached --name-only").trim()).toBe("");
+    expect(fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8")).toBe("worktree edit\n");
+  });
+
+  test("y yanks the registry text in branches, stash, and files", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "dirty\n");
+    repo.git("stash push -q -m parked");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("y");
+    await harness.waitForText("yanked main");
+
+    await harness.press("5");
+    await harness.press("y");
+    await harness.waitForText("yanked stash@{0}");
+
+    // Commits keeps its bespoke sha yank (shadows the registry row).
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText(`yanked ${repo.git("rev-parse --short HEAD").trim()}`);
+  });
+});
+
 describe("reflog undo", () => {
   test("z undoes a commit as a soft reset; the changes come back staged", async () => {
     const repo = createFixtureRepo();

@@ -88,6 +88,46 @@ async function launchStage(
 }
 
 describe("stage in a real pseudo-terminal", () => {
+  test("outside a repo: prompts to init, y boots the app in the fresh repo", async () => {
+    // Pre-renderer stdin territory (isTTY is what gates the prompt), so this
+    // belongs to the PTY layer — the in-process harness never runs main.tsx.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-norepo-"));
+    const session = await driver.launch({
+      command: [binaryPath],
+      cwd: dir,
+      viewport: { cols: 120, rows: 34 },
+    });
+    try {
+      await session.screen.waitForText("create one here?", { timeoutMs: 15000 });
+      await sendRaw(session, "y\n");
+      await session.screen.waitForText("[2] Files", { timeoutMs: 15000 });
+      expect(fs.existsSync(path.join(dir, ".git"))).toBe(true);
+      expect((await session.status()).state).toBe("running");
+    } finally {
+      await session.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 45000);
+
+  test("outside a repo: declining the init prompt exits nonzero, no .git", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-norepo-"));
+    const session = await driver.launch({
+      command: [binaryPath],
+      cwd: dir,
+      viewport: { cols: 120, rows: 34 },
+    });
+    try {
+      await session.screen.waitForText("create one here?", { timeoutMs: 15000 });
+      await sendRaw(session, "n\n");
+      const exit = await waitForProcessExit(session, 15000);
+      expect(exit.code).not.toBe(0);
+      expect(fs.existsSync(path.join(dir, ".git"))).toBe(false);
+    } finally {
+      await session.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 45000);
+
   test("boots, enters the alternate screen, and renders the panels", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);

@@ -905,6 +905,33 @@ export function pull(root: string) {
 }
 
 /**
+ * Fast-forward a branch WITHOUT checking it out (lazygit's branches-panel f):
+ * fetch the upstream straight into the local ref. Inherently safe — `git
+ * fetch` REFUSES a non-fast-forward local ref update, so a diverged branch
+ * errors instead of losing commits. The CHECKED-OUT branch can't be updated
+ * that way (fetch refuses to move HEAD's ref); it degrades to pull --ff-only.
+ * lazygit's same split, keyed on isHead where it keys on "checked out in ANY
+ * worktree" — we have no linked-worktree model, so a branch checked out in
+ * another worktree gets git's honest refusal instead of a pull there.
+ */
+export function fastForwardBranch(
+  root: string,
+  branch: { name: string; isHead: boolean },
+  remote: string,
+  remoteBranch: string,
+) {
+  if (branch.isHead) {
+    return enqueue(() => runGit(["pull", "--ff-only", "--no-edit"], { cwd: root }));
+  }
+  return enqueue(() =>
+    runGit(
+      ["fetch", "--no-write-fetch-head", "--", remote, `refs/heads/${remoteBranch}:${branch.name}`],
+      { cwd: root },
+    ),
+  );
+}
+
+/**
  * Push the current branch; publishes with `-u origin <branch>` when it has no
  * upstream yet. `forceWithLease` is only sent after the UI re-confirmed a reject.
  */
@@ -960,6 +987,49 @@ export function stashPush(root: string, message: string) {
     args.push("-m", message.trim());
   }
   return enqueue(() => runGit(args, { cwd: root }));
+}
+
+/** The S menu's variants (lazygit's stash options). lazygit uses these same
+ *  native flags for all four (its only hand-rolled dance is the git <2.35
+ *  --staged fallback, plus its 5th "unstaged-only" variant — a commit/stash/
+ *  reset dance we deliberately DON'T ship; recorded in TODO.md). */
+export type StashMode = "all" | "includeUntracked" | "keepIndex" | "staged";
+
+const STASH_MODE_ARGS: Record<StashMode, string[]> = {
+  all: [],
+  includeUntracked: ["--include-untracked"],
+  // Staged copies are still IN the stash (git's semantics); the index just
+  // also keeps them — the menu label says so.
+  keepIndex: ["--keep-index"],
+  staged: ["--staged"],
+};
+
+export function stashPushMode(root: string, message: string, mode: StashMode) {
+  const args = ["stash", "push", ...STASH_MODE_ARGS[mode]];
+  if (message.trim()) {
+    args.push("-m", message.trim());
+  }
+  return enqueue(async () => {
+    if (mode === "staged") {
+      // A PARTIALLY staged file (MM/AM — exactly what our hunk staging makes)
+      // breaks `--staged`: git exits 1 with "cannot remove worktree changes"
+      // yet MINTS the stash anyway, so the error invites a retry that orphans
+      // a second copy. Refuse up front with the way out instead.
+      const status = await runGit(["status", "--porcelain", "--untracked-files=no"], {
+        cwd: root,
+      });
+      // Index staged-ish AND worktree modified/deleted on the same path.
+      // Deliberately excludes unmerged combos (UU/AA/…): stash refuses those
+      // itself, and "partially staged" would be the wrong message for them.
+      const partial = status.stdout.split("\n").some((line) => /^[MARC][MD]/.test(line));
+      if (partial) {
+        throw new Error(
+          "a file is partially staged — git cannot stash just its staged half; stash all, or unstage first",
+        );
+      }
+    }
+    return runGit(args, { cwd: root });
+  });
 }
 
 export function stashApply(root: string, ref: string) {

@@ -9,6 +9,7 @@ import {
   DEFAULT_SIDEBAR_WIDTH,
   loadConfig,
 } from "./core/config";
+import { runGit } from "./core/gitRunner";
 import { detectRepo } from "./core/repo";
 import { App } from "./ui/App";
 import { setKeyOverrides } from "./ui/keys";
@@ -27,6 +28,23 @@ function parseArgs(argv: string[]) {
     }
   }
   return args;
+}
+
+/** One line from stdin (the pre-renderer world: no TUI, no raw mode yet).
+ *  EOF (ctrl+d on an empty line emits `end`, not `data`) resolves "" so the
+ *  prompt declines instead of hanging a process with no signal handlers yet. */
+function readStdinLine(): Promise<string> {
+  return new Promise((resolve) => {
+    const finish = (chunk?: Buffer) => {
+      process.stdin.pause();
+      process.stdin.off("data", finish);
+      process.stdin.off("end", finish);
+      resolve(chunk ? chunk.toString("utf8") : "");
+    };
+    process.stdin.resume();
+    process.stdin.on("data", finish);
+    process.stdin.on("end", finish);
+  });
 }
 
 const HELP_TEXT = `stage — a lazygit-style git TUI with hunk's diff rendering
@@ -49,10 +67,25 @@ async function main() {
     process.exit(0);
   }
 
-  const repo = await detectRepo(process.cwd());
+  let repo = await detectRepo(process.cwd());
   if (!repo) {
-    process.stderr.write("stage: not a git repository (run inside a work tree)\n");
-    process.exit(1);
+    // lazygit's notARepository prompt: offer to init, interactively only —
+    // this runs BEFORE the renderer exists, so it is a plain stdin line read.
+    // Non-TTY (scripts, pipes) keeps the hard exit.
+    if (process.stdin.isTTY && process.stdout.isTTY) {
+      process.stdout.write("stage: not a git repository — create one here? [y/N] ");
+      const answer = await readStdinLine();
+      // "y" or "yes" — the full word is what many people type at [y/N].
+      if (["y", "yes"].includes(answer.trim().toLowerCase())) {
+        // Plain `git init`: the user's init.defaultBranch preference applies.
+        await runGit(["init"], { cwd: process.cwd() });
+        repo = await detectRepo(process.cwd());
+      }
+    }
+    if (!repo) {
+      process.stderr.write("stage: not a git repository (run inside a work tree)\n");
+      process.exit(1);
+    }
   }
 
   const config = await loadConfig();

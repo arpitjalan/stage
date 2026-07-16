@@ -62,6 +62,7 @@ import {
 import { configFileIsParseable, openConfigInEditor } from "./lib/configEditor";
 import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
+import { copyToClipboard } from "./lib/clipboard";
 import type { PatchRow } from "./lib/patchLayout";
 import { listRepoFiles, listTreeFiles, revExists } from "../core/blob";
 import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
@@ -2263,6 +2264,22 @@ export function App({
     // No cursor reset here: reaching a panel (the only place list.open fires)
     // already cleared the log cursor in focusPanel.
     "list.open": () => setFocus("main"),
+    // The universal yank: what a row copies is a registry fact (yankText).
+    // Commits' bespoke sha/range yank shadows this by dispatch order, so no
+    // yankText there; panels without one (none today) would no-op.
+    "list.yank": () => {
+      if (focus === "main" || focus === "status") {
+        return;
+      }
+      const yankText = PANEL_DEFS[focus].yankText as ((item: unknown) => string) | undefined;
+      const item = visibleItems[focus][selection[focus]];
+      if (!yankText || item === undefined) {
+        return;
+      }
+      const text = yankText(item);
+      copyToClipboard(text);
+      showNotice(`yanked ${text}`);
+    },
     // lazygit's v: anchor a range at the cursor (sticky — j/k then extends);
     // pressing it again cancels.
     "list.rangeToggle": () => {

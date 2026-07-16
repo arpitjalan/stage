@@ -17,6 +17,7 @@ import {
   isPushRejection,
   push,
   pushTag,
+  stashPushMode,
 } from "./mutations";
 
 let dir: string;
@@ -355,4 +356,61 @@ describe("paper-cut batch: ignore, previous branch, hookless commit", () => {
     await commitMutation(root, "WIP", { skipHooks: true });
     expect(git("log --format=%s -1").trim()).toBe("WIP");
   });
+});
+
+describe("stash variants (the S menu)", () => {
+  test("staged-only stashes the index and leaves the worktree edit", async () => {
+    commit("base");
+    fs.writeFileSync(path.join(root, "staged.txt"), "s\n");
+    git("add staged.txt");
+    fs.appendFileSync(path.join(root, "f.txt"), "worktree edit\n");
+
+    await stashPushMode(root, "just staged", "staged");
+    expect(git("stash list")).toContain("just staged");
+    // The staged file left the index AND the worktree (it lives in the stash)…
+    expect(git("status --porcelain")).not.toContain("staged.txt");
+    // …while the unstaged edit stayed put.
+    expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toContain("worktree edit");
+  });
+
+  test("keep-index stashes everything but the index survives", async () => {
+    commit("base");
+    fs.writeFileSync(path.join(root, "staged.txt"), "s\n");
+    git("add staged.txt");
+    fs.appendFileSync(path.join(root, "f.txt"), "worktree edit\n");
+
+    await stashPushMode(root, "", "keepIndex");
+    expect(git("stash list").trim()).not.toBe("");
+    // Staged entry survives in the index; the unstaged edit was stashed away.
+    expect(git("diff --cached --name-only")).toContain("staged.txt");
+    expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).not.toContain("worktree edit");
+  });
+
+  test("all (tracked only) leaves untracked files alone", async () => {
+    commit("base");
+    fs.appendFileSync(path.join(root, "f.txt"), "tracked edit\n");
+    fs.writeFileSync(path.join(root, "loose.txt"), "untracked\n");
+
+    await stashPushMode(root, "", "all");
+    expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).not.toContain("tracked edit");
+    expect(fs.existsSync(path.join(root, "loose.txt"))).toBe(true);
+  });
+});
+
+test("staged-only REFUSES a partially staged file (git would mint an orphan stash)", async () => {
+  commit("base");
+  fs.appendFileSync(path.join(root, "f.txt"), "staged half\n");
+  git("add f.txt");
+  fs.appendFileSync(path.join(root, "f.txt"), "unstaged half\n"); // MM
+
+  let failure: unknown = null;
+  try {
+    await stashPushMode(root, "", "staged");
+  } catch (error) {
+    failure = error;
+  }
+  expect(String(failure)).toContain("partially staged");
+  // The refusal ran BEFORE git: no orphan entry, index untouched.
+  expect(git("stash list").trim()).toBe("");
+  expect(git("diff --cached --name-only")).toContain("f.txt");
 });

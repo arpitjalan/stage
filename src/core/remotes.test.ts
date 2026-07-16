@@ -9,6 +9,7 @@ import {
   checkoutTrackingBranch,
   deleteRemoteBranch,
   deleteRemoteTag,
+  fastForwardBranch,
   fetchBackground,
   fetchRemote,
   pushTag,
@@ -309,6 +310,47 @@ test("fetchBackground fails fast at a REAL auth wall instead of prompting", asyn
   } finally {
     void server.stop(true);
   }
+});
+
+test("fastForwardBranch updates a non-checked-out branch and refuses divergence", async () => {
+  const remote = bareRemote("ff");
+  commit("one");
+  git(`remote add origin ${JSON.stringify(remote)}`);
+  git("push -q -u origin main");
+  git("checkout -qb feature");
+  commit("feature-work");
+  git("push -q -u origin feature");
+  // Someone else advances feature on the remote…
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "stage-remotes-ffother-"));
+  dirs.push(other);
+  git(`clone -q ${JSON.stringify(remote)} ${JSON.stringify(other)}`, os.tmpdir());
+  git("config user.email t@t", other);
+  git("config user.name t", other);
+  git("checkout -q feature", other);
+  commit("remote-advance", other);
+  git("push -q origin feature", other);
+  // …while we sit back on main with feature merely BEHIND.
+  git("checkout -q main");
+  git("fetch -q origin");
+
+  await fastForwardBranch(root, { name: "feature", isHead: false }, "origin", "feature");
+  expect(git("rev-parse feature").trim()).toBe(git("rev-parse origin/feature").trim());
+  expect(git("branch --show-current").trim()).toBe("main"); // never checked out
+
+  // Diverge feature locally: fetch must REFUSE the non-ff ref update.
+  git("checkout -q feature");
+  fs.appendFileSync(path.join(root, "f.txt"), "local\n");
+  git("commit -qam local-divergence");
+  git("checkout -q main");
+  const tip = git("rev-parse feature").trim();
+  let failure: unknown = null;
+  try {
+    await fastForwardBranch(root, { name: "feature", isHead: false }, "origin", "feature");
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure).not.toBeNull();
+  expect(git("rev-parse feature").trim()).toBe(tip); // untouched
 });
 
 test("pushTag publishes to the NAMED remote, not a hardcoded origin", async () => {

@@ -4,7 +4,7 @@ import {
   checkoutPreviousBranch,
   createBranch,
   deleteBranch,
-  fetchAll,
+  fastForwardBranch,
   isBranchMerged,
   isPushRejection,
   mergeBranch,
@@ -321,8 +321,47 @@ export function useBranchActions(
         () => `checked out ${name}`,
       );
     },
-    "branches.fetch": () =>
-      void ctx.runAction("fetching", "fetched all remotes", () => fetchAll(ctx.repo.root)),
+    // lazygit's branches f: fast-forward WITHOUT checkout. All guards are
+    // plumbing-data checks (Branch.track from for-each-ref) — never stderr.
+    "branches.fastForward": () => {
+      const branch = deps.selectedBranch();
+      if (!branch) {
+        return;
+      }
+      if (branch.detached || branch.unborn) {
+        ctx.showNotice("not a branch — nothing to fast-forward");
+        return;
+      }
+      if (!branch.upstream) {
+        ctx.showNotice("no upstream to fast-forward from");
+        return;
+      }
+      // Also covers lazygit's separate RemoteBranchStoredLocally guard: a
+      // never-fetched upstream reports [gone] in %(upstream:track).
+      if (branch.track?.gone) {
+        ctx.showNotice("upstream is gone — nothing to fast-forward from");
+        return;
+      }
+      if ((branch.track?.ahead ?? 0) > 0) {
+        // Ahead (or diverged): a fast-forward is impossible by definition.
+        ctx.showNotice(`${branch.name} has commits to push — not fast-forwardable`);
+        return;
+      }
+      if ((branch.track?.behind ?? 0) === 0) {
+        ctx.showNotice(`${branch.name} is already up to date`);
+        return;
+      }
+      // upstream:short is "<remote>/<branch>"; remote names cannot contain
+      // "/" (git refuses them), so the first slash splits reliably.
+      const slash = branch.upstream.indexOf("/");
+      const remote = branch.upstream.slice(0, slash);
+      const remoteBranch = branch.upstream.slice(slash + 1);
+      void ctx.runAction(
+        `fast-forwarding ${branch.name}`,
+        `fast-forwarded ${branch.name} to ${branch.upstream}`,
+        () => fastForwardBranch(ctx.repo.root, branch, remote, remoteBranch),
+      );
+    },
   };
 
   return { handlers };
