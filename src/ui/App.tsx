@@ -104,6 +104,7 @@ import {
   CommitsPanel,
   ExplorerPanel,
   FilesPanel,
+  WorktreesPanel,
   RemotesPanel,
   StashPanel,
   StatusPanel,
@@ -115,6 +116,7 @@ import { useBranchActions, useStashActions } from "./controllers/useBranchAction
 import { useRemoteActions } from "./controllers/useRemoteActions";
 import { useUndoActions } from "./controllers/useUndoActions";
 import { useTagActions } from "./controllers/useTagActions";
+import { useWorktreeActions } from "./controllers/useWorktreeActions";
 import { COMMIT_KIND_META, useCommitController } from "./controllers/useCommitController";
 import { useFileActions } from "./controllers/useFileActions";
 import { useHistoryActions } from "./controllers/useHistoryActions";
@@ -227,6 +229,7 @@ export function App({
   initialCommitGraph = true,
   initialAutoFetch = true,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
+  initialWorktreeDefaultPath,
   keyOverrides: initialKeyOverrides = {},
   initialCustomCommands = [],
   initialNotice = null,
@@ -262,6 +265,8 @@ export function App({
   /** Seconds between background fetches (config-file only; the config-editor
    *  reload applies changes live — it seeds useSettings state). */
   initialAutoFetchInterval?: number;
+  /** Default parent dir offered for new worktrees (config-file only). */
+  initialWorktreeDefaultPath?: string;
   /** Validated key overrides from config.json (the recorder edits them live). */
   keyOverrides?: Record<string, string>;
   /** Compiled custom commands from config.json (recompiled on reload). */
@@ -443,6 +448,7 @@ export function App({
       commitGraph: initialCommitGraph,
       autoFetch: initialAutoFetch,
       autoFetchInterval: initialAutoFetchInterval,
+      worktreeDefaultPath: initialWorktreeDefaultPath,
     },
     Object.keys(keyOverrides),
     reportError,
@@ -824,6 +830,7 @@ export function App({
   const panelItems: PanelItems = useMemo(
     () => ({
       files: fileRows,
+      worktrees,
       branches,
       remotes: remoteRows,
       tags,
@@ -831,7 +838,7 @@ export function App({
       stash: stashes,
       explorer: explorerRows,
     }),
-    [fileRows, branches, remoteRows, tags, commits, stashes, explorerRows],
+    [fileRows, worktrees, branches, remoteRows, tags, commits, stashes, explorerRows],
   );
   const visibleItems = useMemo(
     () => filterPanelItems(panelItems, panelFilters),
@@ -916,6 +923,7 @@ export function App({
 
   const selectedBranch = visibleItems.branches[selection.branches];
   const selectedRemoteRow = visibleItems.remotes[selection.remotes];
+  const selectedWorktree = visibleItems.worktrees[selection.worktrees];
   const selectedTag = visibleItems.tags[selection.tags];
   const selectedCommit = visibleItems.commits[selection.commits];
   const selectedStash = visibleItems.stash[selection.stash];
@@ -1433,6 +1441,16 @@ export function App({
     toggleExpand: toggleRemoteExpand,
   });
 
+  const worktreeActions = useWorktreeActions(ctx, {
+    selectedWorktree: () => selectedWorktree,
+    worktrees: () => worktreesRef.current,
+    branches: () => branches,
+    remotes: () => remotes,
+    status: () => status,
+    defaultPath: () => settings.worktreeDefaultPath.ref.current,
+    runExternal,
+  });
+
   const tagActions = useTagActions(ctx, {
     selectedTag: () => selectedTag,
     remotes: () => remotes,
@@ -1532,6 +1550,7 @@ export function App({
           selectedBranch,
           selectedRemoteRow,
           selectedTag,
+          selectedWorktree,
           selectedCommit,
           selectedStash,
         });
@@ -1576,6 +1595,9 @@ export function App({
     // Was missing before the remotes arc: with a single tag it never showed,
     // but j/k between two tags left the previous tag's log on screen.
     selectedTag?.name,
+    // Path is the identity; pathMissing/branch changes repaint via refreshToken.
+    selectedWorktree?.path,
+    selectedWorktree?.branch,
     selectedCommit?.hash,
     selectedStash?.ref,
   ]);
@@ -2085,6 +2107,7 @@ export function App({
     ...branchActions.handlers,
     ...stashActions.handlers,
     ...remoteActions.handlers,
+    ...worktreeActions.handlers,
     ...tagActions.handlers,
     ...undoActions.handlers,
     ...historyActions.handlers,
@@ -3069,6 +3092,13 @@ export function App({
       active: tab === active,
     }));
   }, [activeTabOf]);
+  const filesSlotTabs = useMemo(() => {
+    const active = activeTabOf("files");
+    return PANEL_TABS.files?.map((tab) => ({
+      title: PANEL_DEFS[tab].title,
+      active: tab === active,
+    }));
+  }, [activeTabOf]);
   // Swapping sidebar groups renders a DIFFERENT subtree — a crash in one
   // must retry when the user switches to the other, not wait for a refresh.
   const sidebarResetKey = useMemo(
@@ -3128,21 +3158,40 @@ export function App({
                   width={sidebarWidth}
                   onFocus={panelCallbacks.status.onFocus}
                 />
-                <FilesPanel
-                  focused={focus === "files"}
-                  hotkey={panelHotkey("files")}
-                  items={visibleItems.files}
-                  selectedIndex={selection.files}
-                  filterQuery={panelFilters.files}
-                  filterEditing={filterEditing === "files"}
-                  range={rangeOf("files")}
-                  onFilterInput={filterInputHandlers.files}
-                  status={status}
-                  theme={theme}
-                  width={sidebarWidth}
-                  onFocus={panelCallbacks.files.onFocus}
-                  onSelect={filesRowClick}
-                />
+                {activeTabOf("files") === "worktrees" ? (
+                  <WorktreesPanel
+                    focused={focus === "worktrees"}
+                    hotkey={panelHotkey("worktrees")}
+                    tabs={filesSlotTabs}
+                    items={visibleItems.worktrees}
+                    selectedIndex={selection.worktrees}
+                    filterQuery={panelFilters.worktrees}
+                    filterEditing={filterEditing === "worktrees"}
+                    range={rangeOf("worktrees")}
+                    onFilterInput={filterInputHandlers.worktrees}
+                    theme={theme}
+                    width={sidebarWidth}
+                    onFocus={panelCallbacks.worktrees.onFocus}
+                    onSelect={panelCallbacks.worktrees.onSelect}
+                  />
+                ) : (
+                  <FilesPanel
+                    focused={focus === "files"}
+                    hotkey={panelHotkey("files")}
+                    tabs={filesSlotTabs}
+                    items={visibleItems.files}
+                    selectedIndex={selection.files}
+                    filterQuery={panelFilters.files}
+                    filterEditing={filterEditing === "files"}
+                    range={rangeOf("files")}
+                    onFilterInput={filterInputHandlers.files}
+                    status={status}
+                    theme={theme}
+                    width={sidebarWidth}
+                    onFocus={panelCallbacks.files.onFocus}
+                    onSelect={filesRowClick}
+                  />
+                )}
                 {activeTabOf("branches") === "remotes" ? (
                   <RemotesPanel
                     focused={focus === "remotes"}

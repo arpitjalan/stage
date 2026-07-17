@@ -4,6 +4,7 @@ import type { KeyEvent } from "@opentui/core";
 export type PanelId =
   | "status"
   | "files"
+  | "worktrees"
   | "branches"
   | "remotes"
   | "tags"
@@ -31,6 +32,7 @@ export const PANEL_ORDER: PanelId[] = [
 export const ALL_PANELS: PanelId[] = [
   "status",
   "files",
+  "worktrees",
   "branches",
   "remotes",
   "tags",
@@ -47,6 +49,7 @@ export const ALL_PANELS: PanelId[] = [
 // Values exclude "status" (panels.ts's ListPanelId, inlined to keep this module
 // free of a cycle): a tab has a list body, and PANEL_DEFS has no status entry.
 export const PANEL_TABS: Partial<Record<PanelId, Array<Exclude<PanelId, "status">>>> = {
+  files: ["files", "worktrees"], // lazygit's files window: Files · Worktrees
   branches: ["branches", "remotes", "tags"], // lazygit's order: Local · Remotes · Tags
 };
 
@@ -77,6 +80,7 @@ export type KeyContext =
   | "log"
   | "main"
   | "files"
+  | "worktrees"
   | "branches"
   | "remotes"
   | "tags"
@@ -248,12 +252,13 @@ const PAGE_UP = [sp("pageup"), ch("b"), sp("space", true)];
 const JUMP_DIGITS = PANEL_ORDER.map((_, index) => ch(String(index + 1)));
 
 /**
- * lazygit's tab keys, spread into EVERY context sharing a slot so the rows are
- * reachable from whichever tab is up. Named for the branches slot rather than
- * `list` because they only exist in ITS contexts — a list.* id would promise
- * every panel has tabs. One id per direction across all copies: a config
- * override rewrites them in lockstep (see setKeyOverrides). No collision with
- * staging's ]/[ hunk keys — that context dispatches alone.
+ * lazygit's tab keys, spread into EVERY context sharing a tabbed slot so the
+ * rows are reachable from whichever tab is up. The `branches.` id is
+ * historical (branches was the first tabbed slot) and kept so existing config
+ * overrides survive; it now also serves the files slot. One id per direction
+ * across all copies: a config override rewrites them in lockstep (see
+ * setKeyOverrides). No collision with staging's ]/[ hunk keys — that context
+ * dispatches alone.
  */
 const TAB_ROWS: KeyBinding[] = [
   { id: "branches.nextTab", keys: [ch("]")], label: "tab", display: "]/[" },
@@ -506,6 +511,17 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's S: the stash-variant menu; plain s stays the quick
       // include-untracked stash.
       { id: "files.stashMenu", keys: [sh("s")], label: "stash options", footer: false },
+      ...TAB_ROWS,
+    ],
+
+    // Shares the files slot as a tab (lazygit's files window). Switch (space)
+    // is deliberately absent until worktrees stage 3 — a key that switches the
+    // whole session needs the re-root machinery first.
+    worktrees: [
+      { id: "worktrees.new", keys: [ch("n")], label: "new" },
+      { id: "worktrees.delete", keys: [ch("d")], label: "remove" },
+      { id: "worktrees.open", keys: [ch("o")], label: "open in editor" },
+      ...TAB_ROWS,
     ],
 
     branches: [
@@ -1204,6 +1220,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Panels (shared)", context: "list" },
   { title: "Filter input (/ in a panel)", context: "filter" },
   { title: "Files panel", context: "files" },
+  { title: "Worktrees panel (] from files)", context: "worktrees" },
   { title: "Explorer (6 — the whole repo)", context: "explorer" },
   { title: "Staging editor (enter on a file)", context: "staging" },
   { title: "Resolve conflicts (enter on a conflicted file)", context: "resolve" },

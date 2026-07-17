@@ -3,7 +3,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadWorktrees, worktreeForBranch } from "./worktrees";
+import { loadWorktrees, worktreeForBranch, worktreeRemoveBlocker } from "./worktrees";
 
 let root: string;
 let extras: string[] = [];
@@ -153,6 +153,62 @@ describe("loadWorktrees", () => {
     expect(worktreeForBranch("side", worktrees)?.isCurrent).toBe(false);
     expect(worktreeForBranch("main", worktrees)?.isCurrent).toBe(true);
     expect(worktreeForBranch("nope", worktrees)).toBeUndefined();
+  });
+
+  test("worktreeRemoveBlocker: clean/missing null; untracked/modified/staged dirty", async () => {
+    git("branch fc");
+    const wtPath = claimDir("stage-wt-force-");
+    git(`worktree add -q ${JSON.stringify(wtPath)} fc`);
+    const load = async () => (await loadWorktrees(root)).find((wt) => wt.branch === "fc")!;
+
+    expect(await worktreeRemoveBlocker(await load())).toBeNull();
+    fs.writeFileSync(path.join(wtPath, "new.txt"), "untracked\n");
+    expect(await worktreeRemoveBlocker(await load())).toBe("dirty");
+    fs.rmSync(path.join(wtPath, "new.txt"));
+    fs.appendFileSync(path.join(wtPath, "f.txt"), "modified\n");
+    expect(await worktreeRemoveBlocker(await load())).toBe("dirty");
+    // Staged-only dirt (index differs, worktree clean vs index): still refuses.
+    git("add -A", wtPath);
+    expect(await worktreeRemoveBlocker(await load())).toBe("dirty");
+    fs.rmSync(wtPath, { recursive: true, force: true });
+    expect(await worktreeRemoveBlocker(await load())).toBeNull(); // plain remove suffices
+  });
+
+  test("worktreeRemoveBlocker: a populated submodule blocks a clean worktree", async () => {
+    // Probed: status is CLEAN yet `worktree remove` refuses ("working trees
+    // containing submodules cannot be moved or removed") — without this
+    // detection such worktrees were un-removable from stage (review-caught).
+    const innerDir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-wt-inner-"));
+    extras.push(innerDir);
+    const inner = path.join(innerDir, "inner");
+    execSync(
+      `git init -q -b main ${JSON.stringify(inner)} && cd ${JSON.stringify(inner)} && git config user.email t@t && git config user.name t && echo i > f && git add -A && git commit -qm inner`,
+      { shell: "/bin/sh" },
+    );
+    git(`-c protocol.file.allow=always submodule add -q ${JSON.stringify(inner)} sub`);
+    git("commit -qm addsub");
+    git("branch subwork");
+    const wtPath = claimDir("stage-wt-sub-");
+    git(`worktree add -q ${JSON.stringify(wtPath)} subwork`);
+    const load = async () => (await loadWorktrees(root)).find((wt) => wt.branch === "subwork")!;
+
+    // Uninitialized submodule (empty dir): plain remove works, no blocker.
+    expect(await worktreeRemoveBlocker(await load())).toBeNull();
+    execSync("git -c protocol.file.allow=always submodule update --init -q", { cwd: wtPath });
+    expect(await worktreeRemoveBlocker(await load())).toBe("submodules");
+    // And force genuinely unblocks it (the whole point of the detection).
+    git(`worktree remove -f ${JSON.stringify(wtPath)}`);
+  });
+
+  test("current-first sort keeps main on top when current IS main", async () => {
+    git("branch b1");
+    git("branch b2");
+    for (const branch of ["b1", "b2"]) {
+      git(`worktree add -q ${JSON.stringify(claimDir(`stage-wt-${branch}-`))} ${branch}`);
+    }
+    const worktrees = await loadWorktrees(root);
+    expect(worktrees[0]!.isMain).toBe(true);
+    expect(worktrees[0]!.isCurrent).toBe(true);
   });
 
   test("PIN: renaming a branch checked out in another worktree is allowed by git", async () => {

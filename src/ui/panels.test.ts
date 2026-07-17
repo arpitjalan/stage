@@ -23,6 +23,7 @@ const commit = (shortHash: string, subject: string): Commit => ({
 const items: PanelItems = {
   // Flat rows: what the files panel holds whenever a filter is in play.
   files: flatFileRows([entry("src/App.tsx"), entry("src/core/patch.ts"), entry("notes.txt")]),
+  worktrees: [],
   branches: [],
   remotes: [],
   tags: [],

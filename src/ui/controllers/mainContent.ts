@@ -19,7 +19,15 @@ import {
   viewTruncation,
   type DiffViewTruncation,
 } from "../../core/diffs";
-import type { Branch, Commit, CommitDetails, StashEntry, StatusEntry, Tag } from "../../core/types";
+import type {
+  Branch,
+  Commit,
+  CommitDetails,
+  StashEntry,
+  StatusEntry,
+  Tag,
+  Worktree,
+} from "../../core/types";
 import { sanitizeLine } from "../../lib/text";
 import { remoteBranchFullName, type RemoteRow } from "../lib/remoteRows";
 import type { PanelId } from "../keys";
@@ -84,6 +92,7 @@ export interface MainContentInputs {
   selectedBranch?: Branch;
   selectedRemoteRow?: RemoteRow;
   selectedTag?: Tag;
+  selectedWorktree?: Worktree;
   selectedCommit?: Commit;
   selectedStash?: StashEntry;
 }
@@ -526,6 +535,31 @@ export async function buildMainContent(
         100,
       );
       return { kind: "log", title: `${full} — recent commits`, commits: branchCommits };
+    }
+
+    case "worktrees": {
+      const worktree = inputs.selectedWorktree;
+      if (!worktree) {
+        return { kind: "empty", title: "Worktrees", message: PANEL_DEFS.worktrees.emptyText };
+      }
+      const label = worktree.branch ?? `detached @ ${worktree.head.slice(0, 7)}`;
+      const title = `${worktree.name} — ${label} · ${worktree.path}`;
+      if (worktree.pathMissing) {
+        return {
+          kind: "empty",
+          title,
+          message: `${worktree.path} is missing — d removes the registration`,
+        };
+      }
+      if (worktree.head === "") {
+        // Unborn HEAD: no commits, and loadCommits("") would silently show
+        // THIS worktree's HEAD instead (the ref arg is falsy-dropped).
+        return { kind: "empty", title, message: "no commits yet" };
+      }
+      // Richer than lazygit's static name/branch/path card (deliberate): the
+      // detail lives in the title, the pane shows the worktree's history.
+      const worktreeCommits = await loadCommits(root, worktree.head, 100);
+      return { kind: "log", title, commits: worktreeCommits };
     }
 
     case "tags": {

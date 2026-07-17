@@ -113,6 +113,8 @@ export interface InitialSettings {
   commitGraph: boolean;
   autoFetch: boolean;
   autoFetchInterval: number;
+  /** Default parent dir for new worktrees (config-file only, no row). */
+  worktreeDefaultPath: string | undefined;
 }
 
 /**
@@ -164,6 +166,9 @@ export function useSettings(
   // config-editor reload applies it live like every other numeric pref.
   const autoFetch = useSettingState(initial.autoFetch);
   const autoFetchInterval = useSettingState(initial.autoFetchInterval);
+  // Config-file only (like the interval): lives here so a config-editor
+  // reload applies it live.
+  const worktreeDefaultPath = useSettingState(initial.worktreeDefaultPath);
 
   /** Flip the files-panel tree view and persist — the ` binding and the
    *  options row share this one write path. */
@@ -232,6 +237,7 @@ export function useSettings(
     commitGraph.set(config.commitGraph ?? true);
     autoFetch.set(config.autoFetch ?? true);
     autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
+    worktreeDefaultPath.set(config.worktreeDefaultPath);
   };
 
   // The single source for the options-tab rows this render: the modal renders
@@ -373,6 +379,7 @@ export function useSettings(
     commitGraph,
     autoFetch,
     autoFetchInterval,
+    worktreeDefaultPath,
     optionsRows,
     keysRows,
     cycle,

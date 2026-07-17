@@ -177,6 +177,7 @@ async function main() {
       initialCommitGraph={config.commitGraph ?? true}
       initialAutoFetch={config.autoFetch ?? true}
       initialAutoFetchInterval={config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL}
+      initialWorktreeDefaultPath={config.worktreeDefaultPath}
       keyOverrides={(config.keys ?? {}) as Record<string, string>}
       initialCustomCommands={customCommands.commands}
       initialNotice={customNotice}

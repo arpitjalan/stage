@@ -84,6 +84,9 @@ export interface StageConfig {
   commandLog?: boolean;
   /** Graph lanes in the commits panel (lazygit's git.log.showGraph; default on). */
   commitGraph?: boolean;
+  /** Default parent directory offered for new worktrees (lazygit's
+   *  worktree.defaultPath): relative = against the repo root, ~ expands. */
+  worktreeDefaultPath?: string;
   /** Background `git fetch` on an interval (lazygit's git.autoFetch; default on).
    *  Quiet on failure and constructionally unable to prompt for credentials. */
   autoFetch?: boolean;
@@ -244,6 +247,10 @@ export async function loadConfig(): Promise<StageConfig> {
     fileTree: typeof raw.fileTree === "boolean" ? raw.fileTree : undefined,
     commandLog: typeof raw.commandLog === "boolean" ? raw.commandLog : undefined,
     commitGraph: typeof raw.commitGraph === "boolean" ? raw.commitGraph : undefined,
+    worktreeDefaultPath:
+      typeof raw.worktreeDefaultPath === "string" && raw.worktreeDefaultPath !== ""
+        ? raw.worktreeDefaultPath
+        : undefined,
     autoFetch: typeof raw.autoFetch === "boolean" ? raw.autoFetch : undefined,
     autoFetchInterval: integerInRange(
       raw.autoFetchInterval,

@@ -396,6 +396,48 @@ function FilesPanelComponent({
   );
 }
 
+/** [2b] Worktrees — the files slot's second tab (lazygit's files window). */
+function WorktreesPanelComponent(props: ListPanelProps<Worktree>) {
+  const { theme, width } = props;
+  const textWidth = Math.max(1, width - 2);
+
+  const renderWorktreeRow = useCallback(
+    (worktree: Worktree) => {
+      // "missing" is a problem (red); "main"/"current" are orientation (muted).
+      const flags = [worktree.isCurrent ? "current" : "", worktree.isMain ? "main" : ""]
+        .filter(Boolean)
+        .join(" ");
+      const missing = worktree.pathMissing ? "missing" : "";
+      const branchLabel = worktree.branch ?? `(detached ${worktree.head.slice(0, 7)})`;
+      const flagsSection =
+        (flags ? measureTextWidth(flags) + GAP_W : 0) +
+        (missing ? measureTextWidth(missing) + GAP_W : 0);
+      const available = Math.max(1, textWidth - ROW_MARGIN_W - flagsSection);
+      // The name always wins space; the branch renders in the leftovers (the
+      // branches row's name/date split).
+      const nameBudget = Math.max(8, Math.floor(available / 2));
+      const nameWidth = Math.min(measureTextWidth(worktree.name), nameBudget);
+      const branchWidth = Math.min(
+        measureTextWidth(branchLabel),
+        Math.max(0, available - nameWidth - GAP_W),
+      );
+      return (
+        <text>
+          <span fg={theme.text}>{padText(fitText(worktree.name, nameWidth), nameWidth)}</span>
+          {branchWidth > 3 ? (
+            <span fg={theme.muted}>{` ${fitText(branchLabel, branchWidth)}`}</span>
+          ) : null}
+          {missing ? <span fg={theme.removed}>{` ${missing}`}</span> : null}
+          {flags ? <span fg={theme.muted}>{` ${flags}`}</span> : null}
+        </text>
+      );
+    },
+    [textWidth, theme],
+  );
+
+  return <ListPanel id="worktrees" {...props} renderItem={renderWorktreeRow} />;
+}
+
 /** [6] Explorer — the WHOLE repo as a tree (rendered alone, full sidebar
  *  height); changed files keep their status decorations, clean files render
  *  plain. A pinned revision lens retitles the panel and swaps decorations. */
@@ -667,6 +709,7 @@ function StashPanelComponent(props: ListPanelProps<StashEntry>) {
 export const StatusPanel = memo(StatusPanelComponent);
 
 export const FilesPanel = memo(FilesPanelComponent);
+export const WorktreesPanel = memo(WorktreesPanelComponent);
 
 export const ExplorerPanel = memo(ExplorerPanelComponent);
 

@@ -2071,20 +2071,20 @@ describe("commit graph", () => {
   });
 });
 
-describe("worktree awareness", () => {
-  /** main + branch "held" checked out in a linked worktree named wt. */
-  const seedWorktreeRepo = (repo: ReturnType<typeof createFixtureRepo>) => {
-    seedBasicRepo(repo);
-    repo.git("branch held");
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-wtflow-"));
-    const disposeRepo = repo.dispose;
-    repo.dispose = () => {
-      fs.rmSync(dir, { recursive: true, force: true });
-      disposeRepo();
-    };
-    repo.git(`worktree add -q ${JSON.stringify(path.join(dir, "wt"))} held`);
+/** main + branch "held" checked out in a linked worktree named wt. */
+const seedWorktreeRepo = (repo: ReturnType<typeof createFixtureRepo>) => {
+  seedBasicRepo(repo);
+  repo.git("branch held");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-wtflow-"));
+  const disposeRepo = repo.dispose;
+  repo.dispose = () => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    disposeRepo();
   };
+  repo.git(`worktree add -q ${JSON.stringify(path.join(dir, "wt"))} held`);
+};
 
+describe("worktree awareness", () => {
   test("the branches row marks a worktree-held branch; checkout and delete refuse", async () => {
     const repo = createFixtureRepo();
     seedWorktreeRepo(repo);
@@ -2203,5 +2203,108 @@ describe("worktree awareness", () => {
     await harness.press("f");
     await harness.waitForText("checked out in worktree wt — fast-forward it there");
     expect(repo.git("rev-parse feature").trim()).toBe(before); // NOT moved
+  });
+});
+
+describe("worktrees panel (files slot tab)", () => {
+  test("] switches to worktrees: rows, flags, and the worktree's log", async () => {
+    const repo = createFixtureRepo();
+    seedWorktreeRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("(worktree wt)");
+
+    await harness.press("2");
+    await harness.press("]");
+    const frame = await harness.waitForText("Worktrees");
+    expect(frame).toContain("current");
+    expect(frame).toContain("main");
+    expect(frame).toContain("wt");
+
+    await harness.press("j"); // current-first order: row 1 is the linked wt
+    await harness.waitForText("wt — held"); // main-pane title: name — branch · path
+    await harness.waitForText("initial commit"); // …and its log
+  });
+
+  test("n adds a worktree for an existing branch via the location menu", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const branch = `topic-${Date.now()}`;
+    repo.git(`branch ${branch}`);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("2");
+    await harness.press("]");
+    await harness.waitForText("Worktrees");
+    await harness.press("n");
+    await harness.waitForText("New worktree");
+    await harness.type(branch);
+    await harness.press("RETURN");
+    // Location menu: first candidate = <tmp>/<branch> (the repo's parent dir).
+    const menu = await harness.waitForText("Worktree location");
+    expect(menu).toContain(branch);
+    const target = path.join(path.dirname(repo.root), branch);
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(target, { recursive: true, force: true });
+      disposeRepo();
+    };
+    await harness.press("RETURN");
+    await harness.waitForText(`added worktree for ${branch}`);
+    expect(repo.git("worktree list")).toContain(branch);
+    expect(execSync("git branch --show-current", { cwd: target, encoding: "utf8" }).trim()).toBe(
+      branch,
+    );
+  });
+
+  test("d removes a dirty worktree through menu, warning, and typed confirm", async () => {
+    const repo = createFixtureRepo();
+    seedWorktreeRepo(repo);
+    // Make the linked worktree dirty so the force warning must appear.
+    const wtPath = repo
+      .git("worktree list --porcelain")
+      .split("\n")
+      .filter((line) => line.startsWith("worktree "))
+      .map((line) => line.slice("worktree ".length))
+      .find((p) => p.endsWith("/wt"))!;
+    fs.writeFileSync(path.join(wtPath, "scratch.txt"), "dirt\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("(worktree wt)");
+
+    await harness.press("2");
+    await harness.press("]");
+    await harness.waitForText("Worktrees");
+    await harness.press("j");
+    await harness.press("d");
+    await harness.waitForText("Remove worktree wt");
+    await harness.press("RETURN"); // first item: remove worktree only
+    // Warning leads the message (a long tail may truncate at modal width).
+    const confirm = await harness.waitForText("modified or untracked");
+    expect(confirm).toContain("wt has modified or untracked");
+    await harness.press("y");
+    await harness.waitForText("removed worktree wt");
+    expect(repo.git("worktree list")).not.toContain("/wt");
+    expect(repo.git("branch --list held").trim()).not.toBe(""); // branch kept
+  });
+
+  test("d's second item also deletes the branch", async () => {
+    const repo = createFixtureRepo();
+    seedWorktreeRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("(worktree wt)");
+
+    await harness.press("2");
+    await harness.press("]");
+    await harness.waitForText("Worktrees");
+    await harness.press("j");
+    await harness.press("d");
+    await harness.waitForText("Remove worktree wt");
+    await harness.press("j"); // second item: remove + delete branch held
+    await harness.press("RETURN");
+    await harness.waitForText("delete held");
+    await harness.press("y");
+    await harness.waitForText("removed worktree wt");
+    expect(repo.git("worktree list")).not.toContain("/wt");
+    expect(repo.git("branch --list held").trim()).toBe(""); // branch gone
   });
 });

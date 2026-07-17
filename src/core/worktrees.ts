@@ -77,6 +77,9 @@ export async function loadWorktrees(root: string): Promise<Worktree[]> {
     );
 
   recoverPausedBranches(worktrees, records);
+  // Current worktree first (lazygit's order): running FROM a linked worktree
+  // still puts "you are here" on top of the panel.
+  worktrees.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent));
   return worktrees;
 }
 
@@ -156,6 +159,41 @@ function pausedBranchName(wtGitDir: string): string | undefined {
     return start === "" ? undefined : start;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * Why `worktree remove` will demand --force, or null when plain remove works.
+ * Two probed cases: ANY status output — modified or untracked — refuses; and
+ * a POPULATED submodule (gitlink entry whose dir contains .git) refuses even
+ * when status is clean ("working trees containing submodules cannot be
+ * moved or removed"), while an uninitialized one removes fine. Plumbing
+ * pre-checks, never stderr sniffing (lazygit sniffs both messages and
+ * retries). A missing path returns null — plain remove deregisters it.
+ */
+export async function worktreeRemoveBlocker(
+  worktree: Worktree,
+): Promise<"dirty" | "submodules" | null> {
+  if (worktree.pathMissing) {
+    return null;
+  }
+  try {
+    const status = await runGitText(["status", "--porcelain", "-z"], { cwd: worktree.path });
+    if (status.length > 0) {
+      return "dirty";
+    }
+    const index = await runGitText(["ls-files", "--stage", "-z"], { cwd: worktree.path });
+    for (const entry of index.split("\0")) {
+      if (entry.startsWith("160000 ")) {
+        const subPath = entry.slice(entry.indexOf("\t") + 1);
+        if (fs.existsSync(path.join(worktree.path, subPath, ".git"))) {
+          return "submodules";
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null; // Unreadable → let the remove itself report why.
   }
 }
 

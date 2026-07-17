@@ -1,4 +1,4 @@
-import type { Branch, Commit, StashEntry, StatusEntry, Tag } from "../core/types";
+import type { Branch, Commit, StashEntry, StatusEntry, Tag, Worktree } from "../core/types";
 import { fileRowKey, type FileTreeRow } from "./lib/fileTree";
 import { remoteBranchFullName, type RemoteRow } from "./lib/remoteRows";
 import { clampIndex } from "../lib/list";
@@ -17,6 +17,7 @@ export const LIST_PANEL_ORDER = ALL_PANELS.filter((id): id is ListPanelId => id 
 /** The items each list panel holds — the registry's type backbone. */
 export interface PanelItems {
   files: FileRow[];
+  worktrees: Worktree[];
   branches: Branch[];
   remotes: RemoteRow[];
   tags: Tag[];
@@ -31,6 +32,7 @@ export type PanelSelection = Record<ListPanelId, number>;
 
 export const INITIAL_SELECTION: PanelSelection = {
   files: 0,
+  worktrees: 0,
   branches: 0,
   remotes: 0,
   tags: 0,
@@ -45,6 +47,7 @@ export type RangeAnchors = Record<ListPanelId, number | null>;
 
 export const NO_RANGE_ANCHORS: RangeAnchors = {
   files: null,
+  worktrees: null,
   branches: null,
   remotes: null,
   tags: null,
@@ -97,6 +100,19 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     // Rows are FLAT whenever a filter is active (the shell builds them that
     // way), so dir rows never meet a query.
     filterText: (row) => row.path,
+  },
+  worktrees: {
+    title: "Worktrees",
+    yankText: (worktree) => worktree.path,
+    rangeSelect: false,
+    // Shares the files slot as a tab: equal shares keep the swap invisible.
+    flexGrow: 4,
+    // Effectively dead (the main worktree always exists; a filter empty-state
+    // shows "no matches" instead) — kept truthful anyway.
+    emptyText: "no worktrees",
+    // Paths are unique (git refuses duplicates); names may collide (basename).
+    itemKey: (worktree) => worktree.path,
+    filterText: (worktree) => `${worktree.name} ${worktree.branch ?? ""}`,
   },
   branches: {
     title: "Branches",
@@ -183,6 +199,7 @@ export type PanelFilters = Record<ListPanelId, string>;
 
 export const NO_FILTERS: PanelFilters = {
   files: "",
+  worktrees: "",
   branches: "",
   remotes: "",
   tags: "",

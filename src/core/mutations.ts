@@ -978,6 +978,47 @@ export async function isBranchMerged(root: string, name: string) {
   }
 }
 
+// ── worktrees ─────────────────────────────────────────────────────────────────
+
+/**
+ * `git worktree add`, lazygit's three shapes (worktree.go New): detach, new
+ * branch (-b), or plain checkout of the base. `--` before the path so a
+ * dash-leading target can't read as a flag.
+ */
+export function addWorktree(
+  root: string,
+  target: string,
+  base: string,
+  options: { branch?: string; detach?: boolean } = {},
+) {
+  return enqueue(() =>
+    runGit(
+      [
+        "worktree",
+        "add",
+        ...(options.detach ? ["--detach"] : []),
+        ...(options.branch !== undefined ? ["-b", options.branch] : []),
+        "--",
+        target,
+        base,
+      ],
+      { cwd: root },
+    ),
+  );
+}
+
+/**
+ * Remove a worktree. Force covers modified/untracked content AND populated
+ * submodules (probed: all three refuse without it); a pathMissing worktree
+ * removes cleanly without force — plain remove just deregisters it — so
+ * force is passed only when a blocker was actually detected.
+ */
+export function removeWorktree(root: string, target: string, options: { force?: boolean } = {}) {
+  return enqueue(() =>
+    runGit(["worktree", "remove", ...(options.force ? ["-f"] : []), "--", target], { cwd: root }),
+  );
+}
+
 // ── stash ─────────────────────────────────────────────────────────────────────
 
 /** Stash all changes including untracked files, with an optional message. */
