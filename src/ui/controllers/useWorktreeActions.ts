@@ -1,7 +1,14 @@
 import os from "node:os";
 import path from "node:path";
+import { useRef } from "react";
 import { editFileCommand, guessEditorCommand } from "../../core/editor";
-import { addWorktree, deleteBranch, isBranchMerged, removeWorktree } from "../../core/mutations";
+import {
+  addWorktree,
+  deleteBranch,
+  drainMutations,
+  isBranchMerged,
+  removeWorktree,
+} from "../../core/mutations";
 import { worktreeForBranch, worktreeRemoveBlocker } from "../../core/worktrees";
 import type { Branch, Remote, StatusModel, Worktree } from "../../core/types";
 import type { BindingHandlers, ControllerContext } from "./context";
@@ -11,8 +18,8 @@ import type { BindingHandlers, ControllerContext } from "./context";
  * helper adapted (pkg/gui/controllers/helpers/worktree_helper.go @080da5c):
  * `n` classifies the typed value into three creation routes and offers a
  * location menu; `d` removes (with a plumbing dirty pre-check instead of
- * lazygit's stderr sniff); `o` opens the directory in $EDITOR. Switching
- * lives in stage 3 — no verb here changes what this session points at.
+ * lazygit's stderr sniff); `o` opens the directory in $EDITOR; `space`
+ * switches the whole session there (the Session remount — see Session.tsx).
  */
 export function useWorktreeActions(
   ctx: ControllerContext,
@@ -25,8 +32,17 @@ export function useWorktreeActions(
     /** Config worktreeDefaultPath (lazygit's worktree.defaultPath). */
     defaultPath: () => string | undefined;
     runExternal: (command: string, options: { suspend: boolean }) => Promise<void>;
+    /** True while a custom patch is being built — its state is in-memory and
+     *  the switch remount would silently drop it. */
+    patchActive?: () => boolean;
+    /** Session's remount switch; absent = switching unavailable (never in
+     *  practice — main.tsx and the harness both render Session). */
+    switchRepo?: (path: string, label: string) => Promise<string | null>;
   },
 ) {
+  // True while a switch is in flight (drain + detect are real awaits).
+  const switchingRef = useRef(false);
+
   const resolveAgainstRoot = (value: string) => {
     // lazygit's ExpandTilde: only a bare "~" or a "~/" prefix expands —
     // "~foo" stays a literal path segment.
@@ -57,7 +73,10 @@ export function useWorktreeActions(
   };
 
   /** The shared location step: a menu of parent-dir candidates joined with
-   *  `dirName`, plus a free-form "other" input (prefilled with the first). */
+   *  `dirName`, plus a free-form "other" input (prefilled with the first).
+   *  Known exposure (the batched-Enter class, reviewer-assessed benign): an
+   *  Enter batched with a preceding input's submit can auto-pick candidate 0
+   *  — a valid default dir, so no requireYes-style gate here. */
   const promptLocation = (dirName: string, run: (target: string) => void) => {
     const targets = candidateParents().map((parent) => path.join(parent, dirName));
     ctx.openModal({
@@ -96,7 +115,7 @@ export function useWorktreeActions(
     label: string,
     target: string,
     base: string,
-    options: { branch?: string } = {},
+    options: { branch?: string; detach?: boolean } = {},
   ) => {
     void ctx.runAction(`adding worktree at ${target}`, `added worktree ${label}`, () =>
       addWorktree(ctx.repo.root, target, base, options),
@@ -145,6 +164,110 @@ export function useWorktreeActions(
     // revision; branch from HEAD itself then (the new-branch precedent).
     const base = status && !status.branch.detached ? status.branch.head : "HEAD";
     promptLocation(name, (target) => runAdd(`${name} off ${base}`, target, base, { branch: name }));
+  };
+
+  /**
+   * lazygit's `w` menu for a ref (worktree_helper.go's NewWorktreeMenuFor*):
+   * new-branch+worktree always; plain checkout-worktree for a LOCAL branch
+   * (picking it while held shows the refusal — our menus have no disabled
+   * state, so the description carries the reason instead); detached last.
+   * Commits/tags/stashes have no natural dir name, so the detached route
+   * prompts for one (lazygit's same split).
+   */
+  const openRefWorktreeMenu = (options: {
+    /** Shown to the user: branch name, short hash, tag, stash@{n}, remote/x. */
+    refLabel: string;
+    /** Handed to `worktree add` as the base rev. */
+    base: string;
+    /** Set for a LOCAL branch row: enables the plain checkout-worktree item. */
+    localBranch?: string;
+    /** Prefill for the new-branch name prompt (remote branches strip the remote). */
+    prefillName?: string;
+    /** Dir name for the detached route; absent → prompt for one. */
+    detachedDirName?: string;
+  }) => {
+    const { refLabel, base } = options;
+    const promptName = (title: string, initial: string, then: (name: string) => void) => {
+      ctx.openModal({
+        kind: "input",
+        title,
+        placeholder: "name",
+        initial,
+        onSubmit: (value) => {
+          ctx.closeModal();
+          const name = value.trim().replaceAll(" ", "-"); // SanitizedBranchName
+          if (name !== "") {
+            then(name);
+          }
+        },
+      });
+    };
+    const held =
+      options.localBranch !== undefined
+        ? worktreeForBranch(options.localBranch, deps.worktrees())
+        : undefined;
+    const items = [
+      // A prefill means a remote branch: say what the new branch will DO.
+      {
+        label:
+          options.prefillName !== undefined
+            ? `new local branch tracking ${refLabel} + worktree`
+            : `new branch + worktree off ${refLabel}`,
+      },
+      ...(options.localBranch !== undefined
+        ? [
+            {
+              // Terse: the menu's description column is narrow (the full
+              // refusal shows on pick).
+              label: `worktree checking out ${options.localBranch}`,
+              description: held ? `held by worktree ${held.name}` : undefined,
+            },
+          ]
+        : []),
+      { label: `detached worktree at ${refLabel}` },
+    ];
+    const actions: Array<() => void> = [
+      () =>
+        promptName(`New branch off ${refLabel}`, options.prefillName ?? "", (name) =>
+          promptLocation(name, (target) =>
+            runAdd(`${name} off ${refLabel}`, target, base, { branch: name }),
+          ),
+        ),
+      ...(options.localBranch !== undefined
+        ? [
+            () => {
+              if (held) {
+                ctx.showNotice(`checked out in worktree ${held.name}`);
+                return;
+              }
+              promptLocation(options.localBranch!, (target) =>
+                runAdd(`for ${options.localBranch}`, target, base),
+              );
+            },
+          ]
+        : []),
+      () => {
+        const create = (dirName: string) =>
+          promptLocation(dirName, (target) =>
+            runAdd(`detached at ${refLabel}`, target, base, { detach: true }),
+          );
+        if (options.detachedDirName !== undefined) {
+          create(options.detachedDirName);
+        } else {
+          promptName("Worktree name", "", create);
+        }
+      },
+    ];
+    ctx.openModal({
+      kind: "menu",
+      title: `New worktree from ${refLabel}`,
+      selectedIndex: 0,
+      items,
+      onPick: (index) => {
+        ctx.closeModal();
+        actions[index]?.();
+      },
+    });
   };
 
   const openNewWorktreeModal = () => {
@@ -230,6 +353,50 @@ export function useWorktreeActions(
     });
   };
 
+  const switchToWorktree = (worktree: Worktree) => {
+    if (worktree.isCurrent) {
+      ctx.showNotice("already in this worktree");
+      return;
+    }
+    if (worktree.pathMissing) {
+      ctx.showNotice("worktree directory is missing");
+      return;
+    }
+    // The one in-memory thing a remount would silently destroy. A PAUSED
+    // rebase/merge is fine — it is the OLD worktree's on-disk state, exactly
+    // what you expect to find when you switch back (lazygit allows it too;
+    // its guard is against in-FLIGHT commands, which the drain covers).
+    if (deps.patchActive?.()) {
+      ctx.showNotice("custom patch active — apply or reset it first (ctrl+p)");
+      return;
+    }
+    // Re-entrancy: the drain/detect awaits leave the old App interactive, so
+    // a second space (possibly on a DIFFERENT row) could race two switches —
+    // last setCurrent vs last chdir need not agree (review-caught).
+    if (switchingRef.current) {
+      return;
+    }
+    switchingRef.current = true;
+    void (async () => {
+      try {
+        // Flush every PRE-EXISTING write before re-pointing. A write enqueued
+        // during these awaits can still straddle the remount — harmless:
+        // linked worktrees have separate index files, common-dir writes are
+        // per-ref locked, and the watcher refresh self-corrects (the same
+        // TOCTOU lazygit's busy-check has).
+        await drainMutations();
+        const error = await deps.switchRepo?.(worktree.path, worktree.name);
+        if (error !== null && error !== undefined) {
+          ctx.showNotice(`✗ ${error}`);
+        }
+        // Success needs no notice here: the NEW App mounts with Session's
+        // "switched to worktree …" as its initial notice.
+      } finally {
+        switchingRef.current = false;
+      }
+    })();
+  };
+
   const openInEditor = async (worktree: Worktree) => {
     if (worktree.pathMissing) {
       ctx.showNotice("worktree directory is missing");
@@ -241,6 +408,14 @@ export function useWorktreeActions(
   };
 
   const handlers: BindingHandlers = {
+    "worktrees.switch": () => {
+      const worktree = deps.selectedWorktree();
+      if (worktree) {
+        switchToWorktree(worktree);
+      }
+    },
+    // (switchToWorktree is also returned below: the branches panel's
+    // checkout-on-a-held-branch confirm reuses it, guards and all.)
     "worktrees.new": () => openNewWorktreeModal(),
     "worktrees.delete": () => {
       const worktree = deps.selectedWorktree();
@@ -256,5 +431,5 @@ export function useWorktreeActions(
     },
   };
 
-  return { handlers };
+  return { handlers, switchToWorktree, openRefWorktreeMenu };
 }

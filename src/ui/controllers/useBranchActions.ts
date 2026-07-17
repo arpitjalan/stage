@@ -38,6 +38,9 @@ export function useBranchActions(
      *  checkout (incl. `-`), delete, and fast-forward (lazygit's
      *  CheckedOutByOtherWorktree). Takes a NAME: the `-` path only has one. */
     otherWorktree?: (branchName: string) => Worktree | undefined;
+    /** The worktree controller's guarded switch — checkout of a held branch
+     *  offers it (lazygit's promptToCheckoutWorktree). */
+    switchToWorktree?: (worktree: Worktree) => void;
   },
 ) {
   // Same gate as the commits panel's guardHistory: starting a merge, rebase,
@@ -61,13 +64,22 @@ export function useBranchActions(
       ctx.showNotice(branch.detached ? "already on this detached HEAD" : "already on that branch");
       return;
     }
-    // lazygit prompts to SWITCH to that worktree here; until switching exists
-    // (worktrees stage 3) the honest move is a refusal naming the location —
-    // git's own error for this is a raw "fatal: … is already used by worktree".
+    // lazygit's promptToCheckoutWorktree: the branch lives in another
+    // worktree, so offer to switch the session there instead of checking out
+    // (git's own error for a bare attempt is a raw "already used by
+    // worktree"). A missing dir keeps the plain refusal — nothing to enter.
     const worktree = deps.otherWorktree?.(branch.name);
     if (worktree) {
-      // Name only — a long absolute path just truncates into footer noise.
-      ctx.showNotice(`checked out in worktree ${worktree.name}`);
+      if (worktree.pathMissing || !deps.switchToWorktree) {
+        ctx.showNotice(`checked out in worktree ${worktree.name}`);
+        return;
+      }
+      const switchTo = deps.switchToWorktree;
+      ctx.confirm(
+        "Switch worktree?",
+        `${branch.name} is checked out in worktree ${worktree.name} — switch there?`,
+        () => switchTo(worktree),
+      );
       return;
     }
     void ctx.runAction(`checking out ${branch.name}`, `checked out ${branch.name}`, () =>

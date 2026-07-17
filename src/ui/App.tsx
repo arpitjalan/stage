@@ -69,7 +69,7 @@ import { copyToClipboard } from "./lib/clipboard";
 import type { PatchRow } from "./lib/patchLayout";
 import { listRepoFiles, listTreeFiles, revExists } from "../core/blob";
 import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
-import { buildRemoteRows, defaultRemoteExpansion } from "./lib/remoteRows";
+import { buildRemoteRows, defaultRemoteExpansion, remoteBranchFullName } from "./lib/remoteRows";
 import {
   filterPanelItems,
   INITIAL_SELECTION,
@@ -230,6 +230,7 @@ export function App({
   initialAutoFetch = true,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
   initialWorktreeDefaultPath,
+  onSwitchRepo,
   keyOverrides: initialKeyOverrides = {},
   initialCustomCommands = [],
   initialNotice = null,
@@ -267,6 +268,9 @@ export function App({
   initialAutoFetchInterval?: number;
   /** Default parent dir offered for new worktrees (config-file only). */
   initialWorktreeDefaultPath?: string;
+  /** Session's switch: re-points the whole App at another worktree (remount).
+   *  Returns an error message instead of switching when the target is bad. */
+  onSwitchRepo?: (path: string, label: string) => Promise<string | null>;
   /** Validated key overrides from config.json (the recorder edits them live). */
   keyOverrides?: Record<string, string>;
   /** Compiled custom commands from config.json (recompiled on reload). */
@@ -1425,6 +1429,9 @@ export function App({
     // the other main-slot modes); the guard only reads it at keypress time.
     patchActive: () => patchCtl.isActive(),
     otherWorktree: otherWorktreeFor,
+    // Lazy (the patchCtl idiom): worktreeActions is declared below; the
+    // confirm's action only fires at keypress time.
+    switchToWorktree: (worktree) => worktreeActions.switchToWorktree(worktree),
   });
 
   const stashActions = useStashActions(ctx, {
@@ -1449,6 +1456,8 @@ export function App({
     status: () => status,
     defaultPath: () => settings.worktreeDefaultPath.ref.current,
     runExternal,
+    patchActive: () => patchCtl.isActive(),
+    switchRepo: onSwitchRepo,
   });
 
   const tagActions = useTagActions(ctx, {
@@ -2115,6 +2124,43 @@ export function App({
 
     // Cross-domain wiring the shell owns.
     "staging.commit": () => void commitCtl.openCommitModal(false),
+    // lazygit's Universal.NewWorktree (w): one id in every ref-bearing
+    // context; the ref comes from whichever panel is focused.
+    "worktrees.newFromRef": () => {
+      const open = worktreeActions.openRefWorktreeMenu;
+      if (focus === "branches" && selectedBranch) {
+        if (selectedBranch.unborn) {
+          showNotice("no commits yet — nothing to branch from");
+          return;
+        }
+        // The detached stand-in's name IS a rev (sha/tag label) but not a
+        // branch — offer the ref routes without the checkout item.
+        open({
+          refLabel: selectedBranch.name,
+          base: selectedBranch.name,
+          localBranch: selectedBranch.detached ? undefined : selectedBranch.name,
+          detachedDirName: selectedBranch.detached ? undefined : selectedBranch.name,
+        });
+      } else if (focus === "remotes" && selectedRemoteRow) {
+        if (selectedRemoteRow.kind !== "branch") {
+          showNotice("select a branch row");
+          return;
+        }
+        const full = remoteBranchFullName(selectedRemoteRow.branch);
+        open({
+          refLabel: full,
+          base: full,
+          prefillName: selectedRemoteRow.branch.name,
+          detachedDirName: selectedRemoteRow.branch.name,
+        });
+      } else if (focus === "tags" && selectedTag) {
+        open({ refLabel: selectedTag.name, base: selectedTag.name });
+      } else if (focus === "commits" && selectedCommit) {
+        open({ refLabel: selectedCommit.shortHash, base: selectedCommit.hash });
+      } else if (focus === "stash" && selectedStash) {
+        open({ refLabel: selectedStash.ref, base: selectedStash.ref });
+      }
+    },
     // A files-panel key whose action belongs to the commit domain (lazygit's w).
     "files.commitNoHooks": () => commitCtl.openWipCommitModal(),
     // lazygit's staging-view e: the editor at the CURSOR's line. New-side

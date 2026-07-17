@@ -265,6 +265,17 @@ const TAB_ROWS: KeyBinding[] = [
   { id: "branches.prevTab", keys: [ch("[")], label: "prev tab", footer: false, help: false },
 ];
 
+// lazygit's Universal.NewWorktree (w), spread into every ref-bearing context —
+// same one-id shape as TAB_ROWS so a config override moves all copies. The
+// handler dispatches on focus (the ref comes from the focused panel). No
+// collision with files.commitNoHooks' w: different context chains.
+const WORKTREE_FROM_REF_ROW: KeyBinding = {
+  id: "worktrees.newFromRef",
+  keys: [ch("w")],
+  label: "new worktree",
+  footer: false,
+};
+
 // ── the table ─────────────────────────────────────────────────────────────────
 
 function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
@@ -514,10 +525,12 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       ...TAB_ROWS,
     ],
 
-    // Shares the files slot as a tab (lazygit's files window). Switch (space)
-    // is deliberately absent until worktrees stage 3 — a key that switches the
-    // whole session needs the re-root machinery first.
+    // Shares the files slot as a tab (lazygit's files window). Space switches
+    // (the checkout gesture); enter stays list.open — lazygit binds BOTH to
+    // switch, but its main pane is a static card while ours is a browsable
+    // log, so enter keeps its everywhere-else meaning (Niko's call).
     worktrees: [
+      { id: "worktrees.switch", keys: [sp("space")], label: "switch" },
       { id: "worktrees.new", keys: [ch("n")], label: "new" },
       { id: "worktrees.delete", keys: [ch("d")], label: "remove" },
       { id: "worktrees.open", keys: [ch("o")], label: "open in editor" },
@@ -545,6 +558,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.fastForward", keys: [ch("f")], label: "fast-forward" },
       // lazygit's -: back to the branch checked out before this one (@{-1}).
       { id: "branches.previous", keys: [ch("-")], label: "prev branch", footer: false },
+      WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
 
@@ -573,6 +587,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "remotes.delete", keys: [ch("d")], label: "delete" },
       { id: "remotes.edit", keys: [ch("e")], label: "edit remote" },
       { id: "remotes.fetch", keys: [ch("f")], label: "fetch" },
+      WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
 
@@ -584,6 +599,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "tags.delete", keys: [ch("d")], label: "delete" },
       { id: "tags.push", keys: [sh("p")], label: "push" },
       { id: "tags.reset", keys: [ch("g")], label: "reset to" },
+      WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
 
@@ -613,12 +629,14 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Also bound in the files context (same id): find the staged changes'
       // base commit and jump to it.
       { id: "commits.findFixupBase", keys: [ctrl("f")], label: "find fixup base", footer: false },
+      WORKTREE_FROM_REF_ROW,
     ],
 
     stash: [
       { id: "stash.apply", keys: [ch("a")], label: "apply" },
       { id: "stash.pop", keys: [ch("p")], label: "pop" },
       { id: "stash.drop", keys: [ch("d")], label: "drop" },
+      WORKTREE_FROM_REF_ROW,
     ],
 
     explorer: [

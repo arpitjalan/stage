@@ -11,7 +11,7 @@ import {
 } from "./core/config";
 import { runGit } from "./core/gitRunner";
 import { detectRepo } from "./core/repo";
-import { App } from "./ui/App";
+import { Session } from "./ui/Session";
 import { setKeyOverrides } from "./ui/keys";
 import { compileCustomCommands } from "./ui/customCommands";
 import { AUTO_THEME_ID, availableThemeIds, resolveThemeSelection } from "./ui/theme";
@@ -160,7 +160,7 @@ async function main() {
   process.on("unhandledRejection", crash);
 
   root.render(
-    <App
+    <Session
       repo={repo}
       theme={theme}
       initialThemeSelection={themeSelection}

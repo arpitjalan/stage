@@ -29,7 +29,7 @@ console.error = (...args: unknown[]) => {
 };
 import { clearEntries as clearCmdlogEntries } from "../src/core/cmdlog";
 import { detectRepo } from "../src/core/repo";
-import { App } from "../src/ui/App";
+import { Session } from "../src/ui/Session";
 import type { CompiledCommand } from "../src/ui/customCommands";
 import { resolveThemeSelection } from "../src/ui/theme";
 
@@ -81,6 +81,7 @@ export async function launchApp(
     autoFetchInterval?: number;
   } = {},
 ): Promise<AppHarness> {
+  const initialCwd = process.cwd();
   const info = await detectRepo(repo.root);
   if (!info) {
     throw new Error("fixture repo not detected");
@@ -93,7 +94,7 @@ export async function launchApp(
   let setup!: Awaited<ReturnType<typeof testRender>>;
   await act(async () => {
     setup = await testRender(
-      <App
+      <Session
         repo={info}
         // Startup resolution mirrors main.tsx: the test renderer never answers
         // OSC 11, so "auto" starts as the quiet dark fallback.
@@ -190,6 +191,10 @@ export async function launchApp(
     quitCalled: () => quit,
     dispose: () => {
       setup.renderer.destroy();
+      // A worktree-switch flow chdirs the TEST process (Session.switchRepo);
+      // restore BEFORE the rm below so the process never sits in a deleted
+      // directory, and later tests never inherit the switched cwd.
+      process.chdir(initialCwd);
       repo.dispose();
     },
   };
