@@ -87,6 +87,8 @@ export interface StageConfig {
   /** Default parent directory offered for new worktrees (lazygit's
    *  worktree.defaultPath): relative = against the repo root, ~ expands. */
   worktreeDefaultPath?: string;
+  /** Show gitignored entries (greyed) in the explorer; default on. */
+  explorerIgnored?: boolean;
   /** Background `git fetch` on an interval (lazygit's git.autoFetch; default on).
    *  Quiet on failure and constructionally unable to prompt for credentials. */
   autoFetch?: boolean;
@@ -251,6 +253,7 @@ export async function loadConfig(): Promise<StageConfig> {
       typeof raw.worktreeDefaultPath === "string" && raw.worktreeDefaultPath !== ""
         ? raw.worktreeDefaultPath
         : undefined,
+    explorerIgnored: typeof raw.explorerIgnored === "boolean" ? raw.explorerIgnored : undefined,
     autoFetch: typeof raw.autoFetch === "boolean" ? raw.autoFetch : undefined,
     autoFetchInterval: integerInRange(
       raw.autoFetchInterval,

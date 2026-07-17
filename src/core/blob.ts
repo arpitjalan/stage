@@ -27,6 +27,7 @@
  */
 
 import fs from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import path from "node:path";
 import { runGit, runGitBytes, runGitText } from "./gitRunner";
 
@@ -144,6 +145,60 @@ export async function listRepoFiles(root: string): Promise<string[]> {
     { cwd: root },
   );
   return [...new Set(output.split("\0").filter((entry) => entry !== ""))];
+}
+
+/**
+ * The explorer's IGNORED layer: untracked-and-ignored entries, with
+ * --directory collapsing a FULLY-ignored dir to one "dir/" entry without
+ * enumerating its contents (the laziness the whole design rests on). A dir
+ * containing negated/kept files comes back UNcollapsed — git's semantics,
+ * never our parsing. Tracked files are never here (--others), so a
+ * force-added file inside an ignored dir stays a normal entry.
+ */
+export async function listIgnoredEntries(
+  root: string,
+): Promise<{ dirs: string[]; files: string[] }> {
+  const output = await runGitText(
+    ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+    { cwd: root },
+  );
+  const dirs: string[] = [];
+  const files: string[] = [];
+  for (const entry of new Set(output.split("\0"))) {
+    if (entry === "") {
+      continue;
+    }
+    if (entry.endsWith("/")) {
+      dirs.push(entry.slice(0, -1));
+    } else {
+      files.push(entry);
+    }
+  }
+  return { dirs, files };
+}
+
+/**
+ * One LEVEL of an ignored dir's contents, read on expand (fs, not git — the
+ * contents are invisible to git by definition). Symlinks list as files (the
+ * blob reader renders their target path, the existing convention). Sorted so
+ * the rows interleave deterministically.
+ */
+export async function listIgnoredDirChildren(
+  root: string,
+  dir: string,
+): Promise<{ dirs: string[]; files: string[] }> {
+  let entries: Dirent[];
+  try {
+    entries = await fs.readdir(path.join(root, dir), { withFileTypes: true });
+  } catch {
+    return { dirs: [], files: [] }; // vanished between listing and expand
+  }
+  const dirs: string[] = [];
+  const files: string[] = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    (entry.isDirectory() ? dirs : files).push(`${dir}/${entry.name}`);
+  }
+  return { dirs, files };
 }
 
 /** Whether a rev still names a commit — the lens's liveness probe (a branch

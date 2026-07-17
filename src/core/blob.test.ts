@@ -3,7 +3,15 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { listRepoFiles, listTreeFiles, readBlobAt, readStageBlob, readWorktreeFile } from "./blob";
+import {
+  listIgnoredDirChildren,
+  listIgnoredEntries,
+  listRepoFiles,
+  listTreeFiles,
+  readBlobAt,
+  readStageBlob,
+  readWorktreeFile,
+} from "./blob";
 
 let root: string;
 const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
@@ -270,5 +278,54 @@ describe("readStageBlob against a real conflict", () => {
     expect(await readStageBlob(root, 1, "new.txt")).toEqual({ kind: "missing" });
     expect(await readStageBlob(root, 2, "new.txt")).toMatchObject({ text: "ours\n" });
     expect(await readStageBlob(root, 3, "new.txt")).toMatchObject({ text: "theirs\n" });
+  });
+});
+
+describe("listIgnoredEntries against real git", () => {
+  test("fully-ignored dirs collapse; negated dirs and plain files list individually", async () => {
+    fs.writeFileSync(path.join(root, ".gitignore"), "dist/\n.env\nbuild/*\n!build/keep.js\n");
+    fs.mkdirSync(path.join(root, "dist/deep"), { recursive: true });
+    fs.writeFileSync(path.join(root, "dist/a.js"), "a\n");
+    fs.writeFileSync(path.join(root, "dist/deep/b.js"), "b\n");
+    fs.writeFileSync(path.join(root, ".env"), "SECRET=1\n");
+    fs.mkdirSync(path.join(root, "build"));
+    fs.writeFileSync(path.join(root, "build/out.js"), "o\n");
+    fs.writeFileSync(path.join(root, "build/keep.js"), "k\n");
+    git("add .gitignore");
+    git("commit -qm ignore");
+
+    const { dirs, files } = await listIgnoredEntries(root);
+    expect(dirs).toEqual(["dist"]); // collapsed to ONE entry, contents unlisted
+    expect(files).toContain(".env");
+    expect(files).toContain("build/out.js"); // negation keeps build/ uncollapsed
+    expect(files).not.toContain("build/keep.js"); // the kept file is NOT ignored
+    expect(files).not.toContain("dist/a.js"); // laziness: contents never listed
+  });
+
+  test("a tracked (force-added) file inside an ignored dir is never listed", async () => {
+    fs.writeFileSync(path.join(root, ".gitignore"), "vendor/\n");
+    fs.mkdirSync(path.join(root, "vendor"));
+    fs.writeFileSync(path.join(root, "vendor/lib.js"), "l\n");
+    git("add .gitignore");
+    git("add -f vendor/lib.js");
+    git("commit -qm vendored");
+
+    const { dirs, files } = await listIgnoredEntries(root);
+    // vendor/ is not FULLY ignored (a tracked file lives there), so no
+    // collapsed dir entry; and the tracked file itself is not an "other".
+    expect(dirs).not.toContain("vendor");
+    expect(files.every((file) => !file.startsWith("vendor/lib"))).toBe(true);
+  });
+
+  test("listIgnoredDirChildren reads one level, sorted, dirs split from files", async () => {
+    fs.mkdirSync(path.join(root, "dist/deep"), { recursive: true });
+    fs.writeFileSync(path.join(root, "dist/z.js"), "z\n");
+    fs.writeFileSync(path.join(root, "dist/a.js"), "a\n");
+
+    const children = await listIgnoredDirChildren(root, "dist");
+    expect(children.dirs).toEqual(["dist/deep"]);
+    expect(children.files).toEqual(["dist/a.js", "dist/z.js"]);
+    // One level only: deep's contents wait for their own expand.
+    expect(await listIgnoredDirChildren(root, "missing-dir")).toEqual({ dirs: [], files: [] });
   });
 });

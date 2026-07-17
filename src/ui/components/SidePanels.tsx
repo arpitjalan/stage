@@ -345,16 +345,20 @@ function useFileRowRenderer(
           <>
             <text>
               <span>{indent}</span>
-              <span fg={theme.accent}>{padText(fitText(name, dirWidth), dirWidth)}</span>
+              {/* Ignored dirs grey out (the explorer's VS Code treatment). */}
+              <span fg={row.ignored ? theme.muted : theme.accent}>
+                {padText(fitText(name, dirWidth), dirWidth)}
+              </span>
             </text>
             {statsBox}
           </>
         );
       }
       const entry = row.item;
-      // Clean rows (explorer: the whole repo is listed) show no status codes.
+      // Clean rows (explorer: the whole repo is listed) show no status codes;
+      // ignored rows additionally grey the name.
       const statusText =
-        entry.index === "." && entry.worktree === "." && !entry.isUntracked
+        (entry.index === "." && entry.worktree === "." && !entry.isUntracked) || entry.isIgnored
           ? "  "
           : `${entry.index}${entry.worktree}`;
       return (
@@ -364,7 +368,9 @@ function useFileRowRenderer(
             <span fg={statusCharColor(statusText[0]!, theme)}>{statusText[0]}</span>
             <span fg={statusCharColor(statusText[1]!, theme)}>{statusText[1]}</span>
             <span> </span>
-            <span fg={theme.text}>{padText(fitText(row.label, nameWidth), nameWidth)}</span>
+            <span fg={entry.isIgnored ? theme.muted : theme.text}>
+              {padText(fitText(row.label, nameWidth), nameWidth)}
+            </span>
           </text>
           {statsBox}
         </>

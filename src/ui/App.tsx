@@ -67,7 +67,13 @@ import { watchRepo } from "../core/watcher";
 import { clampIndex } from "../lib/list";
 import { copyToClipboard } from "./lib/clipboard";
 import type { PatchRow } from "./lib/patchLayout";
-import { listRepoFiles, listTreeFiles, revExists } from "../core/blob";
+import {
+  listIgnoredDirChildren,
+  listIgnoredEntries,
+  listRepoFiles,
+  listTreeFiles,
+  revExists,
+} from "../core/blob";
 import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
 import { buildRemoteRows, defaultRemoteExpansion, remoteBranchFullName } from "./lib/remoteRows";
 import {
@@ -230,6 +236,7 @@ export function App({
   initialAutoFetch = true,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
   initialWorktreeDefaultPath,
+  initialExplorerIgnored = true,
   onSwitchRepo,
   keyOverrides: initialKeyOverrides = {},
   initialCustomCommands = [],
@@ -268,6 +275,8 @@ export function App({
   initialAutoFetchInterval?: number;
   /** Default parent dir offered for new worktrees (config-file only). */
   initialWorktreeDefaultPath?: string;
+  /** Gitignored entries (greyed) in the explorer; settings row toggles live. */
+  initialExplorerIgnored?: boolean;
   /** Session's switch: re-points the whole App at another worktree (remount).
    *  Returns an error message instead of switching when the target is bad. */
   onSwitchRepo?: (path: string, label: string) => Promise<string | null>;
@@ -305,6 +314,15 @@ export function App({
   const [worktrees, setWorktrees] = useState<Worktree[]>([]);
   const worktreesRef = useRef<Worktree[]>([]);
   const [repoPaths, setRepoPaths] = useState<string[]>([]);
+  // The explorer's ignored layer: top entries from git (--directory collapses
+  // fully-ignored dirs), plus lazily-read children of EXPANDED ignored dirs.
+  const [ignoredListing, setIgnoredListing] = useState<{ dirs: string[]; files: string[] }>({
+    dirs: [],
+    files: [],
+  });
+  const [ignoredChildren, setIgnoredChildren] = useState<
+    ReadonlyMap<string, { dirs: string[]; files: string[] }>
+  >(new Map());
   const [activity, setActivity] = useState<RepoActivity>("normal");
   const [rebaseStop, setRebaseStop] = useState<RebaseStop | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -453,6 +471,7 @@ export function App({
       autoFetch: initialAutoFetch,
       autoFetchInterval: initialAutoFetchInterval,
       worktreeDefaultPath: initialWorktreeDefaultPath,
+      explorerIgnored: initialExplorerIgnored,
     },
     Object.keys(keyOverrides),
     reportError,
@@ -524,6 +543,7 @@ export function App({
           nextStashes,
           nextRepoPaths,
           nextWorktrees,
+          nextIgnored,
         ] = await Promise.all([
           loadStatus(repo.root),
           loadBranches(repo.root),
@@ -533,6 +553,7 @@ export function App({
           loadStashes(repo.root),
           listRepoFiles(repo.root),
           loadWorktrees(repo.root),
+          listIgnoredEntries(repo.root),
         ]);
         if (cancelled) {
           return;
@@ -546,6 +567,7 @@ export function App({
         setRepoPaths(nextRepoPaths);
         worktreesRef.current = nextWorktrees;
         setWorktrees(nextWorktrees);
+        setIgnoredListing(nextIgnored);
         const nextActivity = readRepoActivity(repo.gitDir);
         setActivity(nextActivity);
         setRebaseStop(nextActivity === "rebasing" ? readRebaseStop(repo.gitDir) : null);
@@ -688,6 +710,49 @@ export function App({
     },
     [],
   );
+  // Lazily read one LEVEL of contents for every EXPANDED ignored dir that
+  // lacks them (expansion is the trigger; nested dirs repeat the cycle one
+  // level down). Re-runs per refresh so expanded contents stay current; the
+  // map is replaced wholesale, so collapsed-again dirs drop their cache and
+  // re-read on the next expand.
+  useEffect(() => {
+    // Hidden layer = no reads for rows that cannot render (review-caught).
+    if (!settings.explorerIgnored.value) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const next = new Map<string, { dirs: string[]; files: string[] }>();
+      // Level-parallel parent-first walk seeded from the TOP listing: nested
+      // expanded dirs are only discoverable once their parent's children are
+      // read, so the walk finds them itself — no dependence on the previous
+      // map, and each level's readdirs run concurrently (review-caught: the
+      // sequential loop serialized N syscalls per refresh).
+      let level = ignoredListing.dirs.filter((dir) => explorerExpanded.has(dir));
+      while (level.length > 0 && !cancelled) {
+        const results = await Promise.all(
+          level.map(async (dir) => [dir, await listIgnoredDirChildren(repo.root, dir)] as const),
+        );
+        const deeper: string[] = [];
+        for (const [dir, children] of results) {
+          next.set(dir, children);
+          for (const sub of children.dirs) {
+            if (explorerExpanded.has(sub) && !next.has(sub)) {
+              deeper.push(sub);
+            }
+          }
+        }
+        level = deeper;
+      }
+      if (!cancelled) {
+        setIgnoredChildren(next);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [explorerExpanded, ignoredListing, repo.root, refreshToken, settings.explorerIgnored.value]);
+
   // Explorer default is the gutter-hints file view (read-only VS Code);
   // v cycles hints → in-place → compact diff.
   const [explorerViewMode, setExplorerViewMode] = useState<"hints" | "inplace" | "diff">("hints");
@@ -785,12 +850,50 @@ export function App({
         }
       }
     }
+    // The ignored layer (VS Code-greyed, never in a lens — trees have no
+    // ignored files): top files + every loaded child file as entries, sorted
+    // in with the git set so siblings interleave alphabetically.
+    const showIgnored = settings.explorerIgnored.value && !explorerRev;
+    const extraDirs = new Set<string>();
+    if (showIgnored) {
+      const ignoredFile = (path: string): StatusEntry => ({
+        path,
+        index: ".",
+        worktree: ".",
+        isUntracked: false,
+        isUnmerged: false,
+        isIgnored: true,
+      });
+      for (const path of ignoredListing.files) {
+        entries.push(ignoredFile(path));
+      }
+      for (const dir of ignoredListing.dirs) {
+        extraDirs.add(dir);
+      }
+      for (const [, children] of ignoredChildren) {
+        for (const path of children.files) {
+          entries.push(ignoredFile(path));
+        }
+        for (const dir of children.dirs) {
+          extraDirs.add(dir);
+        }
+      }
+    }
+    // Deliberate ordering change (UNCONDITIONAL, so toggling the ignored
+    // layer never reshuffles tracked rows — review-caught): files collate by
+    // localeCompare, matching the DIR sort fileTree always used, instead of
+    // ls-files' bytewise order ("bun.lock" before "CLAUDE.md", like VS Code).
+    entries.sort((a, b) => a.path.localeCompare(b.path));
     if (panelFilters.explorer.trim() !== "") {
-      return flatFileRows(entries); // filtering flattens, like the files panel
+      // Filtering flattens LOADED rows only (files-panel precedent): matching
+      // inside collapsed ignored dirs would mean enumerating them — the
+      // laziness contract wins, documented in the arc plan.
+      return flatFileRows(entries);
     }
     return buildFileTreeRows(entries, {
       expandedDirs: explorerExpanded,
       statsOf: (entry) => explorerStats?.get(entry.path),
+      extraDirs,
     });
   }, [
     explorerRev,
@@ -800,6 +903,9 @@ export function App({
     panelFilters.explorer,
     explorerExpanded,
     explorerStats,
+    settings.explorerIgnored.value,
+    ignoredListing,
+    ignoredChildren,
   ]);
 
   // Remotes tab: which remote headers are open. null = the auto default (a

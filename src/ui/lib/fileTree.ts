@@ -38,6 +38,8 @@ export type FileTreeRow<T extends TreeItem> =
       label: string;
       depth: number;
       collapsed: boolean;
+      /** A gitignored dir (grafted via extraDirs) — grey, lazy contents. */
+      ignored?: boolean;
       /**
        * Every dir path this row REPRESENTS: the compressed prefixes plus the
        * final path (length 1 uncompressed). Collapse state matches ANY of
@@ -92,6 +94,13 @@ export function buildFileTreeRows<T extends TreeItem>(
      */
     expandedDirs?: ReadonlySet<string>;
     statsOf?: (item: T) => TreeRowStats | undefined;
+    /**
+     * Dirs grafted into the tree WITHOUT derivable children (the explorer's
+     * ignored layer: a fully-ignored dir is one listing entry whose contents
+     * load lazily on expand, arriving as items + nested extraDirs). Rows for
+     * these paths are stamped `ignored`.
+     */
+    extraDirs?: ReadonlySet<string>;
   },
 ): FileTreeRow<T>[] {
   const root: DirNode<T> = { name: "", dirs: new Map(), files: [] };
@@ -108,6 +117,17 @@ export function buildFileTreeRows<T extends TreeItem>(
     }
     node.files.push({ name: segments[segments.length - 1]!, item });
   }
+  for (const dirPath of options.extraDirs ?? []) {
+    let node = root;
+    for (const segment of dirPath.split("/")) {
+      let child = node.dirs.get(segment);
+      if (!child) {
+        child = { name: segment, dirs: new Map(), files: [] };
+        node.dirs.set(segment, child);
+      }
+      node = child;
+    }
+  }
 
   const rows: FileTreeRow<T>[] = [];
   const emit = (node: DirNode<T>, nodePath: string, depth: number) => {
@@ -118,12 +138,21 @@ export function buildFileTreeRows<T extends TreeItem>(
       // Compress a/b/c chains (each level: one subdir, no files) into one
       // row. `chain` records every prefix so collapse state survives the
       // boundary MOVING in either direction (a sibling appearing splits the
-      // chain; a sibling vanishing merges it).
+      // chain; a sibling vanishing merges it). Compression STOPS at a
+      // grafted-dir boundary in either direction (review-caught HIGH): a
+      // lazily-loaded ignored dir must keep its own row, or expanding it
+      // relabels into its single child whose contents can never load — the
+      // walk keys on exact expanded paths.
       const chain = [path];
-      while (dir.dirs.size === 1 && dir.files.length === 0) {
-        dir = dir.dirs.values().next().value!;
-        label = `${label}/${dir.name}`;
-        path = `${path}/${dir.name}`;
+      while (dir.dirs.size === 1 && dir.files.length === 0 && !options.extraDirs?.has(path)) {
+        const next: DirNode<T> = dir.dirs.values().next().value!;
+        const nextPath = `${path}/${next.name}`;
+        if (options.extraDirs?.has(nextPath)) {
+          break;
+        }
+        dir = next;
+        label = `${label}/${next.name}`;
+        path = nextPath;
         chain.push(path);
       }
       // Prefix-filter the ORIGINAL list: descendant items in stable input
@@ -138,6 +167,10 @@ export function buildFileTreeRows<T extends TreeItem>(
         label,
         depth,
         collapsed,
+        // The FINAL path decides: a compressed normal→ignored chain renders
+        // whole-row grey, which is the honest reading of "this row's contents
+        // are ignored".
+        ignored: options.extraDirs?.has(path) || undefined,
         chain,
         items: descendants,
         stats: sumStats(descendants, options.statsOf),

@@ -160,3 +160,70 @@ describe("flatFileRows", () => {
     expect(rows.every((row) => row.kind === "file" && row.depth === 0)).toBe(true);
   });
 });
+
+describe("extraDirs (the explorer's ignored layer)", () => {
+  test("a grafted dir renders childless, stamped ignored, and folds like any dir", () => {
+    const items = [item("src/app.ts")];
+    const rows = buildFileTreeRows(items, {
+      expandedDirs: new Set(["src"]),
+      extraDirs: new Set(["node_modules"]),
+    });
+    expect(sketch(rows)).toEqual(["dir:node_modules@0", "dir:src@0", "file:src/app.ts@1"]);
+    const grafted = rows.find((row) => row.kind === "dir" && row.path === "node_modules")!;
+    expect(grafted.kind === "dir" && grafted.ignored).toBe(true);
+    expect(grafted.kind === "dir" && grafted.collapsed).toBe(true);
+    expect(grafted.kind === "dir" && grafted.items).toEqual([]);
+    // Normal dirs stay unstamped.
+    const src = rows.find((row) => row.kind === "dir" && row.path === "src")!;
+    expect(src.kind === "dir" && src.ignored).toBeUndefined();
+  });
+
+  test("expanded grafted dirs show injected children; nested dirs graft again", () => {
+    // The lazy-load cycle: children arrive as items + nested extraDirs.
+    const items = [item("dist/bundle.js")];
+    const rows = buildFileTreeRows(items, {
+      expandedDirs: new Set(["dist"]),
+      extraDirs: new Set(["dist", "dist/chunks"]),
+    });
+    expect(sketch(rows)).toEqual(["dir:dist@0", "dir:dist/chunks@1", "file:dist/bundle.js@1"]);
+    const nested = rows.find((row) => row.kind === "dir" && row.path === "dist/chunks")!;
+    expect(nested.kind === "dir" && nested.ignored).toBe(true);
+    expect(nested.kind === "dir" && nested.collapsed).toBe(true);
+  });
+
+  test("a grafted dir already derived from items is stamped, not duplicated", () => {
+    const items = [item("dist/kept.js")]; // a negation-kept file inside
+    const rows = buildFileTreeRows(items, {
+      expandedDirs: new Set(),
+      extraDirs: new Set(["dist"]),
+    });
+    expect(sketch(rows)).toEqual(["dir:dist@0"]);
+    expect(rows[0]!.kind === "dir" && rows[0]!.ignored).toBe(true);
+  });
+});
+
+describe("extraDirs compression boundary (review-caught)", () => {
+  test("a grafted dir with a single grafted subdir stays TWO rows", () => {
+    // dist/ whose only loaded child is chunks/: compression would relabel
+    // dist into "dist/chunks" whose contents can never lazy-load (the walk
+    // keys on exact expanded paths) — the boundary must block it.
+    const rows = buildFileTreeRows([], {
+      expandedDirs: new Set(["dist"]),
+      extraDirs: new Set(["dist", "dist/chunks"]),
+    });
+    expect(sketch(rows)).toEqual(["dir:dist@0", "dir:dist/chunks@1"]);
+    const child = rows[1]!;
+    expect(child.kind === "dir" && child.collapsed).toBe(true); // own expand step
+    expect(child.kind === "dir" && child.ignored).toBe(true);
+  });
+
+  test("a normal single-child parent does not compress INTO a grafted dir", () => {
+    // vendor/ (normal, no files) containing only grafted node_modules: the
+    // graft keeps its own row so its expansion path stays exact.
+    const rows = buildFileTreeRows([], {
+      expandedDirs: new Set(["vendor"]),
+      extraDirs: new Set(["vendor", "vendor/node_modules"]),
+    });
+    expect(sketch(rows)).toEqual(["dir:vendor@0", "dir:vendor/node_modules@1"]);
+  });
+});

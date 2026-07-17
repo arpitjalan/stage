@@ -38,6 +38,9 @@ export interface StatusEntry {
   worktree: string;
   isUntracked: boolean;
   isUnmerged: boolean;
+  /** Explorer-only: an untracked-and-gitignored entry (grey, no git verbs).
+   *  Never set on entries that reach the files panel or staging. */
+  isIgnored?: boolean;
 }
 
 export interface FileStats {

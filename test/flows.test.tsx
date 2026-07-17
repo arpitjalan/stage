@@ -2669,3 +2669,97 @@ describe("author editing (a on commits)", () => {
     await harness.waitForText("is a merge — cannot rewrite");
   });
 });
+
+describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
+  const seedIgnoredRepo = (repo: ReturnType<typeof createFixtureRepo>) => {
+    seedBasicRepo(repo);
+    repo.write(".gitignore", "dist/\n.env\n");
+    repo.git("add .gitignore");
+    repo.git('commit -qm "ignore rules"');
+    repo.write("dist/inner.txt", "generated inner content\n");
+    // A nested single-subdir chain — the shape whose compression across the
+    // lazy boundary was the review HIGH (unbrowsable when merged).
+    repo.write("dist/chunks/deep.txt", "deep chunk\n");
+    repo.write(".env", "SECRET=1\n");
+  };
+
+  test("greyed lazy entries: collapsed dir, expand on enter, file view works", async () => {
+    const repo = createFixtureRepo();
+    seedIgnoredRepo(repo);
+    harness = await launchApp(repo);
+    // The git views stay clean: ignored files appear NOWHERE before the
+    // explorer opens (status is clean, files panel empty).
+    const before = await harness.waitForText("working tree clean");
+    expect(before).not.toContain(".env");
+    expect(before).not.toContain("dist");
+
+    await harness.press("6");
+    const explorer = await harness.waitForText(".env"); // the ignored layer
+    expect(explorer).toContain("dist/");
+    expect(explorer).not.toContain("inner.txt"); // lazy: contents unread
+
+    // Filter matches LOADED rows only — the collapsed dir's contents are
+    // invisible to it (the laziness contract, documented in the arc plan).
+    await harness.press("/");
+    await harness.type("inner");
+    await harness.waitForText("no matches");
+    await harness.press("ESCAPE");
+    await harness.press("ESCAPE");
+    await harness.waitForText("dist/");
+
+    // Expand the ignored dir (row 0: dirs sort first) — one level reads in:
+    // the nested dir arrives as its OWN collapsed row (never compressed into
+    // its parent across the lazy boundary), files beside it.
+    await harness.press("<");
+    await harness.press("RETURN");
+    await harness.waitForText("inner.txt");
+    expect(harness.screen()).toContain("chunks/");
+    expect(harness.screen()).not.toContain("deep.txt"); // still lazy
+    await harness.press("j"); // onto the nested chunks/ row
+    await harness.press("RETURN");
+    await harness.waitForText("deep.txt"); // second level reads on ITS expand
+    await harness.press("k");
+    await harness.press("k");
+    await harness.press("RETURN"); // collapse dist again
+    await harness.waitForGone("inner.txt");
+    await harness.press("RETURN"); // re-expand
+    await harness.waitForText("inner.txt");
+    // chunks kept its OWN expansion across the parent's collapse cycle, so
+    // the rows are dist ▾ / chunks ▾ / deep.txt / inner.txt.
+    await harness.waitForText("deep.txt");
+    await harness.press("j");
+    await harness.press("j");
+    await harness.press("j"); // chunks → deep.txt → inner.txt
+    await harness.waitForText("generated inner content"); // file view renders
+
+    // …and now the filter finds the LOADED row.
+    await harness.press("/");
+    await harness.type("inner");
+    await harness.waitForText("inner.txt");
+    await harness.press("ESCAPE");
+    await harness.press("ESCAPE");
+  });
+
+  test("the settings row hides the ignored layer live", async () => {
+    const repo = createFixtureRepo();
+    seedIgnoredRepo(repo);
+    harness = await launchApp(repo, { width: 170 });
+    await harness.press("6");
+    await harness.waitForText(".env");
+
+    await harness.press(",");
+    await harness.waitForText("Settings");
+    await harness.press("TAB");
+    await harness.waitForText("Ignored files");
+    for (let i = 0; i < 10; i += 1) {
+      await harness.press("j"); // down to the Ignored files row
+    }
+    await harness.press("l"); // on → off
+    await harness.press("ESCAPE");
+    await harness.waitForGone("Settings");
+    await harness.waitForGone(".env");
+    // The ROW form ("▸  dist/") — the main-pane title may briefly hold the
+    // previously selected dir's name while content re-derives.
+    expect(harness.screen()).not.toContain("▸  dist/");
+  });
+});

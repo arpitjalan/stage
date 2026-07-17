@@ -57,6 +57,7 @@ export type SettingsRowId =
   | "fileTree"
   | "commandLog"
   | "commitGraph"
+  | "explorerIgnored"
   | "autoFetch";
 
 export interface SettingsRow {
@@ -111,6 +112,7 @@ export interface InitialSettings {
   fileTree: boolean;
   commandLog: boolean;
   commitGraph: boolean;
+  explorerIgnored: boolean;
   autoFetch: boolean;
   autoFetchInterval: number;
   /** Default parent dir for new worktrees (config-file only, no row). */
@@ -160,6 +162,7 @@ export function useSettings(
   // design, so the shell calls commandLog.set directly.
   const commandLog = useSettingState(initial.commandLog);
   const commitGraph = useSettingState(initial.commitGraph);
+  const explorerIgnored = useSettingState(initial.explorerIgnored);
   // The background-fetch timer's live switch: the shell's effect re-arms on
   // every change, so the toggle applies immediately, no restart. The interval
   // has no settings row (config-file only) but still lives HERE so the
@@ -235,6 +238,7 @@ export function useSettings(
     fileTree.set(config.fileTree ?? false);
     commandLog.set(config.commandLog ?? false);
     commitGraph.set(config.commitGraph ?? true);
+    explorerIgnored.set(config.explorerIgnored ?? true);
     autoFetch.set(config.autoFetch ?? true);
     autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
     worktreeDefaultPath.set(config.worktreeDefaultPath);
@@ -274,6 +278,9 @@ export function useSettings(
     { id: "fileTree", label: "File tree", value: fileTree.value ? "on" : "off" },
     { id: "commandLog", label: "Command log", value: commandLog.value ? "on" : "off" },
     { id: "commitGraph", label: "Commit graph", value: commitGraph.value ? "on" : "off" },
+    // "Ignored files" (not "Explorer ignored"): the modal's label column
+    // truncates past 13 cells — flow-caught.
+    { id: "explorerIgnored", label: "Ignored files", value: explorerIgnored.value ? "on" : "off" },
     { id: "autoFetch", label: "Auto fetch", value: autoFetch.value ? "on" : "off" },
   ];
 
@@ -348,6 +355,10 @@ export function useSettings(
       const next = !commitGraph.ref.current;
       commitGraph.set(next);
       void saveConfig({ commitGraph: next }).catch(onSaveError);
+    } else if (row.id === "explorerIgnored") {
+      const next = !explorerIgnored.ref.current;
+      explorerIgnored.set(next);
+      void saveConfig({ explorerIgnored: next }).catch(onSaveError);
     } else if (row.id === "autoFetch") {
       const next = !autoFetch.ref.current;
       autoFetch.set(next);
@@ -377,6 +388,7 @@ export function useSettings(
     toggleFileTree,
     commandLog,
     commitGraph,
+    explorerIgnored,
     autoFetch,
     autoFetchInterval,
     worktreeDefaultPath,
