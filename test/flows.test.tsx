@@ -780,7 +780,10 @@ describe("custom patch building", () => {
     await harness.press("p", { ctrl: true });
     await harness.waitForText("a.txt");
     await harness.press(" "); // whole file into the patch
-    await harness.waitForText("●"); // the async toggle landed (glyph = whole)
+    // Budget bump: this spawns a real diff to build the whole-file patch,
+    // and CI's shared runner under the suite's full load can outrun the
+    // default 60-pass window (seen once in CI, never locally).
+    await harness.waitForText("●", 200); // the async toggle landed (glyph = whole)
     await harness.press("ESCAPE");
     // Await the EXIT observable (the picker footer leaving) before the next
     // key — and the patch SURVIVED: the commits panel indicator stays.
