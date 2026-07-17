@@ -2782,3 +2782,82 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     expect(harness.screen()).not.toContain("▸  dist/");
   });
 });
+
+describe("explorer row windowing (scale pass stage 2)", () => {
+  // 300 root files: far past the mounted window (viewport + 2×40 overscan at
+  // the harness's ~30-row viewport), so end-jump, click-through-spacer, and
+  // filter all cross window boundaries. Numbered content ties each row to a
+  // main-pane render the frame can assert on.
+  const seedBulkRepo = (repo: ReturnType<typeof createFixtureRepo>) => {
+    seedBasicRepo(repo);
+    for (let index = 0; index < 300; index += 1) {
+      const id = String(index).padStart(3, "0");
+      repo.write(`f${id}.txt`, `bulk content ${id}\n`);
+    }
+    repo.git("add -A");
+    repo.git('commit -qm "bulk files"');
+  };
+
+  test("end-jump paints in the same render; clicks land through the spacer", async () => {
+    const repo = createFixtureRepo();
+    seedBulkRepo(repo);
+    harness = await launchApp(repo);
+    await harness.press("6");
+    await harness.waitForText("f000.txt");
+
+    // `>` = list.last: the cursor slice mounts the tail while the viewport
+    // mirror still points at the top — the destination must be visible.
+    // (Locale sort puts README.md last, after the f-block; step up onto it.)
+    await harness.press(">");
+    await harness.waitForText("f299.txt");
+    await harness.press("k");
+    await harness.waitForText("bulk content 299"); // main pane follows
+    expect(harness.screen()).not.toContain("f000.txt");
+
+    // Mouse geometry through a ~250-row top spacer: rows must sit at the
+    // exact y the scrollbox scrolled to, or this clicks the wrong item.
+    await harness.clickText("f290.txt");
+    await harness.waitForText("bulk content 290");
+
+    // Back to the top: the tail unmounts, the head remounts. Row 0 is the
+    // src/ dir (dirs sort first); one j lands on f000.
+    await harness.press("<");
+    await harness.waitForText("f000.txt");
+    await harness.press("j");
+    await harness.waitForText("bulk content 000");
+    expect(harness.screen()).not.toContain("f299.txt");
+  });
+
+  test("wheel scroll moves the window; filter narrows to a fully-mounted list", async () => {
+    const repo = createFixtureRepo();
+    seedBulkRepo(repo);
+    harness = await launchApp(repo);
+    await harness.press("6");
+    await harness.waitForText("f000.txt");
+
+    // Wheel over the list: scrollTop moves without the selection, the
+    // viewport mirror follows (16ms coalesce), and the window slides —
+    // waitForText's render polling absorbs the deferral.
+    const cell = harness.locateText("f000.txt");
+    for (let step = 0; step < 20; step += 1) {
+      await harness.scroll(cell.x, cell.y, "down");
+    }
+    await harness.waitForGone("f000.txt");
+
+    // Filter with a DEEP cursor (the review-caught shrink case): selection
+    // parked at the bottom, then the list narrows 300→10 under it. The
+    // clamped cursor slice must mount the short list — unclamped, both
+    // windows collapse empty and the panel would strand as one dead spacer.
+    await harness.press(">");
+    await harness.waitForText("f299.txt");
+    await harness.press("/");
+    await harness.type("f29");
+    await harness.waitForText("f290.txt");
+    await harness.waitForText("f299.txt"); // all ten fit — no windowing left
+    await harness.press("ESCAPE");
+    await harness.press("ESCAPE");
+    // Clearing restores the selection by identity — deep in the tail again.
+    await harness.waitForText("f299.txt");
+    expect(harness.screen()).not.toContain("f000.txt");
+  });
+});

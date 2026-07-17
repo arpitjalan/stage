@@ -1,8 +1,15 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { memo, useRef, type ReactNode } from "react";
+import { memo, useRef, type ReactNode, type RefObject } from "react";
+import { clampIndex } from "../../lib/list";
 import { fitText, padText } from "../../lib/text";
+import { resolveListWindows } from "../lib/listWindow";
 import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
+import { useScrollViewport } from "../lib/scrollViewport";
 import type { StageTheme } from "../theme";
+
+// Matches staging's overscan: enough slack that the 16ms-coalesced viewport
+// mirror never trails a wheel flick into visible blank rows.
+const LIST_OVERSCAN_ROWS = 40;
 
 /**
  * One side-column panel with hunk's flat chrome: a thin top border and a one-line
@@ -106,6 +113,7 @@ export function SelectableList<T>({
   itemKey,
   onSelect,
   range,
+  windowed = false,
 }: {
   items: T[];
   selectedIndex: number;
@@ -116,6 +124,9 @@ export function SelectableList<T>({
   onSelect: (index: number) => void;
   /** Range-select span (inclusive); rows inside render selected-style. */
   range?: { start: number; end: number } | null;
+  /** Mount only viewport∪cursor windows (PANEL_DEFS.windowed — the explorer).
+   *  Static per panel: the subtrees differ, so a runtime flip would remount. */
+  windowed?: boolean;
 }) {
   const scrollRef = useRef<ScrollBoxRenderable | null>(null);
   useScrollRowIntoView(scrollRef, selectedIndex, { contentVersion: items.length });
@@ -129,24 +140,123 @@ export function SelectableList<T>({
       {...scrollboxChrome(theme)}
     >
       <box style={{ width: "100%", flexDirection: "column" }}>
-        {items.map((item, index) => (
-          <ListRow
-            key={itemKey(item, index)}
-            item={item}
-            index={index}
-            selected={index === selectedIndex}
-            // A primitive per row (not the range object): only rows whose
-            // membership flips re-render when the span moves.
-            inRange={range != null && index >= range.start && index <= range.end}
+        {windowed ? (
+          // Separate component so only windowed panels pay the viewport
+          // mirror's subscribe-and-rerender cost (and only this subtree
+          // re-renders as the mirror moves).
+          <WindowedRows
+            scrollRef={scrollRef}
+            items={items}
+            selectedIndex={selectedIndex}
             focused={focused}
             theme={theme}
             renderItem={renderItem}
+            itemKey={itemKey}
             onSelect={onSelect}
+            range={range}
           />
-        ))}
+        ) : (
+          items.map((item, index) => (
+            <ListRow
+              key={itemKey(item, index)}
+              item={item}
+              index={index}
+              selected={index === selectedIndex}
+              // A primitive per row (not the range object): only rows whose
+              // membership flips re-render when the span moves.
+              inRange={range != null && index >= range.start && index <= range.end}
+              focused={focused}
+              theme={theme}
+              renderItem={renderItem}
+              onSelect={onSelect}
+            />
+          ))
+        )}
       </box>
     </scrollbox>
   );
+}
+
+/**
+ * The windowed body: [spacer][rows][spacer][rows][spacer], flat — every gap
+ * height comes from the same row-index geometry the scrollbox scrolls
+ * against, so total content height (and mouse row positions) match the
+ * unwindowed list exactly. Rows stay TOP-LEVEL siblings keyed by item
+ * identity (unlike staging's per-window boxes): a one-row scroll step
+ * reconciles as one unmount + one mount instead of remounting the window.
+ */
+function WindowedRows<T>({
+  scrollRef,
+  items,
+  selectedIndex,
+  focused,
+  theme,
+  renderItem,
+  itemKey,
+  onSelect,
+  range,
+}: {
+  scrollRef: RefObject<ScrollBoxRenderable | null>;
+  items: T[];
+  selectedIndex: number;
+  focused: boolean;
+  theme: StageTheme;
+  renderItem: (item: T, selected: boolean, index: number) => ReactNode;
+  itemKey: (item: T, index: number) => string;
+  onSelect: (index: number) => void;
+  range?: { start: number; end: number } | null;
+}) {
+  // Constant content key: unlike a diff pane, list content changing under a
+  // held scroll position is NORMAL (refreshes, expands) — the scrollbox keeps
+  // its own scrollTop and selection restore re-clamps, so the mirror must
+  // never be forcibly reset to 0. Remounts (empty→populated) resubscribe via
+  // the component lifecycle instead.
+  const viewport = useScrollViewport(scrollRef, "list");
+  // Before the first real viewport read, assume a generous height rather
+  // than windowing a possibly-huge list down to nothing (staging's rule).
+  const viewportHeight = viewport.height > 0 ? viewport.height : 200;
+  const { segments, trailingGap } = resolveListWindows({
+    rowCount: items.length,
+    viewportTop: viewport.top,
+    viewportHeight,
+    // Clamped like StagingPane's safeCursor (review-caught): selection
+    // re-clamps in a post-commit effect, so the render where a shrink
+    // (filter, collapse) drops the list below a deep-scrolled cursor sees a
+    // stale out-of-range index — unclamped, BOTH windows clamp empty and the
+    // panel paints one all-spacer blank frame.
+    cursor: clampIndex(selectedIndex, items.length),
+    overscan: LIST_OVERSCAN_ROWS,
+  });
+
+  const children: ReactNode[] = [];
+  segments.forEach((segment, segmentIndex) => {
+    if (segment.gapBefore > 0) {
+      children.push(
+        <box key={`gap:${segmentIndex}`} style={{ width: "100%", height: segment.gapBefore }} />,
+      );
+    }
+    for (let index = segment.start; index < segment.end; index += 1) {
+      const item = items[index]!;
+      children.push(
+        <ListRow
+          key={itemKey(item, index)}
+          item={item}
+          index={index}
+          selected={index === selectedIndex}
+          // See the unwindowed branch: a primitive per row.
+          inRange={range != null && index >= range.start && index <= range.end}
+          focused={focused}
+          theme={theme}
+          renderItem={renderItem}
+          onSelect={onSelect}
+        />,
+      );
+    }
+  });
+  if (trailingGap > 0) {
+    children.push(<box key="gap:tail" style={{ width: "100%", height: trailingGap }} />);
+  }
+  return <>{children}</>;
 }
 
 /**

@@ -72,6 +72,10 @@ interface PanelDef<Id extends ListPanelId> {
   /** What `y` copies for a row; absent = no registry yank (commits keeps its
    *  bespoke sha/range yank, which shadows list.yank by dispatch order). */
   yankText?: (item: PanelItems[Id][number]) => string;
+  /** Mount only the viewport∪cursor row windows (lib/listWindow). Opt-in for
+   *  lists that can be repo-sized (the explorer); the git panels are small or
+   *  capped (commits: 300) and skip the machinery. */
+  windowed?: boolean;
 }
 
 /**
@@ -176,6 +180,9 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     title: "Explorer",
     yankText: (row) => row.path,
     rangeSelect: false,
+    // The one repo-sized list: expanding node_modules must not mount
+    // thousands of React rows.
+    windowed: true,
     // Rendered alone (the sidebar swaps wholesale), so flexGrow is moot —
     // it fills whatever height it gets.
     flexGrow: 1,

@@ -267,6 +267,7 @@ function ListPanelComponent<Id extends ListPanelId>({
           onSelect={onSelect}
           range={range}
           renderItem={renderItem}
+          windowed={def.windowed ?? false}
         />
       )}
     </Panel>
