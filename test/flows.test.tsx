@@ -2740,6 +2740,25 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     await harness.press("ESCAPE");
   });
 
+  test("an external write inside an EXPANDED ignored dir appears with no keypress", async () => {
+    // Stage 2's ignored channel end to end: watcher classifies the write as
+    // ignored, the App's gate sees the dir expanded, and only the explorer
+    // layer re-lists (never the full refresh batch).
+    const repo = createFixtureRepo();
+    seedIgnoredRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("ignore rules"); // git views loaded
+
+    await harness.press("6");
+    await harness.waitForText(".env"); // explorer's ignored layer in
+    await harness.press("<");
+    await harness.press("RETURN"); // expand dist/
+    await harness.waitForText("inner.txt");
+
+    repo.write("dist/fresh.txt", "fresh\n");
+    await harness.waitForText("fresh.txt", 200); // watcher-driven, debounced
+  });
+
   test("the settings row hides the ignored layer live", async () => {
     const repo = createFixtureRepo();
     seedIgnoredRepo(repo);

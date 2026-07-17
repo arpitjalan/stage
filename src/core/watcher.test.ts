@@ -47,38 +47,67 @@ describe("watchRepo behavior", () => {
     expect(fired).toBeGreaterThanOrEqual(1);
   });
 
-  test("noisy build directories do not trigger refreshes", async () => {
+  test("GITIGNORED dir writes skip the git channel and land on the ignored one", async () => {
+    let fired = 0;
+    const ignoredBursts: string[][] = [];
+    fs.writeFileSync(path.join(root, ".gitignore"), "node_modules/\n");
+    fs.mkdirSync(path.join(root, "node_modules", "pkg"), { recursive: true });
+    dispose = watchRepo(
+      root,
+      gitDir(),
+      gitDir(),
+      () => (fired += 1),
+      undefined,
+      (paths) => ignoredBursts.push(paths),
+    );
+    await Bun.sleep(400); // let watcher setup + any initial events settle
+    fired = 0;
+    ignoredBursts.length = 0;
+    fs.writeFileSync(path.join(root, "node_modules", "pkg", "index.js"), "x\n");
+    fs.writeFileSync(path.join(root, "node_modules", "pkg", "other.js"), "y\n");
+    await waitFor(() => ignoredBursts.length >= 1);
+    expect(fired).toBe(0); // the git views never hear about it
+    expect(ignoredBursts.flat().some((p) => p.includes("index.js"))).toBe(true);
+  });
+
+  test("an UN-ignored node_modules is real signal now (the old list's false skip)", async () => {
+    // No .gitignore at all: these files WOULD appear in the git views, so
+    // the git channel must fire — the exact case the hardcoded list broke.
     let fired = 0;
     fs.mkdirSync(path.join(root, "node_modules", "pkg"), { recursive: true });
     dispose = watchRepo(root, gitDir(), gitDir(), () => (fired += 1));
-    await Bun.sleep(400); // let watcher setup + any initial events settle
-    fired = 0;
-    fs.writeFileSync(path.join(root, "node_modules", "pkg", "index.js"), "x\n");
-    fs.writeFileSync(path.join(root, "node_modules", "pkg", "other.js"), "y\n");
-    await Bun.sleep(600); // > debounce window
-    expect(fired).toBe(0);
-  });
-
-  test("a NESTED build dir is not noise — tracked packages/x/build sources must refresh", async () => {
-    let fired = 0;
-    fs.mkdirSync(path.join(root, "packages", "x", "build"), { recursive: true });
-    dispose = watchRepo(root, gitDir(), gitDir(), () => (fired += 1));
     await Bun.sleep(400);
     fired = 0;
-    fs.writeFileSync(path.join(root, "packages", "x", "build", "main.ts"), "x\n");
+    fs.writeFileSync(path.join(root, "node_modules", "pkg", "index.js"), "x\n");
     await waitFor(() => fired >= 1);
     expect(fired).toBeGreaterThanOrEqual(1);
   });
 
-  test("a TOP-LEVEL build dir stays noise", async () => {
+  // Pins check-ignore's INDEX-AWARENESS, the property the classifier's
+  // single-spawn design rests on (a tracked path never reports ignored).
+  test("a TRACKED file inside a gitignored dir refreshes (force-added case)", async () => {
     let fired = 0;
-    fs.mkdirSync(path.join(root, "build"), { recursive: true });
+    fs.writeFileSync(path.join(root, ".gitignore"), "dist/\n");
+    fs.mkdirSync(path.join(root, "dist"));
+    fs.writeFileSync(path.join(root, "dist", "kept.js"), "k\n");
+    execSync("git add -f dist/kept.js", { cwd: root });
     dispose = watchRepo(root, gitDir(), gitDir(), () => (fired += 1));
     await Bun.sleep(400);
     fired = 0;
-    fs.writeFileSync(path.join(root, "build", "artifact.js"), "x\n");
-    await Bun.sleep(600); // > debounce window
-    expect(fired).toBe(0);
+    fs.writeFileSync(path.join(root, "dist", "kept.js"), "edited\n");
+    await waitFor(() => fired >= 1);
+    expect(fired).toBeGreaterThanOrEqual(1);
+  });
+
+  test("a .gitignore edit is ALWAYS the git channel (rules re-derive everything)", async () => {
+    let fired = 0;
+    fs.writeFileSync(path.join(root, ".gitignore"), "dist/\n");
+    dispose = watchRepo(root, gitDir(), gitDir(), () => (fired += 1));
+    await Bun.sleep(400);
+    fired = 0;
+    fs.writeFileSync(path.join(root, ".gitignore"), "dist/\n.env\n");
+    await waitFor(() => fired >= 1);
+    expect(fired).toBeGreaterThanOrEqual(1);
   });
 
   test("no refresh fires after dispose, even with a pending debounce", async () => {

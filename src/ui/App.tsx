@@ -586,9 +586,63 @@ export function App({
   // A failed fs.watch (inotify limits on big trees) downgrades to manual
   // refresh; the message stays in the footer because the condition persists.
   const [watchWarning, setWatchWarning] = useState<string | null>(null);
+  // The ignored channel's RELEVANCE gate (render-time mirror, the modeOpenRef
+  // idiom — the watcher subscription is long-lived and must read live state).
+  // An ignored path matters only when the explorer is showing the layer AND
+  // (it sits directly inside an expanded ignored dir, or it is a new
+  // top-level entry, or it is the file currently on screen). Everything else
+  // — the node_modules storm case — drops without any React work.
+  const ignoredGateRef = useRef<{
+    on: boolean;
+    childDirs: ReadonlySet<string>;
+    viewed: string | undefined;
+  }>({ on: false, childDirs: new Set(), viewed: undefined });
+  const [explorerVersion, setExplorerVersion] = useState(0);
+  const onIgnoredPaths = useCallback((paths: string[]) => {
+    const gate = ignoredGateRef.current;
+    if (!gate.on) {
+      return;
+    }
+    const relevant = paths.some((relative) => {
+      if (gate.viewed !== undefined && relative === gate.viewed) {
+        return true;
+      }
+      const slash = relative.lastIndexOf("/");
+      if (slash === -1) {
+        return true; // the top-level ignored entry set changed
+      }
+      return gate.childDirs.has(relative.slice(0, slash));
+    });
+    if (relevant) {
+      setExplorerVersion((version) => version + 1);
+    }
+  }, []);
   useEffect(() => {
-    return watchRepo(repo.root, repo.gitDir, repo.commonDir, bumpRefresh, setWatchWarning);
-  }, [repo.root, repo.gitDir, repo.commonDir, bumpRefresh]);
+    return watchRepo(
+      repo.root,
+      repo.gitDir,
+      repo.commonDir,
+      bumpRefresh,
+      setWatchWarning,
+      onIgnoredPaths,
+    );
+  }, [repo.root, repo.gitDir, repo.commonDir, bumpRefresh, onIgnoredPaths]);
+  // The ignored channel's own refresh: re-list the layer (the children walk
+  // cascades off the listing state); never the full seven-load batch.
+  useEffect(() => {
+    if (explorerVersion === 0) {
+      return;
+    }
+    let cancelled = false;
+    void listIgnoredEntries(repo.root).then((next) => {
+      if (!cancelled) {
+        setIgnoredListing(next);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [explorerVersion, repo.root]);
 
   // Background auto-fetch: an immediate fetch on arm (lazygit's startup
   // fetch), then one per interval. QUIET by design — offline is normal, so
@@ -1718,6 +1772,9 @@ export function App({
     selectedWorktree?.branch,
     selectedCommit?.hash,
     selectedStash?.ref,
+    // The ignored channel: an open ignored file's content re-reads when its
+    // path was in a relevant burst (the gate bumps this).
+    explorerVersion,
   ]);
 
   // ── focus / navigation ──────────────────────────────────────────────────────
@@ -3238,6 +3295,12 @@ export function App({
   // content came from; jumping to any git panel swaps back.
   const sidebarGroup =
     focus === "explorer" || (focus === "main" && contentSource === "explorer") ? "explorer" : "git";
+  // Live inputs for the watcher's ignored-channel gate (see onIgnoredPaths).
+  ignoredGateRef.current = {
+    on: settings.explorerIgnored.value && sidebarGroup === "explorer" && !explorerRev,
+    childDirs: new Set(ignoredChildren.keys()),
+    viewed: contentSource === "explorer" ? selectedExplorerFile?.path : undefined,
+  };
   // Computed here rather than in the panels: they are memo()ized, and the tab
   // titles come from the registry the same way the jump badge does.
   const branchSlotTabs = useMemo(() => {

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { runGit } from "./gitRunner";
 
 const DEBOUNCE_MS = 300;
 // A continuous event stream (builds, installers) keeps postponing the trailing
@@ -18,17 +19,23 @@ const GIT_SIGNAL_FILES = new Set([
 ]);
 // worktrees/ is where `git worktree add/remove` registers linked worktrees —
 // without it the branches panel's worktree markers (and guards) go stale until
-// an unrelated refresh (review-caught).
-const GIT_SIGNAL_PREFIXES = ["refs/", "rebase-merge/", "rebase-apply/", "logs/refs/", "worktrees/"];
+// an unrelated refresh (review-caught). info/ holds the exclude file — an
+// ignore-RULE change must refresh like a .gitignore edit does.
+const GIT_SIGNAL_PREFIXES = [
+  "refs/",
+  "rebase-merge/",
+  "rebase-apply/",
+  "logs/refs/",
+  "worktrees/",
+  "info/",
+];
 
-// Directories whose churn should never drive a refresh: they are almost always
-// gitignored, and background builds / installers write into them continuously —
-// without this, a dev server turns the 300ms debounce into a permanent refresh
-// loop. Trade-off: a repo that TRACKS one of these won't auto-refresh on edits
-// inside it (r still works). A gitignore-aware matcher is the eventual fix (TODO).
-// Two tiers: tool caches are noise at ANY depth (monorepo node_modules), but
-// the commonly-TRACKED names (dist, build, out, target) are skipped only at
-// the top level — `packages/x/build/main.ts` may well be source.
+// The DEGRADED-mode filter only: when check-ignore itself fails (broken repo
+// state), fall back to the old hardcoded noise heuristic rather than storming.
+// The live path classifies by git's own ignore semantics instead — the same
+// authority the panel listings use (`--exclude-standard`), so a repo that
+// TRACKS dist/ refreshes on edits there and an untracked-but-unlisted build
+// dir no longer storms.
 const NOISY_ANYWHERE = new Set([
   "node_modules",
   "coverage",
@@ -46,6 +53,53 @@ function isNoisyPath(relativePath: string) {
     return true;
   }
   return segments.some((segment) => NOISY_ANYWHERE.has(segment));
+}
+
+/**
+ * Split one debounce burst's worktree paths into git-relevant and ignored,
+ * using git's OWN semantics: one `check-ignore --stdin -z` spawn (stdin, so a
+ * storm-sized burst has no argv limit). check-ignore is INDEX-AWARE (since
+ * git 1.8.2): a tracked file never reports ignored, so the force-added-into-
+ * an-ignored-dir case lands on the normal channel with no second spawn —
+ * review-probed; an earlier ls-files second stage here was dead code and the
+ * only argv-limit (E2BIG) exposure. Ignore-rule files (.gitignore at any
+ * depth) are normal unconditionally: a rule edit re-derives everything
+ * downstream. Throws only if git itself fails (e.g. a truncated index); the
+ * caller degrades to the noisy list.
+ */
+export async function classifyWorktreePaths(
+  root: string,
+  paths: readonly string[],
+): Promise<{ normal: string[]; ignored: string[] }> {
+  const normal: string[] = [];
+  const candidates: string[] = [];
+  for (const relative of paths) {
+    // An empty string would be a fatal "not a valid pathspec" to check-ignore.
+    if (relative === "") {
+      continue;
+    }
+    if (relative.split("/").pop() === ".gitignore") {
+      normal.push(relative);
+    } else {
+      candidates.push(relative);
+    }
+  }
+  if (candidates.length === 0) {
+    return { normal, ignored: [] };
+  }
+
+  // Exit 1 = "none of these are ignored" — a normal outcome, not an error.
+  const check = await runGit(["check-ignore", "--stdin", "-z"], {
+    cwd: root,
+    input: `${candidates.join("\0")}\0`,
+    acceptExitCodes: [0, 1],
+  });
+  const ignoredSet = new Set(check.stdout.split("\0").filter((entry) => entry !== ""));
+  const ignored: string[] = [];
+  for (const candidate of candidates) {
+    (ignoredSet.has(candidate) ? ignored : normal).push(candidate);
+  }
+  return { normal, ignored };
 }
 
 function isSignalGitPath(relativeGitPath: string) {
@@ -75,19 +129,57 @@ export function watchRepo(
   onChange: () => void,
   /** Called once when a watcher cannot be created (auto-refresh degraded). */
   onDegraded?: (message: string) => void,
+  /** The IGNORED channel: untracked-and-gitignored paths from a burst — the
+   *  explorer's lazy layer may care, the git views never do. Absent = the
+   *  classified paths are simply dropped. */
+  onIgnoredPaths?: (paths: string[]) => void,
 ) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let firstScheduledAt: number | null = null;
   let disposed = false;
+  // One burst's accumulated facts, drained by fire(): worktree paths await
+  // classification; a git-dir signal (or a filename-less event) needs no
+  // classification and forces the git channel.
+  let pendingPaths = new Set<string>();
+  let pendingSignal = false;
 
   const fire = () => {
     timer = null;
     firstScheduledAt = null;
     // Re-check: the timer may have fired and queued this callback right
-    // before dispose() ran; a stale onChange must not reach the consumer.
-    if (!disposed) {
-      onChange();
+    // before dispose() ran; a stale dispatch must not reach the consumer.
+    if (disposed) {
+      return;
     }
+    const paths = [...pendingPaths];
+    const signal = pendingSignal;
+    pendingPaths = new Set();
+    pendingSignal = false;
+    void (async () => {
+      let normal: string[] = [];
+      let ignored: string[] = [];
+      if (paths.length > 0) {
+        try {
+          ({ normal, ignored } = await classifyWorktreePaths(root, paths));
+        } catch {
+          // check-ignore itself failed: degrade to the old heuristic rather
+          // than storming (or going silent).
+          normal = paths.filter((relative) => !isNoisyPath(relative));
+          ignored = [];
+        }
+      }
+      // Events during the classification spawns accumulated into the NEW
+      // pending set and have their own scheduled timer — no re-dispatch here.
+      if (disposed) {
+        return;
+      }
+      if (signal || normal.length > 0) {
+        onChange();
+      }
+      if (ignored.length > 0) {
+        onIgnoredPaths?.(ignored);
+      }
+    })();
   };
 
   const schedule = () => {
@@ -123,6 +215,8 @@ export function watchRepo(
   const gitPrefix = isInside(root, gitDir) ? path.relative(root, gitDir) : null;
   tryWatch(root, (_event, filename) => {
     if (!filename) {
+      // No path to classify: force the git channel, conservatively.
+      pendingSignal = true;
       schedule();
       return;
     }
@@ -130,13 +224,14 @@ export function watchRepo(
     if (gitPrefix && normalized.startsWith(`${gitPrefix}/`)) {
       const inGit = normalized.slice(gitPrefix.length + 1);
       if (isSignalGitPath(inGit)) {
+        pendingSignal = true;
         schedule();
       }
       return;
     }
-    if (isNoisyPath(normalized)) {
-      return;
-    }
+    // Every worktree path accumulates for the burst's classification —
+    // policy (ignored vs git-relevant) is decided ONCE per fire, by git.
+    pendingPaths.add(normalized);
     schedule();
   });
 
@@ -148,6 +243,7 @@ export function watchRepo(
   for (const dir of externalGitDirs) {
     tryWatch(dir, (_event, filename) => {
       if (!filename || isSignalGitPath(filename.toString())) {
+        pendingSignal = true;
         schedule();
       }
     });
