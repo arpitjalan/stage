@@ -2602,3 +2602,70 @@ describe("w — new worktree from a ref (stage 4)", () => {
     ).toBe("origin/feature");
   });
 });
+
+describe("author editing (a on commits)", () => {
+  test("set author on an older commit through menu and input", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "two.txt", "2\n", "second commit");
+    harness = await launchApp(repo);
+    await harness.waitForText("second commit");
+
+    await harness.press("4");
+    await harness.press("j"); // the older commit ("initial commit")
+    await harness.press("a");
+    await harness.waitForText("Amend attribute");
+    await harness.press("j"); // set author
+    await harness.press("RETURN");
+    await harness.waitForText("Set author on");
+    await harness.type("Ada Lovelace <ada@example.com>");
+    await harness.press("RETURN");
+    await harness.waitForText("set author on");
+    expect(repo.git('log -1 --format="%an <%ae>" HEAD~1').trim()).toBe(
+      "Ada Lovelace <ada@example.com>",
+    );
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "second commit",
+      "initial commit",
+    ]);
+  });
+
+  test("range reset-author rewrites the whole span", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git('commit -q --allow-empty -m second --author="Them <them@example.com>"');
+    repo.git('commit -q --allow-empty -m third --author="Them <them@example.com>"');
+    harness = await launchApp(repo);
+    await harness.waitForText("third");
+
+    await harness.press("4");
+    await harness.press("v");
+    await harness.press("j"); // span: third + second
+    await harness.waitForText("2 selected");
+    await harness.press("a");
+    await harness.waitForText("Amend attribute — 2 commits");
+    await harness.press("RETURN"); // reset author
+    await harness.waitForText("reset author on 2 commits");
+    expect(repo.git("log -1 --format=%an HEAD").trim()).toBe("Test");
+    expect(repo.git("log -1 --format=%an HEAD~1").trim()).toBe("Test");
+  });
+
+  test("a non-HEAD merge commit refuses", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb side");
+    seedCommit(repo, "s.txt", "s\n", "side work");
+    repo.git("checkout -q main");
+    seedCommit(repo, "m.txt", "m\n", "main work");
+    repo.git('merge -q --no-ff -m "merge side" side');
+    seedCommit(repo, "top.txt", "t\n", "on top");
+    harness = await launchApp(repo);
+    await harness.waitForText("on top");
+
+    await harness.press("4");
+    await harness.press("j"); // the merge commit (non-HEAD)
+    await harness.waitForText("— merge side"); // its details pane title
+    await harness.press("a");
+    await harness.waitForText("is a merge — cannot rewrite");
+  });
+});

@@ -7,9 +7,11 @@ import {
   resetToCommit,
   revertCommit,
   revertCommits,
+  rewriteAuthors,
   squashCommit,
   type ResetMode,
 } from "../../core/mutations";
+import type { AuthorChange } from "../../core/author";
 import type { Commit, RepoActivity, StatusModel } from "../../core/types";
 import { copyToClipboard } from "../lib/clipboard";
 import type { BindingHandlers, ControllerContext } from "./context";
@@ -31,6 +33,8 @@ export function useHistoryActions(
     stagedCount: () => number;
     /** True while a custom patch is being built (blocks history rewrites). */
     patchActive?: () => boolean;
+    /** Whether this sha is the panel's HEAD row (the no-rebase shortcut). */
+    isHeadCommit?: (sha: string) => boolean;
     openRewordModal: (target: Commit) => Promise<void>;
   },
 ) {
@@ -263,7 +267,87 @@ export function useHistoryActions(
     );
   };
 
+  /**
+   * lazygit's `a` amendAttribute menu (local_commits_controller.go @080da5c):
+   * reset author / set author / add co-author, on the cursor commit or the
+   * active range. Non-HEAD spans run one edit-stop rebase per GenericAmend;
+   * author-only amends can't conflict (no tree changes).
+   */
+  const openAmendAttributeMenu = () => {
+    const range = activeRange();
+    const targets = range ?? (deps.selectedCommit() ? [deps.selectedCommit()!] : []);
+    if (targets.length === 0) {
+      return;
+    }
+    const span = targets.map((commit) => ({
+      sha: commit.hash,
+      isHead: deps.isHeadCommit?.(commit.hash) ?? false,
+    }));
+    const headOnly = span.length === 1 && span[0]!.isHead;
+    // A non-HEAD merge commit would be FLATTENED by the edit-stop rebase —
+    // refuse the whole span (the range-delete idiom). HEAD alone amends in
+    // place, so a merge there is fine.
+    const merge = targets.find((commit) => commit.parents.length > 1);
+    if (merge && !headOnly) {
+      ctx.showNotice(`${merge.shortHash} is a merge — cannot rewrite its author via rebase`);
+      return;
+    }
+    const label = targets.length === 1 ? targets[0]!.shortHash : `${targets.length} commits`;
+    const run = (change: AuthorChange, what: string) => {
+      deps.clearRange?.();
+      void ctx.runAction(
+        `amending author on ${label}`,
+        `${what} on ${label}`,
+        () => rewriteAuthors(ctx.repo.root, span, change),
+        ctx.conflictInterceptor,
+      );
+    };
+    const promptAuthor = (title: string, then: (author: string) => void) => {
+      ctx.openModal({
+        kind: "input",
+        title,
+        placeholder: "Name <email>",
+        initial: "",
+        onSubmit: (value) => {
+          ctx.closeModal();
+          const author = value.trim();
+          if (author !== "") {
+            then(author);
+          }
+        },
+      });
+    };
+    ctx.openModal({
+      kind: "menu",
+      title: `Amend attribute — ${label}`,
+      selectedIndex: 0,
+      items: [
+        // git semantics, said up front: reset also moves the author DATE.
+        { label: "reset author", description: "to you, incl. author date" },
+        // A non-"Name <email>" value is git's author SEARCH over history
+        // (--author=nik matches an existing author) — lazygit-inherited.
+        { label: "set author", description: "Name <email>, or a search" },
+        { label: "add co-author", description: "Co-authored-by trailer" },
+      ],
+      onPick: (index) => {
+        ctx.closeModal();
+        if (index === 0) {
+          run({ kind: "reset" }, "reset author");
+        } else if (index === 1) {
+          promptAuthor(`Set author on ${label}`, (author) =>
+            run({ kind: "set", author }, "set author"),
+          );
+        } else if (index === 2) {
+          promptAuthor(`Add co-author on ${label}`, (author) =>
+            run({ kind: "coauthor", author }, "added co-author"),
+          );
+        }
+      },
+    });
+  };
+
   const handlers: BindingHandlers = {
+    "commits.amendAttribute": () => guardHistory(openAmendAttributeMenu),
     "commits.amendInto": () =>
       guardHistory(() => {
         const target = deps.selectedCommit();

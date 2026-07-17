@@ -1492,6 +1492,9 @@ export function App({
     stagedCount: () => stagedCount,
     openRewordModal: commitCtl.openRewordModal,
     patchActive: patchCtl.isActive,
+    // Panel row 0 IS HEAD (the panel lists HEAD's log); the ref dodges a
+    // stale closure after the modal's async waits.
+    isHeadCommit: (sha) => panelItemsRef.current.commits[0]?.hash === sha,
   });
 
   // A history rewrite (or branch switch) orphans the custom patch: its sha

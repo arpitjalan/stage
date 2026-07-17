@@ -607,6 +607,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Shadows global.amend (A) while this panel is focused — deliberate,
       // lazygit's binding: amend the STAGED changes into the selected commit.
       { id: "commits.amendInto", keys: [sh("a")], label: "amend into" },
+      // lazygit's amendAttribute menu: reset/set author, add co-author.
+      { id: "commits.amendAttribute", keys: [ch("a")], label: "author", footer: false },
       { id: "commits.reword", keys: [ch("r")], label: "reword" },
       // lazygit's binding: tag any commit, not just HEAD.
       { id: "commits.tag", keys: [sh("t")], label: "tag commit" },

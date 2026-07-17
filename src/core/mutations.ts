@@ -22,6 +22,7 @@ import {
   type HistoryAction,
   type InteractivePlan,
 } from "./rebase";
+import { runRewriteAuthors, type AuthorChange } from "./author";
 import { REDO_REFLOG_ACTION, UNDO_REFLOG_ACTION } from "./reflog";
 import type { RepoActivity, StatusEntry } from "./types";
 
@@ -976,6 +977,18 @@ export async function isBranchMerged(root: string, name: string) {
     // force" rather than crashing the caller.
     return false;
   }
+}
+
+// ── author editing ────────────────────────────────────────────────────────────
+
+/** Rewrite author metadata across a commit span (core/author.ts choreography,
+ *  serialized here like every other history rewrite). */
+export function rewriteAuthors(
+  root: string,
+  span: ReadonlyArray<{ sha: string; isHead: boolean }>,
+  change: AuthorChange,
+) {
+  return enqueue(() => runRewriteAuthors(root, span, change));
 }
 
 // ── worktrees ─────────────────────────────────────────────────────────────────
