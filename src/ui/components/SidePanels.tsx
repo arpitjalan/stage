@@ -4,7 +4,8 @@ import type { RebaseStop } from "../../core/repo";
 import type { Branch, Commit, RepoActivity, StashEntry, StatusModel, Tag } from "../../core/types";
 import { PANEL_DEFS, type FileRow, type ListPanelId, type PanelItems } from "../panels";
 import type { RemoteRow } from "../lib/remoteRows";
-import type { StageTheme } from "../theme";
+import { getPipeSets, mergeGraphRow, renderGraphRows } from "../lib/commitGraph";
+import { graphLaneColor, type StageTheme } from "../theme";
 import { Panel, PanelMessage, SelectableList } from "./Panel";
 
 interface ListPanelProps<T> {
@@ -542,25 +543,67 @@ function TagsPanelComponent(props: ListPanelProps<Tag>) {
   return <ListPanel id="tags" {...props} renderItem={renderTagRow} />;
 }
 
+// The graph never squeezes a row's subject below this many cells; wider
+// graphs truncate instead (deliberate divergence — lazygit lets a wide graph
+// eat the whole line, which a narrow sidebar can't afford).
+const MIN_SUBJECT_W = 10;
+
 /** [4] Commits — recent history for the checked-out branch. */
-function CommitsPanelComponent(props: ListPanelProps<Commit>) {
-  const { theme, width } = props;
+function CommitsPanelComponent({
+  graphEnabled,
+  ...props
+}: ListPanelProps<Commit> & { graphEnabled: boolean }) {
+  const { theme, width, items, selectedIndex, filterQuery, filterEditing } = props;
   const textWidth = Math.max(1, width - 2);
 
+  // A graph over a narrowed list would draw edges between non-adjacent rows,
+  // so it hides while a filter is live (lazygit's "never render pipes for
+  // filtered commits" rule). Same filterActive derivation as ListPanel's.
+  const showGraph = graphEnabled && !filterEditing && filterQuery.trim() === "";
+  const pipeSets = useMemo(() => (showGraph ? getPipeSets(items) : null), [showGraph, items]);
+  // NOTE: the selected-commit highlight makes graphRows (and so renderItem)
+  // change identity on selection moves, re-rendering every visible row — the
+  // one list that opts out of ListRow's two-row bail-out. Bounded by the
+  // 300-commit log cap.
+  const selectedHash = items[selectedIndex]?.hash ?? null;
+  const graphRows = useMemo(
+    () => (pipeSets ? renderGraphRows(pipeSets, items, selectedHash) : null),
+    [pipeSets, items, selectedHash],
+  );
+
   const renderCommitRow = useCallback(
-    (commit: Commit) => {
+    (commit: Commit, _selected: boolean, index: number) => {
       const hashWidth = commit.shortHash.length;
-      const subjectWidth = Math.max(1, textWidth - ROW_MARGIN_W - hashWidth - GAP_W);
+      const budget = Math.max(1, textWidth - ROW_MARGIN_W - hashWidth - GAP_W);
+      const graphSpans = graphRows?.[index]
+        ? mergeGraphRow(graphRows[index], Math.max(0, budget - MIN_SUBJECT_W))
+        : [];
+      // The rightmost graph cell is a space by construction (no lane extends
+      // past it) EXCEPT when the cap above truncated the row — swap the last
+      // kept cell for the gap so a truncated graph never glues onto its
+      // subject and the MIN_SUBJECT_W floor holds either way.
+      const lastSpan = graphSpans[graphSpans.length - 1];
+      if (lastSpan && !lastSpan.text.endsWith(" ")) {
+        lastSpan.text = `${lastSpan.text.slice(0, -1)} `;
+      }
+      const graphWidth = graphSpans.reduce((total, span) => total + span.text.length, 0);
+      const subjectWidth = Math.max(1, budget - graphWidth);
       return (
         <text>
           <span fg={theme.modified}>{commit.shortHash}</span>
-          <span
-            fg={theme.text}
-          >{` ${padText(fitText(commit.subject, subjectWidth), subjectWidth)}`}</span>
+          <span> </span>
+          {graphSpans.map((span, i) => (
+            <span key={i} fg={span.highlight ? theme.text : graphLaneColor(span.author, theme)}>
+              {span.text}
+            </span>
+          ))}
+          <span fg={theme.text}>
+            {padText(fitText(commit.subject, subjectWidth), subjectWidth)}
+          </span>
         </text>
       );
     },
-    [textWidth, theme],
+    [textWidth, theme, graphRows],
   );
 
   return <ListPanel id="commits" {...props} renderItem={renderCommitRow} />;

@@ -52,6 +52,74 @@ describe("log parsing is immune to control bytes in messages", () => {
   });
 });
 
+describe("graph fields (parents + author)", () => {
+  test("parents come back in %P order and the merge row carries both", async () => {
+    commitWithMessage("base");
+    const baseHash = git("rev-parse HEAD").trim();
+    git("checkout -q -b side");
+    commitWithMessage("side work");
+    const sideHash = git("rev-parse HEAD").trim();
+    git("checkout -q main");
+    commitWithMessage("main work");
+    const mainHash = git("rev-parse HEAD").trim();
+    git("merge -q --no-ff -m merged side");
+
+    const commits = await loadCommits(root);
+    const merge = commits.find((commit) => commit.subject === "merged")!;
+    // First parent = the branch merged INTO (main), second = the merged one.
+    expect(merge.parents).toEqual([mainHash, sideHash]);
+    const base = commits.find((commit) => commit.hash === baseHash)!;
+    expect(base.parents).toEqual([]);
+    for (const commit of commits) {
+      expect(commit.author).toBe("t");
+    }
+  });
+
+  test("an octopus merge carries all parents in %P order", async () => {
+    const commitFile = (file: string, message: string) => {
+      fs.appendFileSync(path.join(root, file), "x\n");
+      git("add -A");
+      git(`commit -q -m ${JSON.stringify(message)}`);
+    };
+    commitWithMessage("base");
+    for (const branch of ["b1", "b2"]) {
+      git(`checkout -q -b ${branch} main`);
+      commitFile(`${branch}.txt`, `${branch} work`);
+    }
+    git("checkout -q main");
+    // main needs its own commit or the octopus fast-forwards past it and
+    // records only two parents.
+    commitFile("main.txt", "main work");
+    git("merge -q -m octopus b1 b2");
+
+    const merge = (await loadCommits(root)).find((commit) => commit.subject === "octopus")!;
+    expect(merge.parents).toHaveLength(3);
+    expect(merge.parents.every((parent) => /^[0-9a-f]{40}$/.test(parent))).toBe(true);
+  });
+
+  test("topo-order groups a branch's commits even when dates interleave", async () => {
+    // Same-second commits are the recorded branch-tie hazard; topo-order must
+    // keep each side contiguous regardless of timestamps.
+    const commitFile = (file: string, message: string) => {
+      fs.appendFileSync(path.join(root, file), "x\n");
+      git("add -A");
+      git(`commit -q -m ${JSON.stringify(message)}`);
+    };
+    commitWithMessage("base");
+    git("checkout -q -b side");
+    commitFile("side.txt", "side 1");
+    commitFile("side.txt", "side 2");
+    git("checkout -q main");
+    commitFile("main.txt", "main 1");
+    git("merge -q --no-ff -m merged side");
+
+    const subjects = (await loadCommits(root)).map((commit) => commit.subject);
+    const side1 = subjects.indexOf("side 1");
+    const side2 = subjects.indexOf("side 2");
+    expect(Math.abs(side2 - side1)).toBe(1);
+  });
+});
+
 describe("log cache", () => {
   test("new commits invalidate the cached list", async () => {
     commitWithMessage("first");

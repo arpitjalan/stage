@@ -174,6 +174,7 @@ async function main() {
       initialTransparentBackground={config.transparentBackground ?? false}
       initialFileTree={config.fileTree ?? false}
       initialCommandLog={config.commandLog ?? false}
+      initialCommitGraph={config.commitGraph ?? true}
       initialAutoFetch={config.autoFetch ?? true}
       initialAutoFetchInterval={config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL}
       keyOverrides={(config.keys ?? {}) as Record<string, string>}

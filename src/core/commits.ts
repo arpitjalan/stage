@@ -12,7 +12,7 @@ const FIELD_SEP = "\n";
 
 // Refreshes fire on every save, but `git log` output only changes when the
 // queried ref moves — cache by resolved oid (covers both the commits panel and
-// per-keystroke branch previews). Small LRU-ish cap; keys are `root:ref`.
+// per-keystroke branch previews). Small LRU-ish cap; keys are `root:ref:limit`.
 const logCache = new Map<string, { oid: string; commits: Commit[] }>();
 const LOG_CACHE_MAX = 24;
 
@@ -35,19 +35,41 @@ export async function loadCommits(root: string, ref?: string, limit = 300): Prom
     }
   }
 
-  const format = `${["%H", "%h", "%cr", "%s"].join("%x0a")}%x00`;
+  // %P (space-separated parent hashes) and %aN (author name) feed the commit
+  // graph; neither can contain a newline inside a commit object. %s stays LAST —
+  // it is the only free-form field. --topo-order groups each branch's commits
+  // together (lazygit's git.log.order default), which is what keeps graph lanes
+  // from weaving; it applies to previews too so there is one ordering story.
+  const format = `${["%H", "%h", "%cr", "%P", "%aN", "%s"].join("%x0a")}%x00`;
   try {
     const raw = await runGitText(
-      ["log", `--format=${format}`, "-n", String(limit), ...(ref ? [ref] : []), "--"],
+      [
+        "log",
+        "--topo-order",
+        `--format=${format}`,
+        "-n",
+        String(limit),
+        ...(ref ? [ref] : []),
+        "--",
+      ],
       { cwd: root },
     );
 
     const commits = parseDelimited(raw, RECORD_SEP, FIELD_SEP).flatMap(
-      ([hash, shortHash, date, subject]) => {
+      ([hash, shortHash, date, parents, author, subject]) => {
         if (!hash || !shortHash) {
           return [];
         }
-        return [{ hash, shortHash, date: date ?? "", subject: subject ?? "" }];
+        return [
+          {
+            hash,
+            shortHash,
+            date: date ?? "",
+            subject: subject ?? "",
+            parents: parents ? parents.split(" ") : [],
+            author: author ?? "",
+          },
+        ];
       },
     );
 

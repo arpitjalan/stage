@@ -350,7 +350,7 @@ test("command log: the settings row persists, the @ menu toggle does not", async
   await harness.press("TAB");
   await harness.waitForText("Command log");
   for (let i = 0; i < 8; i += 1) {
-    await harness.press("j"); // down to the Command log row (the last one)
+    await harness.press("j"); // down to the Command log row
   }
   await harness.press("l"); // the session toggle above turned it on → off
   await harness.waitForText("off");
@@ -359,6 +359,30 @@ test("command log: the settings row persists, the @ menu toggle does not", async
   // The row drives the LIVE strip too: hidden as soon as the modal closes.
   await harness.press("ESCAPE");
   await harness.waitForGone("commands stage runs appear here");
+});
+
+test("commit graph: the settings row toggles the lanes live and persists", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  // A second commit so the panel has a lane to draw at all.
+  repo.git("commit -q --allow-empty -m second");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("second");
+  expect(harness.screen()).toContain("○"); // default on
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await harness.waitForText("Commit graph");
+  for (let i = 0; i < 9; i += 1) {
+    await harness.press("j"); // down to the Commit graph row
+  }
+  await harness.press("l"); // on → off, applies live and persists
+  await harness.waitForText("Commit graph");
+  expect(savedConfig().commitGraph).toBe(false);
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("○");
 });
 
 // ── theme "auto" (follows the terminal's light/dark mode) ────────────────────

@@ -16,6 +16,8 @@ const commit = (shortHash: string, subject: string): Commit => ({
   shortHash,
   date: "1 hour ago",
   subject,
+  parents: [],
+  author: "test",
 });
 
 const items: PanelItems = {

@@ -222,6 +222,7 @@ export function App({
   initialTransparentBackground = false,
   initialFileTree = false,
   initialCommandLog = false,
+  initialCommitGraph = true,
   initialAutoFetch = true,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
   keyOverrides: initialKeyOverrides = {},
@@ -252,6 +253,8 @@ export function App({
   initialFileTree?: boolean;
   /** Show the command-log strip at startup (@ toggles it for the session). */
   initialCommandLog?: boolean;
+  /** Graph lanes in the commits panel (the settings row toggles it live). */
+  initialCommitGraph?: boolean;
   /** Background fetch on (the settings row toggles it live). */
   initialAutoFetch?: boolean;
   /** Seconds between background fetches (config-file only; the config-editor
@@ -430,6 +433,7 @@ export function App({
       transparentBackground: initialTransparentBackground,
       fileTree: initialFileTree,
       commandLog: initialCommandLog,
+      commitGraph: initialCommitGraph,
       autoFetch: initialAutoFetch,
       autoFetchInterval: initialAutoFetchInterval,
     },
@@ -3181,6 +3185,7 @@ export function App({
                   filterEditing={filterEditing === "commits"}
                   range={rangeOf("commits")}
                   onFilterInput={filterInputHandlers.commits}
+                  graphEnabled={settings.commitGraph.value}
                   theme={theme}
                   width={sidebarWidth}
                   onFocus={panelCallbacks.commits.onFocus}

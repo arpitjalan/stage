@@ -248,3 +248,68 @@ export function resolveDiffTheme(themeId: BundledShikiThemeId, transparent: bool
 export function availableThemeIds(): readonly string[] {
   return BUNDLED_SHIKI_THEME_IDS;
 }
+
+/**
+ * Commit-graph lane color for one author, ported from lazygit's author styles
+ * (pkg/gui/presentation/authors/authors.go @080da5c, MIT): md5(name) → HSL
+ * with hue anywhere, saturation 0.6–1.0, lightness 0.4–0.6 → RGB. Deliberate
+ * improvement over lazygit: the result runs through readableChromeColor, so a
+ * mid-lightness hue can't vanish on a light theme (their colors assume dark
+ * terminals). "" (the graph's seed pipe, lazygit's FgDefault) maps to muted.
+ */
+export function graphLaneColor(author: string, theme: StageTheme): string {
+  if (author === "") {
+    return theme.muted;
+  }
+  const cacheKey = `${theme.id}:${author}`;
+  let color = LANE_COLOR_CACHE.get(cacheKey);
+  if (!color) {
+    color = readableChromeColor(authorHueHex(author), theme.panel, theme.panelAlt);
+    LANE_COLOR_CACHE.set(cacheKey, color);
+  }
+  return color;
+}
+
+const LANE_COLOR_CACHE = new Map<string, string>();
+
+function authorHueHex(author: string): string {
+  const hash = new Bun.CryptoHasher("md5").update(author).digest();
+  // lazygit's randFloat: sum a 4-byte slice mod 100, over 100.
+  const randFloat = (offset: number) => {
+    let sum = 0;
+    for (let i = offset; i < offset + 4; i++) {
+      sum = (sum + hash[i]!) % 100;
+    }
+    return sum / 100;
+  };
+  return hslToHex(randFloat(0) * 360, 0.6 + 0.4 * randFloat(4), 0.4 + randFloat(8) * 0.2);
+}
+
+/** HSL → hex matching go-colorful's Hsl() (the standard CSS conversion). */
+function hslToHex(h: number, s: number, l: number): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const hp = h / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hp < 1) {
+    [r, g, b] = [c, x, 0];
+  } else if (hp < 2) {
+    [r, g, b] = [x, c, 0];
+  } else if (hp < 3) {
+    [r, g, b] = [0, c, x];
+  } else if (hp < 4) {
+    [r, g, b] = [0, x, c];
+  } else if (hp < 5) {
+    [r, g, b] = [x, 0, c];
+  } else {
+    [r, g, b] = [c, 0, x];
+  }
+  const m = l - c / 2;
+  const channel = (v: number) =>
+    Math.floor((v + m) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${channel(r)}${channel(g)}${channel(b)}`;
+}

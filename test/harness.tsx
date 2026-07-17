@@ -71,6 +71,8 @@ export async function launchApp(
     themeSelection?: string;
     /** Show the command-log strip at startup (config commandLog: true). */
     commandLog?: boolean;
+    /** Graph lanes in the commits panel (config commitGraph; default on). */
+    commitGraph?: boolean;
     /** Background auto-fetch (config autoFetch; ships default-on, but the
      *  harness defaults it OFF — a hermetic test must not fire wall-clock
      *  network-ish spawns unless it is the thing under test). */
@@ -100,6 +102,7 @@ export async function launchApp(
         keyOverrides={options.keyOverrides}
         initialCustomCommands={options.customCommands}
         initialCommandLog={options.commandLog}
+        initialCommitGraph={options.commitGraph}
         initialAutoFetch={options.autoFetch ?? false}
         initialAutoFetchInterval={options.autoFetchInterval}
         onQuit={() => (quit = true)}

@@ -2018,3 +2018,55 @@ describe("cherry-pick from the branch log", () => {
     expect(repo.git("log -1 --format=%s")).toContain("pickable one");
   });
 });
+
+describe("commit graph", () => {
+  /** A merged branch: base → (side work) + (main work) → merge. */
+  const seedMergedRepo = (repo: ReturnType<typeof createFixtureRepo>) => {
+    seedCommit(repo, "f.txt", "base\n", "base commit");
+    repo.git("checkout -q -b side");
+    seedCommit(repo, "side.txt", "s\n", "side work");
+    repo.git("checkout -q main");
+    seedCommit(repo, "main.txt", "m\n", "main work");
+    repo.git('merge -q --no-ff -m "merge side" side');
+  };
+
+  test("a merge draws the fork glyph and a second lane", async () => {
+    const repo = createFixtureRepo();
+    seedMergedRepo(repo);
+    harness = await launchApp(repo);
+    const frame = await harness.waitForText("merge side");
+
+    // The merge row forks (◎─╮); the straddled rows carry the second lane.
+    expect(frame).toContain("◎─╮");
+    expect(frame).toContain("│");
+    expect(frame).toContain("○");
+  });
+
+  test("a live filter hides the graph; clearing it brings the lanes back", async () => {
+    const repo = createFixtureRepo();
+    seedMergedRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("merge side");
+
+    await harness.press("4");
+    await harness.press("/");
+    await harness.type("side");
+    // The narrowed list would draw edges between non-adjacent commits — the
+    // graph must vanish entirely, not redraw over the filtered rows.
+    await harness.waitForGone("◎");
+    expect(harness.screen()).not.toContain("○");
+
+    await harness.press("ESCAPE"); // leave the filter input (query kept)
+    await harness.press("ESCAPE"); // clear the filter
+    await harness.waitForText("◎─╮");
+  });
+
+  test("commitGraph: false renders the plain hash+subject rows", async () => {
+    const repo = createFixtureRepo();
+    seedMergedRepo(repo);
+    harness = await launchApp(repo, { commitGraph: false });
+    const frame = await harness.waitForText("merge side");
+    expect(frame).not.toContain("◎");
+    expect(frame).not.toContain("○");
+  });
+});

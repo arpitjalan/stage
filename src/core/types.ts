@@ -123,6 +123,10 @@ export interface Commit {
   shortHash: string;
   date: string;
   subject: string;
+  /** Parent hashes, oldest-branch-first (%P order); empty for a root commit. */
+  parents: string[];
+  /** Author name (%aN, .mailmap-resolved) — keys the graph lane color. */
+  author: string;
 }
 
 export interface CommitDetails {

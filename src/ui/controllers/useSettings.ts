@@ -56,6 +56,7 @@ export type SettingsRowId =
   | "transparentBackground"
   | "fileTree"
   | "commandLog"
+  | "commitGraph"
   | "autoFetch";
 
 export interface SettingsRow {
@@ -109,6 +110,7 @@ export interface InitialSettings {
   transparentBackground: boolean;
   fileTree: boolean;
   commandLog: boolean;
+  commitGraph: boolean;
   autoFetch: boolean;
   autoFetchInterval: number;
 }
@@ -155,6 +157,7 @@ export function useSettings(
   // startup default); the @ menu flips only the live value — session-only by
   // design, so the shell calls commandLog.set directly.
   const commandLog = useSettingState(initial.commandLog);
+  const commitGraph = useSettingState(initial.commitGraph);
   // The background-fetch timer's live switch: the shell's effect re-arms on
   // every change, so the toggle applies immediately, no restart. The interval
   // has no settings row (config-file only) but still lives HERE so the
@@ -226,6 +229,7 @@ export function useSettings(
     transparentBackground.set(config.transparentBackground ?? false);
     fileTree.set(config.fileTree ?? false);
     commandLog.set(config.commandLog ?? false);
+    commitGraph.set(config.commitGraph ?? true);
     autoFetch.set(config.autoFetch ?? true);
     autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
   };
@@ -263,6 +267,7 @@ export function useSettings(
     },
     { id: "fileTree", label: "File tree", value: fileTree.value ? "on" : "off" },
     { id: "commandLog", label: "Command log", value: commandLog.value ? "on" : "off" },
+    { id: "commitGraph", label: "Commit graph", value: commitGraph.value ? "on" : "off" },
     { id: "autoFetch", label: "Auto fetch", value: autoFetch.value ? "on" : "off" },
   ];
 
@@ -333,6 +338,10 @@ export function useSettings(
       const next = !commandLog.ref.current;
       commandLog.set(next);
       void saveConfig({ commandLog: next }).catch(onSaveError);
+    } else if (row.id === "commitGraph") {
+      const next = !commitGraph.ref.current;
+      commitGraph.set(next);
+      void saveConfig({ commitGraph: next }).catch(onSaveError);
     } else if (row.id === "autoFetch") {
       const next = !autoFetch.ref.current;
       autoFetch.set(next);
@@ -361,6 +370,7 @@ export function useSettings(
     fileTree,
     toggleFileTree,
     commandLog,
+    commitGraph,
     autoFetch,
     autoFetchInterval,
     optionsRows,
