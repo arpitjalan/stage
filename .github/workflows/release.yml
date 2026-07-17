@@ -34,7 +34,7 @@ jobs:
           bun-version: "1.3.14"
       - run: bun install --frozen-lockfile
       - run: bun run lint
-      - run: bun test --timeout 15000
+      - run: bun test --timeout 30000
       - run: bun run build
       - run: mv dist/stage "dist/stage-${{ matrix.target }}"
       - uses: actions/upload-artifact@v7

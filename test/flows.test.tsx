@@ -780,10 +780,13 @@ describe("custom patch building", () => {
     await harness.press("p", { ctrl: true });
     await harness.waitForText("a.txt");
     await harness.press(" "); // whole file into the patch
-    // Budget bump: this spawns a real diff to build the whole-file patch,
-    // and CI's shared runner under the suite's full load can outrun the
-    // default 60-pass window (seen once in CI, never locally).
-    await harness.waitForText("●", 200); // the async toggle landed (glyph = whole)
+    // A real `git diff` spawn sits on this toggle's critical path (the file's
+    // patch is lazy-loaded on first touch). CI's starved shared runner can
+    // leave it unresolved past the default 60-pass poll window — hence the
+    // generous budget, paired with CI's raised --timeout so the poll has room
+    // to actually be spent before the per-test ceiling. Flaked once in CI at
+    // 200 (passed on rerun); never locally.
+    await harness.waitForText("●", 300); // the async toggle landed (glyph = whole)
     await harness.press("ESCAPE");
     // Await the EXIT observable (the picker footer leaving) before the next
     // key — and the patch SURVIVED: the commits panel indicator stays.
