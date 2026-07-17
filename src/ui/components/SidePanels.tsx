@@ -1,7 +1,15 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
 import type { RebaseStop } from "../../core/repo";
-import type { Branch, Commit, RepoActivity, StashEntry, StatusModel, Tag } from "../../core/types";
+import type {
+  Branch,
+  Commit,
+  RepoActivity,
+  StashEntry,
+  StatusModel,
+  Tag,
+  Worktree,
+} from "../../core/types";
 import { PANEL_DEFS, type FileRow, type ListPanelId, type PanelItems } from "../panels";
 import type { RemoteRow } from "../lib/remoteRows";
 import { getPipeSets, mergeGraphRow, renderGraphRows } from "../lib/commitGraph";
@@ -415,9 +423,23 @@ function ExplorerPanelComponent({
 }
 
 /** [3] Branches — local branches, current first-class like lazygit. */
-function BranchesPanelComponent(props: ListPanelProps<Branch>) {
+function BranchesPanelComponent({
+  worktrees,
+  ...props
+}: ListPanelProps<Branch> & { worktrees: Worktree[] }) {
   const { theme, width } = props;
   const textWidth = Math.max(1, width - 2);
+
+  // Branch name → the OTHER worktree's display name holding it checked out.
+  const heldByWorktree = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const worktree of worktrees) {
+      if (!worktree.isCurrent && worktree.branch !== undefined) {
+        map.set(worktree.branch, worktree.name);
+      }
+    }
+    return map;
+  }, [worktrees]);
 
   const renderBranchRow = useCallback(
     (branch: Branch) => {
@@ -433,10 +455,24 @@ function BranchesPanelComponent(props: ListPanelProps<Branch>) {
       // long, and "(HEAD detached a" truncated mid-word hides the one thing the
       // row exists to say. The date still renders when it happens to fit.
       const nameBudget = branch.detached ? available : Math.max(8, available - 8);
-      const nameWidth = Math.min(measureTextWidth(label), nameBudget);
+      // lazygit's ladder (presentation/branches.go): "(worktree <name>)" when
+      // the worktree name adds information AND fits beside the full branch
+      // name, else the bare "(worktree)".
+      const heldBy = heldByWorktree.get(branch.name);
+      let marker = "";
+      if (heldBy !== undefined) {
+        const full = `(worktree ${heldBy})`;
+        marker =
+          heldBy !== branch.name &&
+          measureTextWidth(label) + GAP_W + measureTextWidth(full) <= nameBudget
+            ? full
+            : "(worktree)";
+      }
+      const markerSection = marker ? measureTextWidth(marker) + GAP_W : 0;
+      const nameWidth = Math.min(measureTextWidth(label), Math.max(4, nameBudget - markerSection));
       const dateWidth = Math.min(
         measureTextWidth(branch.date),
-        Math.max(0, available - nameWidth - GAP_W),
+        Math.max(0, available - nameWidth - markerSection - GAP_W),
       );
       return (
         <text>
@@ -444,6 +480,7 @@ function BranchesPanelComponent(props: ListPanelProps<Branch>) {
           <span fg={branch.isHead ? theme.accent : theme.text}>
             {padText(fitText(label, nameWidth), nameWidth)}
           </span>
+          {marker ? <span fg={theme.muted}>{` ${marker}`}</span> : null}
           {track ? <span fg={theme.modified}>{` ${track}`}</span> : null}
           {dateWidth > 3 ? (
             <span fg={theme.muted}>{` ${fitText(branch.date, dateWidth)}`}</span>
@@ -451,7 +488,7 @@ function BranchesPanelComponent(props: ListPanelProps<Branch>) {
         </text>
       );
     },
-    [textWidth, theme],
+    [textWidth, theme, heldByWorktree],
   );
 
   return <ListPanel id="branches" {...props} renderItem={renderBranchRow} />;

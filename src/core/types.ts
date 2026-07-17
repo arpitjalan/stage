@@ -118,6 +118,29 @@ export interface Remote {
   branches: RemoteBranch[];
 }
 
+/** One entry from `git worktree list --porcelain -z`; bare records excluded. */
+export interface Worktree {
+  /** Absolute path of the worktree's root directory. */
+  path: string;
+  /** Last path segment — the display name (lazygit's Name, un-disambiguated). */
+  name: string;
+  /** HEAD sha; "" for an unborn HEAD. */
+  head: string;
+  /**
+   * Checked-out branch (short name), undefined when detached. A worktree
+   * paused mid-rebase (either backend) or mid-bisect reports detached but
+   * still LOGICALLY holds its branch — recovered from head-name/BISECT_START
+   * so guards keep firing (lazygit's WorktreeLoader does the same).
+   */
+  branch?: string;
+  /** The main worktree (first record; absent entirely for a bare main repo). */
+  isMain: boolean;
+  /** The worktree this stage session is running in. */
+  isCurrent: boolean;
+  /** Directory vanished from disk (deleted without `worktree remove`). */
+  pathMissing: boolean;
+}
+
 export interface Commit {
   hash: string;
   shortHash: string;

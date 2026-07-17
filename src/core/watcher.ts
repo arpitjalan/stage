@@ -16,7 +16,10 @@ const GIT_SIGNAL_FILES = new Set([
   "REVERT_HEAD",
   "BISECT_LOG",
 ]);
-const GIT_SIGNAL_PREFIXES = ["refs/", "rebase-merge/", "rebase-apply/", "logs/refs/"];
+// worktrees/ is where `git worktree add/remove` registers linked worktrees —
+// without it the branches panel's worktree markers (and guards) go stale until
+// an unrelated refresh (review-caught).
+const GIT_SIGNAL_PREFIXES = ["refs/", "rebase-merge/", "rebase-apply/", "logs/refs/", "worktrees/"];
 
 // Directories whose churn should never drive a refresh: they are almost always
 // gitignored, and background builds / installers write into them continuously —

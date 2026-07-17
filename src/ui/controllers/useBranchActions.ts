@@ -1,4 +1,5 @@
 import { logAction } from "../../core/cmdlog";
+import { previousBranchName } from "../../core/worktrees";
 import {
   checkoutBranch,
   checkoutPreviousBranch,
@@ -17,7 +18,7 @@ import {
   stashDropMany,
   stashPop,
 } from "../../core/mutations";
-import type { Branch, RepoActivity, StashEntry, StatusModel } from "../../core/types";
+import type { Branch, RepoActivity, StashEntry, StatusModel, Worktree } from "../../core/types";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /** Branches-panel actions plus remotes (pull/push/fetch). */
@@ -33,6 +34,10 @@ export function useBranchActions(
     activity: () => RepoActivity;
     /** True while a custom patch is being built (blocks history rewrites). */
     patchActive?: () => boolean;
+    /** The OTHER worktree holding this branch checked out, if any — gates
+     *  checkout (incl. `-`), delete, and fast-forward (lazygit's
+     *  CheckedOutByOtherWorktree). Takes a NAME: the `-` path only has one. */
+    otherWorktree?: (branchName: string) => Worktree | undefined;
   },
 ) {
   // Same gate as the commits panel's guardHistory: starting a merge, rebase,
@@ -54,6 +59,15 @@ export function useBranchActions(
   const checkoutSelected = (branch: Branch) => {
     if (branch.isHead) {
       ctx.showNotice(branch.detached ? "already on this detached HEAD" : "already on that branch");
+      return;
+    }
+    // lazygit prompts to SWITCH to that worktree here; until switching exists
+    // (worktrees stage 3) the honest move is a refusal naming the location —
+    // git's own error for this is a raw "fatal: … is already used by worktree".
+    const worktree = deps.otherWorktree?.(branch.name);
+    if (worktree) {
+      // Name only — a long absolute path just truncates into footer noise.
+      ctx.showNotice(`checked out in worktree ${worktree.name}`);
       return;
     }
     void ctx.runAction(`checking out ${branch.name}`, `checked out ${branch.name}`, () =>
@@ -95,6 +109,13 @@ export function useBranchActions(
       );
       return;
     }
+    const worktree = deps.otherWorktree?.(branch.name);
+    if (worktree) {
+      // git refuses this anyway ("used by worktree"); saying it up front
+      // beats surfacing the ✗ after two confirms.
+      ctx.showNotice(`cannot delete — checked out in worktree ${worktree.name}`);
+      return;
+    }
     ctx.confirm("Delete branch?", `Delete ${branch.name} (asks again if unmerged).`, async () => {
       // merge-base --is-ancestor is the locale-independent "is it merged?"
       // signal; never sniff git's translated "not fully merged" prose.
@@ -122,6 +143,15 @@ export function useBranchActions(
   const confirmDeleteRange = async (targets: Branch[]) => {
     if (targets.some((branch) => branch.isHead || branch.detached || branch.unborn)) {
       ctx.showNotice("range includes the checked-out row — shrink the selection");
+      return;
+    }
+    // Same whole-span refusal as the HEAD row: silently skipping a
+    // worktree-held branch would delete a DIFFERENT set than the highlight.
+    const held = targets.find((branch) => deps.otherWorktree?.(branch.name));
+    if (held) {
+      ctx.showNotice(
+        `range includes ${held.name} (checked out in a worktree) — shrink the selection`,
+      );
       return;
     }
     const merged = await Promise.all(
@@ -310,16 +340,27 @@ export function useBranchActions(
     // lazygit's -: like checkoutSelected, no operation guard — git itself
     // refuses a checkout mid-rebase and the error surfaces honestly.
     "branches.previous": () => {
-      let name = "previous branch";
-      void ctx.runAction(
-        "checking out previous branch",
-        "checked out previous branch",
-        async () => {
-          name = await checkoutPreviousBranch(ctx.repo.root);
-        },
-        undefined,
-        () => `checked out ${name}`,
-      );
+      void (async () => {
+        // Pre-resolve @{-1} for the worktree guard (a READ, so no queue slot);
+        // null (no previous / detached previous) falls through to the mutation,
+        // whose own fallback handles those cases.
+        const previous = await previousBranchName(ctx.repo.root);
+        const worktree = previous ? deps.otherWorktree?.(previous) : undefined;
+        if (worktree) {
+          ctx.showNotice(`checked out in worktree ${worktree.name}`);
+          return;
+        }
+        let name = "previous branch";
+        void ctx.runAction(
+          "checking out previous branch",
+          "checked out previous branch",
+          async () => {
+            name = await checkoutPreviousBranch(ctx.repo.root);
+          },
+          undefined,
+          () => `checked out ${name}`,
+        );
+      })();
     },
     // lazygit's branches f: fast-forward WITHOUT checkout. All guards are
     // plumbing-data checks (Branch.track from for-each-ref) — never stderr.
@@ -349,6 +390,14 @@ export function useBranchActions(
       }
       if ((branch.track?.behind ?? 0) === 0) {
         ctx.showNotice(`${branch.name} is already up to date`);
+        return;
+      }
+      // The non-checked-out path runs `fetch refs/heads/…` which git refuses
+      // for a branch checked out ANYWHERE — this retires the recorded batch-#2
+      // delta (we used to key only on isHead and let git's raw error surface).
+      const worktree = deps.otherWorktree?.(branch.name);
+      if (worktree) {
+        ctx.showNotice(`checked out in worktree ${worktree.name} — fast-forward it there`);
         return;
       }
       // upstream:short is "<remote>/<branch>"; remote names cannot contain

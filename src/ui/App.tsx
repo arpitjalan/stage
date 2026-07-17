@@ -34,6 +34,7 @@ import { compileCustomCommands, type CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
 import { loadStashes } from "../core/stash";
+import { loadWorktrees, worktreeForBranch } from "../core/worktrees";
 import { diffIgnoresWhitespace, loadRevStats, setIgnoreWhitespace } from "../core/diffs";
 import { findFixupBase } from "../core/fixup";
 import { loadStatus, sortStatusEntries, statusCounts } from "../core/status";
@@ -48,6 +49,7 @@ import type {
   StatusEntry,
   StatusModel,
   Tag,
+  Worktree,
 } from "../core/types";
 import {
   DEFAULT_AUTO_FETCH_INTERVAL,
@@ -288,6 +290,11 @@ export function App({
   const [activeTabs, setActiveTabs] = useState<Partial<Record<PanelId, PanelId>>>({});
   const [commits, setCommits] = useState<Commit[]>([]);
   const [stashes, setStashes] = useState<StashEntry[]>([]);
+  // State+ref lockstep: handlers (checkout/delete/ff guards) read the ref so a
+  // batched keypress can't act on a stale snapshot; the state drives the
+  // branches-panel worktree markers.
+  const [worktrees, setWorktrees] = useState<Worktree[]>([]);
+  const worktreesRef = useRef<Worktree[]>([]);
   const [repoPaths, setRepoPaths] = useState<string[]>([]);
   const [activity, setActivity] = useState<RepoActivity>("normal");
   const [rebaseStop, setRebaseStop] = useState<RebaseStop | null>(null);
@@ -506,6 +513,7 @@ export function App({
           nextCommits,
           nextStashes,
           nextRepoPaths,
+          nextWorktrees,
         ] = await Promise.all([
           loadStatus(repo.root),
           loadBranches(repo.root),
@@ -514,6 +522,7 @@ export function App({
           loadCommits(repo.root),
           loadStashes(repo.root),
           listRepoFiles(repo.root),
+          loadWorktrees(repo.root),
         ]);
         if (cancelled) {
           return;
@@ -525,6 +534,8 @@ export function App({
         setCommits(nextCommits);
         setStashes(nextStashes);
         setRepoPaths(nextRepoPaths);
+        worktreesRef.current = nextWorktrees;
+        setWorktrees(nextWorktrees);
         const nextActivity = readRepoActivity(repo.gitDir);
         setActivity(nextActivity);
         setRebaseStop(nextActivity === "rebasing" ? readRebaseStop(repo.gitDir) : null);
@@ -1388,6 +1399,14 @@ export function App({
     runExternal,
   });
 
+  // The worktree (other than this one) holding a branch checked out — read
+  // from the ref so batched keypresses can't act on a stale snapshot. Shared
+  // by every checkout-shaped guard (branches panel, remotes shortcut, `-`).
+  const otherWorktreeFor = useCallback((branchName: string) => {
+    const worktree = worktreeForBranch(branchName, worktreesRef.current);
+    return worktree && !worktree.isCurrent ? worktree : undefined;
+  }, []);
+
   const branchActions = useBranchActions(ctx, {
     selectedBranch: () => selectedBranch,
     selectedRangeBranches: () => rangeItems("branches"),
@@ -1397,6 +1416,7 @@ export function App({
     // Lazy: patchCtl is declared below (hook order keeps its handlers near
     // the other main-slot modes); the guard only reads it at keypress time.
     patchActive: () => patchCtl.isActive(),
+    otherWorktree: otherWorktreeFor,
   });
 
   const stashActions = useStashActions(ctx, {
@@ -1409,6 +1429,7 @@ export function App({
     selectedRow: () => selectedRemoteRow,
     branches: () => branches,
     activity: () => activity,
+    otherWorktree: otherWorktreeFor,
     toggleExpand: toggleRemoteExpand,
   });
 
@@ -3165,6 +3186,7 @@ export function App({
                     filterEditing={filterEditing === "branches"}
                     range={rangeOf("branches")}
                     onFilterInput={filterInputHandlers.branches}
+                    worktrees={worktrees}
                     theme={theme}
                     width={sidebarWidth}
                     onFocus={panelCallbacks.branches.onFocus}

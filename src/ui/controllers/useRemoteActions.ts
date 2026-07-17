@@ -10,7 +10,7 @@ import {
   renameRemote,
   setRemoteUrl,
 } from "../../core/mutations";
-import type { Branch, RepoActivity } from "../../core/types";
+import type { Branch, RepoActivity, Worktree } from "../../core/types";
 import { remoteBranchFullName, type RemoteRow } from "../lib/remoteRows";
 import type { BindingHandlers, ControllerContext } from "./context";
 
@@ -24,6 +24,10 @@ export function useRemoteActions(
     /** Local branches — the checkout shortcut and name-collision guard. */
     branches: () => Branch[];
     activity: () => RepoActivity;
+    /** The OTHER worktree holding a local branch, if any — the checkout
+     *  shortcut below lands on a LOCAL branch and needs the same guard as
+     *  the branches panel. */
+    otherWorktree?: (branchName: string) => Worktree | undefined;
     toggleExpand: (remoteName: string) => void;
   },
 ) {
@@ -49,6 +53,13 @@ export function useRemoteActions(
       !branch.name.startsWith("-") &&
       deps.branches().some((local) => !local.detached && local.name === branch.name)
     ) {
+      // The shortcut lands on the LOCAL branch, so the worktree guard applies
+      // exactly as in the branches panel (review-caught bypass).
+      const worktree = deps.otherWorktree?.(branch.name);
+      if (worktree) {
+        ctx.showNotice(`checked out in worktree ${worktree.name}`);
+        return;
+      }
       void ctx.runAction(`checking out ${branch.name}`, `checked out ${branch.name}`, () =>
         checkoutBranch(ctx.repo.root, branch.name),
       );

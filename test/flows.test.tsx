@@ -2070,3 +2070,138 @@ describe("commit graph", () => {
     expect(frame).not.toContain("○");
   });
 });
+
+describe("worktree awareness", () => {
+  /** main + branch "held" checked out in a linked worktree named wt. */
+  const seedWorktreeRepo = (repo: ReturnType<typeof createFixtureRepo>) => {
+    seedBasicRepo(repo);
+    repo.git("branch held");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-wtflow-"));
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      disposeRepo();
+    };
+    repo.git(`worktree add -q ${JSON.stringify(path.join(dir, "wt"))} held`);
+  };
+
+  test("the branches row marks a worktree-held branch; checkout and delete refuse", async () => {
+    const repo = createFixtureRepo();
+    seedWorktreeRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("(worktree wt)"); // the marker itself
+
+    await harness.press("3");
+    await harness.press("/");
+    await harness.type("held");
+    await harness.press("RETURN");
+    await harness.press(" ");
+    await harness.waitForText("checked out in worktree wt");
+    expect(repo.git("branch --show-current").trim()).toBe("main"); // stayed put
+
+    await harness.press("d");
+    await harness.waitForText("cannot delete — checked out in worktree wt");
+    expect(repo.git("branch --list held").trim()).not.toBe(""); // still exists
+  });
+
+  test("an externally added worktree is noticed by the watcher (no keypress)", async () => {
+    // Pins the worktrees/ signal prefix (watcher.ts): guards and markers must
+    // not go stale when `git worktree add` runs outside stage.
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch held");
+    harness = await launchApp(repo);
+    await harness.waitForText("held");
+    expect(harness.screen()).not.toContain("(worktree");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-wtwatch-"));
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      disposeRepo();
+    };
+    repo.git(`worktree add -q ${JSON.stringify(path.join(dir, "wt"))} held`);
+    await harness.waitForText("(worktree wt)", 200); // watcher-driven, debounced
+  });
+
+  test("non-held branches keep working normally while worktrees exist", async () => {
+    // The positive direction: an over-eager guard (broken isCurrent compare,
+    // wrong branch match) must not refuse legitimate checkouts or paint
+    // markers on free rows.
+    const repo = createFixtureRepo();
+    seedWorktreeRepo(repo);
+    repo.git("branch free");
+    harness = await launchApp(repo);
+    const frame = await harness.waitForText("(worktree wt)");
+    // Exactly one marker: held's row, never main's or free's.
+    expect(frame.split("(worktree").length - 1).toBe(1);
+
+    await harness.press("3");
+    await harness.press("/");
+    await harness.type("free");
+    await harness.press("RETURN");
+    await harness.press(" ");
+    await harness.waitForText("checked out free");
+    expect(repo.git("branch --show-current").trim()).toBe("free");
+  });
+
+  test("a range delete spanning a worktree-held branch refuses the whole span", async () => {
+    const repo = createFixtureRepo();
+    seedWorktreeRepo(repo);
+    repo.git("branch z-plain");
+    repo.git("branch -m held z-held"); // shared prefix for the filter
+    harness = await launchApp(repo);
+    await harness.waitForText("(worktree wt)");
+
+    await harness.press("3");
+    await harness.press("/");
+    await harness.type("z-");
+    await harness.press("RETURN");
+    await harness.press("<");
+    await harness.press("v");
+    await harness.press(">");
+    await harness.waitForText("2 selected");
+    await harness.press("d");
+    await harness.waitForText("checked out in a worktree) — shrink the selection");
+    expect(repo.git("branch --list z-held").trim()).not.toBe("");
+    expect(repo.git("branch --list z-plain").trim()).not.toBe("");
+  });
+
+  test("f refuses to fast-forward a branch checked out in another worktree", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "feat.txt", "f\n", "feature work");
+    repo.git("push -q -u origin feature");
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "stage-wtff-other-"));
+    const wtDir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-wtff-wt-"));
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(other, { recursive: true, force: true });
+      fs.rmSync(wtDir, { recursive: true, force: true });
+      disposeRepo();
+    };
+    execSync(`git clone -q ${JSON.stringify(origin)} ${JSON.stringify(other)}`);
+    execSync(
+      "git config user.email t@t && git config user.name t && git checkout -q feature && echo more >> feat.txt && git commit -qam remote-advance && git push -q",
+      { cwd: other, shell: "/bin/sh" },
+    );
+    repo.git("checkout -q main");
+    repo.git("fetch -q origin");
+    // feature is behind 1 AND checked out in a linked worktree.
+    repo.git(`worktree add -q ${JSON.stringify(path.join(wtDir, "wt"))} feature`);
+    const before = repo.git("rev-parse feature").trim();
+    harness = await launchApp(repo);
+    await harness.waitForText("↓1"); // track glyph, not subject (recorded lesson)
+
+    await harness.press("3");
+    await harness.press("/");
+    await harness.type("feature");
+    await harness.press("RETURN");
+    await harness.press("f");
+    await harness.waitForText("checked out in worktree wt — fast-forward it there");
+    expect(repo.git("rev-parse feature").trim()).toBe(before); // NOT moved
+  });
+});
