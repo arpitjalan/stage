@@ -48,7 +48,9 @@ export type FileTreeRow<T extends TreeItem> =
        * stale prefix can resurrect the fold later.
        */
       chain: string[];
-      /** ALL descendant items, in input order — visible or folded away. */
+      /** ALL descendant items, in input order — visible or folded away.
+       *  The builder's own accumulation array (not a copy): read-only for
+       *  consumers, safe because each node emits at most one row. */
       items: T[];
       stats: TreeRowStats;
     };
@@ -57,22 +59,10 @@ interface DirNode<T extends TreeItem> {
   name: string;
   dirs: Map<string, DirNode<T>>;
   files: { name: string; item: T }[];
-}
-
-function sumStats<T extends TreeItem>(
-  items: readonly T[],
-  statsOf?: (item: T) => TreeRowStats | undefined,
-): TreeRowStats {
-  let additions = 0;
-  let deletions = 0;
-  if (statsOf) {
-    for (const item of items) {
-      const stats = statsOf(item);
-      additions += stats?.additions ?? 0;
-      deletions += stats?.deletions ?? 0;
-    }
-  }
-  return { additions, deletions };
+  /** ALL items below this node, appended at insertion — input order holds by
+   *  construction (items are visited in input order). */
+  descendants: T[];
+  stats: TreeRowStats;
 }
 
 /**
@@ -103,17 +93,31 @@ export function buildFileTreeRows<T extends TreeItem>(
     extraDirs?: ReadonlySet<string>;
   },
 ): FileTreeRow<T>[] {
-  const root: DirNode<T> = { name: "", dirs: new Map(), files: [] };
+  const makeNode = (name: string): DirNode<T> => ({
+    name,
+    dirs: new Map(),
+    files: [],
+    descendants: [],
+    stats: { additions: 0, deletions: 0 },
+  });
+  const root = makeNode("");
+  // Single pass: each item lands on every ancestor's descendants/stats during
+  // insertion — O(n·depth), replacing a per-dir-row scan of the whole item
+  // list that turned quadratic on big trees (the explorer's full listing).
   for (const item of items) {
     const segments = item.path.split("/");
+    const stats = options.statsOf?.(item);
     let node = root;
     for (const segment of segments.slice(0, -1)) {
       let child = node.dirs.get(segment);
       if (!child) {
-        child = { name: segment, dirs: new Map(), files: [] };
+        child = makeNode(segment);
         node.dirs.set(segment, child);
       }
       node = child;
+      node.descendants.push(item);
+      node.stats.additions += stats?.additions ?? 0;
+      node.stats.deletions += stats?.deletions ?? 0;
     }
     node.files.push({ name: segments[segments.length - 1]!, item });
   }
@@ -122,7 +126,7 @@ export function buildFileTreeRows<T extends TreeItem>(
     for (const segment of dirPath.split("/")) {
       let child = node.dirs.get(segment);
       if (!child) {
-        child = { name: segment, dirs: new Map(), files: [] };
+        child = makeNode(segment);
         node.dirs.set(segment, child);
       }
       node = child;
@@ -155,9 +159,6 @@ export function buildFileTreeRows<T extends TreeItem>(
         path = nextPath;
         chain.push(path);
       }
-      // Prefix-filter the ORIGINAL list: descendant items in stable input
-      // order, independent of tree traversal (status entries are few).
-      const descendants = items.filter((item) => item.path.startsWith(`${path}/`));
       const collapsed = options.expandedDirs
         ? !chain.some((prefix) => options.expandedDirs!.has(prefix))
         : chain.some((prefix) => options.collapsedDirs?.has(prefix) ?? false);
@@ -172,8 +173,11 @@ export function buildFileTreeRows<T extends TreeItem>(
         // are ignored".
         ignored: options.extraDirs?.has(path) || undefined,
         chain,
-        items: descendants,
-        stats: sumStats(descendants, options.statsOf),
+        // The deepest chain node's accumulation IS the compressed row's
+        // descendant set (every prefix dir has exactly the same items — the
+        // chain admits no siblings or own files).
+        items: dir.descendants,
+        stats: dir.stats,
       });
       if (!collapsed) {
         emit(dir, path, depth + 1);

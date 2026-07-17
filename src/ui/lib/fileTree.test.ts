@@ -153,6 +153,77 @@ describe("buildFileTreeRows expandedDirs (default-collapsed) mode", () => {
   });
 });
 
+describe("single-pass descendants match the prefix-filter spec (scale-pass equivalence)", () => {
+  // The old algorithm's definition of a dir row's payload, kept as the oracle:
+  // items = ORIGINAL-list prefix filter (stable input order), stats = the sum
+  // over that filter. The accumulator rewrite must be byte-identical to it.
+  const oracleItems = (all: readonly { path: string }[], dirPath: string) =>
+    all.filter((entry) => entry.path.startsWith(`${dirPath}/`));
+
+  // mulberry32 — deterministic, so a failure names its seed.
+  const rng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  for (const seed of [1, 2, 3, 4, 5]) {
+    test(`seed ${seed}: random tree, random folds, random grafts`, () => {
+      const random = rng(seed);
+      const pick = <V>(list: V[]) => list[Math.floor(random() * list.length)]!;
+      const segments = ["src", "ui", "core", "a", "b", "deep", "src2", "x.ts", "mod"];
+      const seen = new Set<string>();
+      const items: { path: string }[] = [];
+      for (let index = 0; index < 120; index += 1) {
+        const depth = 1 + Math.floor(random() * 4);
+        const path = Array.from({ length: depth }, () => pick(segments)).join("/");
+        if (!seen.has(path)) {
+          seen.add(path);
+          items.push({ path });
+        }
+      }
+      const dirPool = [...new Set(items.flatMap((entry) => ancestors(entry.path)))];
+      const someDirs = () => new Set(dirPool.filter(() => random() < 0.3));
+      const statsOf = (entry: { path: string }) =>
+        entry.path.length % 3 === 0
+          ? { additions: entry.path.length, deletions: entry.path.charCodeAt(0) }
+          : undefined;
+
+      const variants = [
+        { collapsedDirs: someDirs(), statsOf },
+        { expandedDirs: someDirs(), statsOf },
+        { expandedDirs: someDirs(), extraDirs: someDirs(), statsOf },
+      ];
+      for (const options of variants) {
+        for (const row of buildFileTreeRows(items, options)) {
+          if (row.kind !== "dir") {
+            continue;
+          }
+          const expected = oracleItems(items, row.path);
+          expect(row.items).toEqual(expected);
+          expect(row.stats).toEqual(
+            expected.reduce(
+              (sum, entry) => {
+                const stats = statsOf(entry);
+                sum.additions += stats?.additions ?? 0;
+                sum.deletions += stats?.deletions ?? 0;
+                return sum;
+              },
+              { additions: 0, deletions: 0 },
+            ),
+          );
+        }
+      }
+    });
+  }
+
+  function ancestors(path: string): string[] {
+    const parts = path.split("/");
+    return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
+  }
+});
+
 describe("flatFileRows", () => {
   test("one depth-0 row per item, full path as label, input order", () => {
     const rows = flatFileRows([item("src/b.ts"), item("a.txt")]);
