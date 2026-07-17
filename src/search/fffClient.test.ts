@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { execSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  destroySearchClients,
+  getSearchClient,
+  activeSearchClient,
+  MAX_SEARCH_QUERY_LENGTH,
+} from "./fffClient";
+
+let root: string;
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-fff-test-"));
+  execSync("git init -q", { cwd: root });
+  fs.mkdirSync(path.join(root, "src"));
+  fs.writeFileSync(path.join(root, "src", "watcher.ts"), "export const w = 1;\n");
+  fs.writeFileSync(path.join(root, "src", "mutations.ts"), "export const m = 1;\n");
+  fs.writeFileSync(path.join(root, "README.md"), "# fixture\n");
+  execSync("git add -A && git commit -qm init", { cwd: root });
+});
+
+afterEach(() => {
+  destroySearchClients();
+  delete process.env["STAGE_NO_FFF"];
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("fffClient", () => {
+  // CI runners are inside fff's prebuilt matrix; a null client here means the
+  // dylib resolution broke, which IS the failure this suite must catch.
+  test("client comes up and typo-tolerant search finds the file", async () => {
+    const client = getSearchClient(root);
+    expect(client).not.toBeNull();
+    await client!.scanned;
+    const typod = client!.searchFiles("wathcer", 10);
+    if (!typod.ok) throw new Error(typod.error);
+    expect(typod.hits.map((hit) => hit.path)).toContain("src/watcher.ts");
+  });
+
+  // THE load-bearing test (spike-probed): a needle ≥5460 chars panics in the
+  // native matcher and aborts the process across the FFI boundary — nothing
+  // can catch it, so the cap must refuse BEFORE FFI. If the cap regresses,
+  // this test doesn't fail — the whole test PROCESS dies, unmissably.
+  test("over-cap queries are refused before the FFI boundary", async () => {
+    const client = getSearchClient(root)!;
+    await client.scanned;
+    for (const length of [MAX_SEARCH_QUERY_LENGTH + 1, 5460, 100_000]) {
+      const refused = client.searchFiles("a".repeat(length), 10);
+      expect(refused.ok).toBe(false);
+      if (!refused.ok) {
+        expect(refused.error).toBe("query too long");
+      }
+    }
+    // At-cap passes through and the process is still here to assert it.
+    expect(client.searchFiles("a".repeat(MAX_SEARCH_QUERY_LENGTH), 10).ok).toBe(true);
+    // The native limit is 5459 BYTES while the cap counts UTF-16 units
+    // (review-probed): the worst legal query is 1024 three-byte chars =
+    // 3072 bytes. It must survive — this pins the byte margin, not just
+    // the ASCII case where units == bytes.
+    expect(client.searchFiles("中".repeat(MAX_SEARCH_QUERY_LENGTH), 10).ok).toBe(true);
+  });
+
+  test("blank queries short-circuit to empty, no FFI call", async () => {
+    const client = getSearchClient(root)!;
+    for (const query of ["", "   "]) {
+      const outcome = client.searchFiles(query, 10);
+      expect(outcome.ok && outcome.hits).toEqual([]);
+    }
+  });
+
+  test("freshness round-trip: reindex makes a new file searchable", async () => {
+    const client = getSearchClient(root)!;
+    await client.scanned;
+    fs.writeFileSync(path.join(root, "src", "freshly-added.ts"), "x\n");
+    client.reindex();
+    await client.scanned; // first scan's promise; the reindex completes fast —
+    // poll briefly for the rescan to land (reindex exposes no promise).
+    const deadline = Date.now() + 5_000;
+    let found = false;
+    while (!found && Date.now() < deadline) {
+      const outcome = client.searchFiles("freshly-added", 10);
+      found = outcome.ok && outcome.hits.some((hit) => hit.path === "src/freshly-added.ts");
+      if (!found) {
+        await Bun.sleep(50);
+      }
+    }
+    expect(found).toBe(true);
+  });
+
+  test("STAGE_NO_FFF=1 degrades to null (the escape hatch and the CI degrade path)", () => {
+    const live = getSearchClient(root);
+    expect(live).not.toBeNull();
+    process.env["STAGE_NO_FFF"] = "1";
+    expect(getSearchClient(root)).toBeNull();
+    // Flipping the hatch mid-session silences the ALREADY-created client too
+    // (review-caught): the reindex path peeks, and must see nothing.
+    expect(activeSearchClient(root)).toBeNull();
+  });
+
+  test("lazy lifecycle: no client until asked; destroy forgets the root", () => {
+    expect(activeSearchClient(root)).toBeNull(); // nothing created yet
+    const client = getSearchClient(root);
+    expect(activeSearchClient(root)).toBe(client);
+    destroySearchClients(root);
+    expect(activeSearchClient(root)).toBeNull();
+    // Re-request creates a fresh client rather than resurrecting the old one.
+    const fresh = getSearchClient(root);
+    expect(fresh).not.toBeNull();
+    expect(fresh).not.toBe(client);
+  });
+
+  test("searches during an active scan return cleanly (partial is fine)", () => {
+    const client = getSearchClient(root)!;
+    const outcome = client.searchFiles("watcher", 10); // no scanned await
+    expect(outcome.ok).toBe(true);
+  });
+
+  test("a destroyed client's search is a refusal, not a crash", async () => {
+    const client = getSearchClient(root)!;
+    await client.scanned;
+    destroySearchClients(root);
+    const outcome = client.searchFiles("watcher", 10);
+    expect(outcome.ok).toBe(false);
+  });
+});

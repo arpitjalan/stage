@@ -90,6 +90,16 @@ Three layers; the boundary rules matter more than the file list:
   delegate to the vendored renderer's implementations (single source of width
   and color truth); `src/lib` adds stage's single-line policy (tab expansion)
   on top. Dependency direction is `src/lib → src/hunkdiff`, never the reverse.
+- **`src/search`** — the fff boundary (`@ff-labs/fff-bun`, Rust engine via
+  bun:ffi; powers the file palette, later live grep). fff is a SEARCH ENGINE
+  only: its watcher stays off (App's watcher calls `reindex` on the refresh
+  debounce), its libgit2 git status is never read — git truth stays in
+  `src/core`. `src/ui` may import it; it imports nothing of ours except
+  `src/lib`. Availability is a value: missing dylib / unsupported platform /
+  `STAGE_NO_FFF=1` → null clients, features degrade, boot never depends on
+  it. **Queries are hard-capped at 1024 chars before FFI** — a ≥5460-char
+  needle panics in the native matcher and a Rust panic aborts across the FFI
+  boundary, killing the process uncatchably (probed; see fffClient.ts).
 
 ## Invariants that span files
 
@@ -137,8 +147,9 @@ Three layers; the boundary rules matter more than the file list:
 
 ## Conventions
 
-- **Dependencies are deliberately few** (bun + five runtime packages). Don't add
-  one — devDependencies included — without asking first.
+- **Dependencies are deliberately few** (bun + five runtime packages;
+  `@ff-labs/fff-bun` is pinned EXACT — 0.x native FFI). Don't add one —
+  devDependencies included — without asking first.
 - **A new feature is a fixed shape**: a function in the owning controller, a
   `KEY_BINDINGS` row, a `bindingHandlers` entry, and a TUI test. The footer and
   help modal update themselves from the table; never hand-write hint text.

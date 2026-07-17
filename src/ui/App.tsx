@@ -64,6 +64,7 @@ import {
 } from "../core/config";
 import { configFileIsParseable, openConfigInEditor } from "./lib/configEditor";
 import { watchRepo } from "../core/watcher";
+import { activeSearchClient, destroySearchClients } from "../search/fffClient";
 import { clampIndex } from "../lib/list";
 import { copyToClipboard } from "./lib/clipboard";
 import type { PatchRow } from "./lib/patchLayout";
@@ -627,6 +628,18 @@ export function App({
       onIgnoredPaths,
     );
   }, [repo.root, repo.gitDir, repo.commonDir, bumpRefresh, onIgnoredPaths]);
+  // The search engine's freshness rides the SAME debounced signal as the data
+  // loaders (fff's own watcher stays off — the one-watcher rule): reindex is
+  // a no-op until a search feature has lazily created the client. The ignored
+  // channel needs no hook — fff's walker excludes gitignored paths, matching
+  // the palette's scope. Cleanup tears the client down on repo switch (the
+  // Session remount) so a stale index never answers for the next repo.
+  useEffect(() => {
+    activeSearchClient(repo.root)?.reindex();
+  }, [repo.root, refreshToken]);
+  useEffect(() => {
+    return () => destroySearchClients(repo.root);
+  }, [repo.root]);
   // The ignored channel's own refresh: re-list the layer (the children walk
   // cascades off the listing state); never the full seven-load batch.
   useEffect(() => {

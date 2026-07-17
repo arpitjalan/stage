@@ -17,6 +17,7 @@
     "prepare": "husky"
   },
   "dependencies": {
+    "@ff-labs/fff-bun": "0.10.0",
     "@opentui/core": "^0.4.2",
     "@opentui/react": "^0.4.2",
     "@pierre/diffs": "^1.2.12",
