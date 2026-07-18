@@ -285,6 +285,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
   return {
     conflict: [
       { id: "op.continue", keys: [sh("c")], label: "continue" },
+      // `s` shadows files.stash/commits.squash only while an operation is
+      // paused — both are inert then (git refuses to stash unmerged entries),
+      // the same trade C/x already make.
+      { id: "op.skip", keys: [ch("s")], label: "skip" },
       { id: "op.abort", keys: [ch("x")], label: "abort" },
     ],
 

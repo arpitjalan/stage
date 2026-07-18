@@ -426,17 +426,31 @@ export function rewriteWorktreeFile(
   });
 }
 
-// The one place that knows which git command aborts or continues each paused
-// operation: merge concludes by committing (there is no `merge --continue`
-// equivalent here) and bisect has no conflict-continue at all.
+// The one place that knows which git command aborts, continues, or skips each
+// paused operation: merge concludes by committing (there is no `merge
+// --continue` equivalent here) and bisect has no conflict-continue at all.
+// Skip exists only where git ships `--skip` — a merge folds ALL sides into one
+// commit, so there is nothing to skip past.
 const ACTIVITY_COMMANDS: Record<
   Exclude<RepoActivity, "normal">,
-  { abort: string[]; continue?: string[] }
+  { abort: string[]; continue?: string[]; skip?: string[] }
 > = {
   merging: { abort: ["merge", "--abort"], continue: ["commit", "--no-edit"] },
-  rebasing: { abort: ["rebase", "--abort"], continue: ["rebase", "--continue"] },
-  "cherry-picking": { abort: ["cherry-pick", "--abort"], continue: ["cherry-pick", "--continue"] },
-  reverting: { abort: ["revert", "--abort"], continue: ["revert", "--continue"] },
+  rebasing: {
+    abort: ["rebase", "--abort"],
+    continue: ["rebase", "--continue"],
+    skip: ["rebase", "--skip"],
+  },
+  "cherry-picking": {
+    abort: ["cherry-pick", "--abort"],
+    continue: ["cherry-pick", "--continue"],
+    skip: ["cherry-pick", "--skip"],
+  },
+  reverting: {
+    abort: ["revert", "--abort"],
+    continue: ["revert", "--continue"],
+    skip: ["revert", "--skip"],
+  },
   bisecting: { abort: ["bisect", "reset"] },
 };
 
@@ -665,6 +679,26 @@ export function canContinueOperation(activity: RepoActivity) {
  */
 export function continueOperation(root: string, activity: RepoActivity) {
   const args = activity === "normal" ? undefined : ACTIVITY_COMMANDS[activity].continue;
+  if (!args) {
+    return Promise.resolve(null);
+  }
+  return enqueue(() => runGit(args, { cwd: root, env: { GIT_EDITOR: "true" } }));
+}
+
+/** Whether pressing "skip" is meaningful for this activity. */
+export function canSkipOperation(activity: RepoActivity) {
+  return activity !== "normal" && ACTIVITY_COMMANDS[activity].skip !== undefined;
+}
+
+/**
+ * Drop the commit the operation is paused on and continue with the rest.
+ * The only way out when a commit goes empty mid-rebase (continue refuses,
+ * abort throws the whole rebase away). GIT_EDITOR=true for the same reason
+ * as continueOperation: replaying the REMAINING commits can prompt for a
+ * message (squash todos), and the TUI can't show an editor.
+ */
+export function skipOperation(root: string, activity: RepoActivity) {
+  const args = activity === "normal" ? undefined : ACTIVITY_COMMANDS[activity].skip;
   if (!args) {
     return Promise.resolve(null);
   }

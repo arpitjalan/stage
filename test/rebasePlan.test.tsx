@@ -112,6 +112,26 @@ describe("rebase plan editor", () => {
     expect(combined).toContain("commit gamma");
   });
 
+  test("s at an edit stop refuses instead of resetting the amend away", async () => {
+    const repo = await openPlanFromAlpha();
+    await harness!.press("j"); // cursor 0 = gamma → beta
+    await harness!.press("e"); // tag beta as edit
+    await harness!.waitForText("stops to amend");
+    await harness!.press("RETURN");
+    await harness!.waitForText("Execute rebase plan?");
+    await harness!.press("y");
+    await harness!.waitForText("EDITING");
+
+    // Uncommitted work `rebase --skip` would reset --hard away.
+    fs.writeFileSync(path.join(repo.root, "wip.txt"), "wip\n");
+    repo.git("add wip.txt");
+
+    await harness!.press("s");
+    await harness!.waitForText("stopped to edit, not a conflict");
+    // No confirm modal opened; the staged work survived.
+    expect(repo.git("status --porcelain")).toContain("A  wip.txt");
+  });
+
   test("edit stops the rebase at the commit; amend + C completes it", async () => {
     const repo = await openPlanFromAlpha();
     await harness!.press("j"); // cursor 0 = gamma → beta

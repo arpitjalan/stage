@@ -124,6 +124,95 @@ describe("conflict continue", () => {
   });
 });
 
+describe("conflict skip", () => {
+  test("s skips the conflicting commit and completes the rebase", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "f.txt", "a\n", "base f");
+    seedCommit(repo, "f.txt", "b\n", "mid f");
+    seedCommit(repo, "f.txt", "c\n", "top f");
+    harness = await launchApp(repo);
+    await harness.waitForText("top f");
+
+    await harness.press("4");
+    await harness.press("<");
+    await harness.press("j"); // top f → mid f
+    await harness.press("d"); // dropping "mid f" makes "top f" conflict on replay
+    await harness.waitForText("Drop commit?");
+    await harness.press("y");
+    await harness.waitForText("conflict — resolve files");
+    await harness.waitForText("REBASING");
+
+    await harness.press("s");
+    await harness.waitForText("Skip this commit?");
+    await harness.press("y");
+    await harness.waitForText("commit skipped");
+    await harness.waitForGone("REBASING");
+    // Both the dropped and the skipped commit are gone; the tree is back at base.
+    const log = repo.git("log --format=%s");
+    expect(log).not.toContain("mid f");
+    expect(log).not.toContain("top f");
+    expect(fs.readFileSync(path.join(repo.root, "f.txt"), "utf8")).toBe("a\n");
+  });
+
+  test("skip that lands on the next conflict re-arms conflict mode", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "f.txt", "a\n", "base f");
+    seedCommit(repo, "f.txt", "b\n", "mid f");
+    seedCommit(repo, "f.txt", "c\n", "top f");
+    seedCommit(repo, "f.txt", "d\n", "top2 f");
+    harness = await launchApp(repo);
+    await harness.waitForText("top2 f");
+
+    await harness.press("4");
+    await harness.press("<");
+    await harness.press("j");
+    await harness.press("j"); // top2 f → top f → mid f
+    await harness.press("d"); // dropping "mid f": every later replay conflicts
+    await harness.waitForText("Drop commit?");
+    await harness.press("y");
+    await harness.waitForText("conflict — resolve files");
+    // The banner rides the same state that arms the conflict key context —
+    // pressing s on the notice alone can race the refresh.
+    await harness.waitForText("REBASING");
+
+    // Skipping "top f" throws again on "top2 f": the interceptor must re-arm
+    // conflict mode instead of reporting success.
+    await harness.press("s");
+    await harness.waitForText("Skip this commit?");
+    await harness.press("y");
+    await harness.waitForGone("Skip this commit?");
+    await harness.waitForText("conflict — resolve files");
+    await harness.waitForText("REBASING");
+    expect(fs.existsSync(path.join(repo.root, ".git", "rebase-merge"))).toBe(true);
+
+    await harness.press("s");
+    await harness.waitForText("Skip this commit?");
+    await harness.press("y");
+    await harness.waitForText("commit skipped");
+    await harness.waitForGone("REBASING");
+    const log = repo.git("log --format=%s");
+    expect(log).toContain("base f");
+    expect(log).not.toContain("mid f");
+    expect(log).not.toContain("top f");
+    expect(log).not.toContain("top2 f");
+    expect(fs.readFileSync(path.join(repo.root, "f.txt"), "utf8")).toBe("a\n");
+  });
+
+  test("a merge conflict has no skip step", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("MERGING");
+
+    await harness.press("s");
+    await harness.waitForText("merging has no skip step");
+    expect(fs.existsSync(path.join(repo.root, ".git", "MERGE_HEAD"))).toBe(true);
+  });
+});
+
 describe("history edits that conflict", () => {
   test("a conflicting amend shows the fixup-aware notice; abort keeps the fixup commit", async () => {
     const repo = createFixtureRepo();

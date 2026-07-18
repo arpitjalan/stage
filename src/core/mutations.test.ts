@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   addToIgnoreFile,
+  canSkipOperation,
   checkoutPreviousBranch,
   checkoutTag,
   commit as commitMutation,
@@ -17,6 +18,7 @@ import {
   isPushRejection,
   push,
   pushTag,
+  skipOperation,
   stashPushMode,
 } from "./mutations";
 
@@ -413,4 +415,41 @@ test("staged-only REFUSES a partially staged file (git would mint an orphan stas
   // The refusal ran BEFORE git: no orphan entry, index untouched.
   expect(git("stash list").trim()).toBe("");
   expect(git("diff --cached --name-only")).toContain("f.txt");
+});
+
+describe("skip during a paused operation", () => {
+  test("canSkipOperation matches git's --skip surface (no merge, no bisect)", () => {
+    expect(canSkipOperation("rebasing")).toBe(true);
+    expect(canSkipOperation("cherry-picking")).toBe(true);
+    expect(canSkipOperation("reverting")).toBe(true);
+    expect(canSkipOperation("merging")).toBe(false);
+    expect(canSkipOperation("bisecting")).toBe(false);
+    expect(canSkipOperation("normal")).toBe(false);
+  });
+
+  test("skipOperation drops a conflicting cherry-pick and clears the marker", async () => {
+    commit("base");
+    git("checkout -q -b side");
+    fs.writeFileSync(path.join(root, "f.txt"), "side\n");
+    git("add -A");
+    git('commit -qm "side edit"');
+    git("checkout -q main");
+    fs.writeFileSync(path.join(root, "f.txt"), "main\n");
+    git("add -A");
+    git('commit -qm "main edit"');
+
+    expect(() => git("cherry-pick side")).toThrow();
+    expect(fs.existsSync(path.join(root, ".git", "CHERRY_PICK_HEAD"))).toBe(true);
+
+    await skipOperation(root, "cherry-picking");
+    expect(fs.existsSync(path.join(root, ".git", "CHERRY_PICK_HEAD"))).toBe(false);
+    expect(git("log --format=%s")).not.toContain("side edit");
+    expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toBe("main\n");
+  });
+
+  test("skipOperation is a no-op for activities without a skip step", async () => {
+    commit("base");
+    expect(await skipOperation(root, "merging")).toBe(null);
+    expect(await skipOperation(root, "normal")).toBe(null);
+  });
 });

@@ -20,8 +20,10 @@ import { GitError, runGit } from "../core/gitRunner";
 import {
   abortOperation,
   canContinueOperation,
+  canSkipOperation,
   continueOperation,
   drainMutations,
+  skipOperation,
 } from "../core/mutations";
 import type { CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
@@ -1582,6 +1584,33 @@ export function App({
     );
   };
 
+  const skipCurrentOperation = () => {
+    if (activity === "normal") {
+      return;
+    }
+    if (!canSkipOperation(activity)) {
+      showNotice(`${activity} has no skip step`);
+      return;
+    }
+    // At an `edit` stop `rebase --skip` is a reset --hard, not a skip: the
+    // commit is already applied, so git keeps it and silently discards any
+    // amend-in-progress. Skip is a conflict escape only — refuse here.
+    if (activity === "rebasing" && rebaseStop?.editing) {
+      showNotice("stopped to edit, not a conflict — amend, then C to continue");
+      return;
+    }
+    ctx.confirm("Skip this commit?", "Drop the paused commit's changes and continue.", () =>
+      runAction(
+        `skipping ${activity} commit`,
+        "commit skipped",
+        () => skipOperation(repo.root, activity),
+        conflictInterceptor,
+        // Skipping past one stop can park at the next `edit` (exit 0).
+        rebaseStopNotice,
+      ),
+    );
+  };
+
   const abortCurrentOperation = () => {
     if (activity === "normal") {
       return;
@@ -1931,6 +1960,7 @@ export function App({
     },
 
     "op.continue": () => continueCurrentOperation(),
+    "op.skip": () => skipCurrentOperation(),
     "op.abort": () => abortCurrentOperation(),
 
     "log.down": () => moveLogCursor(1),
