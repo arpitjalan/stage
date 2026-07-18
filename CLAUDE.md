@@ -159,8 +159,9 @@ Three layers; the boundary rules matter more than the file list:
 - **Destructive actions go through the confirm modal** (`ctx.confirm`) — no
   mutation that loses work runs on a bare keypress.
 - **Notices are terse and lowercase** ("staged src/app.ts", "conflict — resolve
-  files, then C to continue or x to abort"); errors are the first line of git's
-  message prefixed with "✗".
+  files, then C to continue or x to abort"); errors show git's own fatal:/error:
+  line (falling back to the first line) prefixed with "✗" — a failing
+  pull/fetch front-loads transfer noise before the real failure.
 - **Comments state constraints the code can't express** — which git behavior
   forced a branch, why a flag must be present — never what the next line does.
 - Beyond tests, **verify UI changes with terminal-control** (the

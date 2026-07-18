@@ -51,6 +51,7 @@ import {
   DEFAULT_SIDEBAR_WIDTH,
   DIFF_CONTEXT_MAX,
   type DiffLayoutMode,
+  type PullMode,
 } from "../core/config";
 import { watchRepo } from "../core/watcher";
 import { activeSearchClient, destroySearchClients, getSearchClient } from "../search/fffClient";
@@ -192,6 +193,7 @@ export function App({
   initialCommitGraph = true,
   initialAutoFetch = true,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
+  initialPullMode = "auto",
   initialWorktreeDefaultPath,
   initialServices,
   initialExplorerIgnored = true,
@@ -231,6 +233,8 @@ export function App({
   /** Seconds between background fetches (config-file only; the config-editor
    *  reload applies changes live — it seeds useSettings state). */
   initialAutoFetchInterval?: number;
+  /** How pull integrates upstream work; "auto" defers to git's own config. */
+  initialPullMode?: PullMode;
   /** Default parent dir offered for new worktrees (config-file only). */
   initialWorktreeDefaultPath?: string;
   /** Custom forge hosts for the browser/PR verbs (config-file only). */
@@ -364,9 +368,20 @@ export function App({
   };
 
   const reportError = (error: unknown) => {
+    // A failing pull/fetch front-loads transfer noise ("From <url>…") before
+    // the real failure line — prefer git's own fatal:/error: line over line 1.
+    // Deliberately GLOBAL (every GitError notice): safe because runGit pins
+    // LC_ALL=C, so the prefixes are stable; trade-off accepted for remote:
+    // auth lines, whose fatal: tail still names the URL and status.
+    const gitFailureLine = (text: string) => {
+      const lines = text.split("\n");
+      return (
+        lines.find((line) => line.startsWith("fatal:") || line.startsWith("error:")) ?? lines[0]!
+      );
+    };
     const message =
       error instanceof GitError
-        ? error.message.split("\n")[0]!
+        ? gitFailureLine(error.message)
         : error instanceof Error
           ? error.message
           : String(error);
@@ -426,6 +441,7 @@ export function App({
       commitGraph: initialCommitGraph,
       autoFetch: initialAutoFetch,
       autoFetchInterval: initialAutoFetchInterval,
+      pullMode: initialPullMode,
       worktreeDefaultPath: initialWorktreeDefaultPath,
       services: initialServices,
       explorerIgnored: initialExplorerIgnored,
@@ -1152,6 +1168,7 @@ export function App({
     branches: () => branches,
     remotes: () => remotes,
     services: () => settings.services.ref.current,
+    pullMode: () => settings.pullMode.ref.current,
     runExternal,
     prMap: () => prMap,
   });

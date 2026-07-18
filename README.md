@@ -110,6 +110,9 @@ presets, hand-edited values in between are kept. `diffContext` (0–12, default
 staging editor always uses git's default, since its patches feed `git apply`.
 `scrollSpeed` (1–10, default 2) is how many rows `j`/`k` scrolls the diff pane.
 `confirmOnQuit` gates `q` behind a confirm (ctrl+c always quits immediately).
+`pullMode` sets how `p` integrates upstream work: `"auto"` (default) adds no
+flag, so your own git config decides (`pull.rebase`, `pull.ff`) — set
+`"merge"`, `"rebase"`, or `"ff-only"` to force a mode from stage instead.
 `transparentBackground` stops painting the chrome's neutral surfaces so your
 terminal's own background (and its opacity/blur) shows through — diff row
 tints, selection highlights, and modals stay opaque for readability. `XDG_CONFIG_HOME` is honored for the

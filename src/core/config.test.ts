@@ -190,6 +190,15 @@ describe("config", () => {
     expect((await loadConfig()).diffLayout).toBeUndefined();
   });
 
+  test("pullMode round-trips; invalid values load as undefined (auto)", async () => {
+    await saveConfig({ pullMode: "rebase" });
+    expect((await loadConfig()).pullMode).toBe("rebase");
+    for (const bad of ["fast-forward", true, 1, null]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ pullMode: bad }));
+      expect((await loadConfig()).pullMode).toBeUndefined();
+    }
+  });
+
   test("sidebarWidth round-trips; out-of-bounds and non-numeric values are dropped", async () => {
     await saveConfig({ sidebarWidth: 0.35 });
     expect((await loadConfig()).sidebarWidth).toBe(0.35);

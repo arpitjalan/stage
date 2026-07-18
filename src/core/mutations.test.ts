@@ -16,6 +16,7 @@ import {
   gitignorePattern,
   isBranchMerged,
   isPushRejection,
+  pull,
   push,
   pushTag,
   skipOperation,
@@ -451,5 +452,76 @@ describe("skip during a paused operation", () => {
     commit("base");
     expect(await skipOperation(root, "merging")).toBe(null);
     expect(await skipOperation(root, "normal")).toBe(null);
+  });
+});
+
+describe("pull modes", () => {
+  /** Push main with upstream, then advance the remote from a second clone. */
+  async function publishAndDiverge() {
+    commit("first");
+    await push(root, "main", { hasUpstream: false });
+    const other = path.join(dir, "other");
+    execSync(`git clone -q ${JSON.stringify(remote)} ${JSON.stringify(other)}`);
+    git("config user.email o@o", other);
+    git("config user.name o", other);
+    commit("remote work", other);
+    git("push -q", other);
+  }
+
+  /** A local commit on its OWN file, so merge/rebase pulls stay conflict-free. */
+  function commitLocal() {
+    fs.writeFileSync(path.join(root, "local.txt"), "local\n");
+    git("add -A");
+    git('commit -qm "local work"');
+  }
+
+  test("merge mode resolves divergence with a merge commit", async () => {
+    await publishAndDiverge();
+    commitLocal();
+    // The hardest override claim: --no-rebase must beat pull.rebase=interactive
+    // (and the GIT_SEQUENCE_EDITOR guard must keep the TUI un-hangable).
+    git("config pull.rebase interactive");
+    await pull(root, "merge");
+    expect(git("log --merges --format=%s").trim()).not.toBe("");
+    expect(git("log --format=%s")).toContain("remote work");
+  });
+
+  test("rebase mode replays local work — linear history", async () => {
+    await publishAndDiverge();
+    commitLocal();
+    await pull(root, "rebase");
+    expect(git("log --merges").trim()).toBe("");
+    expect(git("log --format=%s -1")).toContain("local work");
+    expect(git("log --format=%s")).toContain("remote work");
+  });
+
+  test("ff-only refuses divergence and leaves the repo untouched", async () => {
+    await publishAndDiverge();
+    commit("local work");
+    let failure: unknown = null;
+    try {
+      await pull(root, "ff-only");
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(GitError);
+    expect(git("log --format=%s -1")).toContain("local work");
+    expect(fs.existsSync(path.join(root, ".git", "MERGE_HEAD"))).toBe(false);
+  });
+
+  test("ff-only fast-forwards a merely-behind branch", async () => {
+    await publishAndDiverge(); // no local commit: behind, not diverged
+    await pull(root, "ff-only");
+    expect(git("log --format=%s -1")).toContain("remote work");
+    expect(git("log --merges").trim()).toBe("");
+  });
+
+  test("auto adds no flag — git's own pull.rebase decides", async () => {
+    await publishAndDiverge();
+    commitLocal();
+    git("config pull.rebase true");
+    await pull(root);
+    expect(git("log --merges").trim()).toBe("");
+    expect(git("log --format=%s -1")).toContain("local work");
   });
 });

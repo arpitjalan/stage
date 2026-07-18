@@ -28,6 +28,7 @@ console.error = (...args: unknown[]) => {
   originalConsoleError(...args);
 };
 import { clearEntries as clearCmdlogEntries } from "../src/core/cmdlog";
+import type { PullMode } from "../src/core/config";
 import { detectRepo } from "../src/core/repo";
 import { Session } from "../src/ui/Session";
 import type { CompiledCommand } from "../src/ui/customCommands";
@@ -79,6 +80,8 @@ export async function launchApp(
     autoFetch?: boolean;
     /** Seconds between background fetches (config autoFetchInterval). */
     autoFetchInterval?: number;
+    /** How pull integrates upstream work (config pullMode; default auto). */
+    pullMode?: PullMode;
   } = {},
 ): Promise<AppHarness> {
   const initialCwd = process.cwd();
@@ -106,6 +109,7 @@ export async function launchApp(
         initialCommitGraph={options.commitGraph}
         initialAutoFetch={options.autoFetch ?? false}
         initialAutoFetchInterval={options.autoFetchInterval}
+        initialPullMode={options.pullMode}
         onQuit={() => (quit = true)}
       />,
       { width: options.width ?? 120, height: options.height ?? 34 },

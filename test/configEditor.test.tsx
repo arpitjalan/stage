@@ -64,7 +64,7 @@ test("e reloads the edited config: settings, theme, and keybindings apply live",
   installEditor(
     repo.root,
     `cat > "$1" <<'EOF'
-{ "theme": "catppuccin-mocha", "wrap": false, "keys": { "files.stage": "x" } }
+{ "theme": "catppuccin-mocha", "wrap": false, "pullMode": "rebase", "keys": { "files.stage": "x" } }
 EOF`,
   );
   harness = await launchApp(repo, { width: 170 });
@@ -81,6 +81,8 @@ EOF`,
   await harness.press("TAB");
   await harness.waitForText("Wrap lines");
   expect(harness.screen()).toContain("‹ off ›");
+  // A hand-edited pullMode applies live too (applyLoadedConfig resets it).
+  expect(harness.screen()).toContain("‹ rebase ›");
 
   await harness.press("TAB");
   await harness.waitForText("[ keys ]");

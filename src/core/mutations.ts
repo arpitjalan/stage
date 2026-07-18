@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { runLogged } from "./cmdlog";
+import type { PullMode } from "./config";
 import { GitError, runGit, runGitText } from "./gitRunner";
 import {
   isRebaseInProgress,
@@ -935,8 +936,24 @@ export function deleteRemoteTag(root: string, remote: string, name: string) {
   );
 }
 
-export function pull(root: string) {
-  return enqueue(() => runGit(["pull", "--no-edit"], { cwd: root }));
+// "auto" adds no flag so git's own pull.rebase/pull.ff config decides —
+// modern lazygit's stance (it removed git.pull.mode for this).
+const PULL_MODE_ARGS: Record<PullMode, string[]> = {
+  auto: [],
+  merge: ["--no-rebase"],
+  rebase: ["--rebase"],
+  "ff-only": ["--ff-only"],
+};
+
+export function pull(root: string, mode: PullMode = "auto") {
+  return enqueue(() =>
+    runGit(["pull", "--no-edit", ...PULL_MODE_ARGS[mode]], {
+      cwd: root,
+      // A user with pull.rebase=interactive would otherwise hang the TUI on a
+      // todo-list editor it can't show (lazygit ships the same guard).
+      env: { GIT_SEQUENCE_EDITOR: ":" },
+    }),
+  );
 }
 
 /**

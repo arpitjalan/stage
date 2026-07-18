@@ -385,6 +385,31 @@ test("commit graph: the settings row toggles the lanes live and persists", async
   await harness.waitForGone("○");
 });
 
+test("pull mode cycles and persists", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await harness.waitForText("Pull mode");
+  for (let i = 0; i < 12; i += 1) {
+    await harness.press("j"); // down to the Pull mode row (last)
+  }
+  await harness.press("l"); // auto → merge
+  await harness.waitForText("merge");
+  expect(savedConfig().pullMode).toBe("merge");
+
+  await harness.press("l"); // merge → rebase
+  await harness.waitForText("rebase");
+  expect(savedConfig().pullMode).toBe("rebase");
+
+  await harness.press("h"); // back: rebase → merge
+  expect(savedConfig().pullMode).toBe("merge");
+});
+
 // ── theme "auto" (follows the terminal's light/dark mode) ────────────────────
 
 /** Mean painted-background brightness (0..1) across the whole frame: every

@@ -4,6 +4,8 @@ import path from "node:path";
 
 export type DiffLayoutMode = "auto" | "split" | "stack";
 
+export type PullMode = "auto" | "merge" | "rebase" | "ff-only";
+
 /** Where a resolved custom command's output goes. "none" runs it through the
  *  serialized mutation queue and reports via a notice; "terminal" suspends the
  *  TUI and hands over stdio for interactive commands (gh, an editor). */
@@ -89,6 +91,11 @@ export interface StageConfig {
   worktreeDefaultPath?: string;
   /** Show gitignored entries (greyed) in the explorer; default on. */
   explorerIgnored?: boolean;
+  /** How `pull` integrates upstream work: "auto" (default) adds no flag and
+   *  defers to git's own pull.rebase/pull.ff config — modern lazygit's stance
+   *  (it removed git.pull.mode for exactly this reason). The explicit modes
+   *  exist for control from stage without touching git config. */
+  pullMode?: PullMode;
   /** Background `git fetch` on an interval (lazygit's git.autoFetch; default on).
    *  Quiet on failure and constructionally unable to prompt for credentials. */
   autoFetch?: boolean;
@@ -222,6 +229,8 @@ export function configPath() {
 
 export const DIFF_LAYOUTS: readonly DiffLayoutMode[] = ["auto", "split", "stack"];
 
+export const PULL_MODES: readonly PullMode[] = ["auto", "merge", "rebase", "ff-only"];
+
 /** Settings-modal presets; hand-edited values anywhere in the bounds are kept. */
 export const SIDEBAR_WIDTHS: readonly number[] = [0.2, 0.25, 0.3, 0.35, 0.4];
 export const DEFAULT_SIDEBAR_WIDTH = 0.3;
@@ -272,6 +281,9 @@ export async function loadConfig(): Promise<StageConfig> {
     transparentBackground:
       typeof raw.transparentBackground === "boolean" ? raw.transparentBackground : undefined,
     fileTree: typeof raw.fileTree === "boolean" ? raw.fileTree : undefined,
+    pullMode: PULL_MODES.includes(raw.pullMode as PullMode)
+      ? (raw.pullMode as PullMode)
+      : undefined,
     commandLog: typeof raw.commandLog === "boolean" ? raw.commandLog : undefined,
     commitGraph: typeof raw.commitGraph === "boolean" ? raw.commitGraph : undefined,
     worktreeDefaultPath:

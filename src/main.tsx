@@ -177,6 +177,7 @@ async function main() {
       initialCommitGraph={config.commitGraph ?? true}
       initialAutoFetch={config.autoFetch ?? true}
       initialAutoFetchInterval={config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL}
+      initialPullMode={config.pullMode ?? "auto"}
       initialWorktreeDefaultPath={config.worktreeDefaultPath}
       initialServices={config.services}
       initialExplorerIgnored={config.explorerIgnored ?? true}

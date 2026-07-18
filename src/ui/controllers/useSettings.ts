@@ -7,11 +7,13 @@ import {
   DEFAULT_SIDEBAR_WIDTH,
   DIFF_CONTEXT_MAX,
   DIFF_LAYOUTS,
+  PULL_MODES,
   SCROLL_SPEED_MAX,
   SIDEBAR_WIDTHS,
   saveConfig,
   type StageConfig,
   type DiffLayoutMode,
+  type PullMode,
 } from "../../core/config";
 import { allBindingIds, bindingDisplayById } from "../keys";
 import {
@@ -58,7 +60,8 @@ export type SettingsRowId =
   | "commandLog"
   | "commitGraph"
   | "explorerIgnored"
-  | "autoFetch";
+  | "autoFetch"
+  | "pullMode";
 
 export interface SettingsRow {
   id: SettingsRowId;
@@ -115,6 +118,7 @@ export interface InitialSettings {
   explorerIgnored: boolean;
   autoFetch: boolean;
   autoFetchInterval: number;
+  pullMode: PullMode;
   /** Default parent dir for new worktrees (config-file only, no row). */
   worktreeDefaultPath: string | undefined;
   /** Custom forge hosts for the browser/PR verbs (config-file only, no row). */
@@ -171,6 +175,8 @@ export function useSettings(
   // config-editor reload applies it live like every other numeric pref.
   const autoFetch = useSettingState(initial.autoFetch);
   const autoFetchInterval = useSettingState(initial.autoFetchInterval);
+  // Read at pull time via the ref (the handler lives in a controller).
+  const pullMode = useSettingState(initial.pullMode);
   // Config-file only (like the interval): lives here so a config-editor
   // reload applies it live.
   const worktreeDefaultPath = useSettingState(initial.worktreeDefaultPath);
@@ -245,6 +251,7 @@ export function useSettings(
     explorerIgnored.set(config.explorerIgnored ?? true);
     autoFetch.set(config.autoFetch ?? true);
     autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
+    pullMode.set(config.pullMode ?? "auto");
     worktreeDefaultPath.set(config.worktreeDefaultPath);
     services.set(config.services);
   };
@@ -287,6 +294,7 @@ export function useSettings(
     // truncates past 13 cells — flow-caught.
     { id: "explorerIgnored", label: "Ignored files", value: explorerIgnored.value ? "on" : "off" },
     { id: "autoFetch", label: "Auto fetch", value: autoFetch.value ? "on" : "off" },
+    { id: "pullMode", label: "Pull mode", value: pullMode.value },
   ];
 
   // Keys-tab rows: EVERY binding with its LIVE display (bindingDisplayById —
@@ -368,6 +376,11 @@ export function useSettings(
       const next = !autoFetch.ref.current;
       autoFetch.set(next);
       void saveConfig({ autoFetch: next }).catch(onSaveError);
+    } else if (row.id === "pullMode") {
+      const index = PULL_MODES.indexOf(pullMode.ref.current);
+      const next = PULL_MODES[(index + direction + PULL_MODES.length) % PULL_MODES.length]!;
+      pullMode.set(next);
+      void saveConfig({ pullMode: next }).catch(onSaveError);
     }
   };
 
@@ -396,6 +409,7 @@ export function useSettings(
     explorerIgnored,
     autoFetch,
     autoFetchInterval,
+    pullMode,
     worktreeDefaultPath,
     services,
     optionsRows,

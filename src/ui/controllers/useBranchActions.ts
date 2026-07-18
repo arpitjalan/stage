@@ -25,6 +25,7 @@ import {
   stashDropMany,
   stashPop,
 } from "../../core/mutations";
+import type { PullMode } from "../../core/config";
 import type {
   Branch,
   Remote,
@@ -64,6 +65,8 @@ export function useBranchActions(
     remotes?: () => Remote[];
     /** Custom forge-host config (config.json `services`). */
     services?: () => Record<string, string> | undefined;
+    /** Live pull mode (settings ref) — read at keypress time. */
+    pullMode?: () => PullMode;
     /** Fire-and-forget OS command runner (opening a URL in the browser). */
     runExternal?: (command: string, options: { suspend: boolean }) => Promise<void>;
     /** branch name → its GitHub PR (feature 2): powers G-open and lets copy
@@ -541,7 +544,7 @@ export function useBranchActions(
           void ctx.runAction(
             "pulling",
             "pulled",
-            () => pull(ctx.repo.root),
+            () => pull(ctx.repo.root, deps.pullMode?.() ?? "auto"),
             ctx.conflictInterceptor,
           ),
       ),

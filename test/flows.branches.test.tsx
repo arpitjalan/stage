@@ -899,3 +899,43 @@ describe("forge PR verbs (o / O / ctrl+y)", () => {
     await harness.waitForText("no remote — nothing to open");
   });
 });
+
+describe("pull mode (p on branches)", () => {
+  test("pullMode rebase pulls a diverged branch linear through the UI", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    // Advance the remote from a second clone; cleanup chains into dispose.
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "stage-pull-other-"));
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(other, { recursive: true, force: true });
+      disposeRepo();
+    };
+    execSync(`git clone -q ${JSON.stringify(origin)} ${JSON.stringify(other)}`);
+    execSync("git config user.email t@t && git config user.name t", {
+      cwd: other,
+      shell: "/bin/sh",
+    });
+    fs.writeFileSync(path.join(other, "advance.txt"), "x\n");
+    execSync("git add -A && git commit -qm advance && git push -q origin main", {
+      cwd: other,
+      shell: "/bin/sh",
+    });
+    // A local commit on its OWN file: diverged, but conflict-free to replay.
+    repo.write("local.txt", "local\n");
+    repo.git("add -A");
+    repo.git("commit -qm local-work");
+
+    harness = await launchApp(repo, { pullMode: "rebase" });
+    await harness.waitForText("local-work");
+    await harness.press("3"); // branches
+    await harness.press("p");
+    await harness.waitForText("pulled");
+    // Linear: the local commit replayed on top, no merge commit minted.
+    expect(repo.git("log --merges").trim()).toBe("");
+    expect(repo.git("log --format=%s -1")).toContain("local-work");
+    expect(repo.git("log --format=%s")).toContain("advance");
+  });
+});
