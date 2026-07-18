@@ -752,14 +752,56 @@ export function App({
     [],
   );
   const fileRows = useMemo(() => {
-    const treeActive = settings.fileTree.value && panelFilters.files.trim() === "";
-    return treeActive
+    const needle = panelFilters.files.trim();
+    if (needle !== "") {
+      // The uniformity rule (fff UX redesign stage B): fff is the MATCHER,
+      // our porcelain set is the CORPUS — hits intersect the panel's own
+      // entries, never fff's libgit2 status (git facts keep one source on
+      // screen). The substring floor keeps rows the engine cannot see:
+      // DELETED files live in this panel but not on disk, and fff's walker
+      // skips gitignored dirs entirely (stage A's probe) — same floor rule,
+      // same reasons. Renames need nothing special: status runs
+      // --no-renames, so a rename is an A entry (on disk, fff sees it) plus
+      // a D entry (floor rescues it).
+      const client = activeSearchClient(repo.root);
+      if (client) {
+        const byPath = new Map(files.map((entry) => [entry.path, entry]));
+        const matched: typeof files = [];
+        const seen = new Set<string>();
+        const outcome = client.searchFiles(needle, 100);
+        for (const hit of outcome.ok ? outcome.hits : []) {
+          const entry = byPath.get(hit.path);
+          if (entry !== undefined) {
+            matched.push(entry);
+            seen.add(entry.path);
+          }
+        }
+        const lowered = needle.toLowerCase();
+        for (const entry of files) {
+          if (!seen.has(entry.path) && entry.path.toLowerCase().includes(lowered)) {
+            matched.push(entry);
+          }
+        }
+        return flatFileRows(matched);
+        // searchScanVersion (deps): fuller index once the warm-up lands.
+      }
+      return flatFileRows(files); // degrade: generic substring downstream
+    }
+    return settings.fileTree.value
       ? buildFileTreeRows(files, {
           collapsedDirs,
           statsOf: (entry) => status?.statsByPath.get(entry.path),
         })
       : flatFileRows(files);
-  }, [files, settings.fileTree.value, panelFilters.files, collapsedDirs, status]);
+  }, [
+    files,
+    settings.fileTree.value,
+    panelFilters.files,
+    collapsedDirs,
+    status,
+    repo.root,
+    searchScanVersion,
+  ]);
 
   // Explorer: the WHOLE repo as default-collapsed tree rows — expandedDirs
   // (not collapsedDirs) because a repo must open at its top level, both for
@@ -1071,15 +1113,22 @@ export function App({
   );
   const explorerFffServed =
     panelFilters.explorer.trim() !== "" && !explorerRev && activeSearchClient(repo.root) !== null;
+  const filesFffServed = panelFilters.files.trim() !== "" && activeSearchClient(repo.root) !== null;
   const visibleItems = useMemo(
     () =>
       filterPanelItems(
         panelItems,
-        // The explorer's rows ARE the fff hits already — substring-narrowing
-        // them again (against a typo'd query) would empty the list.
-        explorerFffServed ? { ...panelFilters, explorer: "" } : panelFilters,
+        // fff-served rows ARE the hits already — substring-narrowing them
+        // again (against a typo'd query) would empty the list.
+        explorerFffServed || filesFffServed
+          ? {
+              ...panelFilters,
+              ...(explorerFffServed ? { explorer: "" } : {}),
+              ...(filesFffServed ? { files: "" } : {}),
+            }
+          : panelFilters,
       ),
-    [panelItems, panelFilters, explorerFffServed],
+    [panelItems, panelFilters, explorerFffServed, filesFffServed],
   );
   // Render-time mirror (the modeOpenRef idiom): async handlers that resume
   // after awaits (find-fixup-base's blame spawns) must read the LIVE lists,
@@ -1113,6 +1162,11 @@ export function App({
       setSelection((current) => (current.explorer === 0 ? current : { ...current, explorer: 0 }));
     }
   }, [explorerFffServed, panelFilters.explorer]);
+  useEffect(() => {
+    if (filesFffServed) {
+      setSelection((current) => (current.files === 0 ? current : { ...current, files: 0 }));
+    }
+  }, [filesFffServed, panelFilters.files]);
 
   // The warm-up subscription: while anything is searching (grep modal, or
   // the explorer's fff-served filter), a completing scan bumps the version
@@ -1120,7 +1174,9 @@ export function App({
   const searchOpen =
     activeModal?.kind === "grep" ||
     filterEditing === "explorer" ||
-    panelFilters.explorer.trim() !== "";
+    filterEditing === "files" ||
+    panelFilters.explorer.trim() !== "" ||
+    panelFilters.files.trim() !== "";
   useEffect(() => {
     if (!searchOpen) {
       return;
@@ -2824,7 +2880,7 @@ export function App({
         // filter's OPEN so the first keystroke already searches (the lazy
         // rule holds — no other panel's filter creates it, and a lens
         // filter stays substring so no engine is needed there either).
-        if (focus === "explorer" && !explorerRev) {
+        if ((focus === "explorer" && !explorerRev) || focus === "files") {
           getSearchClient(repo.root);
         }
         setFilterEditing(focus);

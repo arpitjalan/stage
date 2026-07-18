@@ -1506,6 +1506,8 @@ describe("range select", () => {
   });
 
   test("space stages a file span; esc clears the range before the filter", async () => {
+    // Substring filter semantics pinned (the test is about RANGE mechanics).
+    process.env["STAGE_NO_FFF"] = "1";
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     repo.write("src/app.ts", "changed a\n");
@@ -2959,6 +2961,56 @@ describe("fff-served explorer filter (UX redesign stage A)", () => {
     await harness.waitForText("no matches");
     await harness.press("ESCAPE");
     await harness.press("ESCAPE");
+    await harness.waitForText("README.md");
+  });
+});
+
+describe("fff-served files filter (UX redesign stage B)", () => {
+  test("typo-tolerant over changed files; DELETED files survive via the floor", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/deep/watcher.ts", "w\n");
+    repo.git("add -A");
+    repo.git('commit -qm "watcher"');
+    repo.write("src/deep/watcher.ts", "changed\n"); // modified → in the panel
+    repo.git("rm -q README.md"); // deleted → in the panel, NOT on disk
+    harness = await launchApp(repo);
+    await harness.waitForText("1 changed");
+
+    await harness.press("2");
+    await harness.press("/");
+    await harness.type("wathcer"); // typo — fff ranks it in
+    await harness.waitForText("src/deep/watcher.ts");
+    await harness.press("ESCAPE");
+    await harness.press("ESCAPE");
+    await harness.waitForGone("/wathcer"); // the CHIP is gone, not just rows
+    await harness.press("/");
+    // fff cannot see a deleted file (it is not on disk) — the substring
+    // floor over the PANEL's porcelain entries keeps it findable.
+    await harness.type("READmalformed".slice(0, 4)); // "READ"
+    await harness.waitForText("README.md");
+    // The row keeps its git-semantic decoration (staged delete = "D.").
+    expect(harness.screen()).toMatch(/D\.\s+README\.md/);
+  });
+
+  test("a rename's two halves are both findable (A by fuzzy, D by the floor)", async () => {
+    // status runs --no-renames: a git mv is an A entry (new path, on disk —
+    // fff sees it) plus a D entry (gone from disk — only the floor can).
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("mv README.md MANUAL.md");
+    harness = await launchApp(repo);
+    await harness.waitForText("staged");
+
+    await harness.press("2");
+    await harness.press("/");
+    await harness.type("MAUNAL"); // typo'd NEW name — fff fuzzy
+    await harness.waitForText("MANUAL.md");
+    await harness.press("ESCAPE");
+    await harness.press("ESCAPE");
+    await harness.waitForGone("/MAUNAL");
+    await harness.press("/");
+    await harness.type("README"); // OLD name: deleted, substring floor
     await harness.waitForText("README.md");
   });
 });

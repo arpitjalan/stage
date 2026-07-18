@@ -4,14 +4,22 @@
  * the filter input isolates the keyboard while focused.
  */
 
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
 let harness: AppHarness | null = null;
 
+// This suite pins the filter MECHANICS (input isolation, esc/backspace,
+// narrowing) whose assertions assume plain substring semantics — the
+// fff-served fuzzy paths (files/explorer) have their own flow tests.
+beforeEach(() => {
+  process.env["STAGE_NO_FFF"] = "1";
+});
+
 afterEach(() => {
+  delete process.env["STAGE_NO_FFF"];
   harness?.dispose();
   harness = null;
 });
