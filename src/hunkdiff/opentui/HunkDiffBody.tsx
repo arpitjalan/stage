@@ -10,6 +10,7 @@ import { fileWithinHighlightBudget, useHighlightedDiff } from "../ui/diff/useHig
 import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
 import { overlayMatchSpans } from "./matchOverlay";
+import { resolveHighlightSides } from "./highlightSides";
 import type { HunkDiffBodyProps } from "./types";
 
 /** Render one diff file body without owning navigation, app chrome, or global shortcuts. */
@@ -31,11 +32,20 @@ export function HunkDiffBody({
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
   // STAGE: giant files render plain — row windowing bounds what MOUNTS,
-  // not what shiki builds (see fileWithinHighlightBudget).
+  // not what shiki builds (see fileWithinHighlightBudget). Single-sided
+  // highlighting: skip the old side exactly when no old-side row can render
+  // — hints DROPS deletion rows (the gutter carries the signal), and a
+  // clean file has none to show in any mode. Modified inplace/diff keeps
+  // both sides: deleted lines deserve their colors, and grammar state is
+  // line-stateful (correct deletion tokens need the old document walked
+  // anyway). The budget counts only what gets highlighted, so full-context
+  // file views stop paying for their mirrored, never-rendered old side.
+  const highlightSides = resolveHighlightSides(fileViewStyle, file?.stats?.deletions);
   const resolvedHighlighted = useHighlightedDiff({
     file: internalFile,
     theme: resolvedTheme,
-    shouldLoadHighlight: highlight && fileWithinHighlightBudget(internalFile),
+    shouldLoadHighlight: highlight && fileWithinHighlightBudget(internalFile, highlightSides),
+    sides: highlightSides,
   });
   const rows = useMemo(
     () =>

@@ -687,12 +687,25 @@ function aliasHighlightedContextLines(file: DiffFile, highlighted: HighlightedDi
 export async function loadHighlightedDiff(
   file: DiffFile,
   theme: HighlightThemeInput = "dark",
+  // STAGE: "new" skips the OLD side's highlighting — for views that never
+  // render deletion rows (hints; any-mode clean files) the old side is pure
+  // waste, and the budget in useHighlightedDiff counts accordingly. HONEST
+  // MECHANISM (review-probed): the renderer iterates from HUNK metadata, so
+  // an empty deletionLines doesn't skip the walk — each old-side read is
+  // undefined and the side collapses into one bounded garbage line whose
+  // HAST nothing ever consumes (deletion rows don't render in this mode;
+  // per-line consumers see undefined → the plain-text fallback). The real
+  // saving is the per-line grammar work and HAST for a context-dominated
+  // side; word-diff decorations are also skipped (deletion line == null),
+  // which the hints philosophy accepts — the gutter carries the signal.
+  sides: "both" | "new" = "both",
 ): Promise<HighlightedDiffCode> {
+  const metadata = sides === "new" ? { ...file.metadata, deletionLines: [] } : file.metadata;
   try {
     const highlighter = await prepareHighlighter(file.language, theme);
     return queueHighlightedWork(() => {
       const highlighted = renderDiffWithHighlighter(
-        file.metadata,
+        metadata,
         highlighter,
         pierreRenderOptions(theme),
       );
@@ -706,7 +719,7 @@ export async function loadHighlightedDiff(
     const highlighter = await prepareHighlighter("text", fallbackTheme);
     return queueHighlightedWork(() => {
       const highlighted = renderDiffWithHighlighter(
-        { ...file.metadata, lang: "text" },
+        { ...metadata, lang: "text" },
         highlighter,
         pierreRenderOptions(fallbackTheme),
       );

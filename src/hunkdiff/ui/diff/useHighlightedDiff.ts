@@ -91,10 +91,15 @@ function buildFileKey(file: DiffFile) {
   return `${file.id}:${patchFingerprint(file)}`;
 }
 
+// STAGE: which sides get highlighted — see loadHighlightedDiff. The mode is
+// part of every cache key: a new-only result must NEVER serve a both-sides
+// view of the same file (its deletion spans would be missing).
+export type HighlightSides = "both" | "new";
+
 /** Cache key that includes a content fingerprint so stale entries are never served
  *  after reload. Unchanged files keep their cache hit across reloads. */
-function buildCacheKey(theme: AppTheme, file: DiffFile) {
-  return `${theme.id}:${theme.syntaxTheme ?? theme.appearance}:${buildFileKey(file)}`;
+function buildCacheKey(theme: AppTheme, file: DiffFile, sides: HighlightSides = "both") {
+  return `${theme.id}:${theme.syntaxTheme ?? theme.appearance}:${sides}:${buildFileKey(file)}`;
 }
 
 /** Only commit a highlight result if the promise is still the active one for that key.
@@ -118,7 +123,8 @@ function commitHighlightResult(
 function ensureHighlightedDiffLoaded(
   file: DiffFile,
   theme: AppTheme,
-  cacheKey = buildCacheKey(theme, file),
+  sides: HighlightSides = "both",
+  cacheKey = buildCacheKey(theme, file, sides),
 ) {
   const cached = SHARED_HIGHLIGHTED_DIFF_CACHE.get(cacheKey);
   if (cached) {
@@ -131,7 +137,7 @@ function ensureHighlightedDiffLoaded(
   }
 
   let pending: Promise<HighlightedDiffCode>;
-  pending = loadHighlightedDiff(file, theme)
+  pending = loadHighlightedDiff(file, theme, sides)
     .then((nextHighlighted) => {
       commitHighlightResult(cacheKey, pending, nextHighlighted);
       return nextHighlighted;
@@ -156,18 +162,33 @@ function ensureHighlightedDiffLoaded(
 // only fires a little early, which is the safe direction.
 export const HIGHLIGHT_MAX_ROWS = 5000;
 
-export function fileWithinHighlightBudget(file: DiffFile | undefined): boolean {
+export function fileWithinHighlightBudget(
+  file: DiffFile | undefined,
+  // STAGE: single-sided mode counts only what gets highlighted — a full-
+  // context file view mirrors every line onto both sides, so both-sided
+  // counting halved the effective file-view cap for no rendered benefit.
+  sides: HighlightSides = "both",
+): boolean {
   if (!file) {
     return true;
   }
   const lineCount =
-    (file.metadata.deletionLines?.length ?? 0) + (file.metadata.additionLines?.length ?? 0);
+    (sides === "new" ? 0 : (file.metadata.deletionLines?.length ?? 0)) +
+    (file.metadata.additionLines?.length ?? 0);
   return lineCount <= HIGHLIGHT_MAX_ROWS;
 }
 
 /** Queue syntax highlighting for one file without mounting its diff rows first. */
-export function prefetchHighlightedDiff({ file, theme }: { file: DiffFile; theme: AppTheme }) {
-  return ensureHighlightedDiffLoaded(file, theme);
+export function prefetchHighlightedDiff({
+  file,
+  theme,
+  sides = "both",
+}: {
+  file: DiffFile;
+  theme: AppTheme;
+  sides?: HighlightSides;
+}) {
+  return ensureHighlightedDiffLoaded(file, theme, sides);
 }
 
 /** Read the best already-available highlight result without starting async work during render. */
@@ -210,17 +231,19 @@ export function useHighlightedDiff({
   file,
   theme,
   shouldLoadHighlight,
+  sides = "both",
 }: {
   file: DiffFile | undefined;
   theme: AppTheme;
   shouldLoadHighlight?: boolean;
+  sides?: HighlightSides;
 }) {
   const [highlighted, setHighlighted] = useState<HighlightedDiffCode | null>(null);
   const [highlightedCacheKey, setHighlightedCacheKey] = useState<string | null>(null);
   // which FILE the current `highlighted` spans belong to, so a
   // theme-only change can keep them on screen while the new render loads.
   const [highlightedFileKey, setHighlightedFileKey] = useState<string | null>(null);
-  const appearanceCacheKey = file ? buildCacheKey(theme, file) : null;
+  const appearanceCacheKey = file ? buildCacheKey(theme, file, sides) : null;
   const fileKey = file ? buildFileKey(file) : null;
 
   // Use a layout effect so a newly available cached result can replace the plain-text fallback
@@ -259,15 +282,17 @@ export function useHighlightedDiff({
       setHighlightedFileKey(null);
     }
 
-    void ensureHighlightedDiffLoaded(file, theme, appearanceCacheKey).then((nextHighlighted) => {
-      if (cancelled) {
-        return;
-      }
+    void ensureHighlightedDiffLoaded(file, theme, sides, appearanceCacheKey).then(
+      (nextHighlighted) => {
+        if (cancelled) {
+          return;
+        }
 
-      setHighlighted(nextHighlighted);
-      setHighlightedCacheKey(appearanceCacheKey);
-      setHighlightedFileKey(fileKey);
-    });
+        setHighlighted(nextHighlighted);
+        setHighlightedCacheKey(appearanceCacheKey);
+        setHighlightedFileKey(fileKey);
+      },
+    );
 
     return () => {
       cancelled = true;
