@@ -60,6 +60,13 @@ export type ActiveModal =
       onSubmit: (name: string, message: string) => void | Promise<void>;
     }
   | {
+      kind: "palette";
+      /** Live query; printable keys land in the modal's focused input. */
+      query: string;
+      /** Cursor within the CURRENT hit list (App derives hits from query). */
+      selectedIndex: number;
+    }
+  | {
       kind: "menu";
       title: string;
       items: MenuItem[];

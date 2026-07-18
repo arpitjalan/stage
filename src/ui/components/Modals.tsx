@@ -138,6 +138,109 @@ export interface MenuItem {
 }
 
 /** Small option picker (reset modes, future action menus): j/k + enter, esc cancels. */
+/**
+ * The fuzzy file palette: query input + ranked hits. Presentation-only — App
+ * owns query/selection state (in the ActiveModal object), derives the hits
+ * (fff-backed, or the substring fallback), and gates arrows/enter/esc; the
+ * focused input owns printable keys.
+ */
+export function PaletteModal({
+  degraded,
+  hits,
+  query,
+  scanning,
+  selectedIndex,
+  terminalHeight,
+  terminalWidth,
+  theme,
+  onCancel,
+  onInput,
+  onPick,
+}: ModalProps & {
+  /** fff unavailable: substring matching over the LOADED explorer rows only. */
+  degraded: boolean;
+  hits: string[];
+  query: string;
+  /** Index warm-up still running — results may be partial. */
+  scanning: boolean;
+  selectedIndex: number;
+  onInput: (value: string) => void;
+  onPick: (index: number) => void;
+}) {
+  const WIDTH = 72;
+  const textWidth = modalTextWidth(WIDTH, terminalWidth);
+  // App caps hits at 12 (PALETTE_MAX_HITS): nav range == rendered range, so
+  // the cursor can never sit on an unrendered row. The slice is defensive.
+  const visible = hits.slice(0, 12);
+  // The degrade notice OWNS the line when active — appended to the long idle
+  // hint it would truncate away, and an invisible degrade hint is a lie.
+  const base =
+    query.trim() === ""
+      ? degraded
+        ? "type to search"
+        : "type to search · ↑↓ navigate · enter opens in the explorer"
+      : scanning
+        ? "indexing…"
+        : visible.length === 0
+          ? "no matches"
+          : "";
+  const status = degraded
+    ? [base, "basic match — fff unavailable"].filter(Boolean).join(" · ")
+    : base;
+  const statusRow = status !== "" ? 1 : 0;
+
+  return (
+    <ModalFrame
+      borderColor={theme.accent}
+      width={WIDTH}
+      height={visible.length + statusRow + 4}
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      onDismiss={onCancel}
+    >
+      <text fg={theme.accent}>{padText("Find file", textWidth)}</text>
+      <box style={{ width: "100%", height: 1 }}>
+        <input
+          width={textWidth}
+          value={query}
+          placeholder="fuzzy path (typos ok)"
+          focused={true}
+          backgroundColor={theme.panelAlt}
+          textColor={theme.text}
+          onInput={onInput}
+        />
+      </box>
+      {statusRow === 1 ? <text fg={theme.muted}>{fitText(status, textWidth)}</text> : null}
+      {visible.map((path, index) => {
+        const selected = index === selectedIndex;
+        return (
+          <box
+            key={path}
+            style={{
+              width: "100%",
+              height: 1,
+              flexDirection: "row",
+              backgroundColor: selected ? theme.panelAlt : theme.surface,
+            }}
+            onMouseUp={(event) => {
+              event.stopPropagation();
+              onPick(index);
+            }}
+          >
+            <text>
+              <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
+              <span fg={selected ? theme.text : theme.muted}>
+                {fitText(path, Math.max(1, textWidth - 2))}
+              </span>
+            </text>
+          </box>
+        );
+      })}
+    </ModalFrame>
+  );
+}
+
 export function MenuModal({
   items,
   selectedIndex,

@@ -64,7 +64,7 @@ import {
 } from "../core/config";
 import { configFileIsParseable, openConfigInEditor } from "./lib/configEditor";
 import { watchRepo } from "../core/watcher";
-import { activeSearchClient, destroySearchClients } from "../search/fffClient";
+import { activeSearchClient, destroySearchClients, getSearchClient } from "../search/fffClient";
 import { clampIndex } from "../lib/list";
 import { copyToClipboard } from "./lib/clipboard";
 import type { PatchRow } from "./lib/patchLayout";
@@ -101,7 +101,14 @@ import { Footer } from "./components/Footer";
 import { HelpModal } from "./components/HelpModal";
 import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
-import { CommitModal, ConfirmModal, InputModal, MenuModal, TagModal } from "./components/Modals";
+import {
+  CommitModal,
+  ConfirmModal,
+  InputModal,
+  MenuModal,
+  PaletteModal,
+  TagModal,
+} from "./components/Modals";
 import { RebasePlanPane } from "./components/RebasePlanPane";
 import { ResolvePane } from "./components/ResolvePane";
 import { StagingPane } from "./components/StagingPane";
@@ -1044,6 +1051,87 @@ export function App({
     setRangeAnchors((current) => restoreRangeAnchors(current, previous, visibleItems));
   }, [visibleItems]);
 
+  // ── The file palette (ctrl+t) ──────────────────────────────────────────
+  // Hits derive from the modal's query each render: fff when the client came
+  // up (typo-tolerant, whole index), else substring over the LOADED explorer
+  // rows — the honest fallback, it can only see what the tree has loaded.
+  const paletteOpen = activeModal?.kind === "palette";
+  const [paletteScanVersion, setPaletteScanVersion] = useState(0);
+  const scannedRootsRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!paletteOpen) {
+      return;
+    }
+    const client = activeSearchClient(repo.root);
+    if (!client || scannedRootsRef.current.has(repo.root)) {
+      return;
+    }
+    let cancelled = false;
+    void client.scanned.then(() => {
+      scannedRootsRef.current.add(repo.root);
+      // Re-derive hits: the warm-up search may have answered from a partial
+      // index (searches during scan are legitimate, just incomplete).
+      if (!cancelled) {
+        setPaletteScanVersion((version) => version + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [paletteOpen, repo.root]);
+  // Hit cap == what PaletteModal renders: arrow-nav must never move the
+  // cursor onto an unrendered row (review-caught — a hidden cursor with
+  // enter opening an unseen file).
+  const PALETTE_MAX_HITS = 12;
+  const paletteQuery = activeModal?.kind === "palette" ? activeModal.query : null;
+  // fff hits: deliberately NOT keyed on panelItems.explorer — the engine
+  // reads its own index, and a watcher refresh mid-typing must not force an
+  // extra (JS-thread-blocking, review-noted) FFI search.
+  const paletteFffHits = useMemo(() => {
+    if (paletteQuery === null) {
+      return null;
+    }
+    const client = activeSearchClient(repo.root);
+    if (!client) {
+      return null;
+    }
+    const outcome = client.searchFiles(paletteQuery, PALETTE_MAX_HITS);
+    return outcome.ok ? outcome.hits.map((hit) => hit.path) : [];
+    // paletteScanVersion: same query, fuller index once the warm-up lands.
+  }, [paletteQuery, repo.root, paletteScanVersion]);
+  const paletteDegradeHits = useMemo(() => {
+    // Peeked, not a dep: whether the engine exists is session-stable, and
+    // this memo must not run a per-keystroke scan while fff serves hits.
+    if (paletteQuery === null || activeSearchClient(repo.root) !== null) {
+      return [];
+    }
+    const needle = paletteQuery.trim().toLowerCase();
+    if (needle === "") {
+      return [];
+    }
+    // Tracked paths ∪ loaded explorer rows (adds untracked and lazily-loaded
+    // ignored files): neither source is a superset of the other
+    // (review-caught — rows alone missed every collapsed tracked file).
+    const candidates = new Set(repoPaths);
+    for (const row of panelItems.explorer) {
+      if (row.kind === "file") {
+        candidates.add(row.path);
+      }
+    }
+    return [...candidates]
+      .filter((path) => path.toLowerCase().includes(needle))
+      .sort()
+      .slice(0, PALETTE_MAX_HITS);
+  }, [paletteQuery, repoPaths, panelItems.explorer]);
+  const paletteHits = paletteFffHits ?? paletteDegradeHits;
+  // The keyboard gate reads hits through a render mirror (the modeOpenRef
+  // idiom): its dispatch closure would otherwise hold a stale list. STAMPED
+  // with the query the hits answer: a pasted "text\n" burst updates the
+  // modal object synchronously but hits only re-derive on render — enter
+  // against a mismatched stamp must swallow, not open last query's top hit.
+  const paletteHitsRef = useRef<{ query: string; hits: string[] }>({ query: "", hits: [] });
+  paletteHitsRef.current = { query: paletteQuery ?? "", hits: paletteHits };
+
   const selectedFileRow = visibleItems.files[selection.files];
   const selectedFile = selectedFileRow?.kind === "file" ? selectedFileRow.item : undefined;
   const selectedDir = selectedFileRow?.kind === "dir" ? selectedFileRow : undefined;
@@ -1814,6 +1902,60 @@ export function App({
     setCmdlogFocused(false); // same pointer-wins rule as focusPanel
   }, []);
 
+  // Picking a palette hit lands it in the EXPLORER (the file view keys off
+  // the explorer selection): expand every ancestor, focus the panel (through
+  // focusPanel — contentSource must follow or the main pane keeps showing
+  // the previous panel's content), then select the row once the rebuilt tree
+  // contains it — selection is an index into visibleItems, so it cannot be
+  // set in the same render that changes the expansion.
+  const pendingRevealRef = useRef<string | null>(null);
+  // Forces the resolve effect to run even when the reveal changed NO tree
+  // state (a root-level file needs no expansion, so visibleItems.explorer
+  // keeps its identity and deps alone would never re-fire).
+  const [revealVersion, setRevealVersion] = useState(0);
+  const revealInExplorer = useCallback(
+    (path: string) => {
+      // The palette searched the WORKTREE: a pinned revision lens shows a
+      // different tree, and an applied explorer `/` filter can hide the
+      // target — both would dead-end the pick and leave the armed pending
+      // to fire as a surprise selection-jump on a later unrelated change
+      // (review-reproduced). Drop the lens, clear the filter.
+      setExplorerRev(null);
+      setPanelFilters((current) =>
+        current.explorer === "" ? current : { ...current, explorer: "" },
+      );
+      const segments = path.split("/");
+      if (segments.length > 1) {
+        setExplorerExpanded((current) => {
+          const next = new Set(current);
+          for (let depth = 1; depth < segments.length; depth += 1) {
+            next.add(segments.slice(0, depth).join("/"));
+          }
+          return next;
+        });
+      }
+      pendingRevealRef.current = path;
+      setRevealVersion((version) => version + 1);
+      focusPanel("explorer");
+    },
+    [focusPanel],
+  );
+  useEffect(() => {
+    const pending = pendingRevealRef.current;
+    if (pending === null) {
+      return;
+    }
+    const index = visibleItems.explorer.findIndex(
+      (row) => row.kind === "file" && row.path === pending,
+    );
+    // Not found yet = the listing/tree is still catching up (or an explorer
+    // filter hides it) — stay pending; the next items change retries.
+    if (index >= 0) {
+      pendingRevealRef.current = null;
+      setSelection((current) => ({ ...current, explorer: index }));
+    }
+  }, [visibleItems.explorer, revealVersion]);
+
   /** The tab a slot is currently showing (the slot itself when it has none). */
   const activeTabOf = useCallback((slot: PanelId) => activeTabs[slot] ?? slot, [activeTabs]);
 
@@ -2462,6 +2604,12 @@ export function App({
       }
     },
     // ctrl+p anywhere else: the options menu over the ACTIVE patch.
+    "global.palette": () => {
+      // First open lazily brings the engine up (scan runs in Rust threads;
+      // searches during warm-up return partial results). null = degrade.
+      getSearchClient(repo.root);
+      openModal({ kind: "palette", query: "", selectedIndex: 0 });
+    },
     "global.patchOptions": () => patchCtl.openOptionsMenu(),
     "commits.rebasePlan": () => {
       // Same gate as the one-shot history edits (guardHistory): a plan
@@ -3085,6 +3233,41 @@ export function App({
             // fatals on.
             void Promise.resolve(pending.action()).catch(reportError);
           } else if (isConfirmNoKey(key)) {
+            closeModal();
+          }
+          return;
+        }
+        case "palette": {
+          // ARROWS only for nav — j/k are printable and belong to the query
+          // input (the same reason the `/` filter isolates printables). The
+          // hits live in a render mirror; this closure's copy would be stale.
+          const mirror = paletteHitsRef.current;
+          if (mirror.query !== gateModal.query) {
+            // Mid-burst: the modal's query moved ahead of the derived hits
+            // (paste with trailing enter). Swallow — next render re-syncs.
+            return;
+          }
+          const hits = mirror.hits;
+          const movePalette = (delta: number) =>
+            applyModal((current) =>
+              current?.kind === "palette"
+                ? {
+                    ...current,
+                    selectedIndex: clampIndex(current.selectedIndex + delta, hits.length),
+                  }
+                : current,
+            );
+          if (key.name === "down") {
+            movePalette(1);
+          } else if (key.name === "up") {
+            movePalette(-1);
+          } else if (isEnterKey(key)) {
+            const path = hits[clampIndex(gateModal.selectedIndex, hits.length)];
+            if (path !== undefined) {
+              closeModal();
+              revealInExplorer(path);
+            }
+          } else if (isEscapeKey(key)) {
             closeModal();
           }
           return;
@@ -3733,6 +3916,38 @@ export function App({
             theme={theme}
             onCancel={closeModal}
             onSubmit={(value) => void activeModal.onSubmit(value)}
+          />
+        ) : null}
+
+        {activeModal?.kind === "palette" ? (
+          <PaletteModal
+            // No remount key needed: unlike InputModal the state lives in the
+            // modal OBJECT, and openModal always starts it fresh.
+            query={activeModal.query}
+            hits={paletteHits}
+            selectedIndex={clampIndex(activeModal.selectedIndex, paletteHits.length)}
+            scanning={
+              activeSearchClient(repo.root) !== null && !scannedRootsRef.current.has(repo.root)
+            }
+            degraded={activeSearchClient(repo.root) === null}
+            terminalHeight={terminal.height}
+            terminalWidth={terminal.width}
+            theme={theme}
+            onCancel={closeModal}
+            onInput={(value) =>
+              applyModal((current) =>
+                current?.kind === "palette"
+                  ? { ...current, query: value, selectedIndex: 0 }
+                  : current,
+              )
+            }
+            onPick={(index) => {
+              const path = paletteHitsRef.current.hits[index];
+              if (path !== undefined) {
+                closeModal();
+                revealInExplorer(path);
+              }
+            }}
           />
         ) : null}
 
