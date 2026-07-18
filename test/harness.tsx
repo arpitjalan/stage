@@ -121,6 +121,13 @@ export async function launchApp(
     });
   };
 
+  // Wait budgets are ATTEMPT counts, not wall-clock: under CPU contention
+  // (scripts/test-parallel.sh runs shards concurrently and sets the scale)
+  // each poll takes longer but so does the git work being awaited, so the
+  // attempts exhaust before the load lands. Scaling attempts costs green
+  // tests nothing — they stop polling the moment the predicate matches.
+  const WAIT_SCALE = Math.max(1, Number(process.env["STAGE_TEST_WAIT_SCALE"] ?? "1") || 1);
+
   // Poll frames until the predicate matches; async git loads repaint gradually.
   const waitPredicate = async (
     predicate: (frame: string) => boolean,
@@ -128,7 +135,7 @@ export async function launchApp(
     attempts: number,
   ) => {
     let frame = setup.captureCharFrame();
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
+    for (let attempt = 0; attempt < attempts * WAIT_SCALE; attempt += 1) {
       if (predicate(frame)) {
         return frame;
       }

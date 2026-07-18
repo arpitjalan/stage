@@ -115,7 +115,10 @@ describe("committing", () => {
     const app = await launchDirtyRepo();
     await app.waitForText("src/app.ts");
     await app.press(" "); // stage selected file
-    await app.waitForText("staged src/app.ts");
+    // Wait for the REFRESHED state, not just the notice: the "staged …"
+    // notice fires before the status reload lands, and c refuses while
+    // stagedCount is still 0 (a race only CPU contention makes visible).
+    await app.waitForText("1 staged");
     await app.press("c");
     await app.waitForText("Commit 1 staged file");
     await app.type("tui test commit");
@@ -132,7 +135,7 @@ describe("committing", () => {
     fs.writeFileSync(path.join(hookDir, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 
     await app.press(" ");
-    await app.waitForText("staged src/app.ts");
+    await app.waitForText("1 staged"); // refreshed state, not the notice (see above)
     await app.press("c");
     await app.waitForText("Commit 1 staged file");
     await app.type("doomed message");

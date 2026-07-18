@@ -14,6 +14,7 @@
     "lint": "oxlint --type-aware --type-check --report-unused-disable-directives",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
+    "test": "scripts/test-parallel.sh",
     "prepare": "husky"
   },
   "dependencies": {

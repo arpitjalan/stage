@@ -138,7 +138,10 @@ test("clicking the command-log strip focuses it; a panel click takes focus back"
   await harness.waitForText("j/k scroll");
 
   // The pointer wins the other way too: clicking a panel row unfocuses the
-  // strip (focusPanel clears cmdlogFocused) and its hints return.
+  // strip (focusPanel clears cmdlogFocused) and its hints return. Wait for
+  // the row first: the strip's empty-state text paints before the async
+  // status load lands, so under load README.md may not be on screen yet.
+  await harness.waitForText("README.md");
   await harness.clickText(" README.md");
   await harness.waitForText("stage/unstage");
   await harness.waitForGone("j/k scroll");

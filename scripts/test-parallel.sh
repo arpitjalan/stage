@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Parallel test runner: shards test files across N plain `bun test`
+# processes. NOT `bun test --parallel` — its --isolate worker mode breaks
+# @opentui/core's bundled native-package init (TDZ crash) and the fff FFI
+# client (getSearchClient comes up null), so every TUI/fff file fails
+# deterministically there. Plain child processes load modules normally.
+#
+# Sharding: files are listed in descending directory cost (flows > other
+# TUI tests > core > rest — measured 2026-07-18) and dealt round-robin, an
+# LPT-ish balance without a maintained timing table. The PTY smoke test is
+# PINNED to shard 0: its beforeAll builds dist/stage, and two shards
+# building at once would race the same output path.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+WORKERS="${1:-5}"
+
+# Descending-cost order; `sort -u` inside each group keeps runs stable.
+files=$(
+  {
+    ls test/flows.*.test.tsx | sort
+    ls test/*.test.tsx | grep -v '^test/flows\.' | sort
+    git ls-files 'src/core/*.test.ts' | sort
+    git ls-files '*.test.ts' '*.test.tsx' | grep -vE '^(test/|src/core/)' | sort
+  }
+)
+
+# Deal round-robin into per-shard lists; PTY pinned to shard 0.
+shard_dir=$(mktemp -d)
+trap 'rm -rf "$shard_dir"' EXIT
+echo "test/pty/smoke.test.ts" > "$shard_dir/0"
+i=1
+while IFS= read -r f; do
+  [ "$f" = "test/pty/smoke.test.ts" ] && continue
+  echo "$f" >> "$shard_dir/$((i % WORKERS))"
+  i=$((i + 1))
+done <<< "$files"
+
+# Contention slows every poll AND the git work being polled for — scale the
+# harness's attempt budgets so timing waits don't starve (see harness.tsx),
+# and raise bun's per-test ceiling to match (default 5000ms sits BELOW the
+# scaled wait budget, so starved-but-recovering tests would be killed
+# mid-wait). Green tests stop polling early; only real failures pay.
+export STAGE_TEST_WAIT_SCALE=4
+TEST_TIMEOUT=30000
+
+pids=()
+for s in $(seq 0 $((WORKERS - 1))); do
+  [ -f "$shard_dir/$s" ] || continue
+  # shellcheck disable=SC2046
+  bun test --timeout "$TEST_TIMEOUT" $(cat "$shard_dir/$s") > "$shard_dir/$s.log" 2>&1 &
+  pids+=($!)
+done
+
+status=0
+for idx in "${!pids[@]}"; do
+  if ! wait "${pids[$idx]}"; then
+    status=1
+  fi
+done
+
+# One combined tally; on failure, replay the failing shard's log.
+for s in $(seq 0 $((WORKERS - 1))); do
+  [ -f "$shard_dir/$s.log" ] || continue
+  if grep -qE "^ [0-9]+ fail|error:" "$shard_dir/$s.log" && ! grep -qE "^ 0 fail" "$shard_dir/$s.log"; then
+    echo "=== shard $s FAILED ==="
+    cat "$shard_dir/$s.log"
+  else
+    tail -4 "$shard_dir/$s.log" | grep -E "pass|fail|Ran" | head -3 | sed "s/^/shard $s: /"
+  fi
+done
+exit $status

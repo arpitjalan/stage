@@ -10,7 +10,10 @@ bun run dev                # watch mode
 bun run lint               # oxlint: lint rules + full type checking (replaces tsc --noEmit)
 bun run build              # standalone binary → dist/stage
 bun run fmt                # oxfmt --write (fmt:check to verify; config in .oxfmtrc.json)
-bun test                   # all tests
+bun run test               # all tests, sharded across 5 processes;
+                           # NOT `bun test --parallel` — its isolate mode
+                           # breaks opentui/fff native init (see script)
+bun test                   # bun's builtin runner (sequential)
 # git commit runs .husky/pre-commit: lint (incl. type check) + oxfmt on staged files
 bun test src/core/patch.test.ts                    # one file
 bun test --test-name-pattern "whole hunk"          # one test by name
