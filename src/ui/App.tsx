@@ -105,6 +105,7 @@ import {
   CommitModal,
   ConfirmModal,
   InputModal,
+  GrepModal,
   MenuModal,
   PaletteModal,
   TagModal,
@@ -1055,7 +1056,7 @@ export function App({
   // Hits derive from the modal's query each render: fff when the client came
   // up (typo-tolerant, whole index), else substring over the LOADED explorer
   // rows — the honest fallback, it can only see what the tree has loaded.
-  const paletteOpen = activeModal?.kind === "palette";
+  const paletteOpen = activeModal?.kind === "palette" || activeModal?.kind === "grep";
   const [paletteScanVersion, setPaletteScanVersion] = useState(0);
   const scannedRootsRef = useRef(new Set<string>());
   useEffect(() => {
@@ -1131,6 +1132,26 @@ export function App({
   // against a mismatched stamp must swallow, not open last query's top hit.
   const paletteHitsRef = useRef<{ query: string; hits: string[] }>({ query: "", hits: [] });
   paletteHitsRef.current = { query: paletteQuery ?? "", hits: paletteHits };
+
+  // ── Live grep (F) — the palette's shapes, content instead of paths. ────
+  const GREP_MAX_HITS = 14;
+  const grepQuery = activeModal?.kind === "grep" ? activeModal.query : null;
+  const grepHits = useMemo(() => {
+    if (grepQuery === null) {
+      return [];
+    }
+    const client = activeSearchClient(repo.root);
+    if (!client) {
+      return []; // no fallback: the modal renders the honest absence hint
+    }
+    const outcome = client.searchGrep(grepQuery, GREP_MAX_HITS);
+    return outcome.ok ? outcome.hits : [];
+    // paletteScanVersion: fuller index once the shared warm-up lands.
+  }, [grepQuery, repo.root, paletteScanVersion]);
+  // Same stamped mirror as the palette: enter against hits derived for an
+  // older query must swallow, not act.
+  const grepHitsRef = useRef<{ query: string; hits: typeof grepHits }>({ query: "", hits: [] });
+  grepHitsRef.current = { query: grepQuery ?? "", hits: grepHits };
 
   const selectedFileRow = visibleItems.files[selection.files];
   const selectedFile = selectedFileRow?.kind === "file" ? selectedFileRow.item : undefined;
@@ -2610,6 +2631,10 @@ export function App({
       getSearchClient(repo.root);
       openModal({ kind: "palette", query: "", selectedIndex: 0 });
     },
+    "global.grep": () => {
+      getSearchClient(repo.root); // same lazy bring-up; null = honest absence
+      openModal({ kind: "grep", query: "", selectedIndex: 0 });
+    },
     "global.patchOptions": () => patchCtl.openOptionsMenu(),
     "commits.rebasePlan": () => {
       // Same gate as the one-shot history edits (guardHistory): a plan
@@ -3266,6 +3291,38 @@ export function App({
             if (path !== undefined) {
               closeModal();
               revealInExplorer(path);
+            }
+          } else if (isEscapeKey(key)) {
+            closeModal();
+          }
+          return;
+        }
+        case "grep": {
+          // Identical gate contract to the palette below: arrows only,
+          // stamped mirror, enter reveals the hit's FILE (line jump is a
+          // recorded follow-up), esc closes.
+          const mirror = grepHitsRef.current;
+          if (mirror.query !== gateModal.query) {
+            return;
+          }
+          const moveGrep = (delta: number) =>
+            applyModal((current) =>
+              current?.kind === "grep"
+                ? {
+                    ...current,
+                    selectedIndex: clampIndex(current.selectedIndex + delta, mirror.hits.length),
+                  }
+                : current,
+            );
+          if (key.name === "down") {
+            moveGrep(1);
+          } else if (key.name === "up") {
+            moveGrep(-1);
+          } else if (isEnterKey(key)) {
+            const hit = mirror.hits[clampIndex(gateModal.selectedIndex, mirror.hits.length)];
+            if (hit !== undefined) {
+              closeModal();
+              revealInExplorer(hit.path);
             }
           } else if (isEscapeKey(key)) {
             closeModal();
@@ -3946,6 +4003,34 @@ export function App({
               if (path !== undefined) {
                 closeModal();
                 revealInExplorer(path);
+              }
+            }}
+          />
+        ) : null}
+
+        {activeModal?.kind === "grep" ? (
+          <GrepModal
+            query={activeModal.query}
+            hits={grepHits}
+            selectedIndex={clampIndex(activeModal.selectedIndex, grepHits.length)}
+            scanning={
+              activeSearchClient(repo.root) !== null && !scannedRootsRef.current.has(repo.root)
+            }
+            degraded={activeSearchClient(repo.root) === null}
+            terminalHeight={terminal.height}
+            terminalWidth={terminal.width}
+            theme={theme}
+            onCancel={closeModal}
+            onInput={(value) =>
+              applyModal((current) =>
+                current?.kind === "grep" ? { ...current, query: value, selectedIndex: 0 } : current,
+              )
+            }
+            onPick={(index) => {
+              const hit = grepHitsRef.current.hits[index];
+              if (hit !== undefined) {
+                closeModal();
+                revealInExplorer(hit.path);
               }
             }}
           />

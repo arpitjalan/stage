@@ -39,12 +39,32 @@ export interface FileHit {
 
 export type SearchOutcome = { ok: true; hits: FileHit[] } | { ok: false; error: string };
 
+export interface GrepHit {
+  /** Repo-relative path. */
+  path: string;
+  /** 1-based line number. */
+  line: number;
+  /** The matched line's text (engine may truncate very long lines). */
+  content: string;
+}
+
+export type GrepOutcome = { ok: true; hits: GrepHit[] } | { ok: false; error: string };
+
+// Zero-match FUZZY grep at 100k files measured 1.09s — the budget keeps the
+// per-keystroke call bounded regardless of repo size (plain mode is fast,
+// but the budget is cheap insurance either way).
+const GREP_TIME_BUDGET_MS = 150;
+
 export interface SearchClient {
   readonly root: string;
   /** Resolves when the initial scan finished (or the timeout passed) —
    *  searches BEFORE that legitimately return partial results. */
   readonly scanned: Promise<boolean>;
   searchFiles(query: string, maxResults: number): SearchOutcome;
+  /** Content grep, plain mode + smart case, time-budgeted. The SAME query
+   *  cap applies — grep needles reach the same native matcher (the panic
+   *  documented on MAX_SEARCH_QUERY_LENGTH). */
+  searchGrep(query: string, maxResults: number): GrepOutcome;
   /** Re-walk the tree; cheap (~50–100ms even at 100k files). Called from the
    *  app's debounced refresh, mirroring what fff's own (disabled) watcher
    *  would have done. */
@@ -104,6 +124,38 @@ function createClient(root: string): SearchClient | null {
           return { ok: false, error: result.error };
         }
         return { ok: true, hits: result.value.items.map((item) => ({ path: item.relativePath })) };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    searchGrep(query, maxResults) {
+      if (query.length > MAX_SEARCH_QUERY_LENGTH) {
+        return { ok: false, error: "query too long" };
+      }
+      if (query.trim() === "") {
+        return { ok: true, hits: [] };
+      }
+      try {
+        const result = finder.grep(query, {
+          mode: "plain",
+          smartCase: true,
+          pageSize: maxResults,
+          // A single file must not monopolize the page: grep is a jump-off
+          // point, not a full occurrence census.
+          maxMatchesPerFile: 5,
+          timeBudgetMs: GREP_TIME_BUDGET_MS,
+        });
+        if (!result.ok) {
+          return { ok: false, error: result.error };
+        }
+        return {
+          ok: true,
+          hits: result.value.items.map((match) => ({
+            path: match.relativePath,
+            line: match.lineNumber,
+            content: match.lineContent,
+          })),
+        };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }

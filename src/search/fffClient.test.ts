@@ -63,6 +63,24 @@ describe("fffClient", () => {
     expect(client.searchFiles("中".repeat(MAX_SEARCH_QUERY_LENGTH), 10).ok).toBe(true);
   });
 
+  test("grep finds content, caps like fileSearch, refuses after destroy", async () => {
+    const client = getSearchClient(root)!;
+    await client.scanned;
+    const hits = client.searchGrep("export const w", 20);
+    if (!hits.ok) throw new Error(hits.error);
+    expect(hits.hits.some((hit) => hit.path === "src/watcher.ts" && hit.line === 1)).toBe(true);
+    // The SAME cap as fileSearch — grep needles reach the same native
+    // matcher; over-cap must refuse BEFORE FFI (an uncapped ≥5460-byte
+    // needle would abort the process, so passing means the cap held).
+    for (const length of [MAX_SEARCH_QUERY_LENGTH + 1, 5460, 100_000]) {
+      const refused = client.searchGrep("a".repeat(length), 20);
+      expect(refused.ok).toBe(false);
+    }
+    expect(client.searchGrep("", 20)).toEqual({ ok: true, hits: [] });
+    destroySearchClients(root);
+    expect(client.searchGrep("export", 20).ok).toBe(false);
+  });
+
   test("blank queries short-circuit to empty, no FFI call", async () => {
     const client = getSearchClient(root)!;
     for (const query of ["", "   "]) {

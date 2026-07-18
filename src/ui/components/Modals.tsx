@@ -241,6 +241,114 @@ export function PaletteModal({
   );
 }
 
+/** One grep hit row's data (App derives from the search layer). */
+export interface GrepModalHit {
+  path: string;
+  line: number;
+  content: string;
+}
+
+/**
+ * Live content grep: same contract as PaletteModal (App owns state in the
+ * modal object, gates arrows/enter/esc; the focused input owns printables).
+ * Rows read "path:line  content", repeat paths dimmed into a file grouping.
+ */
+export function GrepModal({
+  degraded,
+  hits,
+  query,
+  scanning,
+  selectedIndex,
+  terminalHeight,
+  terminalWidth,
+  theme,
+  onCancel,
+  onInput,
+  onPick,
+}: ModalProps & {
+  /** fff unavailable: grep has NO fallback — the modal says so. */
+  degraded: boolean;
+  hits: GrepModalHit[];
+  query: string;
+  /** Index warm-up still running — "no matches" would be a lie (the corpus
+   *  is partial); say "indexing…" instead (review-caught, palette parity). */
+  scanning: boolean;
+  selectedIndex: number;
+  onInput: (value: string) => void;
+  onPick: (index: number) => void;
+}) {
+  const WIDTH = 90;
+  const textWidth = modalTextWidth(WIDTH, terminalWidth);
+  // App caps hits at the rendered row count (GREP_MAX_HITS) — same
+  // nav-range == rendered-range rule as the palette.
+  const visible = hits.slice(0, 14);
+  const status = degraded
+    ? "grep needs fff — engine unavailable"
+    : query.trim() === ""
+      ? "type to grep · ↑↓ navigate · enter reveals the file"
+      : scanning
+        ? "indexing…"
+        : visible.length === 0
+          ? "no matches"
+          : "";
+
+  return (
+    <ModalFrame
+      borderColor={theme.accent}
+      width={WIDTH}
+      height={visible.length + (status !== "" ? 1 : 0) + 4}
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      onDismiss={onCancel}
+    >
+      <text fg={theme.accent}>{padText("Grep", textWidth)}</text>
+      <box style={{ width: "100%", height: 1 }}>
+        <input
+          width={textWidth}
+          value={query}
+          placeholder={degraded ? "" : "search file contents"}
+          focused={true}
+          backgroundColor={theme.panelAlt}
+          textColor={theme.text}
+          onInput={onInput}
+        />
+      </box>
+      {status !== "" ? <text fg={theme.muted}>{fitText(status, textWidth)}</text> : null}
+      {visible.map((hit, index) => {
+        const selected = index === selectedIndex;
+        // Repeat paths dim: the eye groups hits by file without header rows.
+        const firstOfFile = index === 0 || visible[index - 1]!.path !== hit.path;
+        const location = `${hit.path}:${hit.line}`;
+        const contentWidth = Math.max(1, textWidth - 2 - location.length - 2);
+        return (
+          <box
+            key={`${location}:${index}`}
+            style={{
+              width: "100%",
+              height: 1,
+              flexDirection: "row",
+              backgroundColor: selected ? theme.panelAlt : theme.surface,
+            }}
+            onMouseUp={(event) => {
+              event.stopPropagation();
+              onPick(index);
+            }}
+          >
+            <text>
+              <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
+              <span fg={firstOfFile ? theme.accent : theme.muted}>{location}</span>
+              <span fg={selected ? theme.text : theme.muted}>
+                {`  ${fitText(hit.content.trim(), contentWidth)}`}
+              </span>
+            </text>
+          </box>
+        );
+      })}
+    </ModalFrame>
+  );
+}
+
 export function MenuModal({
   items,
   selectedIndex,

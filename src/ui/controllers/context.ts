@@ -67,6 +67,12 @@ export type ActiveModal =
       selectedIndex: number;
     }
   | {
+      kind: "grep";
+      /** Same input/cursor contract as the palette. */
+      query: string;
+      selectedIndex: number;
+    }
+  | {
       kind: "menu";
       title: string;
       items: MenuItem[];

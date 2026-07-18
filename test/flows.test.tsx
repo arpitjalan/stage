@@ -3013,3 +3013,101 @@ describe("file palette (fff arc stage 2)", () => {
     await harness.waitForText("hidden target body");
   });
 });
+
+describe("live grep (fff arc stage 3)", () => {
+  afterEach(() => {
+    delete process.env["STAGE_NO_FFF"];
+  });
+
+  test("F greps content; enter reveals the hit's file in the explorer", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("docs/notes.md", "first line\nthe grepNeedle sits here\nlast line\n");
+    repo.git("add -A");
+    repo.git('commit -qm "notes"');
+    harness = await launchApp(repo);
+    await harness.waitForText("notes");
+
+    await harness.press("F", { shift: true });
+    await harness.waitForText("Grep");
+    await harness.type("grepNeedle");
+    // Row shape: "path:line  content" — the LINE number is part of the row.
+    await harness.waitForText("docs/notes.md:2");
+    await harness.waitForText("the grepNeedle sits here");
+    await harness.press("RETURN");
+    await harness.waitForGone("docs/notes.md:2");
+    await harness.waitForText("[6] Explorer");
+    await harness.waitForText("first line"); // the file view opened
+  });
+
+  test("grep arrows navigate, letters keep typing, mouse picks", async () => {
+    // The grep gate is a HAND-CLONED block, not shared with the palette —
+    // its nav/stamp needs its own guard (review-caught).
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("one.txt", "sharedNeedle alpha\n");
+    repo.write("two.txt", "sharedNeedle beta\n");
+    repo.git("add -A");
+    repo.git('commit -qm "needles"');
+    harness = await launchApp(repo);
+    await harness.waitForText("needles");
+
+    await harness.press("F", { shift: true });
+    await harness.waitForText("Grep");
+    await harness.type("sharedNeedle");
+    await harness.waitForText("one.txt:1");
+    await harness.waitForText("two.txt:1");
+    const cursorRow = () =>
+      harness!
+        .screen()
+        .split("\n")
+        .find((line) => line.includes("▌") && line.includes(".txt:1"))
+        ?.replace(/.*▌\s*/, "")
+        .split("│")[0]!
+        .trim() ?? null;
+    const first = cursorRow();
+    expect(first).not.toBeNull();
+    await harness.press("ARROW_DOWN");
+    let second: string | null = first;
+    for (let attempt = 0; attempt < 30 && second === first; attempt += 1) {
+      await harness.waitForText("▌");
+      second = cursorRow();
+    }
+    expect(second).not.toBe(first); // cursor moved off the first hit
+    await harness.press("x"); // printable → the QUERY, not nav
+    await harness.waitForText("sharedNeedlex");
+    await harness.waitForText("no matches");
+    for (let i = 0; i < "x".length; i += 1) {
+      await harness.press("BACKSPACE");
+    }
+    await harness.waitForText("one.txt:1");
+    // Mouse: clicking a hit row picks it (a grep-specific closure).
+    await harness.clickText("two.txt:1");
+    await harness.waitForGone("Grep");
+    await harness.waitForText("[6] Explorer");
+    await harness.waitForText("sharedNeedle beta"); // two.txt's file view
+  });
+
+  test("zero-hit enter no-ops; esc closes; degrade shows the honest absence", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("F", { shift: true });
+    await harness.waitForText("Grep");
+    await harness.type("nothinghere");
+    await harness.waitForText("no matches");
+    await harness.press("RETURN");
+    await harness.waitForText("Grep"); // still open — nothing to pick
+    await harness.press("ESCAPE");
+    await harness.waitForGone("Grep");
+
+    // Degrade: no fallback, the modal says so.
+    process.env["STAGE_NO_FFF"] = "1";
+    await harness.press("F", { shift: true });
+    await harness.waitForText("grep needs fff");
+    await harness.press("ESCAPE");
+    await harness.waitForGone("grep needs fff");
+  });
+});

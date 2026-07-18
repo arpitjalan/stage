@@ -720,6 +720,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // fzf's file-widget convention — ctrl+p (the VS Code reflex) is
       // patchOptions below, held for lazygit parity.
       { id: "global.palette", keys: [ctrl("t")], label: "find file", footer: false },
+      // Live content grep (fff-backed; no fallback — honest absence).
+      { id: "global.grep", keys: [sh("f")], label: "grep", footer: false },
       // The custom-patch options menu, reachable while a patch is ACTIVE
       // (the commits-panel row above starts one; this one operates on it).
       { id: "global.patchOptions", keys: [ctrl("p")], label: "patch options", footer: false },
