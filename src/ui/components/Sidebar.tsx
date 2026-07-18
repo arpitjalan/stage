@@ -1,0 +1,268 @@
+import type { RebaseStop } from "../../core/repo";
+import type { statusCounts } from "../../core/status";
+import type { FileStats, RepoActivity, StatusModel, Worktree } from "../../core/types";
+import type { FocusArea, PanelId } from "../keys";
+import { panelHotkey, type ListPanelId, type PanelFilters, type PanelItems } from "../panels";
+import type { StageTheme } from "../theme";
+import { PaneErrorBoundary } from "./ErrorBoundary";
+import {
+  BranchesPanel,
+  CommitsPanel,
+  ExplorerPanel,
+  FilesPanel,
+  RemotesPanel,
+  SearchPanel,
+  StashPanel,
+  StatusPanel,
+  TagsPanel,
+  WorktreesPanel,
+} from "./SidePanels";
+
+interface SlotTab {
+  title: string;
+  active: boolean;
+}
+
+/**
+ * The whole sidebar: one of three groups (git panels / explorer / search)
+ * swapped in WHOLESALE (VS Code's activity-bar model), inside one error
+ * boundary — the five git panels share the registry-driven ListPanel, so
+ * crashes are near-certain to be correlated; resetKey changes on every data
+ * refresh or filter edit, so r retries. Presentation-only: every behavior
+ * arrives as a handler prop.
+ */
+export function Sidebar({
+  group,
+  width,
+  theme,
+  resetKey,
+  focus,
+  items,
+  selection,
+  filters,
+  filterEditing,
+  onFilterInput,
+  rangeOf,
+  panelCallbacks,
+  onExplorerSelect,
+  onFilesSelect,
+  onRemotesSelect,
+  searchEmptyText,
+  explorerStats,
+  explorerTitle,
+  explorerLoading,
+  status,
+  activity,
+  rebaseStop,
+  counts,
+  worktrees,
+  filesTab,
+  branchesTab,
+  filesSlotTabs,
+  branchSlotTabs,
+  commitsTitle,
+  graphEnabled,
+}: {
+  group: "git" | "explorer" | "search";
+  width: number;
+  theme: StageTheme;
+  resetKey: unknown;
+  focus: FocusArea;
+  items: PanelItems;
+  selection: Record<ListPanelId, number>;
+  filters: PanelFilters;
+  filterEditing: ListPanelId | null;
+  onFilterInput: Record<ListPanelId, (value: string) => void>;
+  rangeOf: (panel: ListPanelId) => { start: number; end: number } | null;
+  panelCallbacks: Record<PanelId, { onFocus: () => void; onSelect: (index: number) => void }>;
+  /** Row clicks with panel-specific gestures (dir/remote expand-collapse). */
+  onExplorerSelect: (index: number) => void;
+  onFilesSelect: (index: number) => void;
+  onRemotesSelect: (index: number) => void;
+  searchEmptyText: string | undefined;
+  explorerStats: ReadonlyMap<string, FileStats> | undefined;
+  explorerTitle: string | undefined;
+  explorerLoading: boolean;
+  status: StatusModel | null;
+  activity: RepoActivity;
+  rebaseStop: RebaseStop | null;
+  counts: ReturnType<typeof statusCounts>;
+  worktrees: Worktree[];
+  /** Which tab each tabbed slot is showing (activeTabOf). */
+  filesTab: PanelId;
+  branchesTab: PanelId;
+  filesSlotTabs: SlotTab[] | undefined;
+  branchSlotTabs: SlotTab[] | undefined;
+  commitsTitle: string | undefined;
+  graphEnabled: boolean;
+}) {
+  return (
+    <box style={{ width, height: "100%", flexDirection: "column" }}>
+      <PaneErrorBoundary label="Sidebar" theme={theme} width={width} resetKey={resetKey}>
+        {group === "search" ? (
+          <SearchPanel
+            focused={focus === "search"}
+            hotkey={panelHotkey("search")}
+            items={items.search}
+            selectedIndex={selection.search}
+            filterQuery={filters.search}
+            filterEditing={filterEditing === "search"}
+            range={null}
+            onFilterInput={onFilterInput.search}
+            emptyText={searchEmptyText}
+            theme={theme}
+            width={width}
+            onFocus={panelCallbacks.search.onFocus}
+            onSelect={panelCallbacks.search.onSelect}
+          />
+        ) : group === "explorer" ? (
+          <ExplorerPanel
+            focused={focus === "explorer"}
+            hotkey={panelHotkey("explorer")}
+            items={items.explorer}
+            selectedIndex={selection.explorer}
+            filterQuery={filters.explorer}
+            filterEditing={filterEditing === "explorer"}
+            range={rangeOf("explorer")}
+            onFilterInput={onFilterInput.explorer}
+            statsByPath={explorerStats}
+            title={explorerTitle}
+            loading={explorerLoading}
+            theme={theme}
+            width={width}
+            onFocus={panelCallbacks.explorer.onFocus}
+            onSelect={onExplorerSelect}
+          />
+        ) : (
+          <>
+            <StatusPanel
+              activity={activity}
+              rebaseStop={rebaseStop}
+              counts={counts}
+              focused={focus === "status"}
+              hotkey={panelHotkey("status")}
+              status={status}
+              theme={theme}
+              width={width}
+              onFocus={panelCallbacks.status.onFocus}
+            />
+            {filesTab === "worktrees" ? (
+              <WorktreesPanel
+                focused={focus === "worktrees"}
+                hotkey={panelHotkey("worktrees")}
+                tabs={filesSlotTabs}
+                items={items.worktrees}
+                selectedIndex={selection.worktrees}
+                filterQuery={filters.worktrees}
+                filterEditing={filterEditing === "worktrees"}
+                range={rangeOf("worktrees")}
+                onFilterInput={onFilterInput.worktrees}
+                theme={theme}
+                width={width}
+                onFocus={panelCallbacks.worktrees.onFocus}
+                onSelect={panelCallbacks.worktrees.onSelect}
+              />
+            ) : (
+              <FilesPanel
+                focused={focus === "files"}
+                hotkey={panelHotkey("files")}
+                tabs={filesSlotTabs}
+                items={items.files}
+                selectedIndex={selection.files}
+                filterQuery={filters.files}
+                filterEditing={filterEditing === "files"}
+                range={rangeOf("files")}
+                onFilterInput={onFilterInput.files}
+                status={status}
+                theme={theme}
+                width={width}
+                onFocus={panelCallbacks.files.onFocus}
+                onSelect={onFilesSelect}
+              />
+            )}
+            {branchesTab === "remotes" ? (
+              <RemotesPanel
+                focused={focus === "remotes"}
+                hotkey={panelHotkey("remotes")}
+                tabs={branchSlotTabs}
+                items={items.remotes}
+                selectedIndex={selection.remotes}
+                filterQuery={filters.remotes}
+                filterEditing={filterEditing === "remotes"}
+                range={rangeOf("remotes")}
+                onFilterInput={onFilterInput.remotes}
+                theme={theme}
+                width={width}
+                onFocus={panelCallbacks.remotes.onFocus}
+                onSelect={onRemotesSelect}
+              />
+            ) : branchesTab === "tags" ? (
+              <TagsPanel
+                focused={focus === "tags"}
+                hotkey={panelHotkey("tags")}
+                tabs={branchSlotTabs}
+                items={items.tags}
+                selectedIndex={selection.tags}
+                filterQuery={filters.tags}
+                filterEditing={filterEditing === "tags"}
+                range={rangeOf("tags")}
+                onFilterInput={onFilterInput.tags}
+                theme={theme}
+                width={width}
+                onFocus={panelCallbacks.tags.onFocus}
+                onSelect={panelCallbacks.tags.onSelect}
+              />
+            ) : (
+              <BranchesPanel
+                focused={focus === "branches"}
+                hotkey={panelHotkey("branches")}
+                tabs={branchSlotTabs}
+                items={items.branches}
+                selectedIndex={selection.branches}
+                filterQuery={filters.branches}
+                filterEditing={filterEditing === "branches"}
+                range={rangeOf("branches")}
+                onFilterInput={onFilterInput.branches}
+                worktrees={worktrees}
+                theme={theme}
+                width={width}
+                onFocus={panelCallbacks.branches.onFocus}
+                onSelect={panelCallbacks.branches.onSelect}
+              />
+            )}
+            <CommitsPanel
+              focused={focus === "commits"}
+              hotkey={panelHotkey("commits")}
+              title={commitsTitle}
+              items={items.commits}
+              selectedIndex={selection.commits}
+              filterQuery={filters.commits}
+              filterEditing={filterEditing === "commits"}
+              range={rangeOf("commits")}
+              onFilterInput={onFilterInput.commits}
+              graphEnabled={graphEnabled}
+              theme={theme}
+              width={width}
+              onFocus={panelCallbacks.commits.onFocus}
+              onSelect={panelCallbacks.commits.onSelect}
+            />
+            <StashPanel
+              focused={focus === "stash"}
+              hotkey={panelHotkey("stash")}
+              items={items.stash}
+              selectedIndex={selection.stash}
+              filterQuery={filters.stash}
+              filterEditing={filterEditing === "stash"}
+              range={rangeOf("stash")}
+              onFilterInput={onFilterInput.stash}
+              theme={theme}
+              width={width}
+              onFocus={panelCallbacks.stash.onFocus}
+              onSelect={panelCallbacks.stash.onSelect}
+            />
+          </>
+        )}
+      </PaneErrorBoundary>
+    </box>
+  );
+}

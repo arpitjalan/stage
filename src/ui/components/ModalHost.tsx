@@ -1,0 +1,182 @@
+import type { RefObject } from "react";
+import type { ScrollBoxRenderable } from "@opentui/core";
+import { COMMIT_KIND_META } from "../controllers/useCommitController";
+import type { ActiveModal } from "../controllers/context";
+import type { useSettings, SettingsTab } from "../controllers/useSettings";
+import type { CompiledCommand } from "../customCommands";
+import type { StageTheme } from "../theme";
+import { PaneErrorBoundary } from "./ErrorBoundary";
+import { HelpModal } from "./HelpModal";
+import { CommitModal, ConfirmModal, InputModal, MenuModal, TagModal } from "./Modals";
+import { SettingsModal } from "./SettingsModal";
+
+/**
+ * The single modal slot's renderer. Modals share one boundary: a crashed
+ * modal falls back to a plain box (ModalFrame's overlay positioning is
+ * inside the crashed subtree), and the keyboard gate still closes it —
+ * closing clears resetKey. Presentation-only: the gate and all behavior
+ * stay in the shell/controllers.
+ */
+export function ModalHost({
+  modal,
+  modalSeq,
+  terminalWidth,
+  terminalHeight,
+  theme,
+  stagedCount,
+  customCommands,
+  settings,
+  helpScrollRef,
+  onClose,
+  onSettingsSelectTab,
+  onSettingsRowClick,
+  onSettingsScroll,
+  onEditConfig,
+  onCommitSubmit,
+}: {
+  modal: ActiveModal | null;
+  /** Bumped per OPEN — chained same-kind modals must remount (the stateful
+   *  modals key on it), or the second modal opens holding the first's text. */
+  modalSeq: number;
+  terminalWidth: number;
+  terminalHeight: number;
+  theme: StageTheme;
+  stagedCount: number;
+  customCommands: CompiledCommand[];
+  settings: ReturnType<typeof useSettings>;
+  helpScrollRef: RefObject<ScrollBoxRenderable | null>;
+  onClose: () => void;
+  onSettingsSelectTab: (tab: SettingsTab) => void;
+  onSettingsRowClick: (index: number) => void;
+  onSettingsScroll: (delta: 1 | -1) => void;
+  onEditConfig: () => void;
+  onCommitSubmit: (
+    mode: "commit" | "amend" | "reword",
+    sha: string | undefined,
+    message: string,
+    skipHooks: true | undefined,
+  ) => void;
+}) {
+  return (
+    <PaneErrorBoundary
+      label="Modal"
+      theme={theme}
+      width={terminalWidth}
+      resetKey={modal}
+      compact={true}
+    >
+      {modal?.kind === "settings" ? (
+        <SettingsModal
+          tab={modal.tab}
+          selectedIndex={modal.selectedIndex}
+          filter={modal.filter}
+          filterEditing={modal.filterEditing}
+          recording={modal.recording}
+          optionsRows={settings.optionsRows}
+          keysRows={settings.keysRows}
+          activeThemeId={settings.themeSelection.value}
+          autoLight={settings.themeAuto.value.light}
+          autoDark={settings.themeAuto.value.dark}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onClose={onClose}
+          onSelectTab={onSettingsSelectTab}
+          onRowClick={onSettingsRowClick}
+          onScroll={onSettingsScroll}
+          onEditConfig={onEditConfig}
+        />
+      ) : null}
+
+      {modal?.kind === "help" ? (
+        <HelpModal
+          scrollRef={helpScrollRef}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          customCommands={customCommands}
+          onClose={onClose}
+        />
+      ) : null}
+
+      {modal?.kind === "confirm" ? (
+        <ConfirmModal
+          title={modal.title}
+          message={modal.message}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onCancel={onClose}
+        />
+      ) : null}
+
+      {modal?.kind === "input" ? (
+        <InputModal
+          // Remount per OPEN (see modalSeq): chained inputs must not
+          // inherit the previous modal's text.
+          key={modalSeq}
+          title={modal.title}
+          placeholder={modal.placeholder}
+          initialValue={modal.initial}
+          allowEmpty={modal.allowEmpty}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onCancel={onClose}
+          onSubmit={(value) => void modal.onSubmit(value)}
+        />
+      ) : null}
+
+      {modal?.kind === "menu" ? (
+        <MenuModal
+          title={modal.title}
+          items={modal.items}
+          selectedIndex={modal.selectedIndex}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onCancel={onClose}
+          onPick={modal.onPick}
+        />
+      ) : null}
+
+      {modal?.kind === "tag" ? (
+        <TagModal
+          key={modalSeq} // same remount rule as InputModal
+          title={modal.title}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onCancel={onClose}
+          onSubmit={(name, message) => void modal.onSubmit(name, message)}
+        />
+      ) : null}
+
+      {modal?.kind === "commit" ? (
+        <CommitModal
+          key={modalSeq} // same remount rule as InputModal
+          title={
+            modal.mode === "amend"
+              ? "Amend last commit"
+              : modal.mode === "reword"
+                ? `Reword ${modal.sha?.slice(0, 7) ?? ""}`
+                : `Commit ${stagedCount} staged file${stagedCount === 1 ? "" : "s"}${
+                    modal.skipHooks ? " — hooks skipped" : ""
+                  }`
+          }
+          ctaLabel={COMMIT_KIND_META[modal.mode].cta}
+          initialMessage={modal.initial}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onCancel={onClose}
+          onSubmit={(message) =>
+            modal.onCapture
+              ? modal.onCapture(message)
+              : onCommitSubmit(modal.mode, modal.sha, message, modal.skipHooks)
+          }
+        />
+      ) : null}
+    </PaneErrorBoundary>
+  );
+}

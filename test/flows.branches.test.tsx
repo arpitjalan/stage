@@ -1,0 +1,810 @@
+/**
+ * TUI flow tests: branches, tags, remotes, and the fast-forward/stash-menu/yank paper cuts.
+ * Split from flows.test.tsx (same harness contract: real keys in, real
+ * frames + git out); the shared afterEach boilerplate repeats per file.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { execSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  createFixtureRepo,
+  launchApp,
+  seedBareRemote,
+  seedBasicRepo,
+  seedCommit,
+  seedMergeConflict,
+  seedTag,
+  type AppHarness,
+} from "./harness";
+
+let harness: AppHarness | null = null;
+
+afterEach(() => {
+  harness?.dispose();
+  harness = null;
+  // Tests that pin the no-engine path set this; never leak it forward.
+  delete process.env["STAGE_NO_FFF"];
+});
+
+describe("branches panel", () => {
+  test("n creates and checks out a branch through the input modal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit"); // data, not just chrome
+
+    await harness.press("3");
+    await harness.press("n");
+    await harness.waitForText("New branch off main");
+    await harness.type("feature/test");
+    await harness.press("RETURN");
+    await harness.waitForText("switched to new branch feature/test");
+    expect(repo.git("branch --show-current").trim()).toBe("feature/test");
+  });
+
+  test("space checks out the selected branch", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch other");
+    harness = await launchApp(repo);
+    await harness.waitForText("other");
+
+    await harness.press("3");
+    // Two branches; navigate until the preview shows other's log, then check out.
+    await harness.press("<");
+    if (!harness.screen().includes("other — recent commits")) {
+      await harness.press("j");
+      await harness.waitForText("other — recent commits");
+    }
+    await harness.press(" ");
+    await harness.waitForText("checked out other");
+    expect(repo.git("branch --show-current").trim()).toBe("other");
+  });
+
+  test("an orphan checkout lists the unborn branch as head, not detached", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -q --orphan draft");
+    harness = await launchApp(repo);
+
+    // The end-to-end proof of the unborn stand-in: HEAD's branch has no ref
+    // yet (for-each-ref omits it), but the panel still marks it current —
+    // and does NOT dress it up as a detached HEAD.
+    await harness.waitForText("* draft");
+    expect(harness.screen()).not.toContain("* main");
+    expect(harness.screen()).not.toContain("HEAD detached");
+
+    // Its preview cannot `git log` a ref that does not exist.
+    await harness.press("3");
+    await harness.press("<"); // the stand-in sorts first
+    await harness.waitForText("no commits yet");
+
+    // Neither can `checkout -b` resolve it as a base rev.
+    await harness.press("n");
+    await harness.waitForText("no commits yet — nothing to branch from");
+    expect(harness.screen()).not.toContain("New branch off");
+  });
+
+  // Select `branch`'s row: previews build async, so each candidate row gets a
+  // short waitForText window before moving on (same budget story as openLog
+  // below — a bare screen poll would overshoot the row under load).
+  const selectBranch = async (branch: string) => {
+    const app = harness!;
+    const title = `${branch} — recent commits`;
+    await app.press("3");
+    await app.press("<");
+    for (let presses = 0; presses < 3; presses += 1) {
+      try {
+        await app.waitForText(title, 20);
+        break;
+      } catch {
+        await app.press("j");
+      }
+    }
+    await app.waitForText(title, 200);
+  };
+
+  test("r rebases the current branch onto the selected one, autostashing dirty files", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "feature.txt", "f\n", "feature work");
+    repo.git("checkout -q main");
+    seedCommit(repo, "main.txt", "m\n", "main advance");
+    repo.git("checkout -q feature");
+    // A dirty TRACKED file: plain `git rebase` refuses without --autostash.
+    repo.write("src/app.ts", "const dirty = 1;\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature work");
+
+    await selectBranch("main");
+    await harness.press("r");
+    await harness.waitForText("Rebase branch?");
+    await harness.waitForText("Replay feature's commits on top of main.");
+    await harness.press("y");
+    await harness.waitForText("rebased feature onto main");
+
+    // Linear history: feature's commit now sits on top of main's.
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "feature work",
+      "main advance",
+      "initial commit",
+    ]);
+    // The autostashed change came back unstaged and intact.
+    expect(fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8")).toBe("const dirty = 1;\n");
+    expect(repo.git("status --porcelain")).toContain("src/app.ts");
+  });
+
+  test("r on the checked-out branch refuses with a notice", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch other"); // second branch so the panel has a non-HEAD row too
+    harness = await launchApp(repo);
+    await harness.waitForText("other");
+
+    await selectBranch("main"); // main is checked out
+    await harness.press("r");
+    await harness.waitForText("cannot rebase onto the checked-out branch");
+  });
+
+  test("r on an already-contained branch is a no-op notice, not a confirm", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch other"); // same tip as main → nothing to replay
+    harness = await launchApp(repo);
+    await harness.waitForText("other");
+
+    await selectBranch("other");
+    await harness.press("r");
+    await harness.waitForText("already up to date with other");
+    expect(harness.screen()).not.toContain("Rebase branch?");
+  });
+
+  test("r during a paused operation is blocked before the confirm modal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo); // repo is mid-merge: activity != normal
+    harness = await launchApp(repo);
+    await harness.waitForText("MERGING");
+
+    await harness.press("3");
+    await harness.press("r");
+    await harness.waitForText("finish the current operation first");
+    expect(harness.screen()).not.toContain("Rebase branch?");
+  });
+
+  test("a conflicting rebase pauses; x aborts back to the original tip", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    repo.write("README.md", "# fixture FEATURE\n");
+    repo.git('commit -qam "feature readme"');
+    repo.git("checkout -q main");
+    repo.write("README.md", "# fixture MAIN\n");
+    repo.git('commit -qam "main readme"');
+    repo.git("checkout -q feature");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature readme");
+
+    await selectBranch("main");
+    await harness.press("r");
+    await harness.waitForText("Rebase branch?");
+    await harness.press("y");
+    // Both branches rewrote README.md: the replay conflicts and pauses.
+    await harness.waitForText("conflict — resolve files");
+    await harness.waitForText("REBASING");
+
+    // The lens labels stay truthful through the ours/theirs swap a rebase
+    // performs: git's own markers name HEAD (the rebase target — main's
+    // content) as current, and the replayed commit as incoming.
+    await harness.press("2");
+    await harness.waitForText("⊖ HEAD");
+    const paused = harness.screen();
+    expect(paused).toContain("(FEATURE README)"); // incoming = sha (subject)
+    expect(paused).toContain("# fixture MAIN");
+    expect(paused).toContain("# fixture FEATURE");
+
+    await harness.press("x");
+    await harness.waitForText("Abort rebasing?");
+    await harness.press("y");
+    await harness.waitForText("aborted rebasing");
+    await harness.waitForGone("REBASING");
+    // The branch tip is untouched after the abort.
+    expect(repo.git("log -1 --format=%s").trim()).toBe("feature readme");
+  });
+
+  test("P pushes to a real bare remote", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const remote = path.join(repo.root, "..", `remote-${path.basename(repo.root)}.git`);
+    // -b main: keep the bare remote's HEAD machine-independent (CI runners
+    // default to master; a pushed main would leave HEAD dangling).
+    execSync(`git init -q -b main --bare ${JSON.stringify(remote)}`);
+    repo.git(`remote add origin ${JSON.stringify(remote)}`);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("pushed main");
+    expect(execSync(`git log --format=%s -1`, { cwd: remote, encoding: "utf8" })).toContain(
+      "initial commit",
+    );
+    fs.rmSync(remote, { recursive: true, force: true });
+  });
+});
+
+describe("tags panel", () => {
+  // Reach the Tags tab: 3 focuses the branches slot, ] ] cycles past remotes.
+  const openTags = async () => {
+    await harness!.press("3");
+    await harness!.press("]");
+    await harness!.press("]");
+    await harness!.waitForText("no tags");
+  };
+
+  test("] cycles the branches slot through remotes to tags and [ cycles back", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "v1.0");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    expect(harness.screen()).toContain("main");
+    await harness.press("]");
+    await harness.waitForText("no remotes"); // lazygit's middle tab
+    await harness.press("]");
+    await harness.waitForText("v1.0");
+    await harness.press("[");
+    await harness.waitForText("no remotes");
+    await harness.press("[");
+    await harness.waitForText("main");
+  });
+
+  test("tab into the branches slot lands on the tab it is showing, not the slot id", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "v1.0");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("]");
+    await harness.press("]"); // Tags is now the slot's tab
+    await harness.waitForText("v1.0");
+    await harness.press("2"); // leave for files
+    await harness.press("TAB"); // …and Tab back into the branches slot
+
+    // Focus must follow the DISPLAYED tab. Landing on the slot id would leave
+    // the tags list on screen under the branches key context, where d deletes a
+    // branch the user cannot see.
+    await harness.waitForText("v1.0 — recent commits");
+    expect(harness.screen()).toContain("g reset to");
+    expect(harness.screen()).not.toContain("rebase onto");
+  });
+
+  test("n creates a lightweight tag — enter on the name is the whole flow", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openTags();
+    await harness.press("n");
+    await harness.waitForText("New tag on HEAD");
+    await harness.type("v0.1.0");
+    await harness.press("RETURN");
+    await harness.waitForText("created v0.1.0");
+
+    expect(repo.git("tag -l").trim()).toBe("v0.1.0");
+    // A lightweight tag's ref resolves straight to the commit.
+    expect(repo.git("cat-file -t v0.1.0").trim()).toBe("commit");
+  });
+
+  test("tab to the message field makes it an annotated tag", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openTags();
+    await harness.press("n");
+    await harness.waitForText("New tag on HEAD");
+    await harness.type("v0.2.0");
+    await harness.press("TAB");
+    await harness.type("the release notes");
+    await harness.press("s", { ctrl: true });
+    await harness.waitForText("created v0.2.0");
+
+    expect(repo.git("cat-file -t v0.2.0").trim()).toBe("tag");
+    expect(repo.git("tag -l --format='%(contents)' v0.2.0")).toContain("the release notes");
+  });
+
+  test("esc cancels without creating a tag", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openTags();
+    await harness.press("n");
+    await harness.waitForText("New tag on HEAD");
+    await harness.type("v9.9.9");
+    await harness.press("ESCAPE");
+    await harness.waitForText("no tags");
+
+    expect(repo.git("tag -l").trim()).toBe("");
+  });
+
+  test("space checks out a tag, and the branches tab then shows the detached HEAD", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "later.txt", "l\n", "later work");
+    // Tag the FIRST commit so checking it out visibly moves HEAD.
+    const first = repo.git("rev-parse HEAD~1").trim();
+    seedTag(repo, "v1.0", undefined, first);
+    harness = await launchApp(repo);
+    await harness.waitForText("later work");
+
+    await harness.press("3");
+    await harness.press("]");
+    await harness.press("]");
+    await harness.waitForText("v1.0");
+    await harness.press(" ");
+    await harness.waitForText("checked out v1.0 (detached)");
+
+    expect(repo.git("rev-parse HEAD").trim()).toBe(first);
+    // The end-to-end proof of the detached port: the stand-in row appears,
+    // labelled with the tag the way git labels it.
+    await harness.press("[");
+    await harness.press("[");
+    await harness.waitForText("(HEAD detached at v1.0)");
+  });
+
+  test("d deletes the selected tag through the confirm modal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "doomed");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("]");
+    await harness.press("]");
+    await harness.waitForText("doomed");
+    await harness.press("d");
+    await harness.waitForText("Delete tag?");
+    await harness.press("y");
+    await harness.waitForText("deleted doomed");
+
+    expect(repo.git("tag -l").trim()).toBe("");
+  });
+
+  test("branch-only actions refuse on the detached stand-in row", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "v1.0");
+    repo.git("checkout -q --detach v1.0");
+    harness = await launchApp(repo);
+    await harness.waitForText("(HEAD detached at v1.0)");
+
+    await harness.press("3");
+    await harness.press("<"); // the stand-in sorts first
+    // It is not a ref: renaming would run `git branch -m <sha>` and surface a
+    // raw git error, and neither action should open a modal.
+    await harness.type("R");
+    await harness.waitForText("not a branch — nothing to rename");
+    expect(harness.screen()).not.toContain("Rename ");
+
+    await harness.press("d");
+    await harness.waitForText("not a branch — nothing to delete");
+    expect(harness.screen()).not.toContain("Delete branch?");
+  });
+
+  test("P with two remotes opens the picker and pushes the tag where it says", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "v1.0");
+    const origin = seedBareRemote(repo, "origin");
+    const fork = seedBareRemote(repo, "fork");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("]");
+    await harness.press("]");
+    await harness.waitForText("v1.0");
+    await harness.type("P");
+    await harness.waitForText("Push v1.0 to which remote?");
+    await harness.press("j"); // origin sorts first; pick fork
+    await harness.press("RETURN");
+    await harness.waitForText("pushed v1.0 to fork");
+
+    expect(execSync("git tag -l", { cwd: fork, encoding: "utf8" }).trim()).toBe("v1.0");
+    expect(execSync("git tag -l", { cwd: origin, encoding: "utf8" }).trim()).toBe("");
+  });
+
+  test("d with one remote offers the local/remote/both menu; both deletes both sides", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "v1.0");
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q origin refs/tags/v1.0");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("]");
+    await harness.press("]");
+    await harness.waitForText("v1.0");
+    await harness.press("d");
+    await harness.waitForText("delete locally and from remote");
+    await harness.press("j");
+    await harness.press("j");
+    await harness.press("RETURN"); // both — the single remote skips the picker
+    await harness.waitForText("Delete tag?");
+    await harness.press("y");
+    await harness.waitForText("deleted v1.0 (local + origin)");
+
+    expect(repo.git("tag -l").trim()).toBe("");
+    expect(execSync("git tag -l", { cwd: origin, encoding: "utf8" }).trim()).toBe("");
+  });
+
+  test("a double Enter cannot blow through the delete menu into the confirm", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedTag(repo, "v1.0");
+    seedBareRemote(repo, "origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("]");
+    await harness.press("]");
+    await harness.waitForText("v1.0");
+    await harness.press("d");
+    await harness.waitForText("delete locally and from remote");
+    await harness.press("RETURN"); // picks "delete locally", opens the confirm
+    await harness.waitForText("Delete v1.0 locally.");
+    await harness.press("RETURN"); // the repeat Enter must be INERT (requireYes)
+    expect(harness.screen()).toContain("Delete v1.0 locally.");
+    expect(repo.git("tag -l").trim()).toBe("v1.0");
+
+    await harness.press("y");
+    await harness.waitForText("deleted v1.0");
+    expect(repo.git("tag -l").trim()).toBe("");
+  });
+
+  test("T on a commit tags that commit, not HEAD", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "later.txt", "l\n", "later work");
+    const first = repo.git("rev-parse HEAD~1").trim();
+    harness = await launchApp(repo);
+    await harness.waitForText("later work");
+
+    await harness.press("4"); // commits panel
+    await harness.press("<");
+    await harness.press("j"); // the older commit
+    await harness.type("T");
+    await harness.waitForText("New tag on ");
+    await harness.type("v-old");
+    await harness.press("RETURN");
+    await harness.waitForText("created v-old");
+
+    expect(repo.git("rev-parse v-old^{commit}").trim()).toBe(first);
+  });
+});
+
+describe("remotes panel", () => {
+  // Reach the Remotes tab: 3 focuses the branches slot, ] cycles once.
+  const openRemotes = async () => {
+    await harness!.press("3");
+    await harness!.press("]");
+  };
+
+  test("a lone remote auto-expands; checkout menu creates a tracking branch", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q origin main:incoming");
+    repo.git("fetch -q origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openRemotes();
+    // Auto-expanded: the branch row is visible with no toggling.
+    await harness.waitForText("incoming");
+    // Same-second fixture commits make branch order nondeterministic: select
+    // by filter, never by position (the recorded TUI-test hazard).
+    await harness.press("/");
+    await harness.type("incoming");
+    await harness.press("RETURN");
+    // The branch-row preview is the remote branch's log.
+    await harness.waitForText("origin/incoming — recent commits");
+    await harness.press(" ");
+    await harness.waitForText("Checkout origin/incoming");
+    await harness.press("RETURN"); // "new local branch incoming" is the first row
+    await harness.waitForText("switched to new branch incoming");
+
+    expect(repo.git("branch --show-current").trim()).toBe("incoming");
+    // --track was explicit, so the upstream is set regardless of config.
+    expect(repo.git("rev-parse --abbrev-ref incoming@{upstream}").trim()).toBe("origin/incoming");
+  });
+
+  test("checkout offers detached HEAD as the second option", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q origin main:incoming");
+    repo.git("fetch -q origin");
+    const sha = repo.git("rev-parse HEAD").trim();
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openRemotes();
+    await harness.press("/");
+    await harness.type("incoming");
+    await harness.press("RETURN");
+    await harness.press(" ");
+    await harness.waitForText("Checkout origin/incoming");
+    await harness.press("j");
+    await harness.press("RETURN");
+    await harness.waitForText("checked out origin/incoming (detached)");
+
+    expect(repo.git("rev-parse HEAD").trim()).toBe(sha);
+    expect(repo.git("branch --show-current").trim()).toBe("");
+  });
+
+  test("several remotes start collapsed; space expands; d removes a remote", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    seedBareRemote(repo, "fork");
+    repo.git("push -q origin main:special-branch");
+    repo.git("fetch -q origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openRemotes();
+    await harness.waitForText("fork");
+    // Collapsed by default with several remotes: no branch rows yet.
+    expect(harness.screen()).not.toContain("special-branch");
+
+    // origin sorts first, so the initial selection sits on it.
+    await harness.press(" ");
+    await harness.waitForText("special-branch");
+
+    await harness.press("d");
+    await harness.waitForText("Remove remote?");
+    await harness.press("y");
+    await harness.waitForText("removed remote origin");
+    expect(repo.git("remote").trim()).toBe("fork");
+  });
+
+  test("n on the empty panel adds a remote and fetches its branches", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // A bare repo NOT yet registered: the app's add flow does that itself.
+    const other = createFixtureRepo();
+    seedBasicRepo(other);
+    other.git("branch upstream-work");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openRemotes();
+    await harness.waitForText("no remotes");
+    await harness.press("n");
+    await harness.waitForText("New remote name");
+    await harness.type("upstream");
+    await harness.press("RETURN");
+    await harness.waitForText("URL for upstream");
+    await harness.type(other.root);
+    await harness.press("RETURN");
+    await harness.waitForText("added remote upstream");
+
+    expect(repo.git("remote").trim()).toBe("upstream");
+    // The add flow fetched, so the branches are already listed (auto-expanded).
+    await harness.waitForText("upstream-work");
+    other.dispose();
+  });
+
+  test("d on a branch row deletes the branch ON the remote", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q origin main");
+    repo.git("push -q origin main:doomed");
+    repo.git("fetch -q origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openRemotes();
+    await harness.press("/");
+    await harness.type("doomed");
+    await harness.press("RETURN");
+    await harness.press("d");
+    await harness.waitForText("Delete remote branch?");
+    await harness.press("y");
+    await harness.waitForText("deleted origin/doomed");
+
+    const remoteBranches = execSync("git branch", { cwd: origin, encoding: "utf8" });
+    expect(remoteBranches).not.toContain("doomed");
+    expect(remoteBranches).toContain("main");
+  });
+
+  test("background auto-fetch surfaces the remote's advance without pressing f", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    // Advance the remote from a SECOND clone: only a fetch can learn of it.
+    // Cleanup chains into the fixture's dispose so a failed wait can't leak it.
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "stage-autofetch-other-"));
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(other, { recursive: true, force: true });
+      disposeRepo();
+    };
+    execSync(`git clone -q ${JSON.stringify(origin)} ${JSON.stringify(other)}`);
+    execSync("git config user.email t@t && git config user.name t", {
+      cwd: other,
+      shell: "/bin/sh",
+    });
+    fs.writeFileSync(path.join(other, "advance.txt"), "x\n");
+    execSync("git add -A && git commit -qm advance && git push -q origin main", {
+      cwd: other,
+      shell: "/bin/sh",
+    });
+
+    harness = await launchApp(repo, { autoFetch: true, autoFetchInterval: 1 });
+    // The behind marker can only come from the fetch the app ran itself —
+    // no key was ever pressed. Status panel and branch row both render ↓1.
+    await harness.waitForText("↓1", 200);
+    expect(repo.git("rev-parse origin/main").trim()).not.toBe(repo.git("rev-parse main").trim());
+  });
+
+  test("e edits the remote's name and URL through chained inputs", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await openRemotes();
+    await harness.waitForText("origin");
+    await harness.press("e");
+    await harness.waitForText("Rename remote origin");
+    // Replace the prefilled name wholesale.
+    for (let i = 0; i < "origin".length; i += 1) {
+      await harness.press("BACKSPACE");
+    }
+    await harness.type("upstream");
+    await harness.press("RETURN");
+    await harness.waitForText("URL for upstream");
+    // Replace the prefilled URL too, so setRemoteUrl is exercised for real.
+    const oldUrl = repo.git("remote get-url origin").trim();
+    for (let i = 0; i < oldUrl.length; i += 1) {
+      await harness.press("BACKSPACE");
+    }
+    await harness.type("https://example.com/renamed.git");
+    await harness.press("RETURN");
+    await harness.waitForText("updated remote upstream");
+
+    expect(repo.git("remote").trim()).toBe("upstream");
+    expect(repo.git("remote get-url upstream").trim()).toBe("https://example.com/renamed.git");
+  });
+});
+
+describe("paper cuts: fast-forward, stash menu, universal yank", () => {
+  test("f fast-forwards a behind branch without checking it out", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "feat.txt", "f\n", "feature work");
+    repo.git("push -q -u origin feature");
+    // Advance feature on the remote from a second clone…
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "stage-ff-other-"));
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(other, { recursive: true, force: true });
+      disposeRepo();
+    };
+    execSync(`git clone -q ${JSON.stringify(origin)} ${JSON.stringify(other)}`);
+    execSync(
+      "git config user.email t@t && git config user.name t && git checkout -q feature && echo more >> feat.txt && git commit -qam remote-advance && git push -q",
+      { cwd: other, shell: "/bin/sh" },
+    );
+    // …and sit back on main knowing about it (fetched, behind 1).
+    repo.git("checkout -q main");
+    repo.git("fetch -q origin");
+    harness = await launchApp(repo);
+    // Sync on the ↓1 TRACK GLYPH, not a commit subject: the main-pane log
+    // races the panel-data refresh, and the handler reads the panel's data —
+    // a subject match can fire while the branch row still lacks its track.
+    await harness.waitForText("↓1");
+
+    await harness.press("3");
+    await harness.press("/");
+    await harness.type("feature");
+    await harness.press("RETURN");
+    await harness.press("f");
+    await harness.waitForText("fast-forwarded feature to origin/feature");
+
+    expect(repo.git("rev-parse feature").trim()).toBe(repo.git("rev-parse origin/feature").trim());
+    expect(repo.git("branch --show-current").trim()).toBe("main"); // stayed put
+  });
+
+  test("f refuses an up-to-date branch and one with commits to push", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("f");
+    await harness.waitForText("main is already up to date");
+
+    seedCommit(repo, "ahead.txt", "a\n", "unpushed work");
+    // Same sync rule as above: wait for the ↑1 glyph the guard actually reads.
+    await harness.waitForText("↑1");
+    await harness.press("f");
+    await harness.waitForText("main has commits to push");
+  });
+
+  test("S offers the stash variants; staged-only leaves the worktree edit", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("staged.txt", "s\n");
+    repo.git("add staged.txt");
+    repo.write("src/app.ts", "worktree edit\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("staged.txt");
+
+    await harness.press("2");
+    await harness.type("S");
+    await harness.waitForText("Stash options");
+    await harness.waitForText("stash staged only");
+    await harness.press("j");
+    await harness.press("j");
+    await harness.press("j"); // 4th row: staged only
+    await harness.press("RETURN");
+    await harness.waitForText("stash staged only"); // the message input's title
+    await harness.press("RETURN"); // empty message
+    await harness.waitForText("stashed staged changes");
+
+    expect(repo.git("stash list").trim()).not.toBe("");
+    expect(repo.git("diff --cached --name-only").trim()).toBe("");
+    expect(fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8")).toBe("worktree edit\n");
+  });
+
+  test("y yanks the registry text in branches, stash, and files", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "dirty\n");
+    repo.git("stash push -q -m parked");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("y");
+    await harness.waitForText("yanked main");
+
+    await harness.press("5");
+    await harness.press("y");
+    await harness.waitForText("yanked stash@{0}");
+
+    // Commits keeps its bespoke sha yank (shadows the registry row).
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText(`yanked ${repo.git("rev-parse --short HEAD").trim()}`);
+  });
+});

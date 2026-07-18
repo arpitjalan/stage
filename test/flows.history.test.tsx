@@ -1,0 +1,672 @@
+/**
+ * TUI flow tests: history editing, custom patch building, find-fixup-base, reflog undo, cherry-pick, the commit graph, and author editing.
+ * Split from flows.test.tsx (same harness contract: real keys in, real
+ * frames + git out); the shared afterEach boilerplate repeats per file.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  createFixtureRepo,
+  launchApp,
+  seedBasicRepo,
+  seedCommit,
+  seedMergeConflict,
+  type AppHarness,
+} from "./harness";
+
+let harness: AppHarness | null = null;
+
+afterEach(() => {
+  harness?.dispose();
+  harness = null;
+  // Tests that pin the no-engine path set this; never leak it forward.
+  delete process.env["STAGE_NO_FFF"];
+});
+
+describe("custom patch building", () => {
+  /** base → target (adds ALPHA+OMEGA) → tip, and the app parked on the log. */
+  const seedPatchRepo = () => {
+    const repo = createFixtureRepo();
+    seedCommit(repo, "a.txt", "one\ntwo\nthree\n", "base");
+    seedCommit(repo, "a.txt", "one\nALPHA\ntwo\nthree\nOMEGA\n", "target adds two lines");
+    seedCommit(repo, "b.txt", "unrelated\n", "tip");
+    return repo;
+  };
+
+  test("select one line of an old commit, remove it from that commit", async () => {
+    const repo = seedPatchRepo();
+    harness = await launchApp(repo);
+    await harness.waitForText("target adds two lines");
+
+    await harness.press("4"); // commits panel: tip / target / base
+    await harness.press("j"); // the target commit
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("Custom patch @"); // the file picker
+    await harness.waitForText("a.txt");
+    await harness.press("RETURN"); // line editor
+    await harness.waitForText("toggle lines");
+    await harness.press("j");
+    await harness.press("j"); // the +ALPHA row (header, context, +ALPHA)
+    await harness.press(" ");
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("remove from commit");
+    for (let step = 0; step < 3; step += 1) {
+      await harness.press("j");
+    }
+    // Never fire a destructive pick by COUNT alone: prove the cursor sits on
+    // the intended item first (menu items may be reordered/gated later).
+    await harness.waitForText("▌ remove from commit");
+    await harness.press("RETURN");
+    await harness.waitForText("removed patch from");
+
+    // The rewritten target lost ALPHA, kept OMEGA; the tip survived.
+    expect(repo.git("show HEAD~1:a.txt")).toBe("one\ntwo\nthree\nOMEGA\n");
+    expect(repo.git("log --format=%s -1").trim()).toBe("tip");
+    expect(repo.git("status --porcelain").trim()).toBe("");
+  });
+
+  test("esc keeps the patch (indicator + guard); reset clears it", async () => {
+    const repo = seedPatchRepo();
+    harness = await launchApp(repo);
+    await harness.waitForText("target adds two lines");
+
+    await harness.press("4");
+    await harness.press("j");
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("a.txt");
+    await harness.press(" "); // whole file into the patch
+    // A real `git diff` spawn sits on this toggle's critical path (the file's
+    // patch is lazy-loaded on first touch). CI's starved shared runner can
+    // leave it unresolved past the default 60-pass poll window — hence the
+    // generous budget, paired with CI's raised --timeout so the poll has room
+    // to actually be spent before the per-test ceiling. Flaked once in CI at
+    // 200 (passed on rerun); never locally.
+    await harness.waitForText("●", 300); // the async toggle landed (glyph = whole)
+    await harness.press("ESCAPE");
+    // Await the EXIT observable (the picker footer leaving) before the next
+    // key — and the patch SURVIVED: the commits panel indicator stays.
+    await harness.waitForGone("toggle file");
+    await harness.waitForText("patch @");
+
+    // History rewrites are guarded off while a patch is active.
+    await harness.press("d");
+    await harness.waitForText("custom patch active");
+    expect(harness.screen()).not.toContain("Drop commit?");
+
+    // ctrl+p on the same commit REOPENS the picker (building continues);
+    // ctrl+p inside is the options menu, whose first item resets. The pane
+    // TITLE is the observable — the guard notice above owns the footer line
+    // for its 3s, so footer hints can't be waited on here.
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("Custom patch @");
+    await harness.press("p", { ctrl: true });
+    await harness.waitForText("reset the custom patch");
+    await harness.press("RETURN");
+    await harness.waitForText("custom patch reset");
+    await harness.waitForGone("patch @");
+  });
+});
+
+describe("history editing", () => {
+  test("r rewords HEAD through the prefilled modal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("r");
+    await harness.waitForText("Reword");
+    await harness.waitForText("initial commit"); // prefill visible in textarea
+    await harness.type("v2: ");
+    await harness.press("s", { ctrl: true });
+    await harness.waitForText("reworded: v2:");
+    expect(repo.git("log -1 --format=%s")).toContain("v2: ");
+  });
+
+  test("d drops the selected commit after confirmation", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "second.txt", "x\n", "droppable");
+    harness = await launchApp(repo);
+    await harness.waitForText("droppable");
+
+    await harness.press("4");
+    await harness.press("<"); // newest (droppable)
+    await harness.press("d");
+    await harness.waitForText("Drop commit?");
+    await harness.press("y");
+    await harness.waitForText("dropped");
+    expect(repo.git("log --format=%s")).not.toContain("droppable");
+    expect(fs.existsSync(path.join(repo.root, "second.txt"))).toBe(false);
+  });
+
+  test("A amends the staged changes into an older commit", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // "initial commit" with src/app.ts
+    seedCommit(repo, "later.txt", "later\n", "later commit");
+    // Stage a change that belongs in the initial commit.
+    repo.write("src/app.ts", "const amended = 1;\n");
+    repo.git("add src/app.ts");
+    harness = await launchApp(repo);
+    await harness.waitForText("later commit");
+
+    await harness.press("4");
+    await harness.press(">"); // oldest row = initial commit
+    await harness.type("A");
+    await harness.waitForText("Amend into commit?");
+    await harness.press("y");
+    await harness.waitForText("amended staged changes into");
+    // Same history shape, change inside the OLDER commit's tree, clean index.
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "later commit",
+      "initial commit",
+    ]);
+    expect(repo.git("show HEAD^:src/app.ts")).toContain("const amended = 1;");
+    expect(repo.git("status --porcelain").trim()).toBe("");
+  });
+
+  test("A with nothing staged is a notice, not a broken rebase", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.type("A");
+    await harness.waitForText("nothing staged");
+    expect(harness.screen()).not.toContain("Amend into commit?");
+  });
+
+  test("y yanks the selected commit sha (notice; clipboard is TTY-only)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("y");
+    // The notice names the exact short sha of the selected commit.
+    await harness.waitForText(`yanked ${repo.git("rev-parse --short HEAD").trim()}`);
+  });
+
+  test("g opens the reset menu with a marked-destructive hard option", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("g");
+    const frame = await harness.waitForText("Reset main to");
+    expect(frame).toContain("keep changes staged");
+    expect(frame).toContain("DISCARD all changes");
+    await harness.press("ESCAPE");
+    await harness.waitForGone("Reset main to");
+  });
+});
+
+describe("find fixup base (ctrl+f)", () => {
+  test("jumps the commits panel to the staged changes' owner", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const alpha = 2;\n");
+    repo.git("commit -qam 'edit alpha'");
+    const target = repo.git("rev-parse --short HEAD").trim();
+    seedCommit(repo, "later.txt", "l\n", "later work");
+    // Re-edit the line "edit alpha" owns, and stage it.
+    repo.write("src/app.ts", "const alpha = 3;\n");
+    repo.git("add src/app.ts");
+    harness = await launchApp(repo);
+    await harness.waitForText("later work");
+
+    await harness.press("2"); // fires from the FILES context binding
+    await harness.press("f", { ctrl: true });
+    await harness.waitForText(`base ${target}`);
+    await harness.waitForText("A amends staged into it");
+    // The commits panel is FOCUSED with the base row under the cursor — the
+    // position marker only renders on the focused panel. (The footer hint
+    // text is hidden behind the notice; the recorded footer-owning hazard.)
+    expect(harness.screen()).toContain("[4] Commits");
+    expect(harness.screen()).toContain("2/3");
+  });
+
+  test("a commits filter that hides the base clears, and the cursor lands ON the base", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const alpha = 2;\n");
+    repo.git("commit -qam 'edit alpha'");
+    const target = repo.git("rev-parse --short HEAD").trim();
+    seedCommit(repo, "later.txt", "l\n", "later work xx");
+    seedCommit(repo, "later2.txt", "l\n", "more work xx");
+    repo.write("src/app.ts", "const alpha = 3;\n");
+    repo.git("add src/app.ts");
+    harness = await launchApp(repo);
+    await harness.waitForText("more work xx");
+
+    // Narrow commits to rows that EXCLUDE the base, then find it.
+    await harness.press("4");
+    await harness.press("/");
+    await harness.type("xx");
+    await harness.press("RETURN");
+    await harness.press("f", { ctrl: true });
+    await harness.waitForText(`base ${target}`);
+
+    // The cursor sits on the BASE row, not one row off (the restoreSelection
+    // remap bug): A's confirm must name the base sha.
+    await harness.type("A");
+    await harness.waitForText("Amend into commit?");
+    await harness.waitForText(`into ${target}`);
+    await harness.press("ESCAPE");
+  });
+
+  test("ambiguous staged changes refuse with the candidate list", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const alpha = 2;\nconst bravo = 1;\n");
+    repo.git("commit -qam 'first edit'");
+    repo.write("src/app.ts", "const alpha = 2;\nconst bravo = 2;\n");
+    repo.git("commit -qam 'second edit'");
+    repo.write("src/app.ts", "const alpha = 9;\nconst bravo = 9;\n");
+    repo.git("add src/app.ts");
+    harness = await launchApp(repo);
+    await harness.waitForText("second edit");
+
+    await harness.press("4"); // the commits-context binding, same id
+    await harness.press("f", { ctrl: true });
+    await harness.waitForText("span 2 commits");
+  });
+
+  test("nothing staged refuses", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "unstaged\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    await harness.press("2");
+    await harness.press("f", { ctrl: true });
+    await harness.waitForText("nothing staged");
+  });
+});
+
+describe("reflog undo", () => {
+  test("z undoes a commit as a soft reset; the changes come back staged", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    harness = await launchApp(repo);
+    await harness.waitForText("add b");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.waitForText("Soft-reset to");
+    await harness.press("y");
+    await harness.waitForText("undone");
+
+    expect(repo.git("log --format=%s").trim()).toBe("initial commit");
+    // Soft: b.txt is staged again, not lost.
+    expect(repo.git("diff --cached --name-only").trim()).toBe("b.txt");
+  });
+
+  test("z after a range drop restores the commits via ONE hard reset", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    seedCommit(repo, "c.txt", "c\n", "add c");
+    harness = await launchApp(repo);
+    await harness.waitForText("add c");
+
+    // Drop a 2-commit span (the multi-select arc), then undo the whole rebase.
+    await harness.press("4");
+    await harness.press("<");
+    await harness.press("v");
+    await harness.press("j");
+    await harness.waitForText("2 selected");
+    await harness.press("d");
+    await harness.waitForText("Drop commits?");
+    await harness.press("y");
+    await harness.waitForText("dropped 2 commits");
+    expect(repo.git("log --format=%s").trim()).toBe("initial commit");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.waitForText("Hard-reset to");
+    await harness.press("y");
+    await harness.waitForText("undone");
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "add c",
+      "add b",
+      "initial commit",
+    ]);
+    expect(fs.existsSync(path.join(repo.root, "c.txt"))).toBe(true);
+  });
+
+  test("z undoes a checkout; Z redoes it", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature");
+
+    await harness.press("z");
+    await harness.waitForText("Check out main.");
+    await harness.press("y");
+    await harness.waitForText("undone");
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+
+    await harness.type("Z");
+    await harness.waitForText("Check out feature.");
+    await harness.press("y");
+    await harness.waitForText("redone");
+    expect(repo.git("branch --show-current").trim()).toBe("feature");
+  });
+
+  test("repeated z unwinds one action at a time", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    seedCommit(repo, "c.txt", "c\n", "add c");
+    harness = await launchApp(repo);
+    await harness.waitForText("add c");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.press("y");
+    await harness.waitForText("undone");
+    await harness.waitForGone("Undo?");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.press("y");
+    // Both commits unwound, one per keypress. Gate on "add b" LEAVING the
+    // commits panel: "initial commit" is on screen the whole time, so
+    // waiting for it returns instantly while the second reset is still
+    // in flight (a race only CPU contention makes visible).
+    await harness.waitForGone("add b");
+    expect(repo.git("log --format=%s").trim()).toBe("initial commit");
+  });
+
+  test("a conflicting autostash restore shows the ⚠ done-but tone, stash kept", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // The commit to be restored rewrites src/app.ts; the dirty edit rewrites
+    // it too — the post-undo pop cannot apply cleanly.
+    repo.write("src/app.ts", "committed change\n");
+    repo.git("commit -qam rewrite-app");
+    const before = repo.git("rev-parse HEAD").trim();
+    harness = await launchApp(repo);
+    await harness.waitForText("rewrite-app");
+
+    // Drop the commit (a rebase — undoable by hard reset), then dirty the
+    // same file so the autostash overlaps what the undo restores.
+    await harness.press("4");
+    await harness.press("<");
+    await harness.press("d");
+    await harness.waitForText("Drop commit?");
+    await harness.press("y");
+    await harness.waitForText("dropped");
+    repo.write("src/app.ts", "conflicting dirty edit\n");
+
+    await harness.press("z");
+    await harness.waitForText("Undo?");
+    await harness.press("y");
+    await harness.waitForText("⚠ undo done");
+    // Both halves are true: the undo landed AND the original edit is safe.
+    expect(repo.git("rev-parse HEAD").trim()).toBe(before);
+    expect(repo.git("stash list")).toContain("stage undo autostash");
+  });
+
+  test("z refuses while an operation is paused", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("MERGING");
+
+    await harness.press("z");
+    await harness.waitForText("finish the current operation first");
+    expect(harness.screen()).not.toContain("Undo?");
+  });
+
+  test("Z with nothing undone refuses", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.type("Z");
+    await harness.waitForText("nothing to redo");
+  });
+});
+
+describe("cherry-pick from the branch log", () => {
+  // Navigate the branches panel until `branch`'s log previews, then enter it.
+  // Each candidate row gets a short waitForText window before moving on —
+  // previews build async, so a bare screen poll would overshoot the row.
+  const openLog = async (branch: string) => {
+    const app = harness!;
+    const title = `${branch} — recent commits`;
+    await app.press("3");
+    await app.press("<");
+    // 20 attempts (~600ms) per row: a tighter budget times out under heavy
+    // machine load and the catch would then advance PAST the target branch.
+    for (let presses = 0; presses < 3; presses += 1) {
+      try {
+        await app.waitForText(title, 20);
+        break;
+      } catch {
+        await app.press("j");
+      }
+    }
+    await app.waitForText(title);
+    await app.press("RETURN");
+    await app.waitForText("cherry-pick"); // log footer hint
+  };
+
+  test("space in the log view applies the commit onto the current branch", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb picksource");
+    seedCommit(repo, "picked.txt", "cherry\n", "pickable commit");
+    repo.git("checkout -q main");
+    harness = await launchApp(repo);
+    await harness.waitForText("picksource");
+
+    // openLog WAITS for each row's async preview before advancing. The old
+    // inline nav here used a zero-wait sync screen check: when picksource
+    // sorted first (its commit crossed a second boundary, so -committerdate
+    // put it above main) AND its preview hadn't painted yet, the check pressed
+    // j onto main and then waited forever for picksource's preview — the
+    // ~1-in-6 under-load flake.
+    await openLog("picksource");
+    await harness.press(" ");
+    await harness.waitForText("Cherry-pick commit?");
+    await harness.press("y");
+    await harness.waitForText("cherry-picked");
+    expect(repo.git("log -1 --format=%s")).toContain("pickable commit");
+    expect(fs.existsSync(path.join(repo.root, "picked.txt"))).toBe(true);
+  });
+
+  test("the cursor resets to the top when entering another branch's log", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // Branch "deep" gets extra commits so its log has rows below the top;
+    // branch "top-target" gets one distinct commit that sits at row 0.
+    repo.git("checkout -qb deep");
+    for (const n of [1, 2]) {
+      seedCommit(repo, `deep-${n}.txt`, `${n}\n`, `deep commit ${n}`);
+    }
+    repo.git("checkout -q main");
+    repo.git("checkout -qb top-target");
+    seedCommit(repo, "top.txt", "top\n", "top target commit");
+    repo.git("checkout -q main");
+    harness = await launchApp(repo);
+    await harness.waitForText("top-target");
+
+    // Walk the cursor down inside deep's log, leave, then enter the other log:
+    // a stale cursor would cherry-pick the wrong row there.
+    await openLog("deep");
+    await harness.press("j");
+    await harness.press("j");
+    await harness.press("ESCAPE");
+    // A lone ESC is parse-ambiguous: the next key sent too soon merges into an
+    // alt+ combo and both drop. Wait for the log footer to clear first.
+    await harness.waitForGone("cherry-pick");
+    await openLog("top-target");
+    await harness.press(" ");
+    await harness.waitForText("Cherry-pick commit?");
+    await harness.press("y");
+    await harness.waitForText("cherry-picked");
+    expect(repo.git("log -1 --format=%s")).toContain("top target commit");
+  });
+
+  test("the cursor follows its commit when a refresh prepends rows to the same log", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb picksource");
+    seedCommit(repo, "one.txt", "1\n", "pickable one");
+    seedCommit(repo, "two.txt", "2\n", "pickable two");
+    repo.git("checkout -q main");
+    harness = await launchApp(repo);
+    await harness.waitForText("picksource");
+
+    await openLog("picksource");
+    await harness.press("j"); // row 1 = "pickable one" (row 0 is "pickable two")
+    // Advance picksource behind the app's back (commit-tree needs no checkout),
+    // then refresh: the log gains a row at the top. The cursor must stay on
+    // "pickable one" — a raw row index would now target "pickable two".
+    const grown = repo
+      .git('commit-tree "picksource^{tree}" -p picksource -m "pickable three"')
+      .trim();
+    repo.git(`update-ref refs/heads/picksource ${grown}`);
+    await harness.type("R"); // refresh (uppercase, lazygit parity)
+    await harness.waitForText("pickable three");
+    await harness.press(" ");
+    await harness.waitForText("Cherry-pick commit?");
+    await harness.press("y");
+    await harness.waitForText("cherry-picked");
+    expect(repo.git("log -1 --format=%s")).toContain("pickable one");
+  });
+});
+
+describe("commit graph", () => {
+  /** A merged branch: base → (side work) + (main work) → merge. */
+  const seedMergedRepo = (repo: ReturnType<typeof createFixtureRepo>) => {
+    seedCommit(repo, "f.txt", "base\n", "base commit");
+    repo.git("checkout -q -b side");
+    seedCommit(repo, "side.txt", "s\n", "side work");
+    repo.git("checkout -q main");
+    seedCommit(repo, "main.txt", "m\n", "main work");
+    repo.git('merge -q --no-ff -m "merge side" side');
+  };
+
+  test("a merge draws the fork glyph and a second lane", async () => {
+    const repo = createFixtureRepo();
+    seedMergedRepo(repo);
+    harness = await launchApp(repo);
+    const frame = await harness.waitForText("merge side");
+
+    // The merge row forks (◎─╮); the straddled rows carry the second lane.
+    expect(frame).toContain("◎─╮");
+    expect(frame).toContain("│");
+    expect(frame).toContain("○");
+  });
+
+  test("a live filter hides the graph; clearing it brings the lanes back", async () => {
+    const repo = createFixtureRepo();
+    seedMergedRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("merge side");
+
+    await harness.press("4");
+    await harness.press("/");
+    await harness.type("side");
+    // The narrowed list would draw edges between non-adjacent commits — the
+    // graph must vanish entirely, not redraw over the filtered rows.
+    await harness.waitForGone("◎");
+    expect(harness.screen()).not.toContain("○");
+
+    await harness.press("ESCAPE"); // leave the filter input (query kept)
+    await harness.press("ESCAPE"); // clear the filter
+    await harness.waitForText("◎─╮");
+  });
+
+  test("commitGraph: false renders the plain hash+subject rows", async () => {
+    const repo = createFixtureRepo();
+    seedMergedRepo(repo);
+    harness = await launchApp(repo, { commitGraph: false });
+    const frame = await harness.waitForText("merge side");
+    expect(frame).not.toContain("◎");
+    expect(frame).not.toContain("○");
+  });
+});
+
+describe("author editing (a on commits)", () => {
+  test("set author on an older commit through menu and input", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "two.txt", "2\n", "second commit");
+    harness = await launchApp(repo);
+    await harness.waitForText("second commit");
+
+    await harness.press("4");
+    await harness.press("j"); // the older commit ("initial commit")
+    await harness.press("a");
+    await harness.waitForText("Amend attribute");
+    await harness.press("j"); // set author
+    await harness.press("RETURN");
+    await harness.waitForText("Set author on");
+    await harness.type("Ada Lovelace <ada@example.com>");
+    await harness.press("RETURN");
+    await harness.waitForText("set author on");
+    expect(repo.git('log -1 --format="%an <%ae>" HEAD~1').trim()).toBe(
+      "Ada Lovelace <ada@example.com>",
+    );
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "second commit",
+      "initial commit",
+    ]);
+  });
+
+  test("range reset-author rewrites the whole span", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git('commit -q --allow-empty -m second --author="Them <them@example.com>"');
+    repo.git('commit -q --allow-empty -m third --author="Them <them@example.com>"');
+    harness = await launchApp(repo);
+    await harness.waitForText("third");
+
+    await harness.press("4");
+    await harness.press("v");
+    await harness.press("j"); // span: third + second
+    await harness.waitForText("2 selected");
+    await harness.press("a");
+    await harness.waitForText("Amend attribute — 2 commits");
+    await harness.press("RETURN"); // reset author
+    await harness.waitForText("reset author on 2 commits");
+    expect(repo.git("log -1 --format=%an HEAD").trim()).toBe("Test");
+    expect(repo.git("log -1 --format=%an HEAD~1").trim()).toBe("Test");
+  });
+
+  test("a non-HEAD merge commit refuses", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb side");
+    seedCommit(repo, "s.txt", "s\n", "side work");
+    repo.git("checkout -q main");
+    seedCommit(repo, "m.txt", "m\n", "main work");
+    repo.git('merge -q --no-ff -m "merge side" side');
+    seedCommit(repo, "top.txt", "t\n", "on top");
+    harness = await launchApp(repo);
+    await harness.waitForText("on top");
+
+    await harness.press("4");
+    await harness.press("j"); // the merge commit (non-HEAD)
+    await harness.waitForText("— merge side"); // its details pane title
+    await harness.press("a");
+    await harness.waitForText("is a merge — cannot rewrite");
+  });
+});
