@@ -716,10 +716,6 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.refresh", keys: [sh("r")], label: "refresh", footer: false },
       // lazygit's extrasMenu: show/hide/focus the command-log strip.
       { id: "global.commandLog", keys: [ch("@")], label: "command log", footer: false },
-      // The fuzzy file palette (fff-backed; substring fallback). ctrl+t is
-      // fzf's file-widget convention — ctrl+p (the VS Code reflex) is
-      // patchOptions below, held for lazygit parity.
-      { id: "global.palette", keys: [ctrl("t")], label: "find file", footer: false },
       // Live content grep (fff-backed; no fallback — honest absence).
       { id: "global.grep", keys: [sh("f")], label: "grep", footer: false },
       // The custom-patch options menu, reachable while a patch is ACTIVE

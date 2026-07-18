@@ -42,10 +42,10 @@ syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
   hints, and the `?` help modal — the UI cannot advertise a key that does something
   else.
 - **Search** (powered by [fff](https://github.com/dmtrKovalenko/fff), embedded in
-  the binary): `ctrl+t` opens a typo-tolerant fuzzy file palette (`wathcer` finds
-  `watcher.ts`), `F` opens live content grep — both reveal the hit in the explorer.
-  On platforms without the fff engine the palette degrades to substring matching
-  over loaded rows and grep says so honestly; `STAGE_NO_FFF=1` forces that mode.
+  the binary): `/` in the explorer is a whole-repo, typo-tolerant fuzzy file
+  finder (`wathcer` finds `watcher.ts`); `F` opens live content grep. Without the fff engine the filter falls
+  back to plain substring matching and grep says so honestly; `STAGE_NO_FFF=1`
+  forces that mode.
 
 ## Install & run
 
@@ -63,7 +63,7 @@ Press `?` in the app for the always-current reference. Highlights:
 
 | Context | Keys |
 |---|---|
-| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `ctrl+t` find file · `F` grep · `R` refresh · `,` settings · `?` help · `q` quit |
+| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `F` grep · `R` refresh · `,` settings · `?` help · `q` quit |
 | Panels | `/` filter (list narrows as you type) · `enter` keep filter · `esc` clear · backspace past empty dismisses |
 | Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks |
 | Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `y` yank selection · `]/[` hunk · `tab` staged side · `esc` back |

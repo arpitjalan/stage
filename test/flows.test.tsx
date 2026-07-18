@@ -26,6 +26,8 @@ let harness: AppHarness | null = null;
 afterEach(() => {
   harness?.dispose();
   harness = null;
+  // Tests that pin the no-engine path set this; never leak it forward.
+  delete process.env["STAGE_NO_FFF"];
 });
 
 describe("branches panel", () => {
@@ -2698,14 +2700,19 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     expect(explorer).toContain("dist/");
     expect(explorer).not.toContain("inner.txt"); // lazy: contents unread
 
-    // Filter matches LOADED rows only — the collapsed dir's contents are
-    // invisible to it (the laziness contract, documented in the arc plan).
+    // The collapsed ignored dir's contents stay invisible to the filter
+    // (the laziness contract; fff's walker honors .gitignore too). The
+    // fff-served filter may return weak FUZZY near-misses (.gitignore
+    // fuzzy-matches "inner"), so assert on the absence of the real target,
+    // not on the "no matches" placeholder.
     await harness.press("/");
     await harness.type("inner");
-    await harness.waitForText("no matches");
+    await harness.press("RETURN"); // commit so the frame settles
+    await Bun.sleep(50);
+    expect(harness.screen()).not.toContain("inner.txt");
     await harness.press("ESCAPE");
     await harness.press("ESCAPE");
-    await harness.waitForText("dist/");
+    await harness.waitForGone("/inner"); // filter chip gone, tree is back
 
     // Expand the ignored dir (row 0: dirs sort first) — one level reads in:
     // the nested dir arrives as its OWN collapsed row (never compressed into
@@ -2829,6 +2836,9 @@ describe("explorer row windowing (scale pass stage 2)", () => {
   });
 
   test("wheel scroll moves the window; filter narrows to a fully-mounted list", async () => {
+    // Engine off: this test pins WINDOWING geometry against the substring
+    // filter's exact row set — fuzzy hits (f029 matches "f29") would blur it.
+    process.env["STAGE_NO_FFF"] = "1";
     const repo = createFixtureRepo();
     seedBulkRepo(repo);
     harness = await launchApp(repo);
@@ -2862,12 +2872,12 @@ describe("explorer row windowing (scale pass stage 2)", () => {
   });
 });
 
-describe("file palette (fff arc stage 2)", () => {
+describe("fff-served explorer filter (UX redesign stage A)", () => {
   afterEach(() => {
     delete process.env["STAGE_NO_FFF"];
   });
 
-  test("ctrl+t: a TYPO'd query finds the file; enter reveals it in the explorer", async () => {
+  test("/ in the explorer is whole-repo and typo-tolerant; selection previews", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     repo.write("src/deep/watcher.ts", "const watcherContentMarker = 1;\n");
@@ -2876,141 +2886,80 @@ describe("file palette (fff arc stage 2)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("add watcher");
 
-    await harness.press("t", { ctrl: true });
-    await harness.waitForText("Find file");
-    await harness.type("wathcer"); // the spike's typo case — fff's whole point
-    // waitForText polls across the index warm-up; partial→full both contain it.
-    await harness.waitForText("src/deep/watcher.ts");
-
+    await harness.press("6");
+    await harness.waitForText("README.md");
+    // The nested file lives under a COLLAPSED subtree — the old substring
+    // filter could not see it; fff searches the whole index.
+    expect(harness.screen()).not.toContain("watcher.ts");
+    await harness.press("/");
+    await harness.type("wathcer"); // typo — fff's whole point
+    await harness.waitForText("src/deep/watcher.ts"); // flat row, full path
+    // enter commits the filter; the main pane preview rebuilds on commit
+    // (live-typing previews are deliberately gated — a git spawn per
+    // keystroke is jank; pre-existing filter contract).
     await harness.press("RETURN");
-    await harness.waitForGone("Find file");
-    // The reveal expanded src/ and src/deep/ and selected the row: the
-    // explorer sidebar swaps in (focused) and the main pane shows the file.
-    await harness.waitForText("[6] Explorer");
+    await harness.waitForText("src/deep/watcher.ts");
     await harness.waitForText("watcherContentMarker");
+    // esc clears back to the tree.
+    await harness.press("ESCAPE");
+    await harness.waitForGone("src/deep/watcher.ts");
+    await harness.waitForText("README.md");
   });
 
-  test("degraded palette (STAGE_NO_FFF): substring over loaded rows, honest hint", async () => {
+  test("an fff hit keeps its status decoration; force-added-in-ignored survives", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // Force-added tracked file inside a gitignored dir: invisible to fff's
+    // walker (skips ignored dirs, no index-awareness) — the substring floor
+    // must keep it in the filter (review-caught MED).
+    repo.write(".gitignore", "build/\n");
+    repo.write("build/keeper.txt", "kept artifact\n");
+    repo.git("add -f build/keeper.txt");
+    repo.git("add .gitignore");
+    repo.git('commit -qm "keeper"');
+    repo.write("src/app.ts", "const changed = 1;\n"); // unstaged modify
+    harness = await launchApp(repo);
+    await harness.waitForText("1 changed");
+
+    await harness.press("6");
+    await harness.waitForText("README.md");
+    await harness.press("/");
+    await harness.type("app");
+    await harness.waitForText("src/app.ts");
+    // The modified badge rides the entry into the filtered flat row
+    // (".M path" — match the ROW, not the main-pane title that also
+    // carries the path).
+    expect(harness.screen()).toMatch(/\.M\s+src\/app\.ts/);
+    await harness.press("ESCAPE");
+    await harness.press("ESCAPE");
+    // The kept-filter trap (recorded hazard): wait for the TREE to restore
+    // before the next query, or it appends to the kept one.
+    await harness.waitForText("▸  src/");
+    await harness.press("/");
+    await harness.type("keeper");
+    await harness.waitForText("build/keeper.txt"); // the substring floor
+  });
+
+  test("degrade (STAGE_NO_FFF): filter falls back to substring over loaded rows", async () => {
     process.env["STAGE_NO_FFF"] = "1";
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     harness = await launchApp(repo);
     await harness.waitForText("initial commit");
 
-    await harness.press("t", { ctrl: true });
-    await harness.waitForText("Find file");
-    await harness.waitForText("basic match"); // the degrade is announced
-    await harness.type("READ"); // substring; typo tolerance is gone here
-    await harness.waitForText("README.md");
-    await harness.press("RETURN");
-    await harness.waitForGone("Find file");
-    await harness.waitForText("[6] Explorer");
-    await harness.waitForText("# fixture"); // README's content in the file view
-  });
-
-  test("arrows move the palette cursor while letters keep typing", async () => {
-    const repo = createFixtureRepo();
-    seedBasicRepo(repo);
-    repo.write("appendix.md", "appendix body\n");
-    repo.git("add -A");
-    repo.git('commit -qm "second file"');
-    harness = await launchApp(repo);
-    await harness.waitForText("second file");
-
-    await harness.press("t", { ctrl: true });
-    await harness.waitForText("Find file");
-    await harness.type("ap"); // matches src/app.ts and appendix.md
-    await harness.waitForText("appendix.md");
-    await harness.waitForText("src/app.ts");
-    // The ▌ cursor sits on a SPECIFIC hit row, not just somewhere.
-    const cursorHit = (frame: string) =>
-      frame
-        .split("\n")
-        .find((line) => line.includes("▌") && (line.includes(".md") || line.includes(".ts")))
-        ?.replace(/.*▌\s*/, "")
-        .split("│")[0]!
-        .trim() ?? null;
-    // Poll: the hit list and the cursor paint across settle passes.
-    const pollCursorHit = async (not: string | null) => {
-      let hit: string | null = null;
-      for (let attempt = 0; attempt < 30; attempt += 1) {
-        hit = cursorHit(harness!.screen());
-        if (hit !== null && hit !== not) {
-          return hit;
-        }
-        await harness!.waitForText("▌"); // one settle pass, modal still up
-      }
-      return hit;
-    };
-    const firstHit = await pollCursorHit(null);
-    expect(firstHit).not.toBeNull();
-    await harness.press("ARROW_DOWN");
-    const secondHit = await pollCursorHit(firstHit);
-    expect(secondHit).not.toBeNull();
-    expect(secondHit).not.toBe(firstHit); // moved exactly off the first row
-    // Printables keep landing in the QUERY (and reset the cursor) — letters
-    // must never act as nav.
-    await harness.press("p");
-    await harness.waitForText("app"); // the input shows the grown query
-    // Reset to the TOP rendered hit (whichever fff ranked first — ranking
-    // is the engine's business, the reset-to-0 is ours).
-    const hitRows = harness
-      .screen()
-      .split("\n")
-      .filter((line) => line.includes("│") && (line.includes(".md") || line.includes(".ts")));
-    expect(hitRows[0]).toContain("▌");
-    // Mouse: clicking a hit row picks it (a separate closure from enter).
-    await harness.clickText("src/app.ts");
-    await harness.waitForGone("Find file");
-    await harness.waitForText("[6] Explorer");
-  });
-
-  test("enter with zero hits is a no-op; esc closes cleanly", async () => {
-    const repo = createFixtureRepo();
-    seedBasicRepo(repo);
-    harness = await launchApp(repo);
-    await harness.waitForText("initial commit");
-
-    await harness.press("t", { ctrl: true });
-    await harness.waitForText("Find file");
-    await harness.type("zzzznope");
-    await harness.waitForText("no matches");
-    await harness.press("RETURN");
-    // Nothing to pick: the modal stays (a closed modal here would mean enter
-    // picked from a stale/imagined list).
-    await harness.waitForText("Find file");
-    await harness.press("ESCAPE");
-    await harness.waitForGone("Find file");
-  });
-
-  test("picking a file HIDDEN by an active explorer filter still reveals it", async () => {
-    // The review-reproduced trap: an applied explorer `/` filter hid the
-    // target, the pick dead-ended, and the armed pending fired as a surprise
-    // selection-jump minutes later. The reveal now clears the filter.
-    const repo = createFixtureRepo();
-    seedBasicRepo(repo);
-    repo.write("deep/nested/target.txt", "hidden target body\n");
-    repo.git("add -A");
-    repo.git('commit -qm "nested target"');
-    harness = await launchApp(repo);
-    await harness.waitForText("nested target");
-
     await harness.press("6");
     await harness.waitForText("README.md");
     await harness.press("/");
-    await harness.type("README"); // narrows the explorer to README only
-    await harness.press("RETURN"); // commit the filter (kept, input closed)
-    await harness.waitForGone("deep/");
-
-    await harness.press("t", { ctrl: true });
-    await harness.waitForText("Find file");
-    await harness.type("target");
-    await harness.waitForText("deep/nested/target.txt");
-    await harness.press("RETURN");
-    await harness.waitForGone("Find file");
-    // Filter cleared, ancestors expanded, row selected, content shown NOW —
-    // not minutes later.
-    await harness.waitForText("hidden target body");
+    // Substring over the flat listing still works (collapsed tracked files
+    // included — that was always true)…
+    await harness.type("app");
+    await harness.waitForText("src/app.ts");
+    // …but TYPO tolerance is what degrades: no fuzzy without the engine.
+    await harness.type("q"); // "appq"
+    await harness.waitForText("no matches");
+    await harness.press("ESCAPE");
+    await harness.press("ESCAPE");
+    await harness.waitForText("README.md");
   });
 });
 

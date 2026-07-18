@@ -107,7 +107,6 @@ import {
   InputModal,
   GrepModal,
   MenuModal,
-  PaletteModal,
   TagModal,
 } from "./components/Modals";
 import { RebasePlanPane } from "./components/RebasePlanPane";
@@ -640,7 +639,7 @@ export function App({
   // loaders (fff's own watcher stays off — the one-watcher rule): reindex is
   // a no-op until a search feature has lazily created the client. The ignored
   // channel needs no hook — fff's walker excludes gitignored paths, matching
-  // the palette's scope. Cleanup tears the client down on repo switch (the
+  // the search features' scope. Cleanup tears the client down on repo switch (the
   // Session remount) so a stale index never answers for the next repo.
   useEffect(() => {
     activeSearchClient(repo.root)?.reindex();
@@ -717,6 +716,11 @@ export function App({
   // refresh recomputes visibleItems with the same query, so filters survive it.
   const [panelFilters, setPanelFilters] = useState<PanelFilters>(NO_FILTERS);
   const [filterEditing, setFilterEditing] = useState<ListPanelId | null>(null);
+  // ── fff warm-up, shared by the explorer's fff-served filter and grep:
+  // a completed scan re-derives whatever is searching (declared this early
+  // because the explorerRows memo below depends on it).
+  const [searchScanVersion, setSearchScanVersion] = useState(0);
+  const scannedRootsRef = useRef(new Set<string>());
 
   // Files-panel tree view: which dirs are folded (session state, like
   // lazygit); rows are DERIVED fresh from entries + this set every render, so
@@ -960,9 +964,47 @@ export function App({
     // ls-files' bytewise order ("bun.lock" before "CLAUDE.md", like VS Code).
     entries.sort((a, b) => a.path.localeCompare(b.path));
     if (panelFilters.explorer.trim() !== "") {
-      // Filtering flattens LOADED rows only (files-panel precedent): matching
-      // inside collapsed ignored dirs would mean enumerating them — the
-      // laziness contract wins, documented in the arc plan.
+      // fff serves the explorer's filter (the UX-redesign uniform rule):
+      // whole-repo typo-tolerant hits — collapsed subtrees included — mapped
+      // onto the listing's entries so status decorations survive. Never in a
+      // lens (fff searches the WORKTREE; the lens shows a commit's tree).
+      const client = explorerRev ? null : activeSearchClient(repo.root);
+      if (client) {
+        const needle = panelFilters.explorer.trim();
+        const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+        const outcome = client.searchFiles(needle, 100);
+        const matched = (outcome.ok ? outcome.hits : []).map(
+          (hit) =>
+            byPath.get(hit.path) ?? {
+              // In fff's index but not yet in ours (listing refresh lag):
+              // show it plain rather than hide it.
+              path: hit.path,
+              index: ".",
+              worktree: ".",
+              isUntracked: false,
+              isUnmerged: false,
+            },
+        );
+        // Substring FLOOR under fff's fuzzy hits: any entry the tree shows
+        // that plain-matches the needle but is invisible to the engine must
+        // not vanish. fff's walker skips gitignored dirs ENTIRELY (no
+        // index-awareness — review-probed), hiding both the loaded ignored
+        // layer and force-added tracked files inside ignored dirs
+        // (review-caught MED); the floor also catches hits fff ranked out.
+        const seen = new Set(matched.map((entry) => entry.path));
+        const lowered = needle.toLowerCase();
+        for (const entry of entries) {
+          if (!seen.has(entry.path) && entry.path.toLowerCase().includes(lowered)) {
+            matched.push(entry);
+          }
+        }
+        return flatFileRows(matched);
+        // searchScanVersion (deps): same query, fuller index post warm-up.
+      }
+      // Degrade (no engine) and lens mode: flatten LOADED rows only, the
+      // generic substring narrowing applies downstream (files-panel
+      // precedent) — matching inside collapsed ignored dirs would mean
+      // enumerating them; the laziness contract wins.
       return flatFileRows(entries);
     }
     return buildFileTreeRows(entries, {
@@ -981,6 +1023,8 @@ export function App({
     settings.explorerIgnored.value,
     ignoredListing,
     ignoredChildren,
+    repo.root,
+    searchScanVersion,
   ]);
 
   // Remotes tab: which remote headers are open. null = the auto default (a
@@ -1025,9 +1069,17 @@ export function App({
     }),
     [fileRows, worktrees, branches, remoteRows, tags, commits, stashes, explorerRows],
   );
+  const explorerFffServed =
+    panelFilters.explorer.trim() !== "" && !explorerRev && activeSearchClient(repo.root) !== null;
   const visibleItems = useMemo(
-    () => filterPanelItems(panelItems, panelFilters),
-    [panelItems, panelFilters],
+    () =>
+      filterPanelItems(
+        panelItems,
+        // The explorer's rows ARE the fff hits already — substring-narrowing
+        // them again (against a typo'd query) would empty the list.
+        explorerFffServed ? { ...panelFilters, explorer: "" } : panelFilters,
+      ),
+    [panelItems, panelFilters, explorerFffServed],
   );
   // Render-time mirror (the modeOpenRef idiom): async handlers that resume
   // after awaits (find-fixup-base's blame spawns) must read the LIVE lists,
@@ -1051,16 +1103,26 @@ export function App({
     // on rows the user never highlighted (see restoreRangeAnchors).
     setRangeAnchors((current) => restoreRangeAnchors(current, previous, visibleItems));
   }, [visibleItems]);
-
-  // ── The file palette (ctrl+t) ──────────────────────────────────────────
-  // Hits derive from the modal's query each render: fff when the client came
-  // up (typo-tolerant, whole index), else substring over the LOADED explorer
-  // rows — the honest fallback, it can only see what the tree has loaded.
-  const paletteOpen = activeModal?.kind === "palette" || activeModal?.kind === "grep";
-  const [paletteScanVersion, setPaletteScanVersion] = useState(0);
-  const scannedRootsRef = useRef(new Set<string>());
+  // Find-file semantics: while fff serves the explorer filter, the TOP hit
+  // is the answer — reset the cursor per query change instead of letting
+  // the identity-restore above chase the previous selection through
+  // reshuffled rankings (review-noted drift; defined AFTER the restore
+  // effect so this one wins on a shared commit).
   useEffect(() => {
-    if (!paletteOpen) {
+    if (explorerFffServed) {
+      setSelection((current) => (current.explorer === 0 ? current : { ...current, explorer: 0 }));
+    }
+  }, [explorerFffServed, panelFilters.explorer]);
+
+  // The warm-up subscription: while anything is searching (grep modal, or
+  // the explorer's fff-served filter), a completing scan bumps the version
+  // so hits re-derive against the full index.
+  const searchOpen =
+    activeModal?.kind === "grep" ||
+    filterEditing === "explorer" ||
+    panelFilters.explorer.trim() !== "";
+  useEffect(() => {
+    if (!searchOpen) {
       return;
     }
     const client = activeSearchClient(repo.root);
@@ -1073,67 +1135,15 @@ export function App({
       // Re-derive hits: the warm-up search may have answered from a partial
       // index (searches during scan are legitimate, just incomplete).
       if (!cancelled) {
-        setPaletteScanVersion((version) => version + 1);
+        setSearchScanVersion((version) => version + 1);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [paletteOpen, repo.root]);
-  // Hit cap == what PaletteModal renders: arrow-nav must never move the
-  // cursor onto an unrendered row (review-caught — a hidden cursor with
-  // enter opening an unseen file).
-  const PALETTE_MAX_HITS = 12;
-  const paletteQuery = activeModal?.kind === "palette" ? activeModal.query : null;
-  // fff hits: deliberately NOT keyed on panelItems.explorer — the engine
-  // reads its own index, and a watcher refresh mid-typing must not force an
-  // extra (JS-thread-blocking, review-noted) FFI search.
-  const paletteFffHits = useMemo(() => {
-    if (paletteQuery === null) {
-      return null;
-    }
-    const client = activeSearchClient(repo.root);
-    if (!client) {
-      return null;
-    }
-    const outcome = client.searchFiles(paletteQuery, PALETTE_MAX_HITS);
-    return outcome.ok ? outcome.hits.map((hit) => hit.path) : [];
-    // paletteScanVersion: same query, fuller index once the warm-up lands.
-  }, [paletteQuery, repo.root, paletteScanVersion]);
-  const paletteDegradeHits = useMemo(() => {
-    // Peeked, not a dep: whether the engine exists is session-stable, and
-    // this memo must not run a per-keystroke scan while fff serves hits.
-    if (paletteQuery === null || activeSearchClient(repo.root) !== null) {
-      return [];
-    }
-    const needle = paletteQuery.trim().toLowerCase();
-    if (needle === "") {
-      return [];
-    }
-    // Tracked paths ∪ loaded explorer rows (adds untracked and lazily-loaded
-    // ignored files): neither source is a superset of the other
-    // (review-caught — rows alone missed every collapsed tracked file).
-    const candidates = new Set(repoPaths);
-    for (const row of panelItems.explorer) {
-      if (row.kind === "file") {
-        candidates.add(row.path);
-      }
-    }
-    return [...candidates]
-      .filter((path) => path.toLowerCase().includes(needle))
-      .sort()
-      .slice(0, PALETTE_MAX_HITS);
-  }, [paletteQuery, repoPaths, panelItems.explorer]);
-  const paletteHits = paletteFffHits ?? paletteDegradeHits;
-  // The keyboard gate reads hits through a render mirror (the modeOpenRef
-  // idiom): its dispatch closure would otherwise hold a stale list. STAMPED
-  // with the query the hits answer: a pasted "text\n" burst updates the
-  // modal object synchronously but hits only re-derive on render — enter
-  // against a mismatched stamp must swallow, not open last query's top hit.
-  const paletteHitsRef = useRef<{ query: string; hits: string[] }>({ query: "", hits: [] });
-  paletteHitsRef.current = { query: paletteQuery ?? "", hits: paletteHits };
+  }, [searchOpen, repo.root]);
 
-  // ── Live grep (F) — the palette's shapes, content instead of paths. ────
+  // ── Live grep (F) — content search; hits in a query-stamped mirror. ────
   const GREP_MAX_HITS = 14;
   const grepQuery = activeModal?.kind === "grep" ? activeModal.query : null;
   const grepHits = useMemo(() => {
@@ -1146,9 +1156,9 @@ export function App({
     }
     const outcome = client.searchGrep(grepQuery, GREP_MAX_HITS);
     return outcome.ok ? outcome.hits : [];
-    // paletteScanVersion: fuller index once the shared warm-up lands.
-  }, [grepQuery, repo.root, paletteScanVersion]);
-  // Same stamped mirror as the palette: enter against hits derived for an
+    // searchScanVersion: fuller index once the shared warm-up lands.
+  }, [grepQuery, repo.root, searchScanVersion]);
+  // Stamped mirror (the modeOpenRef idiom): enter against hits derived for an
   // older query must swallow, not act.
   const grepHitsRef = useRef<{ query: string; hits: typeof grepHits }>({ query: "", hits: [] });
   grepHitsRef.current = { query: grepQuery ?? "", hits: grepHits };
@@ -1923,7 +1933,7 @@ export function App({
     setCmdlogFocused(false); // same pointer-wins rule as focusPanel
   }, []);
 
-  // Picking a palette hit lands it in the EXPLORER (the file view keys off
+  // Picking a grep hit lands it in the EXPLORER (the file view keys off
   // the explorer selection): expand every ancestor, focus the panel (through
   // focusPanel — contentSource must follow or the main pane keeps showing
   // the previous panel's content), then select the row once the rebuilt tree
@@ -1936,7 +1946,7 @@ export function App({
   const [revealVersion, setRevealVersion] = useState(0);
   const revealInExplorer = useCallback(
     (path: string) => {
-      // The palette searched the WORKTREE: a pinned revision lens shows a
+      // The search ran against the WORKTREE: a pinned revision lens shows a
       // different tree, and an applied explorer `/` filter can hide the
       // target — both would dead-end the pick and leave the armed pending
       // to fire as a surprise selection-jump on a later unrelated change
@@ -2625,12 +2635,6 @@ export function App({
       }
     },
     // ctrl+p anywhere else: the options menu over the ACTIVE patch.
-    "global.palette": () => {
-      // First open lazily brings the engine up (scan runs in Rust threads;
-      // searches during warm-up return partial results). null = degrade.
-      getSearchClient(repo.root);
-      openModal({ kind: "palette", query: "", selectedIndex: 0 });
-    },
     "global.grep": () => {
       getSearchClient(repo.root); // same lazy bring-up; null = honest absence
       openModal({ kind: "grep", query: "", selectedIndex: 0 });
@@ -2816,6 +2820,13 @@ export function App({
       if (focus !== "main" && focus !== "status") {
         // The narrowing rows reshuffle under an anchored span; drop it.
         clearRange(focus);
+        // The explorer's filter is fff-served: bring the engine up on the
+        // filter's OPEN so the first keystroke already searches (the lazy
+        // rule holds — no other panel's filter creates it, and a lens
+        // filter stays substring so no engine is needed there either).
+        if (focus === "explorer" && !explorerRev) {
+          getSearchClient(repo.root);
+        }
         setFilterEditing(focus);
       }
     },
@@ -3262,43 +3273,8 @@ export function App({
           }
           return;
         }
-        case "palette": {
-          // ARROWS only for nav — j/k are printable and belong to the query
-          // input (the same reason the `/` filter isolates printables). The
-          // hits live in a render mirror; this closure's copy would be stale.
-          const mirror = paletteHitsRef.current;
-          if (mirror.query !== gateModal.query) {
-            // Mid-burst: the modal's query moved ahead of the derived hits
-            // (paste with trailing enter). Swallow — next render re-syncs.
-            return;
-          }
-          const hits = mirror.hits;
-          const movePalette = (delta: number) =>
-            applyModal((current) =>
-              current?.kind === "palette"
-                ? {
-                    ...current,
-                    selectedIndex: clampIndex(current.selectedIndex + delta, hits.length),
-                  }
-                : current,
-            );
-          if (key.name === "down") {
-            movePalette(1);
-          } else if (key.name === "up") {
-            movePalette(-1);
-          } else if (isEnterKey(key)) {
-            const path = hits[clampIndex(gateModal.selectedIndex, hits.length)];
-            if (path !== undefined) {
-              closeModal();
-              revealInExplorer(path);
-            }
-          } else if (isEscapeKey(key)) {
-            closeModal();
-          }
-          return;
-        }
         case "grep": {
-          // Identical gate contract to the palette below: arrows only,
+          // ARROWS only for nav (printables belong to the focused input),
           // stamped mirror, enter reveals the hit's FILE (line jump is a
           // recorded follow-up), esc closes.
           const mirror = grepHitsRef.current;
@@ -3973,38 +3949,6 @@ export function App({
             theme={theme}
             onCancel={closeModal}
             onSubmit={(value) => void activeModal.onSubmit(value)}
-          />
-        ) : null}
-
-        {activeModal?.kind === "palette" ? (
-          <PaletteModal
-            // No remount key needed: unlike InputModal the state lives in the
-            // modal OBJECT, and openModal always starts it fresh.
-            query={activeModal.query}
-            hits={paletteHits}
-            selectedIndex={clampIndex(activeModal.selectedIndex, paletteHits.length)}
-            scanning={
-              activeSearchClient(repo.root) !== null && !scannedRootsRef.current.has(repo.root)
-            }
-            degraded={activeSearchClient(repo.root) === null}
-            terminalHeight={terminal.height}
-            terminalWidth={terminal.width}
-            theme={theme}
-            onCancel={closeModal}
-            onInput={(value) =>
-              applyModal((current) =>
-                current?.kind === "palette"
-                  ? { ...current, query: value, selectedIndex: 0 }
-                  : current,
-              )
-            }
-            onPick={(index) => {
-              const path = paletteHitsRef.current.hits[index];
-              if (path !== undefined) {
-                closeModal();
-                revealInExplorer(path);
-              }
-            }}
           />
         ) : null}
 
