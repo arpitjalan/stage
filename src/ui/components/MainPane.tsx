@@ -305,6 +305,13 @@ function MainPaneComponent({
                 ) : null}
                 <HunkReviewStream
                   files={section.files}
+                  // The search preview's match line: painted like a staging
+                  // range so the eye lands on it after the centered scroll.
+                  focusLine={
+                    content.focusLine !== undefined
+                      ? { line: content.focusLine, bg: theme.cursorBg }
+                      : undefined
+                  }
                   layout={effectiveLayout}
                   width={contentWidth}
                   theme={diffTheme}

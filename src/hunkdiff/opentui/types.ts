@@ -61,6 +61,9 @@ export interface HunkDiffBodyProps {
   visibleBodyBounds?: DiffViewportBounds;
   // STAGE: stage's file-view presentation (single gutter / gutter hints).
   fileViewStyle?: FileViewStyle;
+  // STAGE: paint one NEW-side line's row with this background (the search
+  // preview's focus line). Stack rows only — file views always stack.
+  focusLine?: { line: number; bg: string };
 }
 
 /** Public props for the reusable OpenTUI diff convenience component. */
@@ -98,6 +101,9 @@ export interface HunkReviewStreamProps {
   contentOffset?: number;
   // STAGE: stage's file-view presentation (single gutter / gutter hints).
   fileViewStyle?: FileViewStyle;
+  // STAGE: paint one NEW-side line's row with this background (the search
+  // preview's focus line). Stack rows only — file views always stack.
+  focusLine?: { line: number; bg: string };
 }
 
 export interface HunkFileNavProps {

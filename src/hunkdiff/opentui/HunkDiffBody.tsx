@@ -25,6 +25,7 @@ export function HunkDiffBody({
   selectedHunkIndex = 0,
   visibleBodyBounds,
   fileViewStyle,
+  focusLine,
 }: HunkDiffBodyProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
@@ -130,6 +131,15 @@ export function HunkDiffBody({
             codeHorizontalOffset={horizontalOffset}
             theme={resolvedTheme}
             selected={row.hunkIndex === selectedHunkIndex}
+            // STAGE: the search preview's focus line — reuses the staging
+            // range background on the row whose NEW-side line matches.
+            lineRangeBg={
+              focusLine !== undefined &&
+              row.type === "stack-line" &&
+              row.cell.newLineNumber === focusLine.line
+                ? focusLine.bg
+                : undefined
+            }
           />
         </box>
       ))}

@@ -40,6 +40,7 @@ export function HunkReviewStream({
   viewport,
   contentOffset = 0,
   fileViewStyle,
+  focusLine,
 }: HunkReviewStreamProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const activeSelection = resolveSelection(files, selection);
@@ -145,6 +146,7 @@ export function HunkReviewStream({
               selectedHunkIndex={selectedHunkIndex}
               visibleBodyBounds={visibleBodyBounds}
               fileViewStyle={fileViewStyle}
+              focusLine={focusLine}
             />
           </box>
         );
