@@ -141,10 +141,51 @@ function MainPaneComponent({
       : "";
   const titleWidth = Math.max(1, width - 2 - (statsText ? statsText.length + 2 : 0));
 
-  // Every context switch starts reading from the top, like opening a fresh review.
+  // Every context switch starts reading from the top, like opening a fresh
+  // review — unless the content carries a FOCUS LINE (the search panel's
+  // preview-at-line): center that instead. File views render one row per
+  // line (stack layout, headers hidden), shifted by the banner/note rows;
+  // centering forgives the wrap-mode approximation (wrapped lines above the
+  // target push it, but it stays comfortably on screen).
+  const focusTarget = useMemo(() => {
+    if (content.kind !== "diff" || content.focusLine === undefined) {
+      return null;
+    }
+    let offset = content.truncation !== undefined ? 1 : 0;
+    if (content.note !== undefined) {
+      offset += 1;
+    }
+    return offset + content.focusLine - 1;
+  }, [content]);
   useEffect(() => {
-    scrollRef.current?.scrollTo(0);
-  }, [content.title, scrollRef]);
+    const scrollBox = scrollRef.current;
+    if (!scrollBox) {
+      return;
+    }
+    if (focusTarget === null) {
+      scrollBox.scrollTo(0);
+      return;
+    }
+    const scrollToTarget = () => {
+      const box = scrollRef.current;
+      if (!box) {
+        return;
+      }
+      const viewportHeight = Math.max(1, box.viewport.height || 20);
+      box.scrollTo(Math.max(0, focusTarget - Math.floor(viewportHeight / 2)));
+    };
+    // scrollTo clamps against the CURRENT scroll range, and at effect time
+    // the freshly-mounted content may not be laid out yet (yoga runs on the
+    // next frame) — a deep target would clamp to 0 and stay there. Retry
+    // after layout settles (the scrollViewport timer-deferral idiom).
+    scrollToTarget();
+    const retries = [setTimeout(scrollToTarget, 0), setTimeout(scrollToTarget, 60)];
+    return () => {
+      for (const timer of retries) {
+        clearTimeout(timer);
+      }
+    };
+  }, [content.title, focusTarget, scrollRef]);
 
   // A file view: stack layout always (split would render every context line
   // twice), diff chrome (hunk/file headers) hidden, single gutter; "hints"

@@ -10,7 +10,8 @@ export type PanelId =
   | "tags"
   | "commits"
   | "stash"
-  | "explorer";
+  | "explorer"
+  | "search";
 export type FocusArea = PanelId | "main";
 
 /**
@@ -39,6 +40,7 @@ export const ALL_PANELS: PanelId[] = [
   "commits",
   "stash",
   "explorer",
+  "search",
 ];
 
 /**
@@ -87,6 +89,7 @@ export type KeyContext =
   | "commits"
   | "stash"
   | "explorer"
+  | "search"
   | "list"
   | "global";
 
@@ -653,6 +656,19 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // jump badges) are off screen. Same handler behavior.
       {
         id: "explorer.jumpBack",
+        keys: JUMP_DIGITS.slice(0, 5),
+        label: "git panels",
+        display: "1-5",
+      },
+    ],
+
+    search: [
+      // The panel's `/` input IS the grep query (the filter idiom); enter on
+      // a hit focuses the main pane at the match's line via generic
+      // list.open. This row exists so the footer tells the way back while
+      // the git panels are off screen (dispatch-wise global.jump covers it).
+      {
+        id: "search.jumpBack",
         keys: JUMP_DIGITS.slice(0, 5),
         label: "git panels",
         display: "1-5",
@@ -1244,6 +1260,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Files panel", context: "files" },
   { title: "Worktrees panel (] from files)", context: "worktrees" },
   { title: "Explorer (6 — the whole repo)", context: "explorer" },
+  { title: "Search (F — live grep)", context: "search" },
   { title: "Staging editor (enter on a file)", context: "staging" },
   { title: "Resolve conflicts (enter on a conflicted file)", context: "resolve" },
   { title: "Rebase plan (i on a commit)", context: "plan" },

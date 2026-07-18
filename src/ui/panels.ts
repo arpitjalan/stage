@@ -1,4 +1,5 @@
 import type { Branch, Commit, StashEntry, StatusEntry, Tag, Worktree } from "../core/types";
+import type { GrepHit } from "../search/fffClient";
 import { fileRowKey, type FileTreeRow } from "./lib/fileTree";
 import { remoteBranchFullName, type RemoteRow } from "./lib/remoteRows";
 import { clampIndex } from "../lib/list";
@@ -25,6 +26,8 @@ export interface PanelItems {
   stash: StashEntry[];
   /** The whole-repo tree (clean files as synthetic "." entries). */
   explorer: FileRow[];
+  /** Live grep hits — the panel's `/` input is the query. */
+  search: GrepHit[];
 }
 
 /** One selection index per list panel. */
@@ -39,6 +42,7 @@ export const INITIAL_SELECTION: PanelSelection = {
   commits: 0,
   stash: 0,
   explorer: 0,
+  search: 0,
 };
 
 /** Range-select anchors (lazygit's v / shift+j): null = no active range.
@@ -54,6 +58,7 @@ export const NO_RANGE_ANCHORS: RangeAnchors = {
   commits: null,
   stash: null,
   explorer: null,
+  search: null,
 };
 
 interface PanelDef<Id extends ListPanelId> {
@@ -176,6 +181,20 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     itemKey: (stash) => stash.ref,
     filterText: (stash) => stash.summary,
   },
+  search: {
+    title: "Search",
+    yankText: (hit) => `${hit.path}:${hit.line}`,
+    rangeSelect: false,
+    // Rendered alone like the explorer; flexGrow moot.
+    flexGrow: 1,
+    // The `/` input is the QUERY, so an empty panel means "no query yet" or
+    // honest engine absence — App overrides emptyText live for those.
+    emptyText: "press / and type to grep",
+    itemKey: (hit) => `${hit.path}:${hit.line}`,
+    // Never consulted: visibleItems always bypasses search narrowing (the
+    // rows ARE the results of the query).
+    filterText: (hit) => hit.path,
+  },
   explorer: {
     title: "Explorer",
     yankText: (row) => row.path,
@@ -213,6 +232,7 @@ export const NO_FILTERS: PanelFilters = {
   commits: "",
   stash: "",
   explorer: "",
+  search: "",
 };
 
 /**

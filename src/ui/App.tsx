@@ -101,14 +101,7 @@ import { Footer } from "./components/Footer";
 import { HelpModal } from "./components/HelpModal";
 import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
-import {
-  CommitModal,
-  ConfirmModal,
-  InputModal,
-  GrepModal,
-  MenuModal,
-  TagModal,
-} from "./components/Modals";
+import { CommitModal, ConfirmModal, InputModal, MenuModal, TagModal } from "./components/Modals";
 import { RebasePlanPane } from "./components/RebasePlanPane";
 import { ResolvePane } from "./components/ResolvePane";
 import { StagingPane } from "./components/StagingPane";
@@ -117,6 +110,7 @@ import {
   BranchesPanel,
   CommitsPanel,
   ExplorerPanel,
+  SearchPanel,
   FilesPanel,
   WorktreesPanel,
   RemotesPanel,
@@ -1098,6 +1092,21 @@ export function App({
     [remotes, remotesExpanded, remotesDefaultExpansion, panelFilters.remotes],
   );
 
+  // ── Live grep: the Search PANEL's `/` input is the query. ─────────────
+  const searchHits = useMemo(() => {
+    const query = panelFilters.search.trim();
+    if (query === "") {
+      return [];
+    }
+    const client = activeSearchClient(repo.root);
+    if (!client) {
+      return []; // no fallback: the panel's empty text says so
+    }
+    const outcome = client.searchGrep(query, 100);
+    return outcome.ok ? outcome.hits : [];
+    // searchScanVersion: fuller index once the shared warm-up lands.
+  }, [panelFilters.search, repo.root, searchScanVersion]);
+
   const panelItems: PanelItems = useMemo(
     () => ({
       files: fileRows,
@@ -1108,8 +1117,9 @@ export function App({
       commits,
       stash: stashes,
       explorer: explorerRows,
+      search: searchHits,
     }),
-    [fileRows, worktrees, branches, remoteRows, tags, commits, stashes, explorerRows],
+    [fileRows, worktrees, branches, remoteRows, tags, commits, stashes, explorerRows, searchHits],
   );
   const explorerFffServed =
     panelFilters.explorer.trim() !== "" && !explorerRev && activeSearchClient(repo.root) !== null;
@@ -1120,13 +1130,13 @@ export function App({
         panelItems,
         // fff-served rows ARE the hits already — substring-narrowing them
         // again (against a typo'd query) would empty the list.
-        explorerFffServed || filesFffServed
-          ? {
-              ...panelFilters,
-              ...(explorerFffServed ? { explorer: "" } : {}),
-              ...(filesFffServed ? { files: "" } : {}),
-            }
-          : panelFilters,
+        {
+          ...panelFilters,
+          // The search panel's rows ARE the query's results — never narrow.
+          search: "",
+          ...(explorerFffServed ? { explorer: "" } : {}),
+          ...(filesFffServed ? { files: "" } : {}),
+        },
       ),
     [panelItems, panelFilters, explorerFffServed, filesFffServed],
   );
@@ -1167,12 +1177,18 @@ export function App({
       setSelection((current) => (current.files === 0 ? current : { ...current, files: 0 }));
     }
   }, [filesFffServed, panelFilters.files]);
+  useEffect(() => {
+    if (panelFilters.search.trim() !== "") {
+      setSelection((current) => (current.search === 0 ? current : { ...current, search: 0 }));
+    }
+  }, [panelFilters.search]);
 
   // The warm-up subscription: while anything is searching (grep modal, or
   // the explorer's fff-served filter), a completing scan bumps the version
   // so hits re-derive against the full index.
   const searchOpen =
-    activeModal?.kind === "grep" ||
+    filterEditing === "search" ||
+    panelFilters.search.trim() !== "" ||
     filterEditing === "explorer" ||
     filterEditing === "files" ||
     panelFilters.explorer.trim() !== "" ||
@@ -1199,26 +1215,7 @@ export function App({
     };
   }, [searchOpen, repo.root]);
 
-  // ── Live grep (F) — content search; hits in a query-stamped mirror. ────
-  const GREP_MAX_HITS = 14;
-  const grepQuery = activeModal?.kind === "grep" ? activeModal.query : null;
-  const grepHits = useMemo(() => {
-    if (grepQuery === null) {
-      return [];
-    }
-    const client = activeSearchClient(repo.root);
-    if (!client) {
-      return []; // no fallback: the modal renders the honest absence hint
-    }
-    const outcome = client.searchGrep(grepQuery, GREP_MAX_HITS);
-    return outcome.ok ? outcome.hits : [];
-    // searchScanVersion: fuller index once the shared warm-up lands.
-  }, [grepQuery, repo.root, searchScanVersion]);
-  // Stamped mirror (the modeOpenRef idiom): enter against hits derived for an
-  // older query must swallow, not act.
-  const grepHitsRef = useRef<{ query: string; hits: typeof grepHits }>({ query: "", hits: [] });
-  grepHitsRef.current = { query: grepQuery ?? "", hits: grepHits };
-
+  const selectedSearchHit = visibleItems.search[selection.search];
   const selectedFileRow = visibleItems.files[selection.files];
   const selectedFile = selectedFileRow?.kind === "file" ? selectedFileRow.item : undefined;
   const selectedDir = selectedFileRow?.kind === "dir" ? selectedFileRow : undefined;
@@ -1901,6 +1898,7 @@ export function App({
           filesViewMode,
           selectedDir: selectedDir && { path: selectedDir.path, entries: selectedDir.items },
           selectedExplorerFile,
+          selectedSearchHit,
           selectedExplorerDir: selectedExplorerDir && {
             path: selectedExplorerDir.path,
             entries: selectedExplorerDir.items,
@@ -1941,6 +1939,8 @@ export function App({
     selectedFile?.worktree,
     filesViewMode,
     selectedDir?.path,
+    selectedSearchHit?.path,
+    selectedSearchHit?.line,
     selectedExplorerFile?.path,
     selectedExplorerFile?.index,
     selectedExplorerFile?.worktree,
@@ -1988,60 +1988,6 @@ export function App({
     setFocus("main");
     setCmdlogFocused(false); // same pointer-wins rule as focusPanel
   }, []);
-
-  // Picking a grep hit lands it in the EXPLORER (the file view keys off
-  // the explorer selection): expand every ancestor, focus the panel (through
-  // focusPanel — contentSource must follow or the main pane keeps showing
-  // the previous panel's content), then select the row once the rebuilt tree
-  // contains it — selection is an index into visibleItems, so it cannot be
-  // set in the same render that changes the expansion.
-  const pendingRevealRef = useRef<string | null>(null);
-  // Forces the resolve effect to run even when the reveal changed NO tree
-  // state (a root-level file needs no expansion, so visibleItems.explorer
-  // keeps its identity and deps alone would never re-fire).
-  const [revealVersion, setRevealVersion] = useState(0);
-  const revealInExplorer = useCallback(
-    (path: string) => {
-      // The search ran against the WORKTREE: a pinned revision lens shows a
-      // different tree, and an applied explorer `/` filter can hide the
-      // target — both would dead-end the pick and leave the armed pending
-      // to fire as a surprise selection-jump on a later unrelated change
-      // (review-reproduced). Drop the lens, clear the filter.
-      setExplorerRev(null);
-      setPanelFilters((current) =>
-        current.explorer === "" ? current : { ...current, explorer: "" },
-      );
-      const segments = path.split("/");
-      if (segments.length > 1) {
-        setExplorerExpanded((current) => {
-          const next = new Set(current);
-          for (let depth = 1; depth < segments.length; depth += 1) {
-            next.add(segments.slice(0, depth).join("/"));
-          }
-          return next;
-        });
-      }
-      pendingRevealRef.current = path;
-      setRevealVersion((version) => version + 1);
-      focusPanel("explorer");
-    },
-    [focusPanel],
-  );
-  useEffect(() => {
-    const pending = pendingRevealRef.current;
-    if (pending === null) {
-      return;
-    }
-    const index = visibleItems.explorer.findIndex(
-      (row) => row.kind === "file" && row.path === pending,
-    );
-    // Not found yet = the listing/tree is still catching up (or an explorer
-    // filter hides it) — stay pending; the next items change retries.
-    if (index >= 0) {
-      pendingRevealRef.current = null;
-      setSelection((current) => ({ ...current, explorer: index }));
-    }
-  }, [visibleItems.explorer, revealVersion]);
 
   /** The tab a slot is currently showing (the slot itself when it has none). */
   const activeTabOf = useCallback((slot: PanelId) => activeTabs[slot] ?? slot, [activeTabs]);
@@ -2692,8 +2638,17 @@ export function App({
     },
     // ctrl+p anywhere else: the options menu over the ACTIVE patch.
     "global.grep": () => {
-      getSearchClient(repo.root); // same lazy bring-up; null = honest absence
-      openModal({ kind: "grep", query: "", selectedIndex: 0 });
+      // The Search PANEL (UX redesign stage C): sidebar swaps like the
+      // explorer, the panel's `/` input is the query. Results persist —
+      // re-entering shows the last hits.
+      getSearchClient(repo.root); // lazy engine bring-up; null = honest absence
+      focusPanel("search");
+      clearRange("search");
+      // Re-entry with results keeps them NAVIGABLE (F is also the way back —
+      // search has no jump digit, Niko's call); `/` edits the query again.
+      if (panelFilters.search.trim() === "") {
+        setFilterEditing("search");
+      }
     },
     "global.patchOptions": () => patchCtl.openOptionsMenu(),
     "commits.rebasePlan": () => {
@@ -2779,6 +2734,12 @@ export function App({
     // ITS OWN live keys, so overriding global.jump cannot desync it.
     "explorer.jumpBack": (key) => {
       const target = panelJumpTarget(key, "explorer.jumpBack");
+      if (target) {
+        focusSlot(target);
+      }
+    },
+    "search.jumpBack": (key) => {
+      const target = panelJumpTarget(key, "search.jumpBack");
       if (target) {
         focusSlot(target);
       }
@@ -2880,7 +2841,7 @@ export function App({
         // filter's OPEN so the first keystroke already searches (the lazy
         // rule holds — no other panel's filter creates it, and a lens
         // filter stays substring so no engine is needed there either).
-        if ((focus === "explorer" && !explorerRev) || focus === "files") {
+        if ((focus === "explorer" && !explorerRev) || focus === "files" || focus === "search") {
           getSearchClient(repo.root);
         }
         setFilterEditing(focus);
@@ -3329,38 +3290,6 @@ export function App({
           }
           return;
         }
-        case "grep": {
-          // ARROWS only for nav (printables belong to the focused input),
-          // stamped mirror, enter reveals the hit's FILE (line jump is a
-          // recorded follow-up), esc closes.
-          const mirror = grepHitsRef.current;
-          if (mirror.query !== gateModal.query) {
-            return;
-          }
-          const moveGrep = (delta: number) =>
-            applyModal((current) =>
-              current?.kind === "grep"
-                ? {
-                    ...current,
-                    selectedIndex: clampIndex(current.selectedIndex + delta, mirror.hits.length),
-                  }
-                : current,
-            );
-          if (key.name === "down") {
-            moveGrep(1);
-          } else if (key.name === "up") {
-            moveGrep(-1);
-          } else if (isEnterKey(key)) {
-            const hit = mirror.hits[clampIndex(gateModal.selectedIndex, mirror.hits.length)];
-            if (hit !== undefined) {
-              closeModal();
-              revealInExplorer(hit.path);
-            }
-          } else if (isEscapeKey(key)) {
-            closeModal();
-          }
-          return;
-        }
         case "menu": {
           // A loading menuFromCommand: only esc is live. No nav — moveMenu would
           // re-spread the modal object and defeat the load's identity guard.
@@ -3579,7 +3508,11 @@ export function App({
   // activity-bar model). Focusing the main pane keeps whichever sidebar the
   // content came from; jumping to any git panel swaps back.
   const sidebarGroup =
-    focus === "explorer" || (focus === "main" && contentSource === "explorer") ? "explorer" : "git";
+    focus === "explorer" || (focus === "main" && contentSource === "explorer")
+      ? "explorer"
+      : focus === "search" || (focus === "main" && contentSource === "search")
+        ? "search"
+        : "git";
   // Live inputs for the watcher's ignored-channel gate (see onIgnoredPaths).
   ignoredGateRef.current = {
     on: settings.explorerIgnored.value && sidebarGroup === "explorer" && !explorerRev,
@@ -3630,7 +3563,31 @@ export function App({
             width={sidebarWidth}
             resetKey={sidebarResetKey}
           >
-            {sidebarGroup === "explorer" ? (
+            {sidebarGroup === "search" ? (
+              <SearchPanel
+                focused={focus === "search"}
+                hotkey={panelHotkey("search")}
+                items={visibleItems.search}
+                selectedIndex={selection.search}
+                filterQuery={panelFilters.search}
+                filterEditing={filterEditing === "search"}
+                range={null}
+                onFilterInput={filterInputHandlers.search}
+                emptyText={
+                  // Overrides the filter-active "no matches": an EMPTY query
+                  // needs guidance, a degraded engine needs naming.
+                  panelFilters.search.trim() === ""
+                    ? "press / and type to grep"
+                    : activeSearchClient(repo.root) === null
+                      ? "grep needs fff — engine unavailable"
+                      : undefined
+                }
+                theme={theme}
+                width={sidebarWidth}
+                onFocus={panelCallbacks.search.onFocus}
+                onSelect={panelCallbacks.search.onSelect}
+              />
+            ) : sidebarGroup === "explorer" ? (
               <ExplorerPanel
                 focused={focus === "explorer"}
                 hotkey={panelHotkey("explorer")}
@@ -4005,34 +3962,6 @@ export function App({
             theme={theme}
             onCancel={closeModal}
             onSubmit={(value) => void activeModal.onSubmit(value)}
-          />
-        ) : null}
-
-        {activeModal?.kind === "grep" ? (
-          <GrepModal
-            query={activeModal.query}
-            hits={grepHits}
-            selectedIndex={clampIndex(activeModal.selectedIndex, grepHits.length)}
-            scanning={
-              activeSearchClient(repo.root) !== null && !scannedRootsRef.current.has(repo.root)
-            }
-            degraded={activeSearchClient(repo.root) === null}
-            terminalHeight={terminal.height}
-            terminalWidth={terminal.width}
-            theme={theme}
-            onCancel={closeModal}
-            onInput={(value) =>
-              applyModal((current) =>
-                current?.kind === "grep" ? { ...current, query: value, selectedIndex: 0 } : current,
-              )
-            }
-            onPick={(index) => {
-              const hit = grepHitsRef.current.hits[index];
-              if (hit !== undefined) {
-                closeModal();
-                revealInExplorer(hit.path);
-              }
-            }}
           />
         ) : null}
 

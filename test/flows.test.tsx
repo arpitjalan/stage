@@ -3015,100 +3015,109 @@ describe("fff-served files filter (UX redesign stage B)", () => {
   });
 });
 
-describe("live grep (fff arc stage 3)", () => {
+describe("search panel (UX redesign stage C)", () => {
   afterEach(() => {
     delete process.env["STAGE_NO_FFF"];
   });
 
-  test("F greps content; enter reveals the hit's file in the explorer", async () => {
+  test("F greps; hits preview AT the line; results persist across panels", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
-    repo.write("docs/notes.md", "first line\nthe grepNeedle sits here\nlast line\n");
+    // The needle sits DEEP in a long file: the preview must scroll to it —
+    // top-of-file would not show the marker or its neighbor lines.
+    const deep = Array.from({ length: 80 }, (_, i) => `filler line ${i}`);
+    deep[60] = "the grepNeedle sits here";
+    deep[61] = "neighborBelowMarker";
+    repo.write("docs/long.md", deep.join("\n") + "\n");
     repo.git("add -A");
-    repo.git('commit -qm "notes"');
+    repo.git('commit -qm "long doc"');
     harness = await launchApp(repo);
-    await harness.waitForText("notes");
+    await harness.waitForText("long doc");
 
     await harness.press("F", { shift: true });
-    await harness.waitForText("Grep");
+    await harness.waitForText("Search");
     await harness.type("grepNeedle");
-    // Row shape: "path:line  content" — the LINE number is part of the row.
-    await harness.waitForText("docs/notes.md:2");
+    await harness.press("RETURN"); // commit the query (the filter idiom)
+    await harness.waitForText("docs/long.md:61");
+    // Preview at the line: the match AND its next line are on screen — the
+    // view scrolled to ~line 61 of an 80-line file.
     await harness.waitForText("the grepNeedle sits here");
-    await harness.press("RETURN");
-    await harness.waitForGone("docs/notes.md:2");
-    await harness.waitForText("[6] Explorer");
-    await harness.waitForText("first line"); // the file view opened
+    await harness.waitForText("neighborBelowMarker");
+    expect(harness.screen()).not.toContain("filler line 0"); // not at top
+
+    // Results persist: jump to a git panel; F is the way back (no jump
+    // digit — Niko's call) and re-entry keeps hits NAVIGABLE (no input).
+    await harness.press("1");
+    await harness.waitForGone("docs/long.md:61");
+    await harness.press("F", { shift: true });
+    await harness.waitForText("docs/long.md:61"); // same hits, no retype
+    await harness.waitForText("enter focus diff"); // list footer = navigable
   });
 
-  test("grep arrows navigate, letters keep typing, mouse picks", async () => {
-    // The grep gate is a HAND-CLONED block, not shared with the palette —
-    // its nav/stamp needs its own guard (review-caught).
+  test("j/k re-previews each hit's line; enter focuses main; esc returns", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
-    repo.write("one.txt", "sharedNeedle alpha\n");
-    repo.write("two.txt", "sharedNeedle beta\n");
+    repo.write(
+      "a.txt",
+      Array.from({ length: 40 }, (_, i) => (i === 30 ? "twinNeedle aAnchor" : `a pad ${i}`)).join(
+        "\n",
+      ) + "\n",
+    );
+    repo.write(
+      "b.txt",
+      Array.from({ length: 40 }, (_, i) => (i === 5 ? "twinNeedle bAnchor" : `b pad ${i}`)).join(
+        "\n",
+      ) + "\n",
+    );
     repo.git("add -A");
-    repo.git('commit -qm "needles"');
+    repo.git('commit -qm "twins"');
     harness = await launchApp(repo);
-    await harness.waitForText("needles");
+    await harness.waitForText("twins");
 
     await harness.press("F", { shift: true });
-    await harness.waitForText("Grep");
-    await harness.type("sharedNeedle");
-    await harness.waitForText("one.txt:1");
-    await harness.waitForText("two.txt:1");
-    const cursorRow = () =>
-      harness!
-        .screen()
-        .split("\n")
-        .find((line) => line.includes("▌") && line.includes(".txt:1"))
-        ?.replace(/.*▌\s*/, "")
-        .split("│")[0]!
-        .trim() ?? null;
-    const first = cursorRow();
-    expect(first).not.toBeNull();
-    await harness.press("ARROW_DOWN");
-    let second: string | null = first;
-    for (let attempt = 0; attempt < 30 && second === first; attempt += 1) {
-      await harness.waitForText("▌");
-      second = cursorRow();
-    }
-    expect(second).not.toBe(first); // cursor moved off the first hit
-    await harness.press("x"); // printable → the QUERY, not nav
-    await harness.waitForText("sharedNeedlex");
-    await harness.waitForText("no matches");
-    for (let i = 0; i < "x".length; i += 1) {
-      await harness.press("BACKSPACE");
-    }
-    await harness.waitForText("one.txt:1");
-    // Mouse: clicking a hit row picks it (a grep-specific closure).
-    await harness.clickText("two.txt:1");
-    await harness.waitForGone("Grep");
-    await harness.waitForText("[6] Explorer");
-    await harness.waitForText("sharedNeedle beta"); // two.txt's file view
+    await harness.waitForText("Search");
+    await harness.type("twinNeedle");
+    await harness.press("RETURN");
+    await harness.waitForText("a.txt:31");
+    await harness.waitForText("b.txt:6");
+    // Hit 1 previews a.txt at line 31 (deep — top not visible).
+    await harness.waitForText("aAnchor");
+    expect(harness.screen()).not.toContain("a pad 0");
+    // j → the OTHER file's hit previews at ITS line.
+    await harness.press("j");
+    await harness.waitForText("bAnchor");
+    await harness.waitForText("b pad 0"); // line 6 of 40: top IS visible
+    // enter focuses the main pane; esc returns to the search panel with the
+    // sidebar preserved (contentSource keeps the group).
+    await harness.press("RETURN");
+    await harness.waitForText("j/k scroll"); // main-focused footer
+    await harness.press("ESCAPE");
+    await harness.waitForText("enter focus diff"); // back on the hit list
+    await harness.waitForText("b.txt:6");
   });
 
-  test("zero-hit enter no-ops; esc closes; degrade shows the honest absence", async () => {
+  test("zero hits honest; degrade names the engine; esc backs out", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     harness = await launchApp(repo);
     await harness.waitForText("initial commit");
 
     await harness.press("F", { shift: true });
-    await harness.waitForText("Grep");
+    await harness.waitForText("Search");
     await harness.type("nothinghere");
-    await harness.waitForText("no matches");
     await harness.press("RETURN");
-    await harness.waitForText("Grep"); // still open — nothing to pick
-    await harness.press("ESCAPE");
-    await harness.waitForGone("Grep");
+    await harness.waitForText("no matches");
+    await harness.waitForText("enter focus diff"); // list footer = input closed
+    await harness.press("ESCAPE"); // clears the query
+    await harness.waitForGone("/nothinghere");
+    await harness.press("1");
+    await harness.waitForText("working tree clean"); // back among git panels
 
-    // Degrade: no fallback, the modal says so.
     process.env["STAGE_NO_FFF"] = "1";
     await harness.press("F", { shift: true });
+    await harness.waitForText("Search");
+    await harness.type("anything");
+    await harness.press("RETURN");
     await harness.waitForText("grep needs fff");
-    await harness.press("ESCAPE");
-    await harness.waitForGone("grep needs fff");
   });
 });

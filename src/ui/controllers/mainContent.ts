@@ -46,6 +46,8 @@ export type MainContent =
   | { kind: "empty"; title: string; message: string }
   | {
       kind: "diff";
+      /** Scroll the view to (and center) this 1-based new-side line. */
+      focusLine?: number;
       title: string;
       sections: DiffSection[];
       truncation?: DiffViewTruncation;
@@ -81,6 +83,8 @@ export interface MainContentInputs {
   selectedDir?: { path: string; entries: StatusEntry[] };
   /** Explorer panel selection (file rows carry real OR synthetic-clean entries). */
   selectedExplorerFile?: StatusEntry;
+  /** The search panel's selected grep hit (preview-at-line). */
+  selectedSearchHit?: { path: string; line: number };
   selectedExplorerDir?: { path: string; entries: StatusEntry[] };
   /** Explorer default is "hints" (read-only VS Code); v cycles through
    *  changes-in-place and the compact diff. */
@@ -498,6 +502,21 @@ export async function buildMainContent(
         return buildEntryDiffContent(root, entry, inputs.diffContext);
       }
       return buildFileViewContent(root, entry, inputs.explorerViewMode ?? "hints");
+    }
+
+    case "search": {
+      const hit = inputs.selectedSearchHit;
+      if (!hit) {
+        return { kind: "empty", title: "Search", message: "press / and type to grep" };
+      }
+      // The hit's file as a read view, scrolled to the match's line. A
+      // synthetic clean entry suffices — grep hits are worktree files.
+      const content = await buildFileViewContent(
+        root,
+        { path: hit.path, index: ".", worktree: ".", isUntracked: false, isUnmerged: false },
+        "inplace",
+      );
+      return content.kind === "diff" ? { ...content, focusLine: hit.line } : content;
     }
 
     case "branches": {

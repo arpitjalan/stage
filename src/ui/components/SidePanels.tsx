@@ -253,7 +253,10 @@ function ListPanelComponent<Id extends ListPanelId>({
       ) : null}
       {items.length === 0 ? (
         <PanelMessage
-          text={filterActive ? "no matches" : (emptyText ?? def.emptyText)}
+          // An explicit override outranks the filter-active placeholder: a
+          // degraded search must say WHY it is empty ("grep needs fff"), and
+          // a still-loading files panel is "loading…", not "no matches".
+          text={filterActive ? (emptyText ?? "no matches") : (emptyText ?? def.emptyText)}
           theme={theme}
           width={width}
         />
@@ -469,6 +472,34 @@ function ExplorerPanelComponent({
       renderItem={renderFileRow}
     />
   );
+}
+
+/** [7] Search — live grep hits ("path:line  content"); the panel's `/`
+ *  input is the query. Repeat paths dim into a file grouping. */
+function SearchPanelComponent({
+  emptyText,
+  ...props
+}: ListPanelProps<PanelItems["search"][number]> & { emptyText?: string }) {
+  const { theme, width } = props;
+  const textWidth = Math.max(1, width - 2);
+  const items = props.items;
+
+  const renderSearchRow = useCallback(
+    (hit: PanelItems["search"][number], _selected: boolean, index: number) => {
+      const firstOfFile = index === 0 || items[index - 1]?.path !== hit.path;
+      const location = `${hit.path}:${hit.line}`;
+      const contentWidth = Math.max(1, textWidth - ROW_MARGIN_W - location.length - 2);
+      return (
+        <text>
+          <span fg={firstOfFile ? theme.accent : theme.muted}>{location}</span>
+          <span fg={theme.text}>{`  ${fitText(hit.content.trim(), contentWidth)}`}</span>
+        </text>
+      );
+    },
+    [textWidth, theme, items],
+  );
+
+  return <ListPanel id="search" {...props} emptyText={emptyText} renderItem={renderSearchRow} />;
 }
 
 /** [3] Branches — local branches, current first-class like lazygit. */
@@ -719,6 +750,8 @@ export const FilesPanel = memo(FilesPanelComponent);
 export const WorktreesPanel = memo(WorktreesPanelComponent);
 
 export const ExplorerPanel = memo(ExplorerPanelComponent);
+
+export const SearchPanel = memo(SearchPanelComponent);
 
 export const BranchesPanel = memo(BranchesPanelComponent);
 export const RemotesPanel = memo(RemotesPanelComponent);
