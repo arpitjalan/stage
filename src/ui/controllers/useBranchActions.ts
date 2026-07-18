@@ -1,4 +1,11 @@
 import { logAction } from "../../core/cmdlog";
+import { openUrlCommand } from "../../core/editor";
+import type { GithubPullRequest } from "../../core/github";
+import {
+  type ServiceInfo,
+  pullRequestCreateUrl,
+  resolveOriginService,
+} from "../../core/hostingService";
 import { previousBranchName } from "../../core/worktrees";
 import {
   checkoutBranch,
@@ -18,7 +25,16 @@ import {
   stashDropMany,
   stashPop,
 } from "../../core/mutations";
-import type { Branch, RepoActivity, StashEntry, StatusModel, Worktree } from "../../core/types";
+import type {
+  Branch,
+  Remote,
+  RepoActivity,
+  StashEntry,
+  StatusModel,
+  Worktree,
+} from "../../core/types";
+import type { MenuItem } from "../components/Modals";
+import { copyToClipboard } from "../lib/clipboard";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /** Branches-panel actions plus remotes (pull/push/fetch). */
@@ -41,6 +57,18 @@ export function useBranchActions(
     /** The worktree controller's guarded switch — checkout of a held branch
      *  offers it (lazygit's promptToCheckoutWorktree). */
     switchToWorktree?: (worktree: Worktree) => void;
+    /** All local branches — the PR-options menu needs the checked-out row to
+     *  offer "current → selected". */
+    branches?: () => Branch[];
+    /** Remotes, for resolving origin's URL (the forge browser/PR verbs). */
+    remotes?: () => Remote[];
+    /** Custom forge-host config (config.json `services`). */
+    services?: () => Record<string, string> | undefined;
+    /** Fire-and-forget OS command runner (opening a URL in the browser). */
+    runExternal?: (command: string, options: { suspend: boolean }) => Promise<void>;
+    /** branch name → its GitHub PR (feature 2): powers G-open and lets copy
+     *  prefer the real PR url over the compare url. */
+    prMap?: () => Map<string, GithubPullRequest>;
   },
 ) {
   // Same gate as the commits panel's guardHistory: starting a merge, rebase,
@@ -296,6 +324,175 @@ export function useBranchActions(
     })();
   };
 
+  // ── Forge browser/PR verbs (feature 1: URL derivation, no network) ──────
+  // The forge is resolved from `origin` and the created PR targets origin's
+  // repo with the head being the branch's upstream name — exactly lazygit's
+  // simple `o` (it hardcodes origin too). Full triangular/fork support (a
+  // target-REMOTE prompt) is lazygit's `O`-menu extra, deliberately deferred.
+  const originService = (): ServiceInfo | null => {
+    const result = resolveOriginService(deps.remotes?.() ?? [], deps.services?.());
+    if (!result.ok) {
+      ctx.showNotice(
+        result.reason === "no-remote" ? "no remote — nothing to open" : "unsupported git host",
+      );
+      return null;
+    }
+    return result.service;
+  };
+
+  // The synthetic detached/unborn rows aren't branches (name is a sha/label, or
+  // there's no commit) — refuse them up front like fastForward does, so the
+  // verbs never surface a misleading "no upstream — push" for a non-branch.
+  const branchIsReal = (branch: Branch): boolean => {
+    if (branch.detached || branch.unborn) {
+      ctx.showNotice("not a branch — nothing to open");
+      return false;
+    }
+    return true;
+  };
+
+  // The branch's name ON THE REMOTE — a compare/PR URL needs the pushed name,
+  // not the local one. upstream:short is "<remote>/<branch>"; remote names
+  // can't contain "/" (git refuses them), so the first slash splits reliably.
+  // No slash = a LOCAL tracking upstream (branch.<n>.remote = "."), which has
+  // no remote branch to PR from → null (the callers then refuse).
+  const upstreamBranchName = (branch: Branch): string | null => {
+    if (!branch.upstream) {
+      return null;
+    }
+    const slash = branch.upstream.indexOf("/");
+    return slash === -1 ? null : branch.upstream.slice(slash + 1);
+  };
+
+  const openInBrowser = (url: string) => {
+    const command = openUrlCommand(url);
+    if (!command) {
+      ctx.showNotice("cannot open — not a web url");
+      return;
+    }
+    // Fire-and-forget like files.open: no queue slot, reports only spawn failure.
+    void deps.runExternal?.(command, { suspend: false });
+  };
+
+  // Open the create-PR page for `from` → `to` (empty `to` = default branch).
+  const openCreatePr = (from: string, to?: string) => {
+    const service = originService();
+    if (!service) {
+      return;
+    }
+    openInBrowser(pullRequestCreateUrl(service, from, to));
+  };
+
+  const handleOpenPr = (branch: Branch) => {
+    if (!branchIsReal(branch)) {
+      return;
+    }
+    const from = upstreamBranchName(branch);
+    if (from === null) {
+      ctx.showNotice("no upstream — push the branch first");
+      return;
+    }
+    openCreatePr(from);
+  };
+
+  const handleCopyPrUrl = (branch: Branch) => {
+    if (!branchIsReal(branch)) {
+      return;
+    }
+    // Prefer the real PR url when a PR exists (feature 2), else the compare url
+    // (lazygit's getPullRequestURL order).
+    const existing = deps.prMap?.().get(branch.name);
+    if (existing) {
+      ctx.showNotice(copyToClipboard(existing.url) ? "copied pr url" : "pr url too long to copy");
+      return;
+    }
+    const from = upstreamBranchName(branch);
+    if (from === null) {
+      ctx.showNotice("no upstream — push the branch first");
+      return;
+    }
+    const service = originService();
+    if (!service) {
+      return;
+    }
+    const url = pullRequestCreateUrl(service, from);
+    ctx.showNotice(copyToClipboard(url) ? "copied pr url" : "pr url too long to copy");
+  };
+
+  // lazygit's G (OpenPullRequestInBrowser): open the EXISTING PR for this
+  // branch. Only meaningful once the PR map is populated; refuses otherwise.
+  const handleOpenPrInBrowser = (branch: Branch) => {
+    const pr = deps.prMap?.().get(branch.name);
+    if (!pr) {
+      ctx.showNotice("no PR for this branch");
+      return;
+    }
+    openInBrowser(pr.url);
+  };
+
+  // lazygit's viewPullRequestOptions menu, minus the target-REMOTE prompt
+  // (origin-only, like the other verbs — a recorded divergence): current →
+  // selected (when they differ), selected → default, selected → typed target.
+  const openPrOptionsMenu = (selected: Branch) => {
+    if (!branchIsReal(selected)) {
+      return;
+    }
+    const head = deps.branches?.().find((branch) => branch.isHead);
+    const items: MenuItem[] = [];
+    const actions: Array<() => void> = [];
+    const add = (label: string, run: () => void) => {
+      items.push({ label });
+      actions.push(run);
+    };
+
+    // A detached/unborn HEAD is not a PR source — skip the "current → selected"
+    // item so the menu never offers a sha → branch line.
+    if (head && !head.detached && !head.unborn && head.name !== selected.name) {
+      const headFrom = upstreamBranchName(head);
+      const selectedTo = upstreamBranchName(selected);
+      add(`${head.name} → ${selected.name}`, () => {
+        if (headFrom === null || selectedTo === null) {
+          ctx.showNotice("both branches need an upstream — push them first");
+          return;
+        }
+        openCreatePr(headFrom, selectedTo);
+      });
+    }
+
+    const selectedFrom = upstreamBranchName(selected);
+    add(`${selected.name} → default branch`, () => handleOpenPr(selected));
+    add(`${selected.name} → target branch…`, () => {
+      if (selectedFrom === null) {
+        ctx.showNotice("no upstream — push the branch first");
+        return;
+      }
+      ctx.openModal({
+        kind: "input",
+        title: `PR: ${selectedFrom} → target branch`,
+        placeholder: "target branch name",
+        initial: "",
+        onSubmit: (value) => {
+          ctx.closeModal();
+          const target = value.trim();
+          if (target !== "") {
+            openCreatePr(selectedFrom, target);
+          }
+        },
+      });
+    });
+
+    ctx.openModal({
+      kind: "menu",
+      title: "Create pull request",
+      selectedIndex: 0,
+      items,
+      onPick: (index) => {
+        ctx.closeModal();
+        actions[index]?.();
+      },
+    });
+  };
+
   const handlers: BindingHandlers = {
     "branches.checkout": () => {
       const branch = deps.selectedBranch();
@@ -349,6 +546,30 @@ export function useBranchActions(
           ),
       ),
     "branches.push": () => pushCurrent(),
+    "branches.openPr": () => {
+      const branch = deps.selectedBranch();
+      if (branch) {
+        handleOpenPr(branch);
+      }
+    },
+    "branches.prOptions": () => {
+      const branch = deps.selectedBranch();
+      if (branch) {
+        openPrOptionsMenu(branch);
+      }
+    },
+    "branches.copyPrUrl": () => {
+      const branch = deps.selectedBranch();
+      if (branch) {
+        handleCopyPrUrl(branch);
+      }
+    },
+    "branches.openPrInBrowser": () => {
+      const branch = deps.selectedBranch();
+      if (branch) {
+        handleOpenPrInBrowser(branch);
+      }
+    },
     // lazygit's -: like checkoutSelected, no operation guard — git itself
     // refuses a checkout mid-rebase and the error surfaces honestly.
     "branches.previous": () => {

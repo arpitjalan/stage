@@ -1,3 +1,4 @@
+import type { GithubPullRequest } from "../../core/github";
 import type { RebaseStop } from "../../core/repo";
 import type { statusCounts } from "../../core/status";
 import type { FileStats, RepoActivity, StatusModel, Worktree } from "../../core/types";
@@ -56,6 +57,7 @@ export function Sidebar({
   rebaseStop,
   counts,
   worktrees,
+  prMap,
   filesTab,
   branchesTab,
   filesSlotTabs,
@@ -88,6 +90,8 @@ export function Sidebar({
   rebaseStop: RebaseStop | null;
   counts: ReturnType<typeof statusCounts>;
   worktrees: Worktree[];
+  /** branch name → its GitHub PR, for the status markers. */
+  prMap: Map<string, GithubPullRequest>;
   /** Which tab each tabbed slot is showing (activeTabOf). */
   filesTab: PanelId;
   branchesTab: PanelId;
@@ -224,6 +228,7 @@ export function Sidebar({
                 range={rangeOf("branches")}
                 onFilterInput={onFilterInput.branches}
                 worktrees={worktrees}
+                prMap={prMap}
                 theme={theme}
                 width={width}
                 onFocus={panelCallbacks.branches.onFocus}

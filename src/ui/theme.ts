@@ -61,6 +61,9 @@ export interface StageTheme {
   added: string;
   removed: string;
   modified: string;
+  /** The GitHub-PR "merged" marker color (open/closed/draft reuse
+   *  added/removed/muted). GitHub's own purple, kept readable on both panels. */
+  prMerged: string;
   /** Row tints for stage's own patch editor (hunk derives these the same way). */
   addedBg: string;
   removedBg: string;
@@ -145,6 +148,8 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
   const added = readableChromeColor(diffColors?.added ?? fallback.added, panel, panelAlt);
   const removed = readableChromeColor(diffColors?.removed ?? fallback.removed, panel, panelAlt);
   const modified = readableChromeColor(diffColors?.modified ?? fallback.modified, panel, panelAlt);
+  // GitHub's merged-PR purple, contrast-adjusted for the panel like the rest.
+  const prMerged = readableChromeColor(isLight ? "#8250df" : "#a371f7", panel, panelAlt);
 
   const rowTint = isLight ? 0.12 : 0.2;
   const addedBg = readableTintedBackground(
@@ -179,6 +184,7 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
     added,
     removed,
     modified,
+    prMerged,
     addedBg,
     removedBg,
     cursorBg,

@@ -12,7 +12,9 @@ import {
   type ResetMode,
 } from "../../core/mutations";
 import type { AuthorChange } from "../../core/author";
-import type { Commit, RepoActivity, StatusModel } from "../../core/types";
+import { openUrlCommand } from "../../core/editor";
+import { commitUrl, resolveOriginService } from "../../core/hostingService";
+import type { Commit, Remote, RepoActivity, StatusModel } from "../../core/types";
 import { copyToClipboard } from "../lib/clipboard";
 import type { BindingHandlers, ControllerContext } from "./context";
 
@@ -36,6 +38,12 @@ export function useHistoryActions(
     /** Whether this sha is the panel's HEAD row (the no-rebase shortcut). */
     isHeadCommit?: (sha: string) => boolean;
     openRewordModal: (target: Commit) => Promise<void>;
+    /** Remotes, for resolving origin's URL (opening a commit in the browser). */
+    remotes?: () => Remote[];
+    /** Custom forge-host config (config.json `services`). */
+    services?: () => Record<string, string> | undefined;
+    /** Fire-and-forget OS command runner (opening a URL in the browser). */
+    runExternal?: (command: string, options: { suspend: boolean }) => Promise<void>;
   },
 ) {
   const guardHistory = (action: () => void) => {
@@ -432,6 +440,27 @@ export function useHistoryActions(
       if (target) {
         openResetMenu(target);
       }
+    },
+    // lazygit's commits `o`: open the commit's web page (forge from origin).
+    "commits.openInBrowser": () => {
+      const target = deps.selectedCommit();
+      if (!target) {
+        return;
+      }
+      const result = resolveOriginService(deps.remotes?.() ?? [], deps.services?.());
+      if (!result.ok) {
+        ctx.showNotice(
+          result.reason === "no-remote" ? "no remote — nothing to open" : "unsupported git host",
+        );
+        return;
+      }
+      const command = openUrlCommand(commitUrl(result.service, target.hash));
+      if (!command) {
+        ctx.showNotice("cannot open — not a web url");
+        return;
+      }
+      // Fire-and-forget like files.open: reports only spawn failure.
+      void deps.runExternal?.(command, { suspend: false });
     },
   };
 

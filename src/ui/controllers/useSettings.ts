@@ -117,6 +117,8 @@ export interface InitialSettings {
   autoFetchInterval: number;
   /** Default parent dir for new worktrees (config-file only, no row). */
   worktreeDefaultPath: string | undefined;
+  /** Custom forge hosts for the browser/PR verbs (config-file only, no row). */
+  services: Record<string, string> | undefined;
 }
 
 /**
@@ -172,6 +174,8 @@ export function useSettings(
   // Config-file only (like the interval): lives here so a config-editor
   // reload applies it live.
   const worktreeDefaultPath = useSettingState(initial.worktreeDefaultPath);
+  // Config-file only (custom forge hosts): here so a reload applies it live.
+  const services = useSettingState(initial.services);
 
   /** Flip the files-panel tree view and persist — the ` binding and the
    *  options row share this one write path. */
@@ -242,6 +246,7 @@ export function useSettings(
     autoFetch.set(config.autoFetch ?? true);
     autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
     worktreeDefaultPath.set(config.worktreeDefaultPath);
+    services.set(config.services);
   };
 
   // The single source for the options-tab rows this render: the modal renders
@@ -392,6 +397,7 @@ export function useSettings(
     autoFetch,
     autoFetchInterval,
     worktreeDefaultPath,
+    services,
     optionsRows,
     keysRows,
     cycle,

@@ -108,6 +108,15 @@ export interface StageConfig {
    * skipped) when compiled, so one bad command never disables the rest.
    */
   customCommands?: CustomCommand[];
+  /**
+   * Custom forge hosts for the browser/PR verbs (lazygit's `services`):
+   * git-domain → "provider:web-domain", e.g.
+   * {"git.acme.com": "github:git.acme.com"}. github.com/gitlab.com/etc. work
+   * with no config; this only names self-hosted or Enterprise instances.
+   * Values are validated where they're consumed (hostingService), so a bad
+   * entry degrades that one host rather than failing load.
+   */
+  services?: Record<string, string>;
 }
 
 const CUSTOM_COMMAND_OUTPUTS: readonly CustomCommandOutput[] = ["none", "terminal"];
@@ -153,6 +162,22 @@ function parseCommandPrompts(value: unknown): CommandPrompt[] | undefined {
     prompts.push(prompt);
   }
   return prompts.length > 0 ? prompts : undefined;
+}
+
+/** Keep string→string entries; the "provider:webDomain" shape and provider
+ *  validity are checked in hostingService (where a bad entry degrades one host,
+ *  not load). A non-object, or an empty result, yields undefined. */
+function parseServices(value: unknown): Record<string, string> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const services: Record<string, string> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof val === "string") {
+      services[key] = val;
+    }
+  }
+  return Object.keys(services).length > 0 ? services : undefined;
 }
 
 /** Keep entries that are objects with string key/context/command; a valid
@@ -262,6 +287,7 @@ export async function loadConfig(): Promise<StageConfig> {
     ),
     keys: parseKeysSection(raw.keys),
     customCommands: parseCustomCommands(raw.customCommands),
+    services: parseServices(raw.services),
   };
 }
 

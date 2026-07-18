@@ -128,6 +128,26 @@ describe("config", () => {
     ]);
   });
 
+  test("services loads string→string entries; non-strings and empties drop", async () => {
+    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+    fs.writeFileSync(
+      configPath(),
+      JSON.stringify({
+        services: {
+          "git.acme.com": "github:git.acme.com",
+          "bad.example.com": 7, // non-string value dropped
+        },
+      }),
+    );
+    expect((await loadConfig()).services).toEqual({ "git.acme.com": "github:git.acme.com" });
+
+    fs.writeFileSync(configPath(), JSON.stringify({ services: {} }));
+    expect((await loadConfig()).services).toBeUndefined();
+
+    fs.writeFileSync(configPath(), JSON.stringify({ services: "nope" }));
+    expect((await loadConfig()).services).toBeUndefined();
+  });
+
   test("a menuFromCommand prompt keeps its command and filter strings", async () => {
     fs.mkdirSync(path.dirname(configPath()), { recursive: true });
     fs.writeFileSync(

@@ -561,6 +561,15 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.fastForward", keys: [ch("f")], label: "fast-forward" },
       // lazygit's -: back to the branch checked out before this one (@{-1}).
       { id: "branches.previous", keys: [ch("-")], label: "prev branch", footer: false },
+      // Forge browser/PR verbs (lazygit's o/O/<c-y>): create-PR page, the PR
+      // options menu, copy the PR/compare URL. URL-derived from origin's remote.
+      { id: "branches.openPr", keys: [ch("o")], label: "create PR", footer: false },
+      // help:true (footer stays short) — the PR-options menu appears nowhere
+      // else in-app, so the help modal is a user's only way to find shift+o.
+      { id: "branches.prOptions", keys: [sh("o")], label: "PR options", footer: false },
+      { id: "branches.copyPrUrl", keys: [ctrl("y")], label: "copy PR url", footer: false },
+      // lazygit's G: open the EXISTING PR (feature 2, GitHub PR status).
+      { id: "branches.openPrInBrowser", keys: [sh("g")], label: "open PR", footer: false },
       WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
@@ -626,6 +635,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // the sense that it once did: top/bottom is </> now, so `g` is free.
       { id: "commits.reset", keys: [ch("g")], label: "reset" },
       { id: "commits.yank", keys: [ch("y")], label: "yank sha", footer: false },
+      // lazygit's commits o: open the commit's web page (forge from origin).
+      { id: "commits.openInBrowser", keys: [ch("o")], label: "open in browser", footer: false },
       // The revision lens: the explorer pinned to this commit's tree (see
       // branches.tree for why `b`).
       { id: "commits.tree", keys: [ch("b")], label: "browse tree" },

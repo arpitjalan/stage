@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
+import { type GithubPullRequest, type PullRequestState, shouldShowPr } from "../../core/github";
 import type { RebaseStop } from "../../core/repo";
 import type {
   Branch,
@@ -50,6 +51,22 @@ const ROW_MARGIN_W = 1;
 const STATUS_PREFIX_W = 3; // "XY " porcelain letters + gap
 const HEAD_MARKER_W = 2; // "* " current-branch marker
 const GAP_W = 1; // single-cell gap between row sections
+const PR_MARKER_W = 2; // "● " GitHub PR-status marker
+
+/** The GitHub-PR marker color per state (lazygit's WithPrColor mapping onto
+ *  stage's chrome palette): open green, closed red, merged purple, draft gray. */
+function prColor(state: PullRequestState, theme: StageTheme): string {
+  switch (state) {
+    case "OPEN":
+      return theme.added;
+    case "CLOSED":
+      return theme.removed;
+    case "MERGED":
+      return theme.prMerged;
+    case "DRAFT":
+      return theme.muted;
+  }
+}
 
 /** "current/total" marker shown in a focused panel's title row. */
 function positionLabel(selectedIndex: number, length: number) {
@@ -560,8 +577,12 @@ function SearchPanelComponent({
 /** [3] Branches — local branches, current first-class like lazygit. */
 function BranchesPanelComponent({
   worktrees,
+  prMap,
   ...props
-}: ListPanelProps<Branch> & { worktrees: Worktree[] }) {
+}: ListPanelProps<Branch> & {
+  worktrees: Worktree[];
+  prMap: Map<string, GithubPullRequest>;
+}) {
   const { theme, width } = props;
   const textWidth = Math.max(1, width - 2);
 
@@ -583,9 +604,17 @@ function BranchesPanelComponent({
       const label = branch.detached ? `(HEAD detached at ${branch.name})` : branch.name;
       const track = trackGlyphs(branch.track);
       const trackSection = track ? measureTextWidth(track) + GAP_W : 0;
+      // GitHub PR marker (a colored ● before the name), gated like lazygit:
+      // feature branches always, main/master only while open/draft.
+      const pr = prMap.get(branch.name);
+      const showPr = pr !== undefined && shouldShowPr(pr, branch.name);
+      const prSection = showPr ? PR_MARKER_W : 0;
       // The branch name always wins space; the relative date only renders in the
       // leftover columns so short names keep their dates and long names stay legible.
-      const available = Math.max(1, textWidth - ROW_MARGIN_W - HEAD_MARKER_W - trackSection);
+      const available = Math.max(
+        1,
+        textWidth - ROW_MARGIN_W - HEAD_MARKER_W - prSection - trackSection,
+      );
       // The detached label refuses to reserve those 8 columns for a date: it is
       // long, and "(HEAD detached a" truncated mid-word hides the one thing the
       // row exists to say. The date still renders when it happens to fit.
@@ -612,6 +641,7 @@ function BranchesPanelComponent({
       return (
         <text>
           <span fg={theme.accent}>{branch.isHead ? "* " : "  "}</span>
+          {showPr ? <span fg={prColor(pr.state, theme)}>{"● "}</span> : null}
           <span fg={branch.isHead ? theme.accent : theme.text}>
             {padText(fitText(label, nameWidth), nameWidth)}
           </span>
@@ -623,7 +653,7 @@ function BranchesPanelComponent({
         </text>
       );
     },
-    [textWidth, theme, heldByWorktree],
+    [textWidth, theme, heldByWorktree, prMap],
   );
 
   return <ListPanel id="branches" {...props} renderItem={renderBranchRow} />;

@@ -808,3 +808,94 @@ describe("paper cuts: fast-forward, stash menu, universal yank", () => {
     await harness.waitForText(`yanked ${repo.git("rev-parse --short HEAD").trim()}`);
   });
 });
+
+// Feature 1 (URL-derived browser/PR verbs). The URL STRINGS are golden-tested
+// in core/hostingService.test.ts; these assert the UI wiring and the guard/
+// notice branches — none of which spawn a browser (the open path does, so it
+// stays out of the harness deliberately). copyToClipboard is a no-op without a
+// TTY but still returns true, so the copy notice fires.
+describe("forge PR verbs (o / O / ctrl+y)", () => {
+  // github origin + an upstream on main, without needing a real remote ref:
+  // for-each-ref reads %(upstream) straight from branch.<name>.{remote,merge}.
+  const seedGithubOrigin = (repo: ReturnType<typeof createFixtureRepo>, url: string) => {
+    repo.git(`remote add origin ${JSON.stringify(url)}`);
+    repo.git("config branch.main.remote origin");
+    repo.git("config branch.main.merge refs/heads/main");
+  };
+
+  test("ctrl+y copies the PR url for a branch with an upstream", async () => {
+    const repo = createFixtureRepo();
+    seedCommit(repo, "a.txt", "a\n", "initial commit");
+    seedGithubOrigin(repo, "git@github.com:owner/repo.git");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3"); // branches — main is the sole branch, selected
+    await harness.press("y", { ctrl: true });
+    await harness.waitForText("copied pr url");
+  });
+
+  test("o on a branch with no upstream reports it, without opening anything", async () => {
+    const repo = createFixtureRepo();
+    seedCommit(repo, "a.txt", "a\n", "initial commit");
+    repo.git("remote add origin git@github.com:owner/repo.git"); // no upstream set
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("o");
+    await harness.waitForText("no upstream — push the branch first");
+  });
+
+  test("O opens the PR options menu with from → to items", async () => {
+    const repo = createFixtureRepo();
+    seedCommit(repo, "a.txt", "a\n", "initial commit");
+    seedGithubOrigin(repo, "git@github.com:owner/repo.git");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("O", { shift: true });
+    await harness.waitForText("Create pull request");
+    await harness.waitForText("main → default branch");
+    await harness.waitForText("main → target branch");
+    await harness.press("ESCAPE");
+  });
+
+  test("o on an unsupported host reports it (no browser spawn)", async () => {
+    const repo = createFixtureRepo();
+    seedCommit(repo, "a.txt", "a\n", "initial commit");
+    seedGithubOrigin(repo, "git@example.com:owner/repo.git"); // not a known forge
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("o");
+    await harness.waitForText("unsupported git host");
+  });
+
+  test("o on a detached HEAD refuses (not a branch), like fast-forward", async () => {
+    const repo = createFixtureRepo();
+    seedCommit(repo, "a.txt", "a\n", "initial commit");
+    seedCommit(repo, "b.txt", "b\n", "second commit");
+    repo.git("remote add origin git@github.com:owner/repo.git");
+    repo.git("checkout -q --detach HEAD~1"); // synthetic detached row, isHead
+    harness = await launchApp(repo);
+    await harness.waitForText("HEAD detached");
+
+    await harness.press("3");
+    await harness.press("o");
+    await harness.waitForText("not a branch — nothing to open");
+  });
+
+  test("commits o with no remote reports no remote", async () => {
+    const repo = createFixtureRepo();
+    seedCommit(repo, "a.txt", "a\n", "initial commit");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4"); // commits
+    await harness.press("o");
+    await harness.waitForText("no remote — nothing to open");
+  });
+});

@@ -178,6 +178,7 @@ async function main() {
       initialAutoFetch={config.autoFetch ?? true}
       initialAutoFetchInterval={config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL}
       initialWorktreeDefaultPath={config.worktreeDefaultPath}
+      initialServices={config.services}
       initialExplorerIgnored={config.explorerIgnored ?? true}
       keyOverrides={(config.keys ?? {}) as Record<string, string>}
       initialCustomCommands={customCommands.commands}

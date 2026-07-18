@@ -89,6 +89,7 @@ import { Sidebar } from "./components/Sidebar";
 import type { ActiveModal, ControllerContext } from "./controllers/context";
 import { buildMainContent, type MainContent } from "./controllers/mainContent";
 import { useAutoFetch } from "./controllers/useAutoFetch";
+import { usePrStatus } from "./controllers/usePrStatus";
 import { useBranchActions, useStashActions } from "./controllers/useBranchActions";
 import { useRemoteActions } from "./controllers/useRemoteActions";
 import { useUndoActions } from "./controllers/useUndoActions";
@@ -190,6 +191,7 @@ export function App({
   initialAutoFetch = true,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
   initialWorktreeDefaultPath,
+  initialServices,
   initialExplorerIgnored = true,
   onSwitchRepo,
   keyOverrides: initialKeyOverrides = {},
@@ -229,6 +231,8 @@ export function App({
   initialAutoFetchInterval?: number;
   /** Default parent dir offered for new worktrees (config-file only). */
   initialWorktreeDefaultPath?: string;
+  /** Custom forge hosts for the browser/PR verbs (config-file only). */
+  initialServices?: Record<string, string>;
   /** Gitignored entries (greyed) in the explorer; settings row toggles live. */
   initialExplorerIgnored?: boolean;
   /** Session's switch: re-points the whole App at another worktree (remount).
@@ -421,6 +425,7 @@ export function App({
       autoFetch: initialAutoFetch,
       autoFetchInterval: initialAutoFetchInterval,
       worktreeDefaultPath: initialWorktreeDefaultPath,
+      services: initialServices,
       explorerIgnored: initialExplorerIgnored,
     },
     Object.keys(keyOverrides),
@@ -608,6 +613,15 @@ export function App({
 
   // Quiet background fetch (comment + guards live with the hook).
   useAutoFetch(repo.root, settings.autoFetch.value, settings.autoFetchInterval.value, bumpRefresh);
+
+  // GitHub PR status markers (comment + guards live with the hook). Keyed on the
+  // branch/remote data so the async initial load triggers the first fetch.
+  const prMap = usePrStatus({
+    root: repo.root,
+    branches,
+    remotes,
+    services: settings.services.value,
+  });
 
   // `/` filters: one live query per panel, narrowing as the user types. All
   // selection machinery below operates on the NARROWED lists, so every action
@@ -1133,6 +1147,11 @@ export function App({
     // Lazy (the patchCtl idiom): worktreeActions is declared below; the
     // confirm's action only fires at keypress time.
     switchToWorktree: (worktree) => worktreeActions.switchToWorktree(worktree),
+    branches: () => branches,
+    remotes: () => remotes,
+    services: () => settings.services.ref.current,
+    runExternal,
+    prMap: () => prMap,
   });
 
   const stashActions = useStashActions(ctx, {
@@ -1211,6 +1230,9 @@ export function App({
     // Panel row 0 IS HEAD (the panel lists HEAD's log); the ref dodges a
     // stale closure after the modal's async waits.
     isHeadCommit: (sha) => panelItemsRef.current.commits[0]?.hash === sha,
+    remotes: () => remotes,
+    services: () => settings.services.ref.current,
+    runExternal,
   });
 
   // A history rewrite (or branch switch) orphans the custom patch: its sha
@@ -2526,6 +2548,7 @@ export function App({
           rebaseStop={rebaseStop}
           counts={counts}
           worktrees={worktrees}
+          prMap={prMap}
           filesTab={activeTabOf("files")}
           branchesTab={activeTabOf("branches")}
           filesSlotTabs={filesSlotTabs}

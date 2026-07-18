@@ -158,3 +158,19 @@ export function openFileCommand(file: string): string {
     ? `open -- ${shellQuote(file)}`
     : `xdg-open ${shellQuote(file)} > /dev/null 2>&1`;
 }
+
+/**
+ * The OS opener for a web URL (the forge browser verbs). Returns null unless
+ * the URL is http(s): our own hostingService always builds https URLs, but a
+ * scheme allowlist means a malformed remote can never make us hand the shell
+ * an arbitrary scheme (file://, custom handlers). The URL is single-quoted, so
+ * even inside the accepted schemes nothing in it reaches the shell unquoted.
+ */
+export function openUrlCommand(url: string): string | null {
+  if (!/^https?:\/\//i.test(url)) {
+    return null;
+  }
+  return process.platform === "darwin"
+    ? `open -- ${shellQuote(url)}`
+    : `xdg-open ${shellQuote(url)} > /dev/null 2>&1`;
+}
