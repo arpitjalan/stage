@@ -309,7 +309,11 @@ function MainPaneComponent({
                   // range so the eye lands on it after the centered scroll.
                   focusLine={
                     content.focusLine !== undefined
-                      ? { line: content.focusLine, bg: theme.cursorBg }
+                      ? {
+                          line: content.focusLine,
+                          query: content.focusQuery ?? "",
+                          bg: theme.cursorBg,
+                        }
                       : undefined
                   }
                   layout={effectiveLayout}

@@ -1899,6 +1899,7 @@ export function App({
           selectedDir: selectedDir && { path: selectedDir.path, entries: selectedDir.items },
           selectedExplorerFile,
           selectedSearchHit,
+          searchQuery: panelFilters.search.trim(),
           selectedExplorerDir: selectedExplorerDir && {
             path: selectedExplorerDir.path,
             entries: selectedExplorerDir.items,
@@ -1941,6 +1942,7 @@ export function App({
     selectedDir?.path,
     selectedSearchHit?.path,
     selectedSearchHit?.line,
+    panelFilters.search,
     selectedExplorerFile?.path,
     selectedExplorerFile?.index,
     selectedExplorerFile?.worktree,

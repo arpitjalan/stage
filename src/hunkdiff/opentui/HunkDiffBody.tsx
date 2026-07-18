@@ -9,6 +9,7 @@ import { resolveVisiblePlannedRowWindow } from "../ui/diff/rowWindowing";
 import { fileWithinHighlightBudget, useHighlightedDiff } from "../ui/diff/useHighlightedDiff";
 import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
+import { overlayMatchSpans } from "./matchOverlay";
 import type { HunkDiffBodyProps } from "./types";
 
 /** Render one diff file body without owning navigation, app chrome, or global shortcuts. */
@@ -119,30 +120,40 @@ export function HunkDiffBody({
       {window && window.topSpacerHeight > 0 ? (
         <box style={{ width: "100%", height: window.topSpacerHeight }} />
       ) : null}
-      {mountedRows.map((row) => (
-        <box key={row.key} style={{ width: "100%", flexDirection: "column" }}>
-          <DiffRowView
-            row={row}
-            width={width}
-            lineNumberDigits={lineNumberDigits}
-            showLineNumbers={showLineNumbers}
-            showHunkHeaders={showHunkHeaders}
-            wrapLines={wrapLines}
-            codeHorizontalOffset={horizontalOffset}
-            theme={resolvedTheme}
-            selected={row.hunkIndex === selectedHunkIndex}
-            // STAGE: the search preview's focus line — reuses the staging
-            // range background on the row whose NEW-side line matches.
-            lineRangeBg={
-              focusLine !== undefined &&
-              row.type === "stack-line" &&
-              row.cell.newLineNumber === focusLine.line
-                ? focusLine.bg
-                : undefined
+      {mountedRows.map((row) => {
+        // STAGE: the search preview's focus line — the MATCHED KEYWORD is
+        // painted (VS Code's model), by splitting the row's highlighted
+        // spans at the occurrences. One shallow-copied row per render is
+        // nothing (a single row); the wrap layout reflows the split spans.
+        const focused =
+          focusLine !== undefined &&
+          row.type === "stack-line" &&
+          row.cell.newLineNumber === focusLine.line;
+        const rendered = focused
+          ? {
+              ...row,
+              cell: {
+                ...row.cell,
+                spans: overlayMatchSpans(row.cell.spans, focusLine.query, focusLine.bg),
+              },
             }
-          />
-        </box>
-      ))}
+          : row;
+        return (
+          <box key={row.key} style={{ width: "100%", flexDirection: "column" }}>
+            <DiffRowView
+              row={rendered}
+              width={width}
+              lineNumberDigits={lineNumberDigits}
+              showLineNumbers={showLineNumbers}
+              showHunkHeaders={showHunkHeaders}
+              wrapLines={wrapLines}
+              codeHorizontalOffset={horizontalOffset}
+              theme={resolvedTheme}
+              selected={row.hunkIndex === selectedHunkIndex}
+            />
+          </box>
+        );
+      })}
       {window && window.bottomSpacerHeight > 0 ? (
         <box style={{ width: "100%", height: window.bottomSpacerHeight }} />
       ) : null}

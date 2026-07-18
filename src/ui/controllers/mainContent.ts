@@ -48,6 +48,8 @@ export type MainContent =
       kind: "diff";
       /** Scroll the view to (and center) this 1-based new-side line. */
       focusLine?: number;
+      /** The search query whose match sits on focusLine (keyword painting). */
+      focusQuery?: string;
       title: string;
       sections: DiffSection[];
       truncation?: DiffViewTruncation;
@@ -85,6 +87,8 @@ export interface MainContentInputs {
   selectedExplorerFile?: StatusEntry;
   /** The search panel's selected grep hit (preview-at-line). */
   selectedSearchHit?: { path: string; line: number };
+  /** The live search query (keyword painting on the focus line). */
+  searchQuery?: string;
   selectedExplorerDir?: { path: string; entries: StatusEntry[] };
   /** Explorer default is "hints" (read-only VS Code); v cycles through
    *  changes-in-place and the compact diff. */
@@ -516,7 +520,9 @@ export async function buildMainContent(
         { path: hit.path, index: ".", worktree: ".", isUntracked: false, isUnmerged: false },
         "inplace",
       );
-      return content.kind === "diff" ? { ...content, focusLine: hit.line } : content;
+      return content.kind === "diff"
+        ? { ...content, focusLine: hit.line, focusQuery: inputs.searchQuery }
+        : content;
     }
 
     case "branches": {
