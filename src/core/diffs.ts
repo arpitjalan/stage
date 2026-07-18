@@ -360,6 +360,30 @@ export async function loadUnstagedFileDiff(
 export const FULL_FILE_CONTEXT = 999_999;
 
 /**
+ * Diffing mode's two-endpoint diff (lazygit's W): exactly `git diff <from>
+ * <to>` — NOT the rev lens's three-dot merge-base range. The mode's contract
+ * is "compare these two trees as they are", direction included. Reverse
+ * SWAPS THE ARGS, deliberately not lazygit's -R: with -R git also swaps the
+ * a/ b/ prefix ORDER in the headers ("diff --git b/x a/x"), which breaks the
+ * DIFF_PREFIX_ARGS parsing invariant — lazygit renders raw text, we parse.
+ */
+export async function loadDiffBetween(
+  root: string,
+  from: string,
+  to: string,
+  reverse: boolean,
+  budget: DiffViewBudget,
+  context?: number,
+): Promise<HunkDiffFile[]> {
+  const range = reverse ? [to, from] : [from, to];
+  const patch = await runGitText(
+    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), ...range, "--"],
+    { cwd: root },
+  );
+  return patchToDiffFiles(patch, `diffing:${range.join(":")}`, budget);
+}
+
+/**
  * What one revision lens should DECORATE: per-file +/- stats. A commit lens
  * (base undefined) shows what the commit itself touched — diff-tree with
  * --root handles the initial commit; merge commits emit nothing without -c,

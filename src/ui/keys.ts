@@ -279,6 +279,17 @@ const WORKTREE_FROM_REF_ROW: KeyBinding = {
   footer: false,
 };
 
+// lazygit's diffing menu (W and <c-e>, both its keys): mark a ref, then every
+// ref selection diffs against it. Same one-id spread shape as the row above;
+// the handler reads the focused panel's selection.
+const DIFFING_MENU_ROW: KeyBinding = {
+  id: "diff.menu",
+  keys: [sh("w"), ctrl("e")],
+  label: "diff against",
+  display: "W",
+  footer: false,
+};
+
 // ── the table ─────────────────────────────────────────────────────────────────
 
 function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
@@ -574,6 +585,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.copyPrUrl", keys: [ctrl("y")], label: "copy PR url", footer: false },
       // lazygit's G: open the EXISTING PR (feature 2, GitHub PR status).
       { id: "branches.openPrInBrowser", keys: [sh("g")], label: "open PR", footer: false },
+      DIFFING_MENU_ROW,
       WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
@@ -603,6 +615,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "remotes.delete", keys: [ch("d")], label: "delete" },
       { id: "remotes.edit", keys: [ch("e")], label: "edit remote" },
       { id: "remotes.fetch", keys: [ch("f")], label: "fetch" },
+      DIFFING_MENU_ROW,
       WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
@@ -615,6 +628,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "tags.delete", keys: [ch("d")], label: "delete" },
       { id: "tags.push", keys: [sh("p")], label: "push" },
       { id: "tags.reset", keys: [ch("g")], label: "reset to" },
+      DIFFING_MENU_ROW,
       WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
@@ -649,6 +663,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Also bound in the files context (same id): find the staged changes'
       // base commit and jump to it.
       { id: "commits.findFixupBase", keys: [ctrl("f")], label: "find fixup base", footer: false },
+      DIFFING_MENU_ROW,
       WORKTREE_FROM_REF_ROW,
     ],
 
@@ -656,6 +671,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "stash.apply", keys: [ch("a")], label: "apply" },
       { id: "stash.pop", keys: [ch("p")], label: "pop" },
       { id: "stash.drop", keys: [ch("d")], label: "drop" },
+      DIFFING_MENU_ROW,
       WORKTREE_FROM_REF_ROW,
     ],
 

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   fileContentToDiffFiles,
+  loadDiffBetween,
   loadFullUnstagedDiff,
   loadRawUnstagedPatch,
   loadRevSliceDiff,
@@ -367,5 +368,63 @@ describe("ignore-whitespace toggle (ctrl+w)", () => {
     // a whitespace-suppressed patch would not apply.
     const raw = await loadRawUnstagedPatch(root, "f.txt");
     expect(raw).toContain("+const  a  =  1;");
+  });
+});
+
+describe("loadDiffBetween (diffing mode) against real git", () => {
+  const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
+  const write = (rel: string, content: string) => {
+    fs.writeFileSync(path.join(root, rel), content);
+  };
+
+  /** main edits a.txt one way, side edits it another and adds side.txt. */
+  const seedTwoBranches = () => {
+    git("init -q -b main");
+    git("config user.email t@t");
+    git("config user.name t");
+    write("a.txt", "base\n");
+    git("add -A");
+    git('commit -qm "base"');
+    git("checkout -q -b side");
+    write("a.txt", "side\n");
+    write("side.txt", "extra\n");
+    git("add -A");
+    git('commit -qm "side work"');
+    git("checkout -q main");
+    write("a.txt", "main\n");
+    git("add -A");
+    git('commit -qm "main work"');
+  };
+
+  test("two-endpoint diff: both branches' edits appear, direction from → to", async () => {
+    seedTwoBranches();
+    const files = await loadDiffBetween(root, "main", "side", false, newDiffViewBudget());
+    const names = files.map((file) => file.path ?? "").sort((a, b) => a.localeCompare(b));
+    expect(names).toEqual(["a.txt", "side.txt"]);
+    // From main's tree TO side's tree: side.txt is an addition.
+    const sideFile = files.find((file) => file.path === "side.txt")!;
+    expect(sideFile.stats.additions).toBe(1);
+    expect(sideFile.stats.deletions).toBe(0);
+  });
+
+  test("reverse swaps the endpoints: the sign flips, the files stay", async () => {
+    seedTwoBranches();
+    const files = await loadDiffBetween(root, "main", "side", true, newDiffViewBudget());
+    // Reversed: side.txt now reads as a deletion.
+    const sideFile = files.find((file) => file.path === "side.txt")!;
+    expect(sideFile.stats.additions).toBe(0);
+    expect(sideFile.stats.deletions).toBe(1);
+  });
+
+  test("identical trees produce no files; a bad ref throws", async () => {
+    seedTwoBranches();
+    expect(await loadDiffBetween(root, "main", "main", false, newDiffViewBudget())).toEqual([]);
+    let failure: unknown = null;
+    try {
+      await loadDiffBetween(root, "no-such-ref", "main", false, newDiffViewBudget());
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).not.toBeNull();
   });
 });

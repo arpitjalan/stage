@@ -5,6 +5,7 @@ import { loadCommitDetails, loadCommits } from "../../core/commits";
 import {
   FULL_FILE_CONTEXT,
   fileContentToDiffFiles,
+  loadDiffBetween,
   loadFullContextFileDiff,
   loadRevSliceDiff,
   loadCommitPatch,
@@ -72,6 +73,51 @@ export type MainContent =
 /** Cap synthesized untracked-file patches in the whole-tree overview. */
 const MAX_UNTRACKED_OVERVIEW_FILES = 50;
 
+/**
+ * Diffing mode's main-pane view: the two-endpoint diff between the marked
+ * ref and the selected terminal. The note line doubles as the mode's
+ * persistent indicator (lazygit's magenta "showing git diff" prefix). A bad
+ * ref (the typed-ref path) degrades to the error text rather than throwing —
+ * the mode stays on so the user can W → exit or pick another ref.
+ */
+async function buildDiffingContent(
+  root: string,
+  diffing: { ref: string; label: string; reverse: boolean },
+  terminal: DiffTerminal,
+  diffContext?: number,
+): Promise<MainContent> {
+  // Reverse swaps the endpoints (see loadDiffBetween for why not -R); the
+  // title and note show the REAL order git receives so both stay truthful.
+  const marked = { ref: diffing.ref, label: diffing.label };
+  const [from, to] = diffing.reverse ? [terminal, marked] : [marked, terminal];
+  const title = `diffing ${from.label} → ${to.label}`;
+  const note = `git diff ${from.ref} ${to.ref} · W options · esc exits`;
+  const budget = newDiffViewBudget();
+  try {
+    const files = await loadDiffBetween(
+      root,
+      diffing.ref,
+      terminal.ref,
+      diffing.reverse,
+      budget,
+      diffContext,
+    );
+    if (files.length === 0) {
+      return { kind: "empty", title, message: `no differences — ${note}` };
+    }
+    return {
+      kind: "diff",
+      title,
+      note,
+      sections: [{ files }],
+      truncation: viewTruncation(budget) ?? undefined,
+    };
+  } catch (error) {
+    const line = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
+    return { kind: "empty", title, message: `✗ ${line} — W to change or exit` };
+  }
+}
+
 export interface MainContentInputs {
   files: StatusEntry[];
   statusLoaded: boolean;
@@ -103,6 +149,70 @@ export interface MainContentInputs {
   selectedWorktree?: Worktree;
   selectedCommit?: Commit;
   selectedStash?: StashEntry;
+  /** Diffing mode (lazygit's W): while set, every diffable panel selection
+   *  renders `git diff <ref> <selected>` instead of its normal view. */
+  diffing?: { ref: string; label: string; reverse: boolean };
+}
+
+/** One thing diffing mode can compare: what git receives + what the user sees. */
+export interface DiffTerminal {
+  ref: string;
+  label: string;
+}
+
+/**
+ * The focused panel's diffable selection as diff terminals (lazygit's
+ * GetDiffTerminals): primary first; a branch with an upstream offers the
+ * upstream second (its menu does the same). Empty = the panel/selection has
+ * nothing to diff (worktrees, remote HEADER rows, unborn branches, files).
+ */
+export function diffTerminalsForPanel(source: PanelId, inputs: MainContentInputs): DiffTerminal[] {
+  switch (source) {
+    case "branches": {
+      const branch = inputs.selectedBranch;
+      // An unborn branch name is not a rev (no commit yet).
+      if (!branch || branch.unborn) {
+        return [];
+      }
+      // Bare name, NOT refs/heads/-qualified: the detached synthetic row's
+      // name is a short sha or tag label that refs/heads/ would fail to
+      // resolve. Cost: a branch sharing a name with a tag diffs the TAG
+      // (git's refs/tags precedence) — rare, git-warned, same in lazygit.
+      const terminals: DiffTerminal[] = [{ ref: branch.name, label: branch.name }];
+      if (branch.upstream) {
+        terminals.push({ ref: branch.upstream, label: branch.upstream });
+      }
+      return terminals;
+    }
+    case "commits": {
+      const commit = inputs.selectedCommit;
+      return commit ? [{ ref: commit.hash, label: commit.shortHash }] : [];
+    }
+    case "tags": {
+      const tag = inputs.selectedTag;
+      return tag ? [{ ref: tag.name, label: tag.name }] : [];
+    }
+    case "remotes": {
+      const row = inputs.selectedRemoteRow;
+      if (!row || row.kind !== "branch") {
+        return [];
+      }
+      // Fully qualified: a LOCAL branch named "origin/main" would win the
+      // bare name (same rule as the log/checkout paths).
+      return [
+        {
+          ref: `refs/remotes/${row.branch.remote}/${row.branch.name}`,
+          label: remoteBranchFullName(row.branch),
+        },
+      ];
+    }
+    case "stash": {
+      const stash = inputs.selectedStash;
+      return stash ? [{ ref: stash.ref, label: stash.ref }] : [];
+    }
+    default:
+      return [];
+  }
 }
 
 function formatByteSize(size: number) {
@@ -421,6 +531,15 @@ export async function buildMainContent(
   source: PanelId,
   inputs: MainContentInputs,
 ): Promise<MainContent> {
+  // Diffing mode wins over every diffable panel's normal view; non-diffable
+  // panels (files, explorer, …) keep theirs so the working tree stays
+  // readable while the mode is armed.
+  if (inputs.diffing) {
+    const terminal = diffTerminalsForPanel(source, inputs)[0];
+    if (terminal) {
+      return buildDiffingContent(root, inputs.diffing, terminal, inputs.diffContext);
+    }
+  }
   switch (source) {
     case "status": {
       const untrackedEntries = inputs.files

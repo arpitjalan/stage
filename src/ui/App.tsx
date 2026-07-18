@@ -90,7 +90,12 @@ import { StagingPane } from "./components/StagingPane";
 import { ModalHost } from "./components/ModalHost";
 import { Sidebar } from "./components/Sidebar";
 import type { ActiveModal, ControllerContext } from "./controllers/context";
-import { buildMainContent, type MainContent } from "./controllers/mainContent";
+import {
+  buildMainContent,
+  diffTerminalsForPanel,
+  type MainContent,
+} from "./controllers/mainContent";
+import { useDiffingMode } from "./controllers/useDiffingMode";
 import { useAutoFetch } from "./controllers/useAutoFetch";
 import { usePrStatus } from "./controllers/usePrStatus";
 import { useBranchActions, useStashActions } from "./controllers/useBranchActions";
@@ -1152,6 +1157,20 @@ export function App({
     return worktree && !worktree.isCurrent ? worktree : undefined;
   }, []);
 
+  // Diffing mode (W): state + menu only; rendering rides the content effect.
+  const diffCtl = useDiffingMode(ctx, {
+    terminals: () =>
+      diffTerminalsForPanel(focus === "main" ? contentSource : focus, {
+        files: [],
+        statusLoaded: true,
+        selectedBranch,
+        selectedRemoteRow,
+        selectedTag,
+        selectedCommit,
+        selectedStash,
+      }),
+  });
+
   const branchActions = useBranchActions(ctx, {
     selectedBranch: () => selectedBranch,
     selectedRangeBranches: () => rangeItems("branches"),
@@ -1324,6 +1343,7 @@ export function App({
           selectedWorktree,
           selectedCommit,
           selectedStash,
+          diffing: diffCtl.diffing ?? undefined,
         });
         if (contentRequestRef.current === requestId) {
           setMainContent(content);
@@ -1374,6 +1394,8 @@ export function App({
     selectedWorktree?.branch,
     selectedCommit?.hash,
     selectedStash?.ref,
+    diffCtl.diffing?.ref,
+    diffCtl.diffing?.reverse,
     // The ignored channel: an open ignored file's content re-reads when its
     // path was in a relevant burst (the gate bumps this).
     explorerVersion,
@@ -1696,6 +1718,7 @@ export function App({
     ...undoActions.handlers,
     ...historyActions.handlers,
     ...patchCtl.handlers,
+    ...diffCtl.handlers,
 
     // Cross-domain wiring the shell owns.
     "staging.commit": () => void commitCtl.openCommitModal(false),
@@ -2088,6 +2111,11 @@ export function App({
         setExplorerViewMode("hints");
       } else if (focus === "explorer" && explorerRev) {
         setExplorerRev(null);
+      } else {
+        // The outermost layer: an armed diffing mode (the mark is global,
+        // so esc releases it from any LIST panel; from the main pane the
+        // first esc is main.back). No-op when inactive.
+        diffCtl.exit();
       }
     },
 
@@ -2603,7 +2631,9 @@ export function App({
           commitsTitle={
             patchCtl.builder && patchCtl.isActive()
               ? `Commits \u00b7 patch @ ${patchCtl.builder.shortHash}`
-              : undefined
+              : diffCtl.diffing
+                ? `Commits \u00b7 diff @ ${diffCtl.diffing.label}`
+                : undefined
           }
           graphEnabled={settings.commitGraph.value}
         />
