@@ -81,6 +81,55 @@ describe("fffClient", () => {
     expect(client.searchGrep("export", 20).ok).toBe(false);
   });
 
+  test("weak fuzzy noise is cut: scattered path matches score under the floor", async () => {
+    // The user-reported case: "package" fuzzy-scatters across patch/… paths.
+    fs.mkdirSync(path.join(root, "patch"), { recursive: true });
+    fs.writeFileSync(path.join(root, "package.json"), "{}\n");
+    fs.writeFileSync(path.join(root, "patch", "chunks.ts"), "x\n");
+    fs.writeFileSync(path.join(root, "patch", "gitLog.ts"), "x\n");
+    execSync("git add -A && git commit -qm noise", { cwd: root });
+    const client = getSearchClient(root)!;
+    await client.scanned;
+    client.reindex();
+    const deadline = Date.now() + 5_000;
+    let hits: string[] = [];
+    while (Date.now() < deadline) {
+      const outcome = client.searchFiles("package", 20);
+      hits = outcome.ok ? outcome.hits.map((hit) => hit.path) : [];
+      if (hits.includes("package.json")) break;
+      await Bun.sleep(50);
+    }
+    expect(hits).toContain("package.json");
+    expect(hits).not.toContain("patch/chunks.ts");
+    expect(hits).not.toContain("patch/gitLog.ts");
+  });
+
+  test("grep ranges are JS-char accurate through multibyte and trim", async () => {
+    fs.writeFileSync(
+      path.join(root, "src", "unicode.ts"),
+      '// 日本語コメント\n    const 変数 = "grepRangeMarker";\n',
+    );
+    execSync("git add -A && git commit -qm unicode", { cwd: root });
+    const client = getSearchClient(root)!;
+    await client.scanned;
+    client.reindex();
+    const deadline = Date.now() + 5_000;
+    let hit: { content: string; ranges: [number, number][] } | undefined;
+    while (Date.now() < deadline) {
+      const outcome = client.searchGrep("grepRangeMarker", 10);
+      hit = outcome.ok ? outcome.hits.find((entry) => entry.path === "src/unicode.ts") : undefined;
+      if (hit) break;
+      await Bun.sleep(50);
+    }
+    if (!hit) throw new Error("hit never appeared");
+    // The line had leading spaces (trimmed) and multibyte chars BEFORE the
+    // match: every range must still slice exactly the needle.
+    expect(hit.ranges.length).toBeGreaterThan(0);
+    for (const [start, end] of hit.ranges) {
+      expect(hit.content.slice(start, end)).toBe("grepRangeMarker");
+    }
+  });
+
   test("blank queries short-circuit to empty, no FFI call", async () => {
     const client = getSearchClient(root)!;
     for (const query of ["", "   "]) {

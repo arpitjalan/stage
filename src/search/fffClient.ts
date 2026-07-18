@@ -37,6 +37,15 @@ export interface FileHit {
   path: string;
 }
 
+/**
+ * Weak-hit cutoff: fuzzy matching happily scatters a needle across a whole
+ * path ("package" matches patch/chunks…), and fff returns those with LOW
+ * scores. Probed on this repo: the true hit scored 112, the noise plateau
+ * ≤51 — under half. Keep hits scoring at least half the top hit; a garbage
+ * query (all weak) still shows its best-available matches, fzf-style.
+ */
+const RELATIVE_SCORE_FLOOR = 0.5;
+
 export type SearchOutcome = { ok: true; hits: FileHit[] } | { ok: false; error: string };
 
 export interface GrepHit {
@@ -44,8 +53,43 @@ export interface GrepHit {
   path: string;
   /** 1-based line number. */
   line: number;
-  /** The matched line's text (engine may truncate very long lines). */
+  /** The matched line's text, trimmed (engine may truncate very long lines). */
   content: string;
+  /** [start, end) JS-character ranges of the match WITHIN `content` —
+   *  converted from the engine's byte offsets and shifted for the trim, so
+   *  renderers can highlight without re-searching. */
+  ranges: [number, number][];
+}
+
+/** fff's matchRanges are BYTE offsets into the UTF-8 line; JS strings index
+ *  UTF-16 units. Walk the code points once, mapping byte→char, then shift
+ *  for the leading trim. Out-of-map offsets clamp to the content edge. */
+function byteRangesToCharRanges(
+  raw: string,
+  byteRanges: readonly [number, number][],
+): { content: string; ranges: [number, number][] } {
+  const byteToChar = new Map<number, number>();
+  let byteIndex = 0;
+  let charIndex = 0;
+  for (const codePoint of raw) {
+    byteToChar.set(byteIndex, charIndex);
+    byteIndex += new TextEncoder().encode(codePoint).length;
+    charIndex += codePoint.length;
+  }
+  byteToChar.set(byteIndex, charIndex); // end sentinel
+  const lead = raw.length - raw.trimStart().length;
+  const content = raw.trim();
+  const ranges: [number, number][] = [];
+  for (const [startByte, endByte] of byteRanges) {
+    const start = (byteToChar.get(startByte) ?? 0) - lead;
+    const end = (byteToChar.get(endByte) ?? raw.length) - lead;
+    const clampedStart = Math.max(0, Math.min(start, content.length));
+    const clampedEnd = Math.max(clampedStart, Math.min(end, content.length));
+    if (clampedEnd > clampedStart) {
+      ranges.push([clampedStart, clampedEnd]);
+    }
+  }
+  return { content, ranges };
 }
 
 export type GrepOutcome = { ok: true; hits: GrepHit[] } | { ok: false; error: string };
@@ -123,7 +167,19 @@ function createClient(root: string): SearchClient | null {
         if (!result.ok) {
           return { ok: false, error: result.error };
         }
-        return { ok: true, hits: result.value.items.map((item) => ({ path: item.relativePath })) };
+        const items = result.value.items;
+        const scores = result.value.scores;
+        const top = scores?.[0]?.total ?? 0;
+        const hits: FileHit[] = [];
+        for (let index = 0; index < items.length; index += 1) {
+          const total = scores?.[index]?.total;
+          // No score data = keep (never hide results on missing metadata).
+          if (total !== undefined && top > 0 && total < top * RELATIVE_SCORE_FLOOR) {
+            continue;
+          }
+          hits.push({ path: items[index]!.relativePath });
+        }
+        return { ok: true, hits };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
@@ -150,11 +206,13 @@ function createClient(root: string): SearchClient | null {
         }
         return {
           ok: true,
-          hits: result.value.items.map((match) => ({
-            path: match.relativePath,
-            line: match.lineNumber,
-            content: match.lineContent,
-          })),
+          hits: result.value.items.map((match) => {
+            const { content, ranges } = byteRangesToCharRanges(
+              match.lineContent,
+              match.matchRanges,
+            );
+            return { path: match.relativePath, line: match.lineNumber, content, ranges };
+          }),
         };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };

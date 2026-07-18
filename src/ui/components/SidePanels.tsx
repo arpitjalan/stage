@@ -488,11 +488,55 @@ function SearchPanelComponent({
     (hit: PanelItems["search"][number], _selected: boolean, index: number) => {
       const firstOfFile = index === 0 || items[index - 1]?.path !== hit.path;
       const location = `${hit.path}:${hit.line}`;
-      const contentWidth = Math.max(1, textWidth - ROW_MARGIN_W - location.length - 2);
+      // The location yields width to content but never its LINE NUMBER:
+      // long paths truncate from the LEFT (…ers/usePatchBuilder.ts:123).
+      const locationBudget = Math.min(
+        measureTextWidth(location),
+        Math.max(14, Math.floor((textWidth - ROW_MARGIN_W) * 0.55)),
+      );
+      let shownLocation = location;
+      if (measureTextWidth(location) > locationBudget) {
+        while (shownLocation.length > 1 && measureTextWidth(`…${shownLocation}`) > locationBudget) {
+          shownLocation = shownLocation.slice(1);
+        }
+        shownLocation = `…${shownLocation}`;
+      }
+      const contentWidth = Math.max(1, textWidth - ROW_MARGIN_W - locationBudget - 2);
+      const visible = fitText(hit.content, contentWidth);
+      // Paint the engine's match ranges (clamped to the visible slice).
+      const spans: ReactNode[] = [];
+      let cursor = 0;
+      for (const [start, end] of hit.ranges) {
+        const from = Math.min(start, visible.length);
+        const to = Math.min(end, visible.length);
+        if (from > cursor) {
+          spans.push(
+            <span key={`p${cursor}`} fg={theme.text}>
+              {visible.slice(cursor, from)}
+            </span>,
+          );
+        }
+        if (to > from) {
+          spans.push(
+            <span key={`m${from}`} fg={theme.accent}>
+              {visible.slice(from, to)}
+            </span>,
+          );
+        }
+        cursor = Math.max(cursor, to);
+      }
+      if (cursor < visible.length) {
+        spans.push(
+          <span key={`t${cursor}`} fg={theme.text}>
+            {visible.slice(cursor)}
+          </span>,
+        );
+      }
       return (
         <text>
-          <span fg={firstOfFile ? theme.accent : theme.muted}>{location}</span>
-          <span fg={theme.text}>{`  ${fitText(hit.content.trim(), contentWidth)}`}</span>
+          <span fg={firstOfFile ? theme.accent : theme.muted}>{shownLocation}</span>
+          <span>{"  "}</span>
+          {spans}
         </text>
       );
     },
