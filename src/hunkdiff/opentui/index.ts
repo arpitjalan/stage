@@ -11,7 +11,7 @@ export { HunkDiffView } from "./HunkDiffView";
 export { HunkFileNav } from "./HunkFileNav";
 export { HunkReviewStream } from "./HunkReviewStream";
 // STAGE: row-windowing surface (stream offsets for the shell's scroll math).
-export { measureReviewStreamGeometry } from "./streamGeometry";
+export { measureFocusLineTop, measureReviewStreamGeometry } from "./streamGeometry";
 export type { DiffViewportBounds } from "./types";
 export { countHunkDiffStats, createHunkDiffFile, createHunkDiffFilesFromPatch } from "./model";
 // STAGE: staging surface — stage's staging editor renders through the row primitives

@@ -1,6 +1,7 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
 import {
   HunkReviewStream,
+  measureFocusLineTop,
   measureReviewStreamGeometry,
   type AppTheme,
 } from "../../hunkdiff/opentui";
@@ -141,6 +142,14 @@ function MainPaneComponent({
       : "";
   const titleWidth = Math.max(1, width - 2 - (statsText ? statsText.length + 2 : 0));
 
+  // A file view: stack layout always (split would render every context line
+  // twice), diff chrome (hunk/file headers) hidden, single gutter; "hints"
+  // additionally renders gutter decorations instead of diff rows.
+  const fileViewStyle = content.kind === "diff" ? content.fileView : undefined;
+  const fileView = fileViewStyle !== undefined;
+  const effectiveLayout = fileView ? "stack" : diffLayout;
+  const note = content.kind === "diff" ? content.note : undefined;
+
   // Every context switch starts reading from the top, like opening a fresh
   // review — unless the content carries a FOCUS LINE (the search panel's
   // preview-at-line): center that instead. File views render one row per
@@ -155,8 +164,28 @@ function MainPaneComponent({
     if (content.note !== undefined) {
       offset += 1;
     }
-    return offset + content.focusLine - 1;
-  }, [content]);
+    // Wrap-aware: the measured geometry's stable line anchors give the
+    // row's REAL top (user-caught — row≈line drifted ~40 rows on a heavily
+    // wrapped file). Same options as streamOffsets, same measure cache.
+    const files = content.sections[0]?.files ?? [];
+    const measured = measureFocusLineTop(
+      files,
+      {
+        layout: effectiveLayout,
+        width: contentWidth,
+        theme: diffTheme,
+        wrapLines: wrap,
+        showFileHeaders: !fileView,
+        showHunkHeaders: !fileView,
+        fileViewStyle,
+      },
+      content.focusLine,
+    );
+    if (measured !== null) {
+      return offset + (content.sections[0]?.label ? 1 : 0) + measured;
+    }
+    return offset + content.focusLine - 1; // fallback: the row≈line guess
+  }, [content, effectiveLayout, contentWidth, diffTheme, wrap, fileView, fileViewStyle]);
   useEffect(() => {
     const scrollBox = scrollRef.current;
     if (!scrollBox) {
@@ -186,14 +215,6 @@ function MainPaneComponent({
       }
     };
   }, [content.title, focusTarget, scrollRef]);
-
-  // A file view: stack layout always (split would render every context line
-  // twice), diff chrome (hunk/file headers) hidden, single gutter; "hints"
-  // additionally renders gutter decorations instead of diff rows.
-  const fileViewStyle = content.kind === "diff" ? content.fileView : undefined;
-  const fileView = fileViewStyle !== undefined;
-  const effectiveLayout = fileView ? "stack" : diffLayout;
-  const note = content.kind === "diff" ? content.note : undefined;
 
   // Row windowing: mirror the scrollbox viewport into state, and compute
   // each stream's starting row within the scroll content so file bodies can

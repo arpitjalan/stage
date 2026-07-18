@@ -502,13 +502,24 @@ function SearchPanelComponent({
         shownLocation = `…${shownLocation}`;
       }
       const contentWidth = Math.max(1, textWidth - ROW_MARGIN_W - locationBudget - 2);
-      const visible = fitText(hit.content, contentWidth);
-      // Paint the engine's match ranges (clamped to the visible slice).
+      // WINDOW the content around the FIRST match (the user-caught miss: a
+      // deep match truncated clean off the row leaves nothing to paint) —
+      // keep ~a third of the width as leading context, "…" marks the cut.
+      const firstStart = hit.ranges[0]?.[0] ?? 0;
+      const lead = Math.floor(contentWidth / 3);
+      const windowStart = firstStart > lead ? firstStart - lead : 0;
+      const windowed = windowStart > 0 ? `…${hit.content.slice(windowStart)}` : hit.content;
+      // The "…" occupies one char, so ranges shift by (windowStart − 1).
+      const shift = windowStart > 0 ? windowStart - 1 : 0;
+      const visible = fitText(windowed, contentWidth);
+      // Paint the engine's match ranges (shifted, clamped to the slice).
       const spans: ReactNode[] = [];
       let cursor = 0;
-      for (const [start, end] of hit.ranges) {
-        const from = Math.min(start, visible.length);
-        const to = Math.min(end, visible.length);
+      for (const [rawStart, rawEnd] of hit.ranges) {
+        const start = rawStart - shift;
+        const end = rawEnd - shift;
+        const from = Math.max(0, Math.min(start, visible.length));
+        const to = Math.max(from, Math.min(end, visible.length));
         if (from > cursor) {
           spans.push(
             <span key={`p${cursor}`} fg={theme.text}>

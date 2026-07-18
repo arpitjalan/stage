@@ -94,3 +94,45 @@ export function measureReviewStreamGeometry(
   });
   return { sections, totalHeight: cursor };
 }
+
+// STAGE: wrap-aware scroll target for the read view's FOCUS LINE (the search
+// panel's preview-at-line). Row index ≈ line number breaks the moment lines
+// wrap — every wrapped line above the target adds a row, and a heavily
+// wrapped file drifts the naive guess by dozens of rows (user-caught). The
+// measured geometry already knows each row's top; the stable line anchors
+// (`line:<hunk>:new:<n>`) address the row for a NEW-side line exactly.
+export function measureFocusLineTop(
+  files: HunkDiffFileInput[],
+  options: StreamGeometryOptions,
+  focusLine: number,
+): number | null {
+  const file = files[0];
+  if (file === undefined || files.length !== 1) {
+    return null; // file views are single-file; anything else keeps scroll-to-0
+  }
+  const internalFile = toInternalDiffFile(file);
+  if (internalFile.metadata.hunks.length === 0) {
+    return null;
+  }
+  const geometry = measureDiffSectionGeometry(
+    internalFile,
+    (options.layout ?? "split") === "split" ? "split" : "stack",
+    options.showHunkHeaders ?? true,
+    resolveTheme(options.theme ?? "github-dark-default", null),
+    options.width,
+    options.showLineNumbers ?? true,
+    options.wrapLines ?? false,
+    undefined,
+    undefined,
+    options.fileViewStyle,
+  );
+  const suffix = `:new:${focusLine}`;
+  for (const [key, bounds] of geometry.rowBoundsByStableKey) {
+    if (key.startsWith("line:") && key.endsWith(suffix)) {
+      // Stream-local: the body sits after the optional file header (file
+      // views hide it; separators only precede files past the first).
+      return ((options.showFileHeaders ?? true) ? 1 : 0) + bounds.top;
+    }
+  }
+  return null;
+}
