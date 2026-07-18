@@ -15,6 +15,9 @@ let root: string;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-fff-test-"));
   execSync("git init -q", { cwd: root });
+  // Per-repo identity like every other fixture: CI runners have no global
+  // git config, and the init commit fails without one.
+  execSync("git config user.email t@t && git config user.name t", { cwd: root });
   fs.mkdirSync(path.join(root, "src"));
   fs.writeFileSync(path.join(root, "src", "watcher.ts"), "export const w = 1;\n");
   fs.writeFileSync(path.join(root, "src", "mutations.ts"), "export const m = 1;\n");
