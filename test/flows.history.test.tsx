@@ -670,3 +670,67 @@ describe("author editing (a on commits)", () => {
     await harness.waitForText("is a merge — cannot rewrite");
   });
 });
+
+describe("revert -m and space checkout (commits panel)", () => {
+  /** History with a real merge commit at HEAD. */
+  function seedMergedRepo(repo: ReturnType<typeof createFixtureRepo>) {
+    seedBasicRepo(repo);
+    repo.git("checkout -q -b side");
+    repo.write("side.txt", "side\n");
+    repo.git("add -A");
+    repo.git("commit -qm side-work");
+    repo.git("checkout -q main");
+    repo.write("main.txt", "main\n");
+    repo.git("add -A");
+    repo.git("commit -qm main-work");
+    repo.git("merge --no-ff --no-edit -q side");
+  }
+
+  test("t on a merge row reverts with -m 1 instead of dead-ending", async () => {
+    const repo = createFixtureRepo();
+    seedMergedRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("Merge branch");
+
+    await harness.press("4"); // commits; cursor on the merge (HEAD)
+    await harness.press("t");
+    await harness.waitForText("-m 1 revert of merge");
+    await harness.press("y");
+    await harness.waitForText("reverted");
+    expect(repo.git("log --format=%s -1")).toContain("Revert");
+    // The merge brought side.txt in; the revert takes it back out.
+    expect(fs.existsSync(path.join(repo.root, "side.txt"))).toBe(false);
+  });
+
+  test("a range containing a merge refuses to revert", async () => {
+    const repo = createFixtureRepo();
+    seedMergedRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("Merge branch");
+
+    await harness.press("4");
+    await harness.press("v"); // anchor on the merge row
+    await harness.press("j"); // extend over main-work
+    await harness.press("t");
+    await harness.waitForText("range contains a merge — revert it alone");
+    expect(repo.git("log --format=%s -1")).toContain("Merge"); // untouched
+  });
+
+  test("space checks the commit out detached", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "s.txt", "one\n", "extra commit");
+    harness = await launchApp(repo);
+    await harness.waitForText("extra commit");
+
+    await harness.press("4");
+    await harness.press("j"); // extra commit → the seed commit below it
+    await harness.press(" ");
+    await harness.waitForText("Checkout commit?");
+    await harness.press("y");
+    await harness.waitForText("detached at");
+    await harness.waitForText("(detached)");
+    expect(repo.git("status -sb")).toContain("## HEAD (no branch)");
+    expect(repo.git("log --format=%s -1")).not.toContain("extra commit");
+  });
+});

@@ -1,4 +1,6 @@
 import { logAction } from "../../core/cmdlog";
+import { GitError } from "../../core/gitRunner";
+import { hasSquashMessage } from "../../core/repo";
 import { openUrlCommand } from "../../core/editor";
 import type { GithubPullRequest } from "../../core/github";
 import {
@@ -16,6 +18,7 @@ import {
   isBranchMerged,
   isPushRejection,
   mergeBranch,
+  type MergeVariant,
   pull,
   push,
   rebaseBranch,
@@ -251,20 +254,47 @@ export function useBranchActions(
     });
   };
 
-  const confirmMerge = (branch: Branch) => {
+  // lazygit's merge menu (regular / non-fast-forward / squash) replaces the
+  // old bare confirm — the pick IS the confirmation (the reset-menu idiom).
+  const openMergeMenu = (branch: Branch) => {
     if (branch.isHead) {
       ctx.showNotice("cannot merge a branch into itself");
       return;
     }
     const current = deps.status()?.branch.head ?? "HEAD";
-    ctx.confirm("Merge branch?", `Merge ${branch.name} into ${current}.`, () =>
-      ctx.runAction(
-        `merging ${branch.name}`,
-        `merged ${branch.name} into ${current}`,
-        () => mergeBranch(ctx.repo.root, branch.name),
-        ctx.conflictInterceptor,
-      ),
-    );
+    const variants: MergeVariant[] = ["default", "no-ff", "squash"];
+    ctx.openModal({
+      kind: "menu",
+      title: `Merge ${branch.name} into ${current}`,
+      selectedIndex: 0,
+      items: [
+        { label: "merge", description: "git's default (merge.ff applies)" },
+        { label: "merge --no-ff", description: "always create a merge commit" },
+        { label: "squash merge", description: "stage the changes; you commit" },
+      ],
+      onPick: (index) => {
+        ctx.closeModal();
+        const variant = variants[index] ?? "default";
+        void ctx.runAction(
+          `merging ${branch.name}`,
+          variant === "squash"
+            ? `squash-merged ${branch.name} — staged, commit when ready`
+            : `merged ${branch.name} into ${current}`,
+          () => mergeBranch(ctx.repo.root, branch.name, variant),
+          // A conflicted SQUASH merge leaves no MERGE_HEAD (see mergeBranch),
+          // so the generic interceptor would miss it — key on ITS marker.
+          variant === "squash"
+            ? (error) => {
+                if (error instanceof GitError && hasSquashMessage(ctx.repo.gitDir)) {
+                  ctx.showNotice("squash conflict — resolve files, stage, then commit");
+                  return true;
+                }
+                return false;
+              }
+            : ctx.conflictInterceptor,
+        );
+      },
+    });
   };
 
   const confirmRebase = async (branch: Branch) => {
@@ -528,7 +558,7 @@ export function useBranchActions(
       guardOperation(() => {
         const branch = deps.selectedBranch();
         if (branch) {
-          confirmMerge(branch);
+          openMergeMenu(branch);
         }
       }),
     "branches.rebase": () =>

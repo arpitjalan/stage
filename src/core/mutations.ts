@@ -246,9 +246,25 @@ export function renameBranch(root: string, oldName: string, newName: string) {
   return enqueue(() => runGit(["branch", "-m", oldName, newName], { cwd: root }));
 }
 
-/** Merge the named branch into the current one. Conflicts surface via repo activity. */
-export function mergeBranch(root: string, name: string) {
-  return enqueue(() => runGit(["merge", "--no-edit", name], { cwd: root }));
+export type MergeVariant = "default" | "no-ff" | "squash";
+
+const MERGE_VARIANT_ARGS: Record<MergeVariant, string[]> = {
+  default: [],
+  "no-ff": ["--no-ff"],
+  squash: ["--squash"],
+};
+
+/**
+ * Merge the named branch into the current one (lazygit's merge menu:
+ * regular / non-fast-forward / squash). Regular and no-ff conflicts surface
+ * via repo activity (MERGE_HEAD); a conflicted SQUASH merge writes NO
+ * MERGE_HEAD (probed — only SQUASH_MSG/MERGE_MSG), so its caller must
+ * intercept via the SQUASH_MSG marker instead.
+ */
+export function mergeBranch(root: string, name: string, variant: MergeVariant = "default") {
+  return enqueue(() =>
+    runGit(["merge", "--no-edit", ...MERGE_VARIANT_ARGS[variant], name], { cwd: root }),
+  );
 }
 
 // ── tags ──────────────────────────────────────────────────────────────────────
@@ -645,9 +661,13 @@ export function resetToCommit(root: string, sha: string, mode: ResetMode) {
   return enqueue(() => runGit(["reset", `--${mode}`, sha], { cwd: root }));
 }
 
-/** Create a new commit that reverts the given one. */
-export function revertCommit(root: string, sha: string) {
-  return enqueue(() => runGit(["revert", "--no-edit", sha], { cwd: root }));
+/** Create a new commit that reverts the given one. A merge commit needs its
+ *  kept side named: -m 1 = the first parent, the mainline in practically
+ *  every workflow (lazygit hardcodes the same rule — no parent picker). */
+export function revertCommit(root: string, sha: string, isMerge = false) {
+  return enqueue(() =>
+    runGit(["revert", "--no-edit", ...(isMerge ? ["-m", "1"] : []), sha], { cwd: root }),
+  );
 }
 
 /** Revert a whole range selection (lazygit's range revert): one `git revert`
@@ -910,6 +930,11 @@ export function checkoutTrackingBranch(root: string, name: string, remote: strin
   return enqueue(() =>
     runGit(["checkout", "-b", name, "--track", remoteBranchRef(remote, branch)], { cwd: root }),
   );
+}
+
+/** Check out a commit, detaching HEAD (lazygit's commits-panel space). */
+export function checkoutCommitDetached(root: string, sha: string) {
+  return enqueue(() => runGit(["checkout", "--detach", sha], { cwd: root }));
 }
 
 /** Check out the remote branch itself, detaching HEAD. */

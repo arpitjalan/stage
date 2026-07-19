@@ -634,6 +634,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     ],
 
     commits: [
+      // lazygit's space: check the commit out, detaching HEAD.
+      { id: "commits.checkout", keys: [sp("space")], label: "checkout", footer: false },
       // Shadows global.amend (A) while this panel is focused — deliberate,
       // lazygit's binding: amend the STAGED changes into the selected commit.
       { id: "commits.amendInto", keys: [sh("a")], label: "amend into" },

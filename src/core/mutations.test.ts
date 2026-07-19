@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   addToIgnoreFile,
   canSkipOperation,
+  checkoutCommitDetached,
   checkoutPreviousBranch,
   checkoutTag,
   commit as commitMutation,
@@ -16,9 +17,11 @@ import {
   gitignorePattern,
   isBranchMerged,
   isPushRejection,
+  mergeBranch,
   pull,
   push,
   pushTag,
+  revertCommit,
   skipOperation,
   stashPushMode,
 } from "./mutations";
@@ -523,5 +526,66 @@ describe("pull modes", () => {
     await pull(root);
     expect(git("log --merges").trim()).toBe("");
     expect(git("log --format=%s -1")).toContain("local work");
+  });
+});
+
+describe("merge variants, revert -m, detached checkout", () => {
+  /** side branch diverges from base; main advances so ff is impossible,
+   *  but content stays conflict-free (different files). */
+  function seedMergeable(conflictFree = true) {
+    commit("base");
+    git("checkout -q -b side");
+    fs.writeFileSync(path.join(root, "side.txt"), "side\n");
+    git("add -A");
+    git('commit -qm "side work"');
+    git("checkout -q main");
+    if (conflictFree) {
+      fs.writeFileSync(path.join(root, "main.txt"), "main\n");
+      git("add -A");
+      git('commit -qm "main work"');
+    }
+  }
+
+  test("no-ff forces a merge commit even when fast-forward is possible", async () => {
+    seedMergeable(false); // main did not advance: ff would be possible
+    await mergeBranch(root, "side", "no-ff");
+    expect(git("log --merges --format=%s").trim()).not.toBe("");
+    expect(git("rev-list --count HEAD").trim()).toBe("3"); // base + side + merge
+  });
+
+  test("squash stages the branch's changes without committing", async () => {
+    seedMergeable();
+    await mergeBranch(root, "side", "squash");
+    expect(git("log --merges").trim()).toBe(""); // no merge commit
+    expect(git("log --format=%s -1")).toContain("main work"); // HEAD unmoved
+    expect(git("diff --cached --name-only")).toContain("side.txt"); // staged
+  });
+
+  test("default merge fast-forwards when possible", async () => {
+    seedMergeable(false);
+    await mergeBranch(root, "side");
+    expect(git("log --merges").trim()).toBe("");
+    expect(git("log --format=%s -1")).toContain("side work");
+  });
+
+  test("revertCommit -m 1 unwinds a merge against its first parent", async () => {
+    seedMergeable();
+    await mergeBranch(root, "side", "no-ff");
+    const mergeSha = git("rev-parse HEAD").trim();
+    await revertCommit(root, mergeSha, true);
+    expect(git("log --format=%s -1")).toContain("Revert");
+    // side.txt was brought in by the merge; the revert removes it again.
+    expect(fs.existsSync(path.join(root, "side.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "main.txt"))).toBe(true); // mainline kept
+  });
+
+  test("checkoutCommitDetached detaches HEAD at the sha", async () => {
+    commit("first");
+    const first = git("rev-parse HEAD").trim();
+    commit("second");
+    await checkoutCommitDetached(root, first);
+    expect(git("rev-parse HEAD").trim()).toBe(first);
+    // Detached: HEAD is not a symbolic ref anymore.
+    expect(() => git("symbolic-ref -q HEAD")).toThrow();
   });
 });

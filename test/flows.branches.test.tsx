@@ -939,3 +939,97 @@ describe("pull mode (p on branches)", () => {
     expect(repo.git("log --format=%s")).toContain("advance");
   });
 });
+
+describe("merge options menu (m on branches)", () => {
+  /** side diverges conflict-free; main advances so ff is impossible. */
+  function seedMergeable(repo: ReturnType<typeof createFixtureRepo>) {
+    seedBasicRepo(repo);
+    repo.git("checkout -q -b side");
+    repo.write("side.txt", "side\n");
+    repo.git("add -A");
+    repo.git("commit -qm side-work");
+    repo.git("checkout -q main");
+    repo.write("main.txt", "main\n");
+    repo.git("add -A");
+    repo.git("commit -qm main-work");
+  }
+
+  test("m opens the menu; squash merge stages without committing", async () => {
+    const repo = createFixtureRepo();
+    seedMergeable(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("main-work");
+
+    await harness.press("3");
+    await harness.press("j"); // main → side (committerdate-desc; main-work is newest)
+    await harness.waitForText("side");
+    await harness.press("m");
+    await harness.waitForText("squash merge");
+    await harness.press("j");
+    await harness.press("j"); // merge → --no-ff → squash
+    await harness.press("RETURN");
+    await harness.waitForText("squash-merged side — staged, commit when ready");
+    expect(repo.git("log --merges").trim()).toBe(""); // no commit minted
+    expect(repo.git("log --format=%s -1")).toContain("main-work");
+    expect(repo.git("diff --cached --name-only")).toContain("side.txt");
+  });
+
+  test("a conflicted squash shows its own notice; resolve → stage → commit recovers", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // BOTH sides edit README.md: the squash conflicts.
+    repo.git("checkout -q -b side");
+    repo.write("README.md", "# side\n");
+    repo.git("commit -qam side-work");
+    repo.git("checkout -q main");
+    repo.write("README.md", "# main\n");
+    repo.git("commit -qam main-work");
+    harness = await launchApp(repo);
+    await harness.waitForText("main-work");
+
+    await harness.press("3");
+    await harness.press("j");
+    await harness.press("m");
+    await harness.waitForText("squash merge");
+    await harness.press("j");
+    await harness.press("j");
+    await harness.press("RETURN");
+    // No MERGE_HEAD exists (squash writes none) — the custom marker
+    // interceptor must speak, not the generic conflict banner or a raw ✗.
+    await harness.waitForText("squash conflict — resolve files, stage, then commit");
+    expect(fs.existsSync(path.join(repo.root, ".git", "MERGE_HEAD"))).toBe(false);
+
+    // The advertised way out: resolve on disk, stage, commit. Focus files
+    // FIRST — R in the branches context is rename, not refresh.
+    await harness.press("2");
+    repo.write("README.md", "# resolved\n");
+    await harness.type("R");
+    await harness.waitForText("UU README.md");
+    await harness.press(" ");
+    await harness.waitForText("staged README.md");
+    await harness.press("c");
+    await harness.waitForText("Commit");
+    await harness.type("squash of side");
+    await harness.press("s", { ctrl: true });
+    await harness.waitForText("committed: squash of side");
+    // The commit clears every squash marker.
+    expect(fs.existsSync(path.join(repo.root, ".git", "SQUASH_MSG"))).toBe(false);
+    expect(repo.git("log --format=%s -1")).toContain("squash of side");
+  });
+
+  test("--no-ff mints a merge commit", async () => {
+    const repo = createFixtureRepo();
+    seedMergeable(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("main-work");
+
+    await harness.press("3");
+    await harness.press("j");
+    await harness.press("m");
+    await harness.waitForText("merge --no-ff");
+    await harness.press("j"); // merge → --no-ff
+    await harness.press("RETURN");
+    await harness.waitForText("merged side into main");
+    expect(repo.git("log --merges --format=%s").trim()).not.toBe("");
+  });
+});

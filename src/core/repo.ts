@@ -89,6 +89,18 @@ export function readRebaseStop(gitDir: string): RebaseStop {
   return { sha, editing };
 }
 
+/**
+ * Whether a squash merge is pending (`merge --squash`, conflicted OR awaiting
+ * its commit). Deliberately NOT a RepoActivity: git writes no MERGE_HEAD for
+ * squash (probed — only SQUASH_MSG), there is no --continue/--abort pair, and
+ * the way out is the ordinary resolve→stage→commit flow. The marker means
+ * "this run's squash" only for the caller that just ran it: git clears it on
+ * commit and any reset, so it can't linger past those.
+ */
+export function hasSquashMessage(gitDir: string): boolean {
+  return fs.existsSync(path.join(gitDir, "SQUASH_MSG"));
+}
+
 /** Detect in-progress multi-step operations from .git marker files, like lazygit does. */
 export function readRepoActivity(gitDir: string): RepoActivity {
   const exists = (...parts: string[]) => fs.existsSync(path.join(gitDir, ...parts));

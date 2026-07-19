@@ -5,6 +5,7 @@ import {
   editCommitRange,
   fixupCommit,
   resetToCommit,
+  checkoutCommitDetached,
   revertCommit,
   revertCommits,
   rewriteAuthors,
@@ -175,14 +176,21 @@ export function useHistoryActions(
   };
 
   const confirmRevert = (target: Commit) => {
+    // A merge commit reverts against its first parent (-m 1), lazygit's rule.
+    const isMerge = target.parents.length > 1;
     ctx.confirm(
       "Revert commit?",
-      `Create a new commit reverting ${target.shortHash} "${target.subject}".`,
+      // Its own message with -m 1 FRONT-LOADED: the one-line modal truncates
+      // the tail, and the flag disclosure is the part that must survive
+      // (long-hash repos abbreviate past the default budget).
+      isMerge
+        ? `-m 1 revert of merge ${target.shortHash}: keeps the first-parent side.`
+        : `Create a new commit reverting ${target.shortHash} "${target.subject}".`,
       () =>
         ctx.runAction(
           `reverting ${target.shortHash}`,
           `reverted ${target.shortHash}`,
-          () => revertCommit(ctx.repo.root, target.hash),
+          () => revertCommit(ctx.repo.root, target.hash, isMerge),
           ctx.conflictInterceptor,
         ),
     );
@@ -191,6 +199,12 @@ export function useHistoryActions(
   /** lazygit reverts the whole span (its revert is range-capable); a `t`
    *  under a highlight that only reverted the cursor would lie. */
   const confirmRevertRange = (targets: Commit[]) => {
+    // -m 1 mid-range is a minefield (old git chokes on -m for non-merges, and
+    // one flag would apply to EVERY sha in the single revert call): refuse.
+    if (targets.some((commit) => commit.parents.length > 1)) {
+      ctx.showNotice("range contains a merge — revert it alone");
+      return;
+    }
     ctx.confirm(
       "Revert commits?",
       `Create ${targets.length} new commits reverting ${spanLabel(targets)}, newest first.`,
@@ -417,6 +431,24 @@ export function useHistoryActions(
         if (target) {
           confirmRevert(target);
         }
+      }),
+    // lazygit's commits-panel space: check the commit out, detaching HEAD.
+    "commits.checkout": () =>
+      guardHistory(() => {
+        const target = deps.selectedCommit();
+        if (!target) {
+          return;
+        }
+        ctx.confirm(
+          "Checkout commit?",
+          `Detach HEAD at ${target.shortHash} "${target.subject}".`,
+          () =>
+            ctx.runAction(
+              `checking out ${target.shortHash}`,
+              `detached at ${target.shortHash}`,
+              () => checkoutCommitDetached(ctx.repo.root, target.hash),
+            ),
+        );
       }),
     "commits.yank": () => {
       // Through activeRange so a one-row range collapses (anchor cleared)
