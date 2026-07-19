@@ -93,37 +93,30 @@ describe("fffClient", () => {
     execSync("git add -A && git commit -qm noise", { cwd: root });
     const client = getSearchClient(root)!;
     await client.scanned;
-    client.reindex();
-    const deadline = Date.now() + 5_000;
-    let hits: string[] = [];
-    while (Date.now() < deadline) {
-      const outcome = client.searchFiles("package", 20);
-      hits = outcome.ok ? outcome.hits.map((hit) => hit.path) : [];
-      if (hits.includes("package.json")) break;
-      await Bun.sleep(50);
-    }
+    await client.reindex();
+    const outcome = client.searchFiles("package", 20);
+    const hits = outcome.ok ? outcome.hits.map((hit) => hit.path) : [];
     expect(hits).toContain("package.json");
     expect(hits).not.toContain("patch/chunks.ts");
     expect(hits).not.toContain("patch/gitLog.ts");
   });
 
   test("grep ranges are JS-char accurate through multibyte and trim", async () => {
+    // CJK (3-byte) AND an emoji (4-byte, a JS surrogate PAIR) sit before the
+    // match, and the line is indented — byte→char mapping must survive all
+    // three (byteRangesToCharRanges walks code points, counting codePoint.length
+    // UTF-16 units per point). 🎯 is one code point but two UTF-16 units.
     fs.writeFileSync(
       path.join(root, "src", "unicode.ts"),
-      '// 日本語コメント\n    const 変数 = "grepRangeMarker";\n',
+      '// 日本語コメント 🎯\n    const 変数🎯 = "grepRangeMarker";\n',
     );
     execSync("git add -A && git commit -qm unicode", { cwd: root });
     const client = getSearchClient(root)!;
     await client.scanned;
-    client.reindex();
-    const deadline = Date.now() + 5_000;
-    let hit: { content: string; ranges: [number, number][] } | undefined;
-    while (Date.now() < deadline) {
-      const outcome = client.searchGrep("grepRangeMarker", 10);
-      hit = outcome.ok ? outcome.hits.find((entry) => entry.path === "src/unicode.ts") : undefined;
-      if (hit) break;
-      await Bun.sleep(50);
-    }
+    expect(await client.reindex()).toBe(true);
+    const outcome = client.searchGrep("grepRangeMarker", 10);
+    if (!outcome.ok) throw new Error(outcome.error);
+    const hit = outcome.hits.find((entry) => entry.path === "src/unicode.ts");
     if (!hit) throw new Error("hit never appeared");
     // The line had leading spaces (trimmed) and multibyte chars BEFORE the
     // match: every range must still slice exactly the needle.
@@ -141,23 +134,23 @@ describe("fffClient", () => {
     }
   });
 
-  test("freshness round-trip: reindex makes a new file searchable", async () => {
+  test("freshness round-trip: reindex resolves and the new file is searchable", async () => {
     const client = getSearchClient(root)!;
     await client.scanned;
-    fs.writeFileSync(path.join(root, "src", "freshly-added.ts"), "x\n");
-    client.reindex();
-    await client.scanned; // first scan's promise; the reindex completes fast —
-    // poll briefly for the rescan to land (reindex exposes no promise).
-    const deadline = Date.now() + 5_000;
-    let found = false;
-    while (!found && Date.now() < deadline) {
-      const outcome = client.searchFiles("freshly-added", 10);
-      found = outcome.ok && outcome.hits.some((hit) => hit.path === "src/freshly-added.ts");
-      if (!found) {
-        await Bun.sleep(50);
-      }
-    }
-    expect(found).toBe(true);
+    fs.writeFileSync(path.join(root, "src", "freshly-added.ts"), "grepFreshMarker\n");
+    execSync("git add -A && git commit -qm fresh", { cwd: root });
+    // reindex() now resolves only once the rescan has LANDED (scan + warmup) —
+    // no polling needed, and the searches right after must see the fresh
+    // contents (the transiently-empty mid-rescan window the promise closes
+    // over). Both the filename index and the content-grep index are fresh.
+    const settled = await client.reindex();
+    expect(settled).toBe(true);
+    const files = client.searchFiles("freshly-added", 10);
+    if (!files.ok) throw new Error(files.error);
+    expect(files.hits.map((hit) => hit.path)).toContain("src/freshly-added.ts");
+    const grep = client.searchGrep("grepFreshMarker", 10);
+    if (!grep.ok) throw new Error(grep.error);
+    expect(grep.hits.some((hit) => hit.path === "src/freshly-added.ts")).toBe(true);
   });
 
   test("STAGE_NO_FFF=1 degrades to null (the escape hatch and the CI degrade path)", () => {

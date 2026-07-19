@@ -1,6 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { activeSearchClient } from "../../search/fffClient";
+import { useEffect, useRef, useState } from "react";
+import { activeSearchClient, type GrepHit } from "../../search/fffClient";
 import type { ListPanelId } from "../panels";
+
+// Live grep debounce. searchGrep is a SYNCHRONOUS FFI call (7–161ms at 10k
+// files); running it once per keystroke inside render froze the UI. Instead we
+// run it from an effect (never during render) and coalesce bursts: a keystroke
+// after ≥LEADING_QUIET_MS of quiet fires immediately (the common "type a bit,
+// pause, read" rhythm feels instant), while keystrokes inside a burst schedule
+// a single TRAILING_MS-delayed call — one FFI call per pause, not per key. The
+// call can't be aborted mid-flight, but the engine's own 150ms budget bounds
+// each one.
+// Both constants must exceed the inter-keystroke interval for coalescing to
+// engage at normal typing (~150-250ms/char): the quiet window decides which
+// BRANCH a keystroke takes, and the trailing delay decides whether the timer
+// survives to the next keystroke. 100/50 left same-cadence typing on the
+// leading branch — one grep per key, exactly what this debounce exists to
+// avoid on budget-bound queries. A deliberate pause (>200ms) still fires
+// instantly; a burst settles one trailing grep ~150ms after the last key.
+const LEADING_QUIET_MS = 200;
+const TRAILING_MS = 150;
 
 /**
  * The fff search domain: the Search panel's grep hits, the shared engine
@@ -20,25 +38,46 @@ export function useSearchController(
     /** A revision lens pins the explorer to a commit tree — fff searches
      *  the WORKTREE, so the lens filter never gets engine service. */
     explorerLensActive: boolean;
+    /** The app's debounced refresh counter. Each bump re-walks the fff index
+     *  (the one-watcher rule: fff's own watcher is off) and, once the rescan
+     *  lands, re-derives whatever is searching against the fresh contents. */
+    refreshToken: number;
   },
 ) {
-  // A completed scan re-derives whatever is searching against the full index.
+  // A completed scan (initial warm-up OR a refresh rescan) re-derives whatever
+  // is searching against the full index.
   const [scanVersion, setScanVersion] = useState(0);
   const scannedRootsRef = useRef(new Set<string>());
 
   // ── Live grep: the Search PANEL's `/` input is the query. ─────────────
   const searchQuery = inputs.searchQuery.trim();
-  const searchHits = useMemo(() => {
+  const [searchHits, setSearchHits] = useState<GrepHit[]>([]);
+  // Timestamp of the last FFI grep, so the effect can tell a fresh keystroke
+  // (fire now) from a burst (debounce). Not state: it must not re-trigger.
+  const lastGrepAtRef = useRef(0);
+  useEffect(() => {
     if (searchQuery === "") {
-      return [];
+      // Clearing is instant — never make the panel linger on stale hits.
+      setSearchHits([]);
+      return;
     }
     const client = activeSearchClient(root);
     if (!client) {
-      return []; // no fallback: the panel's empty text says so
+      setSearchHits([]); // no fallback: the panel's empty text says so
+      return;
     }
-    const outcome = client.searchGrep(searchQuery, 100);
-    return outcome.ok ? outcome.hits : [];
-    // scanVersion: fuller index once the shared warm-up lands.
+    const run = () => {
+      lastGrepAtRef.current = Date.now();
+      const outcome = client.searchGrep(searchQuery, 100);
+      setSearchHits(outcome.ok ? outcome.hits : []);
+    };
+    if (Date.now() - lastGrepAtRef.current >= LEADING_QUIET_MS) {
+      run();
+      return;
+    }
+    const timer = setTimeout(run, TRAILING_MS);
+    return () => clearTimeout(timer);
+    // scanVersion: a completed (re)scan re-runs against the fuller index.
   }, [searchQuery, root, scanVersion]);
 
   const explorerFffServed =
@@ -78,6 +117,37 @@ export function useSearchController(
       cancelled = true;
     };
   }, [searchOpen, root]);
+
+  // Refresh freshness (the one-watcher rule): each debounced refresh re-walks
+  // the fff index. reindex() leaves the index transiently EMPTY while the
+  // background rescan runs, so a grep issued right after can see 0 hits — its
+  // promise resolves only once the rescan LANDS, and we bump scanVersion then
+  // to re-derive against fresh contents. A refresh must never surface a
+  // search-engine hiccup: reindex swallows its own errors and never rejects.
+  // (refreshToken 0 is the initial mount; the scanned subscription above owns
+  // the first scan, so reindexing there would needlessly restart it.)
+  const searchOpenRef = useRef(searchOpen);
+  searchOpenRef.current = searchOpen;
+  useEffect(() => {
+    if (inputs.refreshToken === 0) {
+      return;
+    }
+    const client = activeSearchClient(root);
+    if (!client) {
+      return;
+    }
+    let cancelled = false;
+    void client.reindex().then(() => {
+      // Only re-derive when something is actually searching; an idle reindex
+      // still freshens the index for the next open, it just needn't re-render.
+      if (!cancelled && searchOpenRef.current) {
+        setScanVersion((version) => version + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [inputs.refreshToken, root]);
 
   return { scanVersion, searchHits, explorerFffServed, filesFffServed };
 }

@@ -166,14 +166,20 @@ export function parseNumstat(raw: string, into: Map<string, FileStats>) {
 
 /** Load the full working-tree status model, including hunk-style per-file numstats. */
 export async function loadStatus(root: string): Promise<StatusModel> {
+  // dedupe: a watcher burst + a manual refresh can fire loadStatus twice at
+  // once; identical concurrent reads then share one process each.
   const [statusRaw, unstagedNumstat, stagedNumstat] = await Promise.all([
     runGitText(
       ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--no-renames"],
-      { cwd: root },
+      { cwd: root, dedupe: true },
     ),
-    runGitText(["diff", "--numstat", "-z", "--no-ext-diff", "--no-renames"], { cwd: root }),
+    runGitText(["diff", "--numstat", "-z", "--no-ext-diff", "--no-renames"], {
+      cwd: root,
+      dedupe: true,
+    }),
     runGitText(["diff", "--numstat", "-z", "--no-ext-diff", "--staged", "--no-renames"], {
       cwd: root,
+      dedupe: true,
     }),
   ]);
 

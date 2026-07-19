@@ -2,6 +2,7 @@
 // (theme-preview browsing must not flash diffs to plain text).
 import { describe, expect, test } from "bun:test";
 import {
+  __highlightCacheTestHooks as cache,
   fileWithinHighlightBudget,
   HIGHLIGHT_MAX_ROWS,
   prefetchHighlightedDiff,
@@ -63,6 +64,65 @@ describe("resolveHighlightedSnapshot", () => {
         highlightedFileKey: "file1",
       }),
     ).toBeNull();
+  });
+});
+
+// STAGE: memory-bound cache eviction — row budget, same-file theme dedup, and
+// the stale-while-revalidate arm surviving eviction.
+describe("highlight cache eviction", () => {
+  test("row budget evicts oldest-first when total stored rows exceed it", () => {
+    cache.reset();
+    // Three distinct files (distinct fileKeys, so theme dedup is inert), each
+    // ~0.4× the budget: the third insert pushes total over, evicting the first.
+    const per = Math.ceil(cache.budgets.MAX_CACHE_ROWS * 0.4);
+    cache.insert("themeA::both:f1:p", "f1:p", per);
+    cache.insert("themeA::both:f2:p", "f2:p", per);
+    expect(cache.size()).toBe(2); // 2× 0.4 = 0.8 budget, still within
+    cache.insert("themeA::both:f3:p", "f3:p", per); // 1.2× → over
+
+    expect(cache.has("themeA::both:f1:p")).toBe(false); // oldest evicted
+    expect(cache.has("themeA::both:f2:p")).toBe(true);
+    expect(cache.has("themeA::both:f3:p")).toBe(true);
+    expect(cache.size()).toBe(2);
+  });
+
+  test("same-file theme variants are capped at the 3 most recent", () => {
+    cache.reset();
+    // One file, four themes inserted oldest→newest under the SAME fileKey.
+    cache.insert("t1::both:fileA:p", "fileA:p", 10);
+    cache.insert("t2::both:fileA:p", "fileA:p", 10);
+    cache.insert("t3::both:fileA:p", "fileA:p", 10);
+    cache.insert("t4::both:fileA:p", "fileA:p", 10);
+
+    expect(cache.has("t1::both:fileA:p")).toBe(false); // oldest theme evicted
+    expect(cache.has("t2::both:fileA:p")).toBe(true);
+    expect(cache.has("t3::both:fileA:p")).toBe(true);
+    expect(cache.has("t4::both:fileA:p")).toBe(true);
+    expect(cache.size()).toBe(cache.budgets.MAX_THEME_VARIANTS_PER_FILE);
+  });
+
+  test("stale-while-revalidate serves previous-theme spans after the entry was evicted", () => {
+    cache.reset();
+    // Previous theme's render committed for fileA, then pushed out by budget
+    // pressure from an unrelated large file.
+    cache.insert("themeA::both:fileA:p", "fileA:p", 10);
+    cache.insert("themeB::both:fileB:p", "fileB:p", cache.budgets.MAX_CACHE_ROWS + 10);
+    expect(cache.has("themeA::both:fileA:p")).toBe(false); // evicted
+
+    // The hook still holds the previous theme's spans in React state; a
+    // theme-only switch (appearanceCacheKey now themeC, same fileKey) must
+    // return them rather than flashing to plain text — even though neither the
+    // requested nor the previous entry remains in the cache.
+    expect(
+      resolveHighlightedSnapshot({
+        appearanceCacheKey: "themeC::both:fileA:p",
+        fileKey: "fileA:p",
+        highlighted: SPANS,
+        highlightedCacheKey: "themeA::both:fileA:p",
+        highlightedFileKey: "fileA:p",
+      }),
+    ).toBe(SPANS);
+    cache.reset();
   });
 });
 

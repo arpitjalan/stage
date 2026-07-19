@@ -1,6 +1,7 @@
 import { PANEL_DEFS } from "../panels";
 import type { HunkDiffFile } from "../../hunkdiff/opentui";
 import { readBlobAt, readWorktreeFile } from "../../core/blob";
+import { isGitAbortError } from "../../core/gitRunner";
 import { loadCommitDetails, loadCommits } from "../../core/commits";
 import {
   FULL_FILE_CONTEXT,
@@ -85,6 +86,7 @@ async function buildDiffingContent(
   diffing: { ref: string; label: string; reverse: boolean },
   terminal: DiffTerminal,
   diffContext?: number,
+  signal?: AbortSignal,
 ): Promise<MainContent> {
   // Reverse swaps the endpoints (see loadDiffBetween for why not -R); the
   // title and note show the REAL order git receives so both stay truthful.
@@ -101,6 +103,7 @@ async function buildDiffingContent(
       diffing.reverse,
       budget,
       diffContext,
+      signal,
     );
     if (files.length === 0) {
       return { kind: "empty", title, message: `no differences — ${note}` };
@@ -113,6 +116,11 @@ async function buildDiffingContent(
       truncation: viewTruncation(budget) ?? undefined,
     };
   } catch (error) {
+    // An abort must stay an abort — folding it into the empty view would rely
+    // on the shell's staleness guard alone to keep it off the screen.
+    if (isGitAbortError(error)) {
+      throw error;
+    }
     const line = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
     return { kind: "empty", title, message: `✗ ${line} — W to change or exit` };
   }
@@ -261,6 +269,7 @@ async function buildFileViewContent(
   root: string,
   entry: StatusEntry,
   style: "hints" | "inplace",
+  signal?: AbortSignal,
 ): Promise<MainContent> {
   const title = `${entry.path} (file)`;
   const budget = newDiffViewBudget();
@@ -274,7 +283,7 @@ async function buildFileViewContent(
   } else if (entry.isUntracked) {
     files = await loadUntrackedFileDiff(root, entry, budget);
   } else {
-    files = await loadFullContextFileDiff(root, entry, budget);
+    files = await loadFullContextFileDiff(root, entry, budget, signal);
   }
   // "Nothing to render" is NOT files.length === 0: a mode-only change (chmod)
   // yields a hunk-less FILE entry. Fall back whenever no entry carries text
@@ -330,6 +339,7 @@ async function buildDirContent(
   root: string,
   dir: { path: string; entries: StatusEntry[] },
   diffContext?: number,
+  signal?: AbortSignal,
 ): Promise<MainContent> {
   const title = `${dir.path}/`;
   const budget = newDiffViewBudget();
@@ -341,7 +351,7 @@ async function buildDirContent(
     conflictedLists.push((await loadConflictedFileDiff(root, entry, budget, diffContext)).files);
   }
   const unstagedLists: HunkDiffFile[][] = [
-    await loadFullUnstagedDiff(root, budget, diffContext, [`${dir.path}/`]),
+    await loadFullUnstagedDiff(root, budget, diffContext, [`${dir.path}/`], signal),
   ];
   const untrackedEntries = dir.entries
     .filter((entry) => entry.isUntracked)
@@ -349,7 +359,7 @@ async function buildDirContent(
   for (const entry of untrackedEntries) {
     unstagedLists.push(await loadUntrackedFileDiff(root, entry, budget));
   }
-  const staged = await loadFullStagedDiff(root, budget, diffContext, [`${dir.path}/`]);
+  const staged = await loadFullStagedDiff(root, budget, diffContext, [`${dir.path}/`], signal);
   const sections: DiffSection[] = [];
   if (conflictedLists.length > 0) {
     sections.push({
@@ -376,6 +386,7 @@ async function buildRevLensContent(
   root: string,
   lens: { rev: string; label: string; base?: string },
   inputs: MainContentInputs,
+  signal?: AbortSignal,
 ): Promise<MainContent> {
   const sliceEmptyMessage = lens.base
     ? "this branch carries no changes here"
@@ -390,6 +401,7 @@ async function buildRevLensContent(
       `${inputs.selectedExplorerDir.path}/`,
       budget,
       inputs.diffContext,
+      signal,
     );
     return files.length > 0
       ? {
@@ -414,6 +426,7 @@ async function buildRevLensContent(
       entry.path,
       budget,
       inputs.diffContext,
+      signal,
     );
     return files.length > 0
       ? {
@@ -436,6 +449,7 @@ async function buildRevLensContent(
     entry.path,
     sliceBudget,
     FULL_FILE_CONTEXT,
+    signal,
   );
   if (slice.some((file) => file.metadata.hunks.length > 0 || file.isBinary)) {
     // Same guard as the worktree file view (defensive — the tree at a rev
@@ -483,6 +497,7 @@ async function buildEntryDiffContent(
   root: string,
   entry: StatusEntry,
   diffContext?: number,
+  signal?: AbortSignal,
 ): Promise<MainContent> {
   const budget = newDiffViewBudget();
   if (entry.isUntracked) {
@@ -506,9 +521,11 @@ async function buildEntryDiffContent(
   // Sequential in display order: the shared budget must drain
   // deterministically (unstaged section first).
   const unstagedFiles =
-    entry.worktree !== "." ? await loadUnstagedFileDiff(root, entry, budget, diffContext) : [];
+    entry.worktree !== "."
+      ? await loadUnstagedFileDiff(root, entry, budget, diffContext, signal)
+      : [];
   const stagedFiles =
-    entry.index !== "." ? await loadStagedFileDiff(root, entry, budget, diffContext) : [];
+    entry.index !== "." ? await loadStagedFileDiff(root, entry, budget, diffContext, signal) : [];
   const sections: DiffSection[] = [];
   if (unstagedFiles.length > 0) {
     sections.push({ label: "Unstaged changes", files: unstagedFiles });
@@ -530,6 +547,7 @@ export async function buildMainContent(
   root: string,
   source: PanelId,
   inputs: MainContentInputs,
+  signal?: AbortSignal,
 ): Promise<MainContent> {
   // Diffing mode wins over every diffable panel's normal view; non-diffable
   // panels (files, explorer, …) keep theirs so the working tree stays
@@ -537,7 +555,7 @@ export async function buildMainContent(
   if (inputs.diffing) {
     const terminal = diffTerminalsForPanel(source, inputs)[0];
     if (terminal) {
-      return buildDiffingContent(root, inputs.diffing, terminal, inputs.diffContext);
+      return buildDiffingContent(root, inputs.diffing, terminal, inputs.diffContext, signal);
     }
   }
   switch (source) {
@@ -555,12 +573,18 @@ export async function buildMainContent(
           (await loadConflictedFileDiff(root, entry, budget, inputs.diffContext)).files,
         );
       }
-      const unstaged = await loadFullUnstagedDiff(root, budget, inputs.diffContext);
+      const unstaged = await loadFullUnstagedDiff(
+        root,
+        budget,
+        inputs.diffContext,
+        undefined,
+        signal,
+      );
       const untrackedLists: HunkDiffFile[][] = [];
       for (const entry of untrackedEntries) {
         untrackedLists.push(await loadUntrackedFileDiff(root, entry, budget));
       }
-      const staged = await loadFullStagedDiff(root, budget, inputs.diffContext);
+      const staged = await loadFullStagedDiff(root, budget, inputs.diffContext, undefined, signal);
       const unstagedAll = [...unstaged, ...untrackedLists.flat()];
       const sections: DiffSection[] = [];
       if (conflictedLists.length > 0) {
@@ -587,7 +611,7 @@ export async function buildMainContent(
 
     case "files": {
       if (inputs.selectedDir) {
-        return buildDirContent(root, inputs.selectedDir, inputs.diffContext);
+        return buildDirContent(root, inputs.selectedDir, inputs.diffContext, signal);
       }
       const entry = inputs.selectedFile;
       if (!entry) {
@@ -598,18 +622,18 @@ export async function buildMainContent(
         };
       }
       if (inputs.filesViewMode === "hints" || inputs.filesViewMode === "inplace") {
-        return buildFileViewContent(root, entry, inputs.filesViewMode);
+        return buildFileViewContent(root, entry, inputs.filesViewMode, signal);
       }
-      return buildEntryDiffContent(root, entry, inputs.diffContext);
+      return buildEntryDiffContent(root, entry, inputs.diffContext, signal);
     }
 
     case "explorer": {
       const lens = inputs.explorerRev;
       if (lens) {
-        return buildRevLensContent(root, lens, inputs);
+        return buildRevLensContent(root, lens, inputs, signal);
       }
       if (inputs.selectedExplorerDir) {
-        return buildDirContent(root, inputs.selectedExplorerDir, inputs.diffContext);
+        return buildDirContent(root, inputs.selectedExplorerDir, inputs.diffContext, signal);
       }
       const entry = inputs.selectedExplorerFile;
       if (!entry) {
@@ -622,9 +646,9 @@ export async function buildMainContent(
       // The explorer's default is INVERTED from the files panel: file view
       // first (most files have no diff), v cycles toward the compact diff.
       if (inputs.explorerViewMode === "diff") {
-        return buildEntryDiffContent(root, entry, inputs.diffContext);
+        return buildEntryDiffContent(root, entry, inputs.diffContext, signal);
       }
-      return buildFileViewContent(root, entry, inputs.explorerViewMode ?? "hints");
+      return buildFileViewContent(root, entry, inputs.explorerViewMode ?? "hints", signal);
     }
 
     case "search": {
@@ -638,6 +662,7 @@ export async function buildMainContent(
         root,
         { path: hit.path, index: ".", worktree: ".", isUntracked: false, isUnmerged: false },
         "inplace",
+        signal,
       );
       return content.kind === "diff"
         ? { ...content, focusLine: hit.line, focusQuery: inputs.searchQuery }
@@ -653,7 +678,7 @@ export async function buildMainContent(
         // An unborn branch name is not a rev — `git log` on it would fail.
         return { kind: "empty", title: branch.name, message: "no commits yet" };
       }
-      const branchCommits = await loadCommits(root, branch.name, 100);
+      const branchCommits = await loadCommits(root, branch.name, 100, signal);
       return { kind: "log", title: `${branch.name} — recent commits`, commits: branchCommits };
     }
 
@@ -677,6 +702,7 @@ export async function buildMainContent(
         root,
         `refs/remotes/${row.branch.remote}/${row.branch.name}`,
         100,
+        signal,
       );
       return { kind: "log", title: `${full} — recent commits`, commits: branchCommits };
     }
@@ -702,7 +728,7 @@ export async function buildMainContent(
       }
       // Richer than lazygit's static name/branch/path card (deliberate): the
       // detail lives in the title, the pane shows the worktree's history.
-      const worktreeCommits = await loadCommits(root, worktree.head, 100);
+      const worktreeCommits = await loadCommits(root, worktree.head, 100, signal);
       return { kind: "log", title, commits: worktreeCommits };
     }
 
@@ -715,7 +741,7 @@ export async function buildMainContent(
         // A tag can point straight at a tree or blob; there is no history to show.
         return { kind: "empty", title: tag.name, message: "tag does not point at a commit" };
       }
-      const tagCommits = await loadCommits(root, tag.commit.hash, 100);
+      const tagCommits = await loadCommits(root, tag.commit.hash, 100, signal);
       return { kind: "log", title: `${tag.name} — recent commits`, commits: tagCommits };
     }
 
@@ -726,8 +752,8 @@ export async function buildMainContent(
       }
       const budget = newDiffViewBudget();
       const [details, patchFiles] = await Promise.all([
-        loadCommitDetails(root, commit.hash),
-        loadCommitPatch(root, commit.hash, budget, inputs.diffContext),
+        loadCommitDetails(root, commit.hash, signal),
+        loadCommitPatch(root, commit.hash, budget, inputs.diffContext, signal),
       ]);
       return {
         kind: "commit",
@@ -744,13 +770,103 @@ export async function buildMainContent(
         return { kind: "empty", title: "Stash", message: PANEL_DEFS.stash.emptyText };
       }
       const budget = newDiffViewBudget();
-      const stashFiles = await loadStashPatch(root, stash.ref, budget, inputs.diffContext);
+      const stashFiles = await loadStashPatch(root, stash.ref, budget, inputs.diffContext, signal);
       return {
         kind: "diff",
         title: `${stash.ref}: ${stash.summary}`,
         sections: [{ files: stashFiles }],
         truncation: viewTruncation(budget) ?? undefined,
       };
+    }
+  }
+}
+
+// ── main-content LRU cache (UI layer — never in src/core) ────────────────────
+//
+// Scrolling the files/commits panels re-selects rows whose diff was just built;
+// caching the built MainContent lets a revisit repaint with zero git spawns.
+// The KEY is the correctness surface, see mainContentCacheKey.
+
+const CONTENT_CACHE_MAX = 30;
+const contentCache = new Map<string, MainContent>();
+
+/** The identity of one selection, mirroring the shell effect's dependency set. */
+function selectionKey(source: PanelId, inputs: MainContentInputs): string {
+  const file = inputs.selectedFile;
+  const exFile = inputs.selectedExplorerFile;
+  return [
+    source,
+    inputs.diffContext ?? "",
+    inputs.diffing ? `diff:${inputs.diffing.ref}:${inputs.diffing.reverse}` : "",
+    file ? `f:${file.path}:${file.index}:${file.worktree}` : "",
+    inputs.filesViewMode ?? "",
+    inputs.selectedDir ? `d:${inputs.selectedDir.path}` : "",
+    inputs.selectedSearchHit
+      ? `s:${inputs.selectedSearchHit.path}:${inputs.selectedSearchHit.line}`
+      : "",
+    inputs.searchQuery ?? "",
+    exFile ? `ef:${exFile.path}:${exFile.index}:${exFile.worktree}` : "",
+    inputs.selectedExplorerDir ? `ed:${inputs.selectedExplorerDir.path}` : "",
+    inputs.explorerViewMode ?? "",
+    inputs.explorerRev ? `er:${inputs.explorerRev.rev}:${inputs.explorerRev.base ?? ""}` : "",
+    inputs.selectedBranch?.name ?? "",
+    inputs.selectedRemoteRow ? `rm:${PANEL_DEFS.remotes.itemKey(inputs.selectedRemoteRow)}` : "",
+    inputs.selectedTag?.name ?? "",
+    inputs.selectedWorktree
+      ? `w:${inputs.selectedWorktree.path}:${inputs.selectedWorktree.branch ?? ""}`
+      : "",
+    inputs.selectedCommit?.hash ?? "",
+    inputs.selectedStash?.ref ?? "",
+  ].join("|");
+}
+
+/**
+ * Cache key for a built view. Commit views are keyed by hash+context ALONE —
+ * a commit's patch is immutable, safe to serve across refreshes. EVERY other
+ * view folds in `refreshToken` so ANY refresh invalidates: a StatusEntry's
+ * path/index/worktree codes do NOT change when an already-modified file is
+ * edited again, so a freshness-free key would serve a stale diff after a save
+ * — the worst possible bug in a staging tool. Diffing mode reads a marked ref
+ * that can move, so its commit views take the refresh-scoped key too.
+ *
+ * `freshness` is the shell's refresh generation (refreshToken plus the ignored
+ * channel's explorerVersion) — ANY of those advancing invalidates every
+ * non-commit view.
+ */
+export function mainContentCacheKey(
+  source: PanelId,
+  inputs: MainContentInputs,
+  freshness: string,
+): string {
+  if (source === "commits" && inputs.selectedCommit && !inputs.diffing) {
+    return `commit:${inputs.selectedCommit.hash}:${inputs.diffContext ?? ""}`;
+  }
+  return `r${freshness}|${selectionKey(source, inputs)}`;
+}
+
+/** Serve a cached build, marking it most-recently-used. */
+export function readMainContentCache(key: string): MainContent | undefined {
+  const hit = contentCache.get(key);
+  if (hit !== undefined) {
+    contentCache.delete(key);
+    contentCache.set(key, hit);
+  }
+  return hit;
+}
+
+/** Store a SUCCESSFUL build; empty/error placeholders are never cached (cheap
+ *  to rebuild, and an error must re-attempt on the next selection). Oldest
+ *  entry evicts past the cap. */
+export function cacheMainContent(key: string, content: MainContent): void {
+  if (content.kind === "empty") {
+    return;
+  }
+  contentCache.delete(key);
+  contentCache.set(key, content);
+  if (contentCache.size > CONTENT_CACHE_MAX) {
+    const oldest = contentCache.keys().next().value;
+    if (oldest !== undefined) {
+      contentCache.delete(oldest);
     }
   }
 }

@@ -78,6 +78,23 @@ export function HunkReviewStream({
     ],
   );
 
+  // STAGE: one bounds object per section, memoized so its identity stays
+  // stable when the scroll viewport and geometry are unchanged. A fresh
+  // literal per file per render made every HunkDiffBody window useMemo
+  // recompute (binary searches + spacer math) on every frame, even for
+  // files mounted as pure spacers. Values are byte-identical to the old
+  // inline literal; only reference identity is preserved.
+  const visibleBodyBoundsBySection = useMemo(
+    () =>
+      viewport && streamGeometry
+        ? streamGeometry.sections.map((section) => ({
+            top: viewport.top - contentOffset - section.bodyTop - WINDOW_OVERSCAN_ROWS,
+            height: viewport.height + 2 * WINDOW_OVERSCAN_ROWS,
+          }))
+        : null,
+    [viewport?.top, viewport?.height, contentOffset, streamGeometry],
+  );
+
   if (files.length === 0) {
     return (
       <box style={{ width: "100%", paddingLeft: 1, paddingRight: 1 }}>
@@ -97,12 +114,7 @@ export function HunkReviewStream({
         // spacer (the windower returns an empty slice with full spacers).
         const section = streamGeometry?.sections[index];
         const visibleBodyBounds =
-          viewport && section
-            ? {
-                top: viewport.top - contentOffset - section.bodyTop - WINDOW_OVERSCAN_ROWS,
-                height: viewport.height + 2 * WINDOW_OVERSCAN_ROWS,
-              }
-            : undefined;
+          viewport && section ? visibleBodyBoundsBySection?.[index] : undefined;
         const nearViewport =
           !viewport ||
           !section ||

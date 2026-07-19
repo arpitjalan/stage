@@ -2,7 +2,7 @@ import { getFiletypeFromFileName } from "@pierre/diffs";
 import { createHunkDiffFilesFromPatch, type HunkDiffFile } from "../hunkdiff/opentui";
 import { readWorktreeFile } from "./blob";
 import { conflictLensPatch } from "./conflicts";
-import { DIFF_PREFIX_ARGS, runGitText } from "./gitRunner";
+import { DIFF_PREFIX_ARGS, isGitAbortError, runGitText } from "./gitRunner";
 import { parseNumstat } from "./status";
 import type { StatusEntry } from "./types";
 
@@ -324,11 +324,26 @@ export function diffIgnoresWhitespace(): boolean {
 const contextArgs = (context?: number) =>
   context === undefined ? [] : [`-U${context}`, ...(ignoreWhitespace ? ["-w"] : [])];
 
+/**
+ * READ options for view loaders: identical concurrent reads share one process,
+ * and the main-content effect's AbortSignal kills a superseded build's spawns.
+ * dedupe is always safe here (pure reads); `signal` is threaded from the shell.
+ */
+export function viewReadOpts(root: string, signal?: AbortSignal) {
+  return { cwd: root, dedupe: true, signal } as const;
+}
+
 /** Raw unstaged patch text for one file (feeds both rendering and the patch engine). */
-export function loadRawUnstagedPatch(root: string, path: string, context?: number) {
-  return runGitText([...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--", path], {
-    cwd: root,
-  });
+export function loadRawUnstagedPatch(
+  root: string,
+  path: string,
+  context?: number,
+  signal?: AbortSignal,
+) {
+  return runGitText(
+    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--", path],
+    viewReadOpts(root, signal),
+  );
 }
 
 /** Raw staged patch text for one file. */
@@ -337,11 +352,12 @@ export function loadRawStagedPatch(
   path: string,
   origPath?: string,
   context?: number,
+  signal?: AbortSignal,
 ) {
   const paths = origPath ? [path, origPath] : [path];
   return runGitText(
     [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--staged", "--", ...paths],
-    { cwd: root },
+    viewReadOpts(root, signal),
   );
 }
 
@@ -351,8 +367,9 @@ export async function loadUnstagedFileDiff(
   entry: StatusEntry,
   budget: DiffViewBudget,
   context?: number,
+  signal?: AbortSignal,
 ) {
-  const patch = await loadRawUnstagedPatch(root, entry.path, context);
+  const patch = await loadRawUnstagedPatch(root, entry.path, context, signal);
   return patchToDiffFiles(patch, `unstaged:${entry.path}`, budget);
 }
 
@@ -374,11 +391,12 @@ export async function loadDiffBetween(
   reverse: boolean,
   budget: DiffViewBudget,
   context?: number,
+  signal?: AbortSignal,
 ): Promise<HunkDiffFile[]> {
   const range = reverse ? [to, from] : [from, to];
   const patch = await runGitText(
     [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), ...range, "--"],
-    { cwd: root },
+    viewReadOpts(root, signal),
   );
   return patchToDiffFiles(patch, `diffing:${range.join(":")}`, budget);
 }
@@ -430,6 +448,7 @@ export async function loadRevSliceDiff(
   pathspec: string,
   budget: DiffViewBudget,
   context?: number,
+  signal?: AbortSignal,
 ): Promise<HunkDiffFile[]> {
   try {
     // Branch slices: merge-base semantics (see loadRevStats) and NO rename
@@ -448,7 +467,7 @@ export async function loadRevSliceDiff(
             "--",
             pathspec,
           ],
-          { cwd: root },
+          viewReadOpts(root, signal),
         )
       : await runGitText(
           [
@@ -465,10 +484,14 @@ export async function loadRevSliceDiff(
             "--",
             pathspec,
           ],
-          { cwd: root },
+          viewReadOpts(root, signal),
         );
     return patchToDiffFiles(patch, `revslice:${rev}:${pathspec}`, budget);
-  } catch {
+  } catch (error) {
+    // An abort must stay an abort; only real failures fall back to "empty".
+    if (isGitAbortError(error)) {
+      throw error;
+    }
     return [];
   }
 }
@@ -483,6 +506,7 @@ export async function loadFullContextFileDiff(
   root: string,
   entry: StatusEntry,
   budget: DiffViewBudget,
+  signal?: AbortSignal,
 ) {
   let patch: string;
   try {
@@ -495,9 +519,13 @@ export async function loadFullContextFileDiff(
         "--",
         entry.path,
       ],
-      { cwd: root },
+      viewReadOpts(root, signal),
     );
-  } catch {
+  } catch (error) {
+    // An abort must stay an abort; the fallback is for real failures only.
+    if (isGitAbortError(error)) {
+      throw error;
+    }
     // Unborn HEAD (no commits yet) is the realistic cause — `diff HEAD` is a
     // lock-free read, so index.lock contention can't land here. Rarer repo
     // corruption is conflated into the same content fallback: accepted.
@@ -512,8 +540,9 @@ export async function loadStagedFileDiff(
   entry: StatusEntry,
   budget: DiffViewBudget,
   context?: number,
+  signal?: AbortSignal,
 ) {
-  const patch = await loadRawStagedPatch(root, entry.path, entry.origPath, context);
+  const patch = await loadRawStagedPatch(root, entry.path, entry.origPath, context, signal);
   return patchToDiffFiles(patch, `staged:${entry.path}`, budget);
 }
 
@@ -650,6 +679,7 @@ export async function loadFullUnstagedDiff(
   budget: DiffViewBudget,
   context?: number,
   paths?: readonly string[],
+  signal?: AbortSignal,
 ) {
   // --diff-filter=u excludes unmerged paths: their combined `diff --cc` output
   // would mis-parse; the caller renders conflicts via loadConflictedFileDiff.
@@ -661,7 +691,7 @@ export async function loadFullUnstagedDiff(
       "--diff-filter=u",
       ...pathspecArgs(paths),
     ],
-    { cwd: root },
+    viewReadOpts(root, signal),
   );
   return patchToDiffFiles(patch, "worktree:unstaged", budget);
 }
@@ -672,6 +702,7 @@ export async function loadFullStagedDiff(
   budget: DiffViewBudget,
   context?: number,
   paths?: readonly string[],
+  signal?: AbortSignal,
 ) {
   const patch = await runGitText(
     [
@@ -681,7 +712,7 @@ export async function loadFullStagedDiff(
       "--staged",
       ...pathspecArgs(paths),
     ],
-    { cwd: root },
+    viewReadOpts(root, signal),
   );
   return patchToDiffFiles(patch, "worktree:staged", budget);
 }
@@ -692,6 +723,7 @@ export async function loadCommitPatch(
   hash: string,
   budget: DiffViewBudget,
   context?: number,
+  signal?: AbortSignal,
 ) {
   const patch = await runGitText(
     [
@@ -704,7 +736,7 @@ export async function loadCommitPatch(
       ...contextArgs(context),
       hash,
     ],
-    { cwd: root },
+    viewReadOpts(root, signal),
   );
   return patchToDiffFiles(patch, `commit:${hash}`, budget);
 }
@@ -715,6 +747,7 @@ export async function loadStashPatch(
   ref: string,
   budget: DiffViewBudget,
   context?: number,
+  signal?: AbortSignal,
 ) {
   const patch = await runGitText(
     [
@@ -727,7 +760,7 @@ export async function loadStashPatch(
       ...contextArgs(context),
       ref,
     ],
-    { cwd: root },
+    viewReadOpts(root, signal),
   );
   return patchToDiffFiles(patch, `stash:${ref}`, budget);
 }

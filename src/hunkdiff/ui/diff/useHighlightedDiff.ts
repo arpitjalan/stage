@@ -14,24 +14,118 @@ import { loadHighlightedDiff, type HighlightedDiffCode } from "./pierre";
  * cache can dominate memory while navigating large changesets. Keep a viewport-local working set
  * instead of retaining every file the user has visited in the current review.
  */
-// raised from 40 — stage's theme picker previews live while j/k walks
-// ~65 themes, and each (theme × file) result is one entry; 40 evicted the
-// start of a full crawl before the user got back to it.
+// Entry-count backstop only. A whole 5000-row file and a one-line file each
+// count as one entry, so a count cap alone let a handful of huge entries
+// silently pass 100MB; the row budget below is the real bound and this just
+// caps churn from tiny entries.
 const MAX_CACHE_ENTRIES = 80;
+
+// Approximate stored-row budget across the whole cache (deletion + addition
+// lines summed). ~40k rows keeps small-file entries plentiful while a few
+// 5000-row entries (≤10k rows each, both sides) cannot dominate memory.
+const MAX_CACHE_ROWS = 40000;
+
+// Per-file theme variants retained. Same-file entries differing only in theme
+// (or highlight sides) are structurally identical copies that differ only in
+// colors; a theme picker crawling ~65 themes would otherwise leave ~65 full
+// copies of one file resident after it closed. Keeping the 3 most recent
+// preserves the stale-while-revalidate previous-theme render and a light/dark
+// toggle; a 65-theme crawl re-highlighting on its second pass is the accepted
+// cost.
+const MAX_THEME_VARIANTS_PER_FILE = 3;
 
 const SHARED_HIGHLIGHTED_DIFF_CACHE = new Map<string, HighlightedDiffCode>();
 const SHARED_HIGHLIGHT_PROMISES = new Map<string, Promise<HighlightedDiffCode>>();
+// Parallel metadata (fileKey + row count) per cache entry, kept in lockstep so
+// row-budget eviction and same-file theme dedup avoid re-deriving either from
+// the opaque cache key. Only setCacheEntry/deleteCacheEntry mutate the cache.
+const SHARED_CACHE_ENTRY_META = new Map<string, { fileKey: string; rows: number }>();
 
-/** Evict the oldest entries when the cache exceeds MAX_CACHE_ENTRIES.
- *  Map iteration order is insertion order, so the first keys are the oldest. */
-function enforceCacheLimit() {
-  while (SHARED_HIGHLIGHTED_DIFF_CACHE.size > MAX_CACHE_ENTRIES) {
-    const oldest = SHARED_HIGHLIGHTED_DIFF_CACHE.keys().next().value;
+function entryRowCount(entry: HighlightedDiffCode) {
+  return entry.deletionLines.length + entry.additionLines.length;
+}
+
+function setCacheEntry(cacheKey: string, entry: HighlightedDiffCode, fileKey: string) {
+  SHARED_HIGHLIGHTED_DIFF_CACHE.set(cacheKey, entry);
+  SHARED_CACHE_ENTRY_META.set(cacheKey, { fileKey, rows: entryRowCount(entry) });
+}
+
+function deleteCacheEntry(cacheKey: string) {
+  SHARED_HIGHLIGHTED_DIFF_CACHE.delete(cacheKey);
+  SHARED_CACHE_ENTRY_META.delete(cacheKey);
+}
+
+/** Keep at most MAX_THEME_VARIANTS_PER_FILE entries for one file, evicting the
+ *  oldest theme/sides variants. Map iteration is insertion order, so the
+ *  just-inserted entry (newest) is always among those kept. */
+function evictStaleThemeVariants(fileKey: string) {
+  const sameFileKeys: string[] = [];
+  for (const [cacheKey, meta] of SHARED_CACHE_ENTRY_META) {
+    if (meta.fileKey === fileKey) {
+      sameFileKeys.push(cacheKey);
+    }
+  }
+  while (sameFileKeys.length > MAX_THEME_VARIANTS_PER_FILE) {
+    const oldest = sameFileKeys.shift();
     if (oldest !== undefined) {
-      SHARED_HIGHLIGHTED_DIFF_CACHE.delete(oldest);
+      deleteCacheEntry(oldest);
     }
   }
 }
+
+/** Evict oldest-first until the cache is within both the row budget and the
+ *  entry-count backstop. Map iteration order is insertion order, so the first
+ *  keys are the oldest; the just-inserted entry is evicted last. */
+function enforceCacheLimit() {
+  let totalRows = 0;
+  for (const meta of SHARED_CACHE_ENTRY_META.values()) {
+    totalRows += meta.rows;
+  }
+
+  while (
+    SHARED_HIGHLIGHTED_DIFF_CACHE.size > 1 &&
+    (SHARED_HIGHLIGHTED_DIFF_CACHE.size > MAX_CACHE_ENTRIES || totalRows > MAX_CACHE_ROWS)
+  ) {
+    const oldest = SHARED_HIGHLIGHTED_DIFF_CACHE.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    totalRows -= SHARED_CACHE_ENTRY_META.get(oldest)?.rows ?? 0;
+    deleteCacheEntry(oldest);
+  }
+}
+
+// STAGE: test-only window onto the module-private cache, so eviction (row
+// budget, entry backstop, same-file theme dedup) can be unit-tested without
+// driving real Shiki highlighting. `insert` runs the exact eviction sequence
+// commitHighlightResult runs after its promise guard.
+export const __highlightCacheTestHooks = {
+  reset() {
+    SHARED_HIGHLIGHTED_DIFF_CACHE.clear();
+    SHARED_CACHE_ENTRY_META.clear();
+    SHARED_HIGHLIGHT_PROMISES.clear();
+  },
+  insert(cacheKey: string, fileKey: string, rows: number) {
+    const entry: HighlightedDiffCode = {
+      deletionLines: Array.from({ length: rows }),
+      additionLines: [],
+    };
+    setCacheEntry(cacheKey, entry, fileKey);
+    evictStaleThemeVariants(fileKey);
+    enforceCacheLimit();
+    return entry;
+  },
+  has(cacheKey: string) {
+    return SHARED_HIGHLIGHTED_DIFF_CACHE.has(cacheKey);
+  },
+  keys() {
+    return [...SHARED_HIGHLIGHTED_DIFF_CACHE.keys()];
+  },
+  size() {
+    return SHARED_HIGHLIGHTED_DIFF_CACHE.size;
+  },
+  budgets: { MAX_CACHE_ROWS, MAX_CACHE_ENTRIES, MAX_THEME_VARIANTS_PER_FILE },
+};
 
 /** Summarize rendered diff lines without serializing whole arrays into the cache key. */
 function lineSetFingerprint(lines: string[] | undefined) {
@@ -106,6 +200,7 @@ function buildCacheKey(theme: AppTheme, file: DiffFile, sides: HighlightSides = 
  *  Prevents a superseded or late-resolving promise from overwriting a newer entry. */
 function commitHighlightResult(
   cacheKey: string,
+  fileKey: string,
   promise: Promise<HighlightedDiffCode>,
   result: HighlightedDiffCode,
 ) {
@@ -114,7 +209,8 @@ function commitHighlightResult(
   }
 
   SHARED_HIGHLIGHT_PROMISES.delete(cacheKey);
-  SHARED_HIGHLIGHTED_DIFF_CACHE.set(cacheKey, result);
+  setCacheEntry(cacheKey, result, fileKey);
+  evictStaleThemeVariants(fileKey);
   enforceCacheLimit();
   return true;
 }
@@ -136,10 +232,11 @@ function ensureHighlightedDiffLoaded(
     return existing;
   }
 
+  const fileKey = buildFileKey(file);
   let pending: Promise<HighlightedDiffCode>;
   pending = loadHighlightedDiff(file, theme, sides)
     .then((nextHighlighted) => {
-      commitHighlightResult(cacheKey, pending, nextHighlighted);
+      commitHighlightResult(cacheKey, fileKey, pending, nextHighlighted);
       return nextHighlighted;
     })
     .catch(() => {
@@ -147,7 +244,7 @@ function ensureHighlightedDiffLoaded(
         deletionLines: [],
         additionLines: [],
       } satisfies HighlightedDiffCode;
-      commitHighlightResult(cacheKey, pending, fallback);
+      commitHighlightResult(cacheKey, fileKey, pending, fallback);
       return fallback;
     });
 

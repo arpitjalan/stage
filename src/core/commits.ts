@@ -16,18 +16,25 @@ const FIELD_SEP = "\n";
 const logCache = new Map<string, { oid: string; commits: Commit[] }>();
 const LOG_CACHE_MAX = 24;
 
-async function resolveOid(root: string, ref: string) {
+async function resolveOid(root: string, ref: string, signal?: AbortSignal) {
   try {
-    return (await runGitText(["rev-parse", "--verify", ref], { cwd: root })).trim();
+    return (
+      await runGitText(["rev-parse", "--verify", ref], { cwd: root, dedupe: true, signal })
+    ).trim();
   } catch {
     return null; // Empty repo or unknown ref; skip caching.
   }
 }
 
 /** Load recent commits for the commits panel (or any ref for branch previews). */
-export async function loadCommits(root: string, ref?: string, limit = 300): Promise<Commit[]> {
+export async function loadCommits(
+  root: string,
+  ref?: string,
+  limit = 300,
+  signal?: AbortSignal,
+): Promise<Commit[]> {
   const cacheKey = `${root}:${ref ?? "HEAD"}:${limit}`;
-  const oid = await resolveOid(root, ref ?? "HEAD");
+  const oid = await resolveOid(root, ref ?? "HEAD", signal);
   if (oid) {
     const cached = logCache.get(cacheKey);
     if (cached && cached.oid === oid) {
@@ -52,7 +59,7 @@ export async function loadCommits(root: string, ref?: string, limit = 300): Prom
         ...(ref ? [ref] : []),
         "--",
       ],
-      { cwd: root },
+      { cwd: root, dedupe: true, signal },
     );
 
     const commits = parseDelimited(raw, RECORD_SEP, FIELD_SEP).flatMap(
@@ -93,11 +100,19 @@ export async function loadCommits(root: string, ref?: string, limit = 300): Prom
 }
 
 /** Load full metadata for one commit shown above its patch in the main pane. */
-export async function loadCommitDetails(root: string, hash: string): Promise<CommitDetails> {
+export async function loadCommitDetails(
+  root: string,
+  hash: string,
+  signal?: AbortSignal,
+): Promise<CommitDetails> {
   // NUL separators with the free-form %B body LAST: bodies may contain any byte
   // except NUL, so this cannot truncate or fracture.
   const format = ["%H", "%an", "%ae", "%cD", "%B"].join("%x00");
-  const raw = await runGitText(["show", "-s", `--format=${format}`, hash], { cwd: root });
+  const raw = await runGitText(["show", "-s", `--format=${format}`, hash], {
+    cwd: root,
+    dedupe: true,
+    signal,
+  });
   const [fullHash, author, email, date, ...bodyParts] = raw.split("\0");
   return {
     hash: fullHash?.trim() ?? hash,

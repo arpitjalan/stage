@@ -64,6 +64,10 @@ export interface GrepHit {
 /** fff's matchRanges are BYTE offsets into the UTF-8 line; JS strings index
  *  UTF-16 units. Walk the code points once, mapping byte→char, then shift
  *  for the leading trim. Out-of-map offsets clamp to the content edge. */
+// One encoder for every call — TextEncoder is stateless, so a module-level
+// instance avoids allocating one per code point on hot grep-highlight paths.
+const utf8Encoder = new TextEncoder();
+
 function byteRangesToCharRanges(
   raw: string,
   byteRanges: readonly [number, number][],
@@ -73,7 +77,7 @@ function byteRangesToCharRanges(
   let charIndex = 0;
   for (const codePoint of raw) {
     byteToChar.set(byteIndex, charIndex);
-    byteIndex += new TextEncoder().encode(codePoint).length;
+    byteIndex += utf8Encoder.encode(codePoint).length;
     charIndex += codePoint.length;
   }
   byteToChar.set(byteIndex, charIndex); // end sentinel
@@ -111,12 +115,28 @@ export interface SearchClient {
   searchGrep(query: string, maxResults: number): GrepOutcome;
   /** Re-walk the tree; cheap (~50–100ms even at 100k files). Called from the
    *  app's debounced refresh, mirroring what fff's own (disabled) watcher
-   *  would have done. */
-  reindex(): void;
+   *  would have done. The returned promise resolves ONCE THE RESCAN HAS
+   *  FINISHED (true) — or false on any hiccup — so a search that answered from
+   *  the transiently-empty mid-rescan index can re-derive against fresh
+   *  contents. Never rejects: refresh must never surface a search hiccup. */
+  reindex(): Promise<boolean>;
   destroy(): void;
 }
 
 const SCAN_TIMEOUT_MS = 30_000;
+
+// reindex() restarts the background scan but returns synchronously, and the
+// native progress flags do not flip the instant the call returns. A bare
+// waitForIndexReady can therefore observe the PRE-restart ready state and
+// resolve before the rescan runs. We first wait (bounded) for the scan to
+// actually start; if it never appears within this window the tree was small
+// enough to finish before we could observe it — the index is already fresh, so
+// treating that as "done" is correct. We then wait for the index to be READY
+// (scan done AND the content/bigram WARMUP complete), not just scanned: content
+// grep answers from the warmup index, so scan-only completion would still miss
+// freshly added lines. Off the render path either way.
+const REINDEX_START_TIMEOUT_MS = 300;
+const REINDEX_START_POLL_MS = 10;
 
 /** null = fff unusable in this process; remembered so a missing dylib is one
  *  failed dlopen, not one per keystroke. */
@@ -218,11 +238,21 @@ function createClient(root: string): SearchClient | null {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
     },
-    reindex() {
+    async reindex() {
       try {
-        finder.reindex(root);
+        const restarted = finder.reindex(root);
+        if (!restarted.ok) {
+          return false;
+        }
+        const startDeadline = Date.now() + REINDEX_START_TIMEOUT_MS;
+        while (!finder.isScanning() && Date.now() < startDeadline) {
+          await new Promise((resolve) => setTimeout(resolve, REINDEX_START_POLL_MS));
+        }
+        const ready = await finder.waitForIndexReady(SCAN_TIMEOUT_MS);
+        return ready.ok && ready.value;
       } catch {
         // Refresh must never surface a search-engine hiccup.
+        return false;
       }
     },
     destroy() {

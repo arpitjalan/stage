@@ -438,6 +438,35 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("b.txt:6");
   });
 
+  test("live typing debounces to the FINAL query: a burst narrows the hits", async () => {
+    // searchGrep is a synchronous FFI call; it now runs from a debounced effect
+    // (never during render). This pins the LEADING-EDGE contract: each settled
+    // query re-derives, and a stale query's hits never linger. It does NOT
+    // drive the trailing branch — the harness types synchronously (one batched
+    // effect run per type()), so a burst-timing regression needs manual
+    // verification or a paced-input harness.
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("alpha.txt", "zebraToken here\n");
+    repo.write("bravo.txt", "zebraTokenTail here\n");
+    repo.git("add -A");
+    repo.git('commit -qm "two tokens"');
+    harness = await launchApp(repo);
+    await harness.waitForText("two tokens");
+
+    await harness.press("F", { shift: true });
+    await harness.waitForText("Search");
+    // The shared prefix matches BOTH files (plain substring).
+    await harness.type("zebraToken");
+    await harness.waitForText("alpha.txt:1");
+    await harness.waitForText("bravo.txt:1");
+    // Extend the SAME query live — the longer needle matches only bravo. The
+    // debounced effect re-derives against the final query and alpha falls away.
+    await harness.type("Tail");
+    await harness.waitForText("bravo.txt:1");
+    await harness.waitForGone("alpha.txt:1");
+  });
+
   test("zero hits honest; degrade names the engine; esc backs out", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);

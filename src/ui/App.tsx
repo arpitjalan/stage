@@ -16,7 +16,7 @@ const subscribeNothing = () => () => {};
 import { loadTags } from "../core/tags";
 import { loadRemotes } from "../core/remotes";
 import { loadCommits } from "../core/commits";
-import { GitError, runGit } from "../core/gitRunner";
+import { GitError, isGitAbortError, runGit } from "../core/gitRunner";
 import {
   abortOperation,
   canContinueOperation,
@@ -92,7 +92,10 @@ import { Sidebar } from "./components/Sidebar";
 import type { ActiveModal, ControllerContext } from "./controllers/context";
 import {
   buildMainContent,
+  cacheMainContent,
   diffTerminalsForPanel,
+  mainContentCacheKey,
+  readMainContentCache,
   type MainContent,
 } from "./controllers/mainContent";
 import { useDiffingMode } from "./controllers/useDiffingMode";
@@ -606,14 +609,13 @@ export function App({
     );
   }, [repo.root, repo.gitDir, repo.commonDir, bumpRefresh, onIgnoredPaths]);
   // The search engine's freshness rides the SAME debounced signal as the data
-  // loaders (fff's own watcher stays off — the one-watcher rule): reindex is
-  // a no-op until a search feature has lazily created the client. The ignored
-  // channel needs no hook — fff's walker excludes gitignored paths, matching
-  // the search features' scope. Cleanup tears the client down on repo switch (the
-  // Session remount) so a stale index never answers for the next repo.
-  useEffect(() => {
-    activeSearchClient(repo.root)?.reindex();
-  }, [repo.root, refreshToken]);
+  // loaders (fff's own watcher stays off — the one-watcher rule): reindex is a
+  // no-op until a search feature has lazily created the client. useSearchController
+  // owns that reindex (keyed on refreshToken) so it can re-derive active hits
+  // once the rescan lands. The ignored channel needs no hook — fff's walker
+  // excludes gitignored paths, matching the search features' scope. Cleanup
+  // tears the client down on repo switch (the Session remount) so a stale index
+  // never answers for the next repo.
   useEffect(() => {
     return () => destroySearchClients(repo.root);
   }, [repo.root]);
@@ -669,6 +671,7 @@ export function App({
     filesQuery: panelFilters.files,
     filterEditing,
     explorerLensActive: explorerRev !== null,
+    refreshToken,
   });
 
   // Files-panel tree view: which dirs are folded (session state, like
@@ -1309,6 +1312,13 @@ export function App({
   // ── main pane content ───────────────────────────────────────────────────────
 
   const contentRequestRef = useRef(0);
+  // Leading-edge debounce state: when the last BUILD is older than the quiet
+  // window, a fresh selection builds immediately (a deliberate keypress must
+  // never feel delayed); inside a scroll burst, only the last selection builds.
+  const lastBuildAtRef = useRef(0);
+  const buildAbortRef = useRef<AbortController | null>(null);
+  const CONTENT_LEADING_QUIET_MS = 100;
+  const CONTENT_TRAILING_MS = 50;
   useEffect(() => {
     const requestId = (contentRequestRef.current += 1);
     // While the staging editor covers the main pane, rebuilding its content is
@@ -1319,45 +1329,104 @@ export function App({
     if (staging.staging || filterEditing !== null) {
       return;
     }
-    void (async () => {
-      try {
-        const content = await buildMainContent(repo.root, contentSource, {
-          files,
-          statusLoaded: status !== null,
-          diffContext,
-          selectedFile,
-          filesViewMode,
-          selectedDir: selectedDir && { path: selectedDir.path, entries: selectedDir.items },
-          selectedExplorerFile,
-          selectedSearchHit,
-          searchQuery: panelFilters.search.trim(),
-          selectedExplorerDir: selectedExplorerDir && {
-            path: selectedExplorerDir.path,
-            entries: selectedExplorerDir.items,
-          },
-          explorerViewMode,
-          explorerRev: explorerRev ?? undefined,
-          selectedBranch,
-          selectedRemoteRow,
-          selectedTag,
-          selectedWorktree,
-          selectedCommit,
-          selectedStash,
-          diffing: diffCtl.diffing ?? undefined,
-        });
-        if (contentRequestRef.current === requestId) {
-          setMainContent(content);
+    const inputs = {
+      files,
+      statusLoaded: status !== null,
+      diffContext,
+      selectedFile,
+      filesViewMode,
+      selectedDir: selectedDir && { path: selectedDir.path, entries: selectedDir.items },
+      selectedExplorerFile,
+      selectedSearchHit,
+      searchQuery: panelFilters.search.trim(),
+      selectedExplorerDir: selectedExplorerDir && {
+        path: selectedExplorerDir.path,
+        entries: selectedExplorerDir.items,
+      },
+      explorerViewMode,
+      explorerRev: explorerRev ?? undefined,
+      selectedBranch,
+      selectedRemoteRow,
+      selectedTag,
+      selectedWorktree,
+      selectedCommit,
+      selectedStash,
+      diffing: diffCtl.diffing ?? undefined,
+    };
+    // The cache key folds in refreshToken for every view except immutable commit
+    // patches (see mainContentCacheKey) — so any save/mutation invalidates and a
+    // re-edited-but-same-status file can never serve a stale diff.
+    // repo.root is part of freshness: the cache is module-global and SURVIVES
+    // the Session remount that a worktree switch performs — two worktrees'
+    // identically-named dirty files must never collide on a key (the commit
+    // fast path skips freshness safely: patches are content-addressed).
+    const cacheKey = mainContentCacheKey(
+      contentSource,
+      inputs,
+      `${repo.root}#${refreshToken}.${explorerVersion}`,
+    );
+    const cached = readMainContentCache(cacheKey);
+    if (cached) {
+      // A cache hit is free (no spawn): serve it instantly, never debounced —
+      // scrolling back to a visited row must feel immediate.
+      setMainContent(cached);
+      return;
+    }
+
+    const startBuild = () => {
+      lastBuildAtRef.current = Date.now();
+      const controller = new AbortController();
+      buildAbortRef.current = controller;
+      void (async () => {
+        try {
+          const content = await buildMainContent(
+            repo.root,
+            contentSource,
+            inputs,
+            controller.signal,
+          );
+          if (contentRequestRef.current === requestId) {
+            cacheMainContent(cacheKey, content);
+            setMainContent(content);
+          }
+        } catch (error) {
+          // A superseded/cleanup abort rejects quietly — the staleness guard
+          // already blocks its setState, this drops the notice too.
+          if (isGitAbortError(error)) {
+            return;
+          }
+          if (contentRequestRef.current === requestId) {
+            setMainContent({
+              kind: "empty",
+              title: "Error",
+              message: error instanceof Error ? error.message.split("\n")[0]! : String(error),
+            });
+          }
+        } finally {
+          if (buildAbortRef.current === controller) {
+            buildAbortRef.current = null;
+          }
         }
-      } catch (error) {
-        if (contentRequestRef.current === requestId) {
-          setMainContent({
-            kind: "empty",
-            title: "Error",
-            message: error instanceof Error ? error.message.split("\n")[0]! : String(error),
-          });
-        }
+      })();
+    };
+
+    // Leading edge when quiet, trailing debounce mid-burst.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    if (Date.now() - lastBuildAtRef.current >= CONTENT_LEADING_QUIET_MS) {
+      startBuild();
+    } else {
+      timer = setTimeout(startBuild, CONTENT_TRAILING_MS);
+    }
+
+    return () => {
+      // Superseded selection or unmount: cancel a pending trailing build and
+      // kill the in-flight one's git spawns (feature B; belt with the guard).
+      if (timer) {
+        clearTimeout(timer);
       }
-    })();
+      buildAbortRef.current?.abort();
+      buildAbortRef.current = null;
+    };
   }, [
     contentSource,
     repo.root,
