@@ -1,5 +1,7 @@
+import { useRenderer } from "@opentui/react";
 import type { ReactNode } from "react";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
+import { selectionDragged } from "../lib/mouseDrag";
 import {
   SETTINGS_TABS,
   filterKeysRows,
@@ -44,6 +46,7 @@ function TabBar({
   onSelectTab: (tab: SettingsTab) => void;
   onEditConfig: () => void;
 }) {
+  const renderer = useRenderer();
   return (
     <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
       {SETTINGS_TABS.map((tab) => (
@@ -52,6 +55,10 @@ function TabBar({
           style={{ height: 1, marginRight: 1 }}
           onMouseUp={(event) => {
             event.stopPropagation();
+            // Drag-ends are not clicks (selection-copy releases land here).
+            if (event.isDragging && selectionDragged(renderer)) {
+              return;
+            }
             onSelectTab(tab);
           }}
         >
@@ -66,6 +73,9 @@ function TabBar({
         style={{ height: 1 }}
         onMouseUp={(event) => {
           event.stopPropagation();
+          if (event.isDragging && selectionDragged(renderer)) {
+            return;
+          }
           onEditConfig();
         }}
       >
@@ -151,6 +161,7 @@ export function SettingsModal({
   onScroll: (delta: 1 | -1) => void;
   onEditConfig: () => void;
 }) {
+  const renderer = useRenderer();
   const textWidth = modalTextWidth(WIDTH, terminalWidth);
   const listHeight = tabListHeight(terminalHeight);
 
@@ -165,6 +176,9 @@ export function SettingsModal({
       }}
       onMouseUp={(event) => {
         event.stopPropagation();
+        if (event.isDragging && selectionDragged(renderer)) {
+          return;
+        }
         onRowClick(index);
       }}
     >

@@ -117,6 +117,7 @@ import { useRebasePlanController } from "./controllers/useRebasePlanController";
 import { useSearchController } from "./controllers/useSearchController";
 import { useResolveController } from "./controllers/useResolveController";
 import { useMainSelect } from "./controllers/useMainSelect";
+import { useSelectionCopy } from "./controllers/useSelectionCopy";
 import { useStagingController } from "./controllers/useStagingController";
 import {
   fileWithinHighlightBudget,
@@ -1248,6 +1249,12 @@ export function App({
     diffTheme: () =>
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
   });
+
+  // Mouse drag-select → clipboard: one listener on the renderer's native
+  // selection (finishSelection fires per drag-end). Mouse-only — no binding
+  // rows, no context, and it works over every view (selection is read-only).
+  // refreshToken clears a kept highlight when data refreshes under it.
+  useSelectionCopy(renderer, showNotice, refreshToken);
 
   // Select mode: the read view's line cursor + yank (v in a file view).
   // Reuses staging's deps shape; scroll state comes from the same scrollbox

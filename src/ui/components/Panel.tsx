@@ -1,8 +1,10 @@
 import type { ScrollBoxRenderable } from "@opentui/core";
+import { useRenderer } from "@opentui/react";
 import { memo, useRef, type ReactNode, type RefObject } from "react";
 import { clampIndex } from "../../lib/list";
 import { fitText, padText } from "../../lib/text";
 import { resolveListWindows } from "../lib/listWindow";
+import { selectionDragged } from "../lib/mouseDrag";
 import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
 import { useScrollViewport } from "../lib/scrollViewport";
 import type { StageTheme } from "../theme";
@@ -287,6 +289,7 @@ function ListRowComponent<T>({
   renderItem: (item: T, selected: boolean, index: number) => ReactNode;
   onSelect: (index: number) => void;
 }) {
+  const renderer = useRenderer();
   return (
     <box
       style={{
@@ -297,7 +300,16 @@ function ListRowComponent<T>({
         // brighter marker cell, so the cursor stays findable inside the span.
         backgroundColor: selected || inRange ? theme.panelAlt : theme.panel,
       }}
-      onMouseUp={() => onSelect(index)}
+      // A drag-END is not a click: releasing a text selection over a row
+      // must not retarget the panel (the selection-copy feature makes
+      // drags routine). isDragging alone is true for plain clicks on
+      // selectable text — see mouseDrag.ts.
+      onMouseUp={(event) => {
+        if (event.isDragging && selectionDragged(renderer)) {
+          return;
+        }
+        onSelect(index);
+      }}
     >
       <box
         style={{

@@ -132,7 +132,11 @@ Three layers; the boundary rules matter more than the file list:
   (only `conflict` precedes it while an operation is paused); mouse handlers
   honor this via `modeOpenRef`. A focused `/` filter input isolates the
   chain to the `filter` context the same way (printable keys belong to the
-  input), and all panel actions operate on the NARROWED lists. Shifted letters are `{ char, shift: true }`;
+  input), and all panel actions operate on the NARROWED lists. Action-bearing
+  `onMouseUp` handlers must gate on `event.isDragging &&
+  selectionDragged(renderer)` (ui/lib/mouseDrag.ts) — drag-select-copy makes
+  drag-ends land on rows/backdrops routinely, and the isDragging flag alone
+  is true for plain clicks on selectable text. Shifted letters are `{ char, shift: true }`;
   matchKeySpec keeps them distinct from their plain twins. Modal-local keys
   (confirm y/n, help close) stay fixed matchers by design.
 - **Set `language` on every `HunkDiffFile`** (`patchToDiffFiles` does); the

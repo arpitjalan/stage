@@ -1,7 +1,9 @@
 import type { KeyEvent, TextareaRenderable } from "@opentui/core";
+import { useRenderer } from "@opentui/react";
 import { useRef, useState, type ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
 import { isEscapeKey } from "../keys";
+import { selectionDragged } from "../lib/mouseDrag";
 import type { StageTheme } from "../theme";
 
 function modalGeometry(
@@ -53,6 +55,7 @@ export function ModalFrame({
   width: number;
   onDismiss: () => void;
 }) {
+  const renderer = useRenderer();
   const geometry = modalGeometry(terminalWidth, terminalHeight, width, height);
 
   return (
@@ -66,7 +69,15 @@ export function ModalFrame({
           height: terminalHeight,
           zIndex: 55,
         }}
-        onMouseUp={onDismiss}
+        // Click-to-dismiss only: releasing a text-selection drag over the
+        // backdrop must not close the modal (isDragging alone is true for
+        // plain clicks on selectable text — see mouseDrag.ts).
+        onMouseUp={(event) => {
+          if (event.isDragging && selectionDragged(renderer)) {
+            return;
+          }
+          onDismiss();
+        }}
       />
       <box
         style={{
@@ -153,6 +164,7 @@ export function MenuModal({
   title: string;
   onPick: (index: number) => void;
 }) {
+  const renderer = useRenderer();
   const textWidth = modalTextWidth(56, terminalWidth);
 
   return (
@@ -184,6 +196,9 @@ export function MenuModal({
             }}
             onMouseUp={(event) => {
               event.stopPropagation();
+              if (event.isDragging && selectionDragged(renderer)) {
+                return;
+              }
               onPick(index);
             }}
           >
