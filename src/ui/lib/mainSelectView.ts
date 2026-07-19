@@ -8,6 +8,7 @@
 
 import {
   measureDiffSectionGeometry,
+  measureReviewStreamGeometry,
   renderCodeOnlyPlannedRowText,
   stackRowCodeOffsetAt,
   toInternalDiffFile,
@@ -15,6 +16,7 @@ import {
   type DiffSectionGeometry,
   type HunkDiffFile,
 } from "../../hunkdiff/opentui";
+import { wrapText } from "../../lib/text";
 
 /** The file-view presentation select mode operates over (mainContent.fileView). */
 export type SelectFileViewStyle = "hints" | "inplace";
@@ -488,4 +490,359 @@ export function selectRangeText(
     lines.push(renderCodeOnlyPlannedRowText(planned, options)[0] ?? "");
   }
   return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+}
+
+// ── diff-view mouse copies: the whole-content row map ───────────────────────
+//
+// File views resolve through selectTargetOf/paintedSelectionText above (one
+// file, plain code). Every OTHER stack-layout main content — files/status
+// diffs, commit views, stash/branch diffs — resolves through this map: the
+// same banner/note/label/meta/stream arithmetic MainPane renders with,
+// re-derived here so a selection's screen rows locate (file, row) across
+// sections. The copy is PATCH-STYLE (Niko's call: signs stay, line numbers
+// go): stack rows as `+code`/`-code`/` code`, hunk-header rows as their
+// `@@ …` text, file headers crossed by the drag as the file's path.
+// SPLIT layout returns null (painted fallback): a split selection must
+// first answer which SIDE it copies — deferred, recorded in TODO.md.
+
+/** The commit view's wrapped body lines — MainPane renders with THIS SAME
+ *  function (imported there), so the meta-box height the map skips can
+ *  never disagree with the rendered rows. */
+export function commitBodyLines(body: string, wrap: boolean, contentWidth: number): string[] {
+  return body
+    .split("\n")
+    .flatMap((line) =>
+      wrap ? wrapText(line, Math.max(1, contentWidth - 2), { words: true }) : [line],
+    );
+}
+
+/** Structural content shape for the mouse-copy map (MainContent satisfies). */
+export interface CopyableMainContent extends SelectableContent {
+  files?: HunkDiffFile[];
+  details?: { body: string };
+}
+
+interface MappedChromeRow {
+  row: number;
+  text: string;
+}
+
+interface MappedFile {
+  file: HunkDiffFile;
+  geometry: DiffSectionGeometry;
+  /** Absolute content row where this file's BODY starts. */
+  bodyTop: number;
+  bodyHeight: number;
+}
+
+interface ContentCopyMap {
+  files: MappedFile[];
+  /** Section labels + file headers, by absolute content row. */
+  chrome: MappedChromeRow[];
+  /** First/last absolute rows the map can interpret (headers included). */
+  top: number;
+  bottom: number;
+}
+
+/** Build the absolute row map for stack-layout diff/commit content. */
+function contentCopyMap(
+  content: CopyableMainContent,
+  contentWidth: number,
+  wrap: boolean,
+  theme: AppTheme,
+): ContentCopyMap | null {
+  const sections =
+    content.kind === "commit"
+      ? [{ label: undefined as string | undefined, files: content.files ?? [] }]
+      : (content.sections ?? []);
+  const options = {
+    layout: "stack" as const,
+    width: contentWidth,
+    theme,
+    wrapLines: wrap,
+    showFileHeaders: true,
+    showFileSeparators: true,
+    showLineNumbers: true,
+    showHunkHeaders: true,
+  };
+  let cursor = content.truncation !== undefined ? 1 : 0;
+  if (content.note !== undefined) {
+    cursor += 1;
+  }
+  if (content.kind === "commit") {
+    // Meta box: 3 header lines + 1 blank + body lines + bottom padding —
+    // MainPane's own streamOffsets formula, sharing commitBodyLines.
+    cursor += 4 + commitBodyLines(content.details?.body ?? "", wrap, contentWidth).length + 1;
+  }
+  const files: MappedFile[] = [];
+  const chrome: MappedChromeRow[] = [];
+  for (const section of sections) {
+    if (section.label) {
+      chrome.push({ row: cursor, text: section.label.toUpperCase() });
+      cursor += 1;
+    }
+    const stream = measureReviewStreamGeometry(section.files, options);
+    stream.sections.forEach((placed, index) => {
+      const file = section.files[index];
+      if (!file) {
+        return;
+      }
+      // [separator?][header][body]: the header row is the body's neighbor.
+      chrome.push({ row: cursor + placed.bodyTop - 1, text: file.path ?? file.id });
+      files.push({
+        file,
+        geometry: measureDiffSectionGeometry(
+          toInternalDiffFile(file),
+          "stack",
+          true,
+          theme,
+          contentWidth,
+          true,
+          wrap,
+        ),
+        bodyTop: cursor + placed.bodyTop,
+        bodyHeight: placed.bodyHeight,
+      });
+    });
+    cursor += stream.totalHeight;
+  }
+  const first = files[0];
+  const last = files[files.length - 1];
+  if (!first || !last) {
+    return null;
+  }
+  return {
+    files,
+    chrome,
+    // The first interpretable row: a leading section label when present,
+    // else the first file's header (review-caught: a drag anchored on the
+    // first label fell back to painted).
+    top: Math.min(first.bodyTop - 1, chrome[0]?.row ?? Number.MAX_SAFE_INTEGER),
+    bottom: last.bodyTop + last.bodyHeight - 1,
+  };
+}
+
+/** One patch-style line for a planned row (sign + code, `@@ …`, collapsed). */
+function patchStyleRowText(
+  geometry: DiffSectionGeometry,
+  index: number,
+  contentWidth: number,
+  theme: AppTheme,
+): string | null {
+  const planned = geometry.plannedRows[index];
+  const bounds = geometry.rowBounds[index];
+  if (!planned || !bounds || bounds.height <= 0) {
+    return null;
+  }
+  const row = planned.row;
+  if (row.type === "hunk-header") {
+    return row.text.trimEnd(); // the parsed header keeps its newline
+  }
+  if (row.type === "collapsed") {
+    return `··· ${row.text.trimEnd()} ···`;
+  }
+  if (row.type !== "stack-line") {
+    return null;
+  }
+  const code =
+    renderCodeOnlyPlannedRowText(planned, {
+      width: contentWidth,
+      lineNumberDigits: geometry.lineNumberDigits,
+      showLineNumbers: true,
+      showHunkHeaders: true,
+      wrapLines: false,
+      codeHorizontalOffset: 0,
+      theme,
+    })[0] ?? "";
+  const sign = row.cell.sign === "+" || row.cell.sign === "-" ? row.cell.sign : " ";
+  return `${sign}${code}`;
+}
+
+/**
+ * The patch-style text for a finished selection over stack-layout diff or
+ * commit content. Endpoint semantics mirror paintedSelectionText (ownership
+ * is the caller's; clamps, boundary-complete y-clamps, zero-width silence,
+ * content-tracked anchors) generalized across the content map. An anchor
+ * ABOVE the first file (commit meta text, banners) returns null — that text
+ * is gutter-free already, so the painted fallback is exact there.
+ */
+export function diffSelectionText(
+  content: CopyableMainContent,
+  pane: PaneSelectionViewport,
+  anchor: SelectionEndpoint,
+  focus: SelectionEndpoint,
+  contentWidth: number,
+  wrap: boolean,
+  theme: AppTheme,
+): string | null {
+  if (anchor.x === focus.x && anchor.y === focus.y) {
+    return "";
+  }
+  const map = contentCopyMap(content, contentWidth, wrap, theme);
+  if (!map) {
+    return null;
+  }
+  const toContentRow = (point: SelectionEndpoint) => point.y - pane.y + pane.scrollTop;
+  const clampX = (x: number) => Math.max(pane.x, Math.min(x, pane.x + pane.width));
+  const yClamped = focus.y < pane.y || focus.y >= pane.y + pane.height;
+  const clampedFocus = {
+    x: clampX(focus.x),
+    y: Math.max(pane.y, Math.min(focus.y, pane.y + pane.height - 1)),
+  };
+  const anchorRow = toContentRow(anchor);
+  if (anchorRow < map.top) {
+    return null; // meta/banner region: painted is already clean there
+  }
+  const focusRowRaw = toContentRow(clampedFocus);
+  const focusBeyond = yClamped || focusRowRaw > map.bottom;
+  const focusRow = Math.max(map.top, Math.min(focusRowRaw, map.bottom));
+  const anchorClamped = Math.min(anchorRow, map.bottom);
+
+  const points = [
+    { row: anchorClamped, x: clampX(anchor.x), isFocus: false },
+    { row: focusRow, x: clampedFocus.x, isFocus: true },
+  ].sort((a, b) => a.row - b.row || a.x - b.x) as [
+    { row: number; x: number; isFocus: boolean },
+    { row: number; x: number; isFocus: boolean },
+  ];
+  const [top, bottom] = points;
+  // Trims key on POSITION, not anchor/focus identity (review-caught: the
+  // identity version copied whole endpoint rows on upward drags and never
+  // trailing-trimmed same-row drags). isFocus only decides the
+  // boundary-complete exceptions: a y-clamped focus carries no meaningful
+  // column, so its row goes boundary-complete on whichever end it sorted to.
+  const topComplete = top.isFocus && focusBeyond;
+  const bottomComplete = bottom.isFocus && focusBeyond;
+
+  const offsetOptionsFor = (geometry: DiffSectionGeometry) => ({
+    width: contentWidth,
+    lineNumberDigits: geometry.lineNumberDigits,
+    showLineNumbers: true,
+    showHunkHeaders: true,
+    wrapLines: wrap,
+    codeHorizontalOffset: 0,
+    theme,
+  });
+
+  const lines: string[] = [];
+  const emitChromeBetween = (fromRow: number, toRow: number) => {
+    for (const item of map.chrome) {
+      if (item.row >= fromRow && item.row <= toRow) {
+        lines.push(item.text);
+      }
+    }
+  };
+  let emittedThrough = top.row - 1;
+  for (const mapped of map.files) {
+    const bodyEnd = mapped.bodyTop + mapped.bodyHeight - 1;
+    if (bodyEnd < top.row || mapped.bodyTop > bottom.row) {
+      continue;
+    }
+    // Chrome (labels/headers) between the last emitted row and this body.
+    emitChromeBetween(
+      Math.max(top.row, emittedThrough + 1),
+      Math.min(bottom.row, mapped.bodyTop - 1),
+    );
+    // Advance even when this file contributes no rows (0-hunk files:
+    // renames/binaries have an empty row plan) — a stale watermark
+    // re-emitted their header before the NEXT file (review-caught).
+    emittedThrough = Math.min(bottom.row, bodyEnd);
+
+    const geometry = mapped.geometry;
+    const localTop = Math.max(0, top.row - mapped.bodyTop);
+    const localBottom = Math.min(mapped.bodyHeight - 1, bottom.row - mapped.bodyTop);
+    const fromAt =
+      rowAtBodyOffset(geometry, localTop) ??
+      (() => {
+        const snapped = selectableRowAtOffset(geometry, localTop);
+        return snapped === -1 ? null : { index: snapped, subRow: 0 };
+      })();
+    const toResolved = rowAtBodyOffset(geometry, localBottom);
+    const toAt = toResolved ?? { index: lastSelectableRow(geometry), subRow: 0 };
+    if (!fromAt || toAt.index === -1) {
+      continue;
+    }
+    const hasTopPoint = top.row >= mapped.bodyTop && top.row <= bodyEnd;
+    const hasBottomPoint = bottom.row >= mapped.bodyTop && bottom.row <= bodyEnd;
+    const codeOffsetAt = (index: number, subRow: number, x: number): number | null => {
+      const planned = geometry.plannedRows[index];
+      return planned
+        ? stackRowCodeOffsetAt(planned, offsetOptionsFor(geometry), subRow, x - pane.x)
+        : null;
+    };
+    for (let index = fromAt.index; index <= toAt.index; index += 1) {
+      const full = patchStyleRowText(geometry, index, contentWidth, theme);
+      if (full === null) {
+        continue;
+      }
+      const isTopRow = index === fromAt.index && hasTopPoint && !topComplete;
+      const isBottomRow =
+        index === toAt.index && hasBottomPoint && !bottomComplete && toResolved !== null;
+      const startOffset = isTopRow ? codeOffsetAt(index, fromAt.subRow, top.x) : null;
+      const endOffset = isBottomRow ? codeOffsetAt(index, toAt.subRow, bottom.x) : null;
+      if (isTopRow && isBottomRow && startOffset !== null && endOffset !== null) {
+        // Same row: [press, release) — mid-code starts drop the sign cell.
+        const text =
+          startOffset > 0
+            ? full.slice(1 + startOffset, Math.max(1 + startOffset, 1 + endOffset))
+            : full.slice(0, Math.max(0, 1 + endOffset));
+        lines.push(text);
+        continue;
+      }
+      if (isTopRow && startOffset !== null && startOffset > 0) {
+        // Top row: mid-code presses slice the code (no sign — the sign cell
+        // was not part of the painted selection); gutter presses keep the
+        // full patch-style row.
+        lines.push(full.slice(1 + startOffset));
+        continue;
+      }
+      if (isBottomRow && !isTopRow && endOffset !== null) {
+        // Bottom row: start → release column (exclusive), sign included
+        // (the row is selected from its start).
+        lines.push(full.slice(0, Math.max(0, 1 + endOffset)));
+        continue;
+      }
+      lines.push(full);
+    }
+  }
+  // Trailing chrome (a drag ending on a header/label row).
+  emitChromeBetween(Math.max(top.row, emittedThrough + 1), bottom.row);
+  return lines.join("\n");
+}
+
+/**
+ * The single mouse-copy entry point: file views resolve plain-code through
+ * paintedSelectionText; other stack-layout content resolves patch-style
+ * through the content map; split layout returns null (painted fallback).
+ */
+export function mainSelectionCopyText(
+  content: CopyableMainContent,
+  diffLayout: "split" | "stack",
+  pane: PaneSelectionViewport,
+  anchor: SelectionEndpoint,
+  focus: SelectionEndpoint,
+  contentWidth: number,
+  wrap: boolean,
+  theme: AppTheme,
+): string | null {
+  const target = selectTargetOf(content);
+  if (target) {
+    return paintedSelectionText(
+      selectGeometry(target.file, theme, contentWidth, wrap, target.fileViewStyle),
+      target,
+      pane,
+      anchor,
+      focus,
+      contentWidth,
+      wrap,
+      theme,
+    );
+  }
+  if (content.kind !== "diff" && content.kind !== "commit") {
+    return null;
+  }
+  if (diffLayout !== "stack") {
+    return null; // split: which SIDE a selection copies is undecided (TODO)
+  }
+  return diffSelectionText(content, pane, anchor, focus, contentWidth, wrap, theme);
 }

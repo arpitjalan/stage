@@ -7,9 +7,11 @@
  */
 
 import { afterEach, expect, test } from "bun:test";
-import { newDiffViewBudget, fileContentToDiffFiles } from "../src/core/diffs";
+import { newDiffViewBudget, fileContentToDiffFiles, patchToDiffFiles } from "../src/core/diffs";
 import { resolveTheme } from "../src/hunkdiff/opentui";
 import {
+  diffSelectionText,
+  mainSelectionCopyText,
   paintedSelectionText,
   selectGeometry,
   type SelectTarget,
@@ -305,4 +307,225 @@ test("releasing a drag over the modal backdrop keeps the modal open", async () =
   // …and a real click on the backdrop still dismisses.
   await harness.click(2, 2);
   await harness.waitForGone("keyboard reference");
+});
+
+// ── unit: diff views copy patch-style (signs kept, line numbers gone) ──
+
+function diffPatch(path: string) {
+  return (
+    `diff --git a/${path} b/${path}\n` +
+    `--- a/${path}\n` +
+    `+++ b/${path}\n` +
+    `@@ -1,2 +1,2 @@\n` +
+    ` context1\n` +
+    `-removed line\n` +
+    `+added line\n`
+  );
+}
+/** Diff gutter: rail(1) + digits(1)*2+5 = code starts at x 8. */
+const DIFF_CODE_X = 8;
+const DIFF_PANE = { x: 0, y: 0, width: CLEAN_WIDTH, height: 40, scrollTop: 0 };
+
+test("diff copy: signs stay, numbers go; release column honored", () => {
+  const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
+  const content = { kind: "diff", sections: [{ files: [file] }] };
+  // header row 0; body rows 1..4 (@@, ctx, del, add).
+  const text = diffSelectionText(
+    content,
+    DIFF_PANE,
+    { x: DIFF_CODE_X, y: 2 },
+    { x: DIFF_CODE_X + 3, y: 4 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  expect(text).toBe(" context1\n-removed line\n+add");
+});
+
+test("diff copy: a drag from the hunk header includes the @@ line", () => {
+  const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
+  const content = { kind: "diff", sections: [{ files: [file] }] };
+  const text = diffSelectionText(
+    content,
+    DIFF_PANE,
+    { x: DIFF_CODE_X, y: 1 },
+    { x: DIFF_CODE_X + 500, y: 2 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  expect(text).toBe("@@ -1,2 +1,2 @@\n context1");
+});
+
+test("diff copy: cross-file drags include the crossed file header", () => {
+  const f1 = patchToDiffFiles(diffPatch("a.ts"), "t1", null)[0]!;
+  const f2 = patchToDiffFiles(diffPatch("b.ts"), "t2", null)[0]!;
+  const content = { kind: "diff", sections: [{ files: [f1, f2] }] };
+  // f1 header 0, body 1..4; separator 5; f2 header 6, body 7..10.
+  const text = diffSelectionText(
+    content,
+    DIFF_PANE,
+    { x: DIFF_CODE_X, y: 4 },
+    { x: DIFF_CODE_X + 500, y: 8 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  expect(text).toBe("+added line\nb.ts\n@@ -1,2 +1,2 @@\n context1");
+});
+
+test("diff copy: section labels crossed by the drag are included", () => {
+  const f1 = patchToDiffFiles(diffPatch("a.ts"), "t1", null)[0]!;
+  const f2 = patchToDiffFiles(diffPatch("b.ts"), "t2", null)[0]!;
+  const content = {
+    kind: "diff",
+    sections: [
+      { label: "Unstaged", files: [f1] },
+      { label: "Staged", files: [f2] },
+    ],
+  };
+  // label 0, f1 header 1, body 2..5, label 6, f2 header 7, body 8..11.
+  const text = diffSelectionText(
+    content,
+    DIFF_PANE,
+    { x: DIFF_CODE_X, y: 5 },
+    { x: DIFF_CODE_X + 500, y: 9 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  expect(text).toBe("+added line\nSTAGED\nb.ts\n@@ -1,2 +1,2 @@\n context1");
+});
+
+test("diff copy: commit views offset past the meta box; meta drags stay painted", () => {
+  const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
+  const content = {
+    kind: "commit",
+    details: { body: "msg line" },
+    files: [file],
+  };
+  // Meta: 4 + 1 body line + 1 = rows 0..5; header 6; body 7..10.
+  const text = diffSelectionText(
+    content,
+    DIFF_PANE,
+    { x: DIFF_CODE_X, y: 8 },
+    { x: DIFF_CODE_X + 500, y: 9 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  expect(text).toBe(" context1\n-removed line");
+  // A drag anchored in the meta text is not the map's to interpret.
+  expect(
+    diffSelectionText(
+      content,
+      DIFF_PANE,
+      { x: DIFF_CODE_X, y: 2 },
+      { x: DIFF_CODE_X, y: 3 },
+      CLEAN_WIDTH,
+      false,
+      CLEAN_THEME,
+    ),
+  ).toBeNull();
+});
+
+test("diff copy: split layout falls back to painted; file views ignore diffLayout", () => {
+  const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
+  const content = { kind: "diff", sections: [{ files: [file] }] };
+  expect(
+    mainSelectionCopyText(
+      content,
+      "split",
+      DIFF_PANE,
+      { x: DIFF_CODE_X, y: 2 },
+      { x: DIFF_CODE_X, y: 3 },
+      CLEAN_WIDTH,
+      false,
+      CLEAN_THEME,
+    ),
+  ).toBeNull();
+  // A file view forces stack rendering, so split diffLayout is irrelevant.
+  const fv = fileContentToDiffFiles("t.ts", "alpha\nomega\n", newDiffViewBudget())[0]!;
+  const fvContent = { kind: "diff", fileView: "hints" as const, sections: [{ files: [fv] }] };
+  expect(
+    mainSelectionCopyText(
+      fvContent,
+      "split",
+      { x: 0, y: 0, width: CLEAN_WIDTH, height: 40, scrollTop: 0 },
+      { x: CODE_X, y: 0 },
+      { x: CODE_X + 500, y: 0 },
+      CLEAN_WIDTH,
+      false,
+      CLEAN_THEME,
+    ),
+  ).toBe("alpha");
+});
+
+test("diff copy: same-row drags are [press, release) in both directions", () => {
+  const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
+  const content = { kind: "diff", sections: [{ files: [file] }] };
+  const run = (a: { x: number; y: number }, f: { x: number; y: number }) =>
+    diffSelectionText(content, DIFF_PANE, a, f, CLEAN_WIDTH, false, CLEAN_THEME);
+  // " context1" — code cols [2,5) → "nte", sign dropped (mid-code start).
+  expect(run({ x: DIFF_CODE_X + 2, y: 2 }, { x: DIFF_CODE_X + 5, y: 2 })).toBe("nte");
+  // Leftward drag normalizes to the same range (review-caught: it copied
+  // the whole row).
+  expect(run({ x: DIFF_CODE_X + 5, y: 2 }, { x: DIFF_CODE_X + 2, y: 2 })).toBe("nte");
+});
+
+test("diff copy: upward multi-row drags trim both endpoint rows", () => {
+  const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
+  const content = { kind: "diff", sections: [{ files: [file] }] };
+  // Press mid-"+added line" (row 4, col 5), release mid-" context1"
+  // (row 2, col 2): top trims from its column, bottom trims to its column
+  // (review-caught: the identity-keyed version copied both rows whole).
+  const text = diffSelectionText(
+    content,
+    DIFF_PANE,
+    { x: DIFF_CODE_X + 5, y: 4 },
+    { x: DIFF_CODE_X + 2, y: 2 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  expect(text).toBe("ntext1\n-removed line\n+added");
+});
+
+test("diff copy: a 0-hunk file (rename) in the span emits its header once", () => {
+  const f1 = patchToDiffFiles(diffPatch("a.ts"), "t1", null)[0]!;
+  const rename = patchToDiffFiles(
+    "diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n",
+    "t2",
+    null,
+  )[0]!;
+  const f3 = patchToDiffFiles(diffPatch("c.ts"), "t3", null)[0]!;
+  const content = { kind: "diff", sections: [{ files: [f1, rename, f3] }] };
+  const text = diffSelectionText(
+    content,
+    DIFF_PANE,
+    { x: DIFF_CODE_X, y: 1 },
+    { x: DIFF_CODE_X + 500, y: 30 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  const headerCount = (text ?? "").split("\n").filter((l) => l.includes("new.ts")).length;
+  expect(headerCount).toBe(1); // review-caught: the stale watermark doubled it
+  expect(text).toContain("c.ts");
+});
+
+test("diff copy: a drag anchored on the first section label is interpretable", () => {
+  const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
+  const content = { kind: "diff", sections: [{ label: "Unstaged", files: [file] }] };
+  // label 0, header 1, body 2..5.
+  const text = diffSelectionText(
+    content,
+    DIFF_PANE,
+    { x: DIFF_CODE_X, y: 0 },
+    { x: DIFF_CODE_X + 500, y: 2 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  expect(text).toBe("UNSTAGED\na.ts\n@@ -1,2 +1,2 @@");
 });

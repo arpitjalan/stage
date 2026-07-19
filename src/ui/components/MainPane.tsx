@@ -9,8 +9,8 @@ import { memo, useEffect, useMemo, type RefObject } from "react";
 import type { DiffViewTruncation } from "../../core/diffs";
 import { useScrollViewport } from "../lib/scrollViewport";
 import { useScrollRowIntoView } from "../lib/scroll";
-import { selectGeometry, selectTargetOf } from "../lib/mainSelectView";
-import { fitText, padText, wrapText } from "../../lib/text";
+import { commitBodyLines, selectGeometry, selectTargetOf } from "../lib/mainSelectView";
+import { fitText, padText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
 import { PaneShell } from "./PaneShell";
 import type { StageTheme } from "../theme";
@@ -84,15 +84,8 @@ function contentStats(content: BrowseContent) {
 /** First-paint viewport guess before the scrollbox reports real geometry. */
 const ASSUMED_FIRST_VIEWPORT_ROWS = 200;
 
-/** The commit view's wrapped body lines — the JSX and the row-offset math
- *  for windowing must count the SAME lines, so this is the single source. */
-function commitBodyLines(body: string, wrap: boolean, contentWidth: number): string[] {
-  return body
-    .split("\n")
-    .flatMap((line) =>
-      wrap ? wrapText(line, Math.max(1, contentWidth - 2), { words: true }) : [line],
-    );
-}
+// commitBodyLines moved to lib/mainSelectView: the JSX here, the windowing
+// offsets, AND the mouse-copy content map must all count the SAME lines.
 
 /** Section label row rendered above each diff group, hunk-file-header adjacent. */
 function SectionLabel({

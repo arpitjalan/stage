@@ -118,12 +118,7 @@ import { useSearchController } from "./controllers/useSearchController";
 import { useResolveController } from "./controllers/useResolveController";
 import { useMainSelect } from "./controllers/useMainSelect";
 import { useSelectionCopy } from "./controllers/useSelectionCopy";
-import {
-  mainSelectContentWidth,
-  paintedSelectionText,
-  selectGeometry,
-  selectTargetOf,
-} from "./lib/mainSelectView";
+import { mainSelectContentWidth, mainSelectionCopyText } from "./lib/mainSelectView";
 import { descendsFrom } from "./lib/mouseDrag";
 import { useStagingController } from "./controllers/useStagingController";
 import {
@@ -1265,9 +1260,8 @@ export function App({
   // the same geometry the select-mode cursor addresses; anything else falls
   // back to the painted cells.
   useSelectionCopy(renderer, showNotice, refreshToken, (selection) => {
-    const target = selectTargetOf(mainContentRef.current);
     const box = mainScrollRef.current;
-    if (!target || !box) {
+    if (!box) {
       return null;
     }
     // The selection is OURS when its renderables live in the main pane's
@@ -1280,15 +1274,19 @@ export function App({
     if (!descendsFrom(selection.selectedRenderables[0], box)) {
       return null;
     }
+    const content = mainContentRef.current;
+    if (content.kind === "log") {
+      return null; // LogPane content: painted (no diff rows to re-render)
+    }
     const theme_ = resolveDiffTheme(
       settings.theme.ref.current.id,
       settings.transparentBackground.ref.current,
     );
     const wrap_ = settings.wrap.ref.current;
     const contentWidth = mainSelectContentWidth(mainWidth);
-    return paintedSelectionText(
-      selectGeometry(target.file, theme_, contentWidth, wrap_, target.fileViewStyle),
-      target,
+    return mainSelectionCopyText(
+      content,
+      diffLayout,
       // width: rows paint at contentWidth, not the scrollbox's full width —
       // a press in the right margin is not the content's to interpret.
       { x: box.x, y: box.y, width: contentWidth, height: box.height, scrollTop: box.scrollTop },
