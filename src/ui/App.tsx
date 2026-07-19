@@ -2362,7 +2362,12 @@ export function App({
         return;
       }
       const text = yankText(item);
-      copyToClipboard(text);
+      // A false return means NOTHING was written (over the OSC 52 budget) —
+      // reporting "yanked" there would lie, as staging's yank already knows.
+      if (!copyToClipboard(text)) {
+        showNotice("too long to copy");
+        return;
+      }
       showNotice(`yanked ${text}`);
     },
     // lazygit's v: anchor a range at the cursor (sticky — j/k then extends);

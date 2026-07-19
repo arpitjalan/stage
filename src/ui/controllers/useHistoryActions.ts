@@ -516,13 +516,21 @@ export function useHistoryActions(
       const range = activeRange();
       if (range) {
         // Newline-joined, panel order — pasteable into `git rebase`/scripts.
-        copyToClipboard(range.map((commit) => commit.hash).join("\n"));
+        // A false return means nothing was written (over the OSC 52 budget);
+        // the range path is the one that can plausibly get there.
+        if (!copyToClipboard(range.map((commit) => commit.hash).join("\n"))) {
+          ctx.showNotice("too many shas to copy");
+          return;
+        }
         ctx.showNotice(`yanked ${range.length} shas`);
         return;
       }
       const target = deps.selectedCommit();
       if (target) {
-        copyToClipboard(target.hash);
+        if (!copyToClipboard(target.hash)) {
+          ctx.showNotice("too long to copy");
+          return;
+        }
         ctx.showNotice(`yanked ${target.shortHash}`);
       }
     },
