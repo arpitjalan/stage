@@ -33,11 +33,17 @@ export function useScrollRowIntoView(
 }
 
 /**
- * The chrome every stage scrollbox shares: never focused (the app's keymap
+ * The chrome every stage scrollbox shares: never focusABLE (the app's keymap
  * drives scrolling), panel background on all four layers, scrollbars hidden.
  */
 export function scrollboxChrome(theme: StageTheme) {
   return {
+    // `focused: false` alone is only the initial state — ScrollBox defaults
+    // to focusable, and a focused scrollbox's own keypress listener maps
+    // j/k/arrows to viewport/5 jumps behind the app's keyboard dispatch.
+    // The renderer's click-to-focus is also off globally (autoFocus,
+    // main.tsx); this pins the invariant per-box for any other focus() path.
+    focusable: false,
     focused: false,
     scrollY: true,
     rootOptions: { backgroundColor: theme.panel },

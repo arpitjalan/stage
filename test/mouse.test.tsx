@@ -147,6 +147,44 @@ test("clicking the command-log strip focuses it; a panel click takes focus back"
   await harness.waitForGone("j/k scroll");
 });
 
+test("a main-pane click never focuses its scrollbox — j with help open scrolls only the modal", async () => {
+  // Regression: ScrollBox is focusable by default in opentui, and a focused
+  // scrollbox's OWN keypress listener maps j/k/arrows to viewport/5 jumps —
+  // a second scroll path behind the app's keyboard dispatch and its modal
+  // gate. One click (e.g. selecting a line to copy) armed it permanently.
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write(
+    "src/app.ts",
+    Array.from(
+      { length: 200 },
+      (_, i) => `const row${String(i + 1).padStart(3, "0")} = ${i};`,
+    ).join("\n") + "\n",
+  );
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("src/app.ts");
+  await harness.clickText(" src/app.ts"); // select the long diff
+  await harness.waitForText("row001");
+
+  // The gesture that used to arm the bug: a click on diff CONTENT.
+  const anchor = harness.locateText("row001");
+  await harness.clickText("row001");
+
+  await harness.press("?");
+  await harness.waitForText("keyboard reference");
+  await harness.press("j");
+  await harness.press("j");
+  await harness.press("j");
+  expect(harness.screen()).toContain("keyboard reference");
+
+  // The pane behind must not have moved (viewport/5 per j when focused —
+  // three presses would have scrolled row001 clean off the pane, and the
+  // leaked offset survives closing the modal).
+  await harness.press("ESCAPE");
+  await harness.waitForGone("keyboard reference");
+  expect(harness.locateText("row001")).toEqual(anchor);
+});
+
 test("keys-tab recording ignores clicks and wheel — the capture row cannot be retargeted", async () => {
   const repo = seedTwoChangedFiles();
   harness = await launchApp(repo, { width: 170 });

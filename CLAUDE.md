@@ -144,6 +144,12 @@ Three layers; the boundary rules matter more than the file list:
   `collapsed` rows filtered. Enforced by stagingRowMap.test.ts, fuzzer
   assertions, and a load-time check in ui/lib/stagingView.ts — never bypass
   the guarded mapping.
+- **The renderer never drives focus** — `autoFocus: false` (main.tsx) and
+  `focusable: false` in `scrollboxChrome` (ui/lib/scroll.ts). OpenTUI
+  scrollboxes are focusable by default, and a focused renderable gets its own
+  keypress listener BEHIND the app's dispatch (a focused scrollbox scrolls
+  viewport/5 on j/k/arrows, ignoring the modal gate). All focus is app state;
+  inputs focus via their `focused` prop. Guarded by mouse.test.tsx.
 - Theme ids are hunkdiff's Shiki ids; the chrome palette derives in `theme.ts`
   from `themeData.ts` tables ported from hunk (MIT — keep the attribution
   comments).

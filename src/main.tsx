@@ -110,6 +110,11 @@ async function main() {
     screenMode: "alternate-screen",
     useThread: false,
     exitOnCtrlC: false,
+    // The app owns ALL focus (panel focus is state, inputs get `focused`).
+    // Left on, a click would focus() the scrollbox under the cursor, whose
+    // internal keypress listener then scrolls it on j/k/arrows FOREVER —
+    // bypassing the keyboard dispatch and its modal gate entirely.
+    autoFocus: false,
   });
   const root = createRoot(renderer);
 
