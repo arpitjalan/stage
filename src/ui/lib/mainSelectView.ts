@@ -9,6 +9,7 @@
 import {
   measureDiffSectionGeometry,
   renderCodeOnlyPlannedRowText,
+  stackRowCodeOffsetAt,
   toInternalDiffFile,
   type AppTheme,
   type DiffSectionGeometry,
@@ -232,6 +233,191 @@ export function strideSelectableRow(
     }
   }
   return landed === from ? stepSelectableRow(geometry, from, direction) : landed;
+}
+
+/** One code-only logical line as rendered, or null for non-content rows.
+ *  Blank lines are "" (a real line), hence the null/"" distinction. */
+function rowCodeText(
+  geometry: DiffSectionGeometry,
+  index: number,
+  contentWidth: number,
+  theme: AppTheme,
+): string | null {
+  const planned = geometry.plannedRows[index];
+  const bounds = geometry.rowBounds[index];
+  if (!planned || planned.row.type !== "stack-line" || !bounds || bounds.height <= 0) {
+    return null;
+  }
+  return (
+    renderCodeOnlyPlannedRowText(planned, {
+      width: contentWidth,
+      lineNumberDigits: geometry.lineNumberDigits,
+      showLineNumbers: true,
+      showHunkHeaders: false,
+      wrapLines: false,
+      codeHorizontalOffset: 0,
+      theme,
+    })[0] ?? ""
+  );
+}
+
+/** A finished mouse selection's endpoint, in absolute screen cells. */
+export interface SelectionEndpoint {
+  x: number;
+  y: number;
+}
+
+/** The main pane's scroll viewport, in the same screen-cell space. */
+export interface PaneSelectionViewport {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scrollTop: number;
+}
+
+/** The visible row containing a body-local visual offset, plus which wrapped
+ *  sub-row the offset falls on. Exact containment — null off the content. */
+function rowAtBodyOffset(geometry: DiffSectionGeometry, bodyRow: number) {
+  const bounds = geometry.rowBounds;
+  let low = 0;
+  let high = bounds.length - 1;
+  let candidate = -1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    if (bounds[mid]!.top <= bodyRow) {
+      candidate = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  const entry = candidate >= 0 ? bounds[candidate] : undefined;
+  if (!entry || entry.height <= 0 || bodyRow >= entry.top + entry.height) {
+    return null;
+  }
+  return { index: candidate, subRow: bodyRow - entry.top };
+}
+
+/**
+ * The CLEAN text for a finished mouse selection inside one file view — the
+ * gutter-free re-render of the painted highlight, replacing the raw painted
+ * cells. Matches the highlight's own extents (review-verified against the
+ * native paint): a same-row selection covers [press, release) — EXCLUSIVE
+ * of the cell under the release cursor (N columns dragged = N characters);
+ * a multi-row selection takes the top row from its column to end of line,
+ * interior rows whole, and the bottom row from its start to the release
+ * column (exclusive) — falling back to the whole row when the release
+ * landed off the content entirely. Whole rows are the full LOGICAL line
+ * even when the no-wrap view clips it on screen (a deliberate divergence:
+ * a clipped copy would be silently truncated code). Returns null when the
+ * selection is not this view's to interpret (caller falls back to the
+ * painted text) and "" when the highlight covers no code (caller copies
+ * nothing).
+ */
+export function paintedSelectionText(
+  geometry: DiffSectionGeometry,
+  target: SelectTarget,
+  pane: PaneSelectionViewport,
+  anchor: SelectionEndpoint,
+  focus: SelectionEndpoint,
+  contentWidth: number,
+  wrap: boolean,
+  theme: AppTheme,
+): string | null {
+  const inPane = (point: SelectionEndpoint) =>
+    point.x >= pane.x &&
+    point.x < pane.x + pane.width &&
+    point.y >= pane.y &&
+    point.y < pane.y + pane.height;
+  if (!inPane(anchor) || !inPane(focus)) {
+    return null;
+  }
+  // A plain click: the native zero-width selection copies nothing, and the
+  // inclusive-release-cell rule below must not turn it into one character
+  // (test-caught: the click-silence guard noticed "copied 1 line").
+  if (anchor.x === focus.x && anchor.y === focus.y) {
+    return "";
+  }
+  const toBodyRow = (point: SelectionEndpoint) =>
+    point.y - pane.y + pane.scrollTop - target.offsetRows;
+  const anchorAt = rowAtBodyOffset(geometry, toBodyRow(anchor));
+  if (anchorAt === null) {
+    return null; // pressed on chrome (banner/label) or off the content
+  }
+  // The release may land past the content's bottom edge — the highlight
+  // clamps to the last painted row (whole: no release column exists on it).
+  const focusBody = Math.max(0, toBodyRow(focus));
+  const resolvedFocus = rowAtBodyOffset(geometry, focusBody);
+  const focusOffContent = resolvedFocus === null;
+  const focusAt = resolvedFocus ?? { index: lastSelectableRow(geometry), subRow: 0 };
+  if (focusAt.index === -1) {
+    return null;
+  }
+
+  const points = [
+    { at: anchorAt, x: anchor.x },
+    { at: focusAt, x: focus.x },
+  ].sort((a, b) => a.at.index - b.at.index || a.at.subRow - b.at.subRow || a.x - b.x) as [
+    { at: { index: number; subRow: number }; x: number },
+    { at: { index: number; subRow: number }; x: number },
+  ];
+  const [top, bottom] = points;
+
+  const offsetOptions = {
+    width: contentWidth,
+    lineNumberDigits: geometry.lineNumberDigits,
+    showLineNumbers: true,
+    showHunkHeaders: false,
+    wrapLines: wrap,
+    codeHorizontalOffset: 0,
+    theme,
+  };
+  const offsetAt = (point: { at: { index: number; subRow: number }; x: number }) => {
+    const planned = geometry.plannedRows[point.at.index];
+    return planned
+      ? stackRowCodeOffsetAt(planned, offsetOptions, point.at.subRow, point.x - pane.x)
+      : null;
+  };
+
+  const firstText = rowCodeText(geometry, top.at.index, contentWidth, theme);
+  if (firstText === null) {
+    return null; // anchor on a non-content row: not ours to interpret
+  }
+  const startOffset = offsetAt(top);
+  if (startOffset === null) {
+    return null;
+  }
+
+  if (top.at.index === bottom.at.index) {
+    // Same logical row: [press, release) — exclusive of the release cell,
+    // exactly the columns the highlight painted (N dragged = N copied).
+    const endOffset = offsetAt(bottom);
+    if (endOffset === null) {
+      return null;
+    }
+    return firstText.slice(startOffset, Math.max(startOffset, endOffset));
+  }
+
+  const lines: string[] = [firstText.slice(startOffset)];
+  for (let index = top.at.index + 1; index < bottom.at.index; index += 1) {
+    const text = rowCodeText(geometry, index, contentWidth, theme);
+    if (text !== null) {
+      lines.push(text);
+    }
+  }
+  // The bottom row: start → release column (exclusive), like the paint;
+  // whole when the release landed off the content (no column exists).
+  const bottomText = rowCodeText(geometry, bottom.at.index, contentWidth, theme);
+  if (bottomText !== null) {
+    if (focusOffContent) {
+      lines.push(bottomText);
+    } else {
+      const bottomEnd = offsetAt(bottom);
+      lines.push(bottomText.slice(0, Math.max(0, bottomEnd ?? bottomText.length)));
+    }
+  }
+  return lines.join("\n");
 }
 
 /**

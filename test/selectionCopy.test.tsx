@@ -7,6 +7,13 @@
  */
 
 import { afterEach, expect, test } from "bun:test";
+import { newDiffViewBudget, fileContentToDiffFiles } from "../src/core/diffs";
+import { resolveTheme } from "../src/hunkdiff/opentui";
+import {
+  paintedSelectionText,
+  selectGeometry,
+  type SelectTarget,
+} from "../src/ui/lib/mainSelectView";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
 let harness: AppHarness | null = null;
@@ -121,6 +128,106 @@ test("keyboard selection in the commit textarea survives the climb patch", async
   const frame = harness.screen();
   expect(frame).toContain("aXY");
   expect(frame).not.toContain("copied");
+});
+
+test("a commit-view drag still copies via the painted fallback", async () => {
+  const repo = seedContentRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("4");
+  await harness.waitForText("add zz");
+  await harness.press("RETURN");
+  await harness.waitForText("Author:");
+
+  // Commit views are outside the clean resolver's file-view scope — the
+  // painted fallback must still copy (and notice).
+  const at = harness.locateText("Author:");
+  await harness.setup.mockMouse.drag(at.x, at.y, at.x + 6, at.y + 1);
+  await harness.waitForText("copied 2 lines");
+});
+
+// ── unit: the clean re-render maps painted cells to exact code text ──
+
+const CLEAN_THEME = resolveTheme("github-dark-default", null);
+const CLEAN_WIDTH = 80;
+/** digits(1) + singleGutter(4) + rail(1): where code starts on screen. */
+const CODE_X = 6;
+
+function cleanFixture(text: string, wrap = false, contentWidth = CLEAN_WIDTH) {
+  const file = fileContentToDiffFiles("t.ts", text, newDiffViewBudget())[0]!;
+  const target: SelectTarget = { file, fileViewStyle: "hints", offsetRows: 0 };
+  const geometry = selectGeometry(file, CLEAN_THEME, contentWidth, wrap, "hints");
+  const pane = { x: 0, y: 0, width: contentWidth, height: 40, scrollTop: 0 };
+  const clean = (anchor: { x: number; y: number }, focus: { x: number; y: number }) =>
+    paintedSelectionText(geometry, target, pane, anchor, focus, contentWidth, wrap, CLEAN_THEME);
+  return { geometry, clean };
+}
+
+test("clean copy: multi-row = anchor-partial, whole interior, release-partial", () => {
+  const { clean } = cleanFixture("alpha\n\n\tindented\nomega\n");
+  // Anchor mid-"alpha" (code col 2), release at col 4 of the indented row:
+  // top partial to EOL, blank line whole, bottom [0..4) — the exact painted
+  // extent (native last row is PARTIAL to the release column; review-
+  // verified). Tab renders as stage's two spaces.
+  expect(clean({ x: CODE_X + 2, y: 0 }, { x: CODE_X + 4, y: 2 })).toBe("pha\n\n  in");
+});
+
+test("clean copy: upward drags normalize to the same range", () => {
+  const { clean } = cleanFixture("alpha\n\n\tindented\nomega\n");
+  expect(clean({ x: CODE_X + 4, y: 2 }, { x: CODE_X + 2, y: 0 })).toBe("pha\n\n  in");
+});
+
+test("clean copy: same-row selection is [press, release) like the paint", () => {
+  const { clean } = cleanFixture("alpha\n\n\tindented\nomega\n");
+  // Native paints N characters for N columns dragged — exclusive of the
+  // release cell (review-verified against the native extent).
+  expect(clean({ x: CODE_X + 1, y: 0 }, { x: CODE_X + 3, y: 0 })).toBe("lp");
+});
+
+test("clean copy: gutter presses clamp to code start; releases past the end take the last row whole", () => {
+  const { clean } = cleanFixture("alpha\n\n\tindented\nomega\n");
+  // Anchor inside the line-number gutter → line start; release far below
+  // the content → no release column exists → whole last row.
+  expect(clean({ x: 2, y: 0 }, { x: 10, y: 30 })).toBe("alpha\n\n  indented\nomega");
+});
+
+test("clean copy: a scrolled pane maps rows through scrollTop", () => {
+  const lines = Array.from({ length: 20 }, (_, i) => `row${String(i + 1).padStart(2, "0")}`);
+  const file = fileContentToDiffFiles("t.ts", lines.join("\n") + "\n", newDiffViewBudget())[0]!;
+  const target: SelectTarget = { file, fileViewStyle: "hints", offsetRows: 0 };
+  const geometry = selectGeometry(file, CLEAN_THEME, CLEAN_WIDTH, false, "hints");
+  const pane = { x: 0, y: 0, width: CLEAN_WIDTH, height: 10, scrollTop: 5 };
+  // Two-digit line numbers: code starts at rail(1) + gutter(2+4) = 7.
+  const codeX = 7;
+  // Screen y=0 with scrollTop 5 is body row 5 → "row06"; drag two rows.
+  const text = paintedSelectionText(
+    geometry,
+    target,
+    pane,
+    { x: codeX, y: 0 },
+    { x: codeX + 3, y: 1 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  expect(text).toBe("row06\nrow");
+});
+
+test("clean copy: endpoints outside the pane fall back to painted (null)", () => {
+  const { clean } = cleanFixture("alpha\nomega\n");
+  expect(clean({ x: -1, y: 0 }, { x: CODE_X, y: 1 })).toBeNull();
+  expect(clean({ x: CODE_X, y: 0 }, { x: CODE_X, y: 200 })).toBeNull();
+});
+
+test("clean copy: wrapped sub-rows map columns into the logical line", () => {
+  // Code width = 20 - rail(1) - gutter(5) = 14: "abcdefghijklmnopqrst"
+  // wraps as "abcdefghijklmn" + "opqrst" (heights 2).
+  const { clean } = cleanFixture("abcdefghijklmnopqrst\nomega\n", true, 20);
+  // Same logical row, anchor on sub-row 0 col 2, release on sub-row 1
+  // col 1: offsets [2, 14+1) — exclusive of the release cell.
+  expect(clean({ x: CODE_X + 2, y: 0 }, { x: CODE_X + 1, y: 1 })).toBe("cdefghijklmno");
+  // Multi-row from sub-row 1 (offset 14+2) to col 2 of the next line.
+  expect(clean({ x: CODE_X + 2, y: 1 }, { x: CODE_X + 2, y: 2 })).toBe("qrst\nom");
 });
 
 test("releasing a drag over the modal backdrop keeps the modal open", async () => {

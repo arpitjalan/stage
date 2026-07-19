@@ -118,6 +118,12 @@ import { useSearchController } from "./controllers/useSearchController";
 import { useResolveController } from "./controllers/useResolveController";
 import { useMainSelect } from "./controllers/useMainSelect";
 import { useSelectionCopy } from "./controllers/useSelectionCopy";
+import {
+  mainSelectContentWidth,
+  paintedSelectionText,
+  selectGeometry,
+  selectTargetOf,
+} from "./lib/mainSelectView";
 import { useStagingController } from "./controllers/useStagingController";
 import {
   fileWithinHighlightBudget,
@@ -1254,7 +1260,34 @@ export function App({
   // selection (finishSelection fires per drag-end). Mouse-only — no binding
   // rows, no context, and it works over every view (selection is read-only).
   // refreshToken clears a kept highlight when data refreshes under it.
-  useSelectionCopy(renderer, showNotice, refreshToken);
+  // File-view selections re-render CLEAN (gutter-free, column-exact) through
+  // the same geometry the select-mode cursor addresses; anything else falls
+  // back to the painted cells.
+  useSelectionCopy(renderer, showNotice, refreshToken, (selection) => {
+    const target = selectTargetOf(mainContentRef.current);
+    const box = mainScrollRef.current;
+    if (!target || !box) {
+      return null;
+    }
+    const theme_ = resolveDiffTheme(
+      settings.theme.ref.current.id,
+      settings.transparentBackground.ref.current,
+    );
+    const wrap_ = settings.wrap.ref.current;
+    const contentWidth = mainSelectContentWidth(mainWidth);
+    return paintedSelectionText(
+      selectGeometry(target.file, theme_, contentWidth, wrap_, target.fileViewStyle),
+      target,
+      // width: rows paint at contentWidth, not the scrollbox's full width —
+      // a press in the right margin is not the content's to interpret.
+      { x: box.x, y: box.y, width: contentWidth, height: box.height, scrollTop: box.scrollTop },
+      selection.anchor,
+      selection.focus,
+      contentWidth,
+      wrap_,
+      theme_,
+    );
+  });
 
   // Select mode: the read view's line cursor + yank (v in a file view).
   // Reuses staging's deps shape; scroll state comes from the same scrollbox

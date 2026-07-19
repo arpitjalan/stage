@@ -681,6 +681,54 @@ export function renderCodeOnlyPlannedRowText(
   return lines;
 }
 
+// STAGE: map a painted cell position inside one stack row to an offset in its
+// code-only text (the mouse selection's clean re-render). `rowColumn` is
+// relative to the ROW's left edge; `subRow` is the visual line within a
+// wrapped row. Both the gutter math and the wrap layout come from the exact
+// functions the renderer paints with, so the mapping cannot drift from what
+// is on screen. Returns null for non-stack rows (headers/collapsed carry no
+// code). A position inside the rail/gutter clamps to code column 0.
+export function stackRowCodeOffsetAt(
+  row: PlannedReviewRow,
+  options: PlannedRowTextOptions,
+  subRow: number,
+  rowColumn: number,
+): number | null {
+  const preparedRow = row.row;
+  if (preparedRow.type !== "stack-line" || options.width <= 0) {
+    return null;
+  }
+  const prefixWidth = marker().length;
+  const { gutterWidth } = resolveStackCellGeometry(
+    options.width,
+    options.lineNumberDigits,
+    options.showLineNumbers,
+    prefixWidth,
+    preparedRow.cell.singleGutter === true,
+  );
+  const codeColumn = Math.max(0, rowColumn - prefixWidth - gutterWidth);
+  if (!options.wrapLines) {
+    const text = spansText(preparedRow.cell.spans);
+    return sliceTextByWidth(text, 0, codeColumn).text.length;
+  }
+  const layout = buildWrappedStackCell(
+    preparedRow.cell,
+    options.width,
+    options.lineNumberDigits,
+    options.showLineNumbers,
+    prefixWidth,
+    options.theme,
+  );
+  const lines = layout.lines;
+  const clampedSubRow = Math.max(0, Math.min(subRow, lines.length - 1));
+  let offset = 0;
+  for (let index = 0; index < clampedSubRow; index += 1) {
+    offset += spansText(lines[index]?.spans ?? []).length;
+  }
+  const lineText = spansText(lines[clampedSubRow]?.spans ?? []);
+  return offset + sliceTextByWidth(lineText, 0, codeColumn).text.length;
+}
+
 /** Resolve the code content width after fixed rail and gutter columns. */
 function resolvePlainContentWidth(totalWidth: number, prefixWidth: number, gutterWidth: number) {
   return Math.max(0, totalWidth - prefixWidth - gutterWidth);

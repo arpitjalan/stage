@@ -2,10 +2,14 @@ import { useEffect, useRef } from "react";
 import { copyToClipboard } from "../lib/clipboard";
 import { patchSelectionContainerClimb } from "../lib/selectionClimb";
 
-/** The one Selection member this consumes (structural: the renderer's
- *  Selection class isn't re-exported through @opentui/core's barrel). */
-interface FinishedSelection {
+/** The Selection members this consumes (structural: the renderer's
+ *  Selection class isn't re-exported through @opentui/core's barrel).
+ *  anchor/focus are absolute screen cells — what the clean re-render maps
+ *  back into content rows/columns. */
+export interface FinishedSelection {
   getSelectedText(): string;
+  anchor: { x: number; y: number };
+  focus: { x: number; y: number };
 }
 
 /** The renderer surface used: its EventEmitter pair for the SELECTION event
@@ -38,11 +42,19 @@ export function useSelectionCopy(
    *  is cleared when this changes. View switches self-clean (renderables
    *  are destroyed); refreshes are the case that misleads. */
   refreshEpoch: unknown,
+  /** Optional clean re-render: maps the selection into content and returns
+   *  gutter-free text; null = "not mine" (fall back to the painted cells);
+   *  "" = the highlight covers no code (copy nothing). File views resolve
+   *  through mainSelectView's paintedSelectionText. */
+  resolveCleanText?: (selection: FinishedSelection) => string | null,
 ) {
   // The handler identity must survive re-renders (subscribe once), but the
-  // notice sink is a render-scoped closure — the standard ref mirror.
+  // notice sink and resolver are render-scoped closures — the standard ref
+  // mirror.
   const noticeRef = useRef(showNotice);
   noticeRef.current = showNotice;
+  const resolveRef = useRef(resolveCleanText);
+  resolveRef.current = resolveCleanText;
 
   useEffect(() => {
     // Sparse drag streams under-expand the renderer's selection walk —
@@ -51,14 +63,18 @@ export function useSelectionCopy(
     patchSelectionContainerClimb(renderer);
 
     const onSelectionFinished = (selection: FinishedSelection) => {
-      // Rows paint padded to the pane width, so the raw selection carries
-      // trailing spaces the file does not have; trim per line. All-blank
-      // selections (padding-only drags) count as nothing to copy.
-      const text = selection
-        .getSelectedText()
-        .split("\n")
-        .map((line) => line.trimEnd())
-        .join("\n");
+      // Clean re-render first (exact content, gutters stripped, trailing
+      // whitespace REAL so it survives); the painted cells are the fallback,
+      // per-line trimmed because rows paint padded to the pane width.
+      const clean = resolveRef.current?.(selection) ?? null;
+      const text =
+        clean !== null
+          ? clean
+          : selection
+              .getSelectedText()
+              .split("\n")
+              .map((line) => line.trimEnd())
+              .join("\n");
       if (text.trim().length === 0) {
         return; // a plain click or a whitespace-only sweep: nothing to copy
       }

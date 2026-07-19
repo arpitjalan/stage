@@ -19,8 +19,9 @@ export { countHunkDiffStats, createHunkDiffFile, createHunkDiffFilesFromPatch } 
 export { toInternalDiffFile } from "./model";
 export { DiffRowView } from "../ui/diff/renderRows";
 // STAGE: select-mode surface — the main pane's line cursor yanks the
-// renderer-accurate row text and addresses planned-row indexes.
-export { renderCodeOnlyPlannedRowText } from "../ui/diff/renderRows";
+// renderer-accurate row text and addresses planned-row indexes. The mouse
+// selection's clean re-render maps painted cells through the same layout.
+export { renderCodeOnlyPlannedRowText, stackRowCodeOffsetAt } from "../ui/diff/renderRows";
 export type { PlannedReviewRow } from "../ui/diff/reviewRenderPlan";
 export type { LineCursor } from "./types";
 export {
