@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import {
+  FULL_DIFF_VIEW_LINES,
   loadRawStagedPatch,
   loadRawUnstagedPatch,
-  MAX_DIFF_VIEW_LINES,
   patchRenderCost,
   patchToDiffFiles,
 } from "../../core/diffs";
@@ -78,8 +78,11 @@ export function useStagingController(
     // full parsed patch. Refuse with guidance; whole-file staging still works.
     // patchRenderCost is wrap-aware: a few thousand very long lines mount as
     // many more rows than their line count.
+    // The circuit-breaker ceiling, NOT the lower display budget: the editor has
+    // no full-diff escape hatch, so it opens everything up to the true memory
+    // limit (a truncated view would misalign its rows against the full patch).
     const renderCost = patchRenderCost(raw);
-    if (renderCost > MAX_DIFF_VIEW_LINES) {
+    if (renderCost > FULL_DIFF_VIEW_LINES) {
       throw new Error(
         `file too large for the staging editor (~${renderCost} rows) — space stages it whole`,
       );

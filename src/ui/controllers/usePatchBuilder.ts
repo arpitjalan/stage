@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { MAX_DIFF_VIEW_LINES, patchRenderCost, patchToDiffFiles } from "../../core/diffs";
+import { FULL_DIFF_VIEW_LINES, patchRenderCost, patchToDiffFiles } from "../../core/diffs";
 import {
   applyCustomPatch,
   movePatchToCommit,
@@ -283,7 +283,7 @@ export function usePatchBuilder(
         ctx.showNotice("whole-file only (new/deleted/renamed/binary) — space toggles it");
         return;
       }
-      if (patchRenderCost(state.rawText) > MAX_DIFF_VIEW_LINES) {
+      if (patchRenderCost(state.rawText) > FULL_DIFF_VIEW_LINES) {
         ctx.showNotice("file too large for line selection — space takes it whole");
         return;
       }

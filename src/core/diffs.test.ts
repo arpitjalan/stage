@@ -4,12 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  FULL_DIFF_VIEW_LINES,
   fileContentToDiffFiles,
   loadDiffBetween,
   loadFullUnstagedDiff,
   loadRawUnstagedPatch,
   loadRevSliceDiff,
   loadRevStats,
+  MAX_DIFF_VIEW_LINES,
   newDiffViewBudget,
   patchRenderCost,
   patchToDiffFiles,
@@ -105,6 +107,17 @@ describe("display truncation", () => {
   test("render cost is wrap-aware: one very long line costs several rows", () => {
     const patch = `diff --git a/m.js b/m.js\n--- a/m.js\n+++ b/m.js\n@@ -1,1 +1,1 @@\n-x\n+${"y".repeat(1000)}\n`;
     expect(patchRenderCost(patch)).toBe(1 + 1 + 6); // header + short + wrapped
+  });
+
+  // Pins the two budgets against silent drift: the DEFAULT display budget is
+  // the lower RSS-friendly value, the escape-hatch/circuit-breaker ceiling is
+  // the original 100k. newDiffViewBudget() with no arg must use the default.
+  test("the default view budget is 15k and the full-diff ceiling is 100k", () => {
+    expect(MAX_DIFF_VIEW_LINES).toBe(15_000);
+    expect(FULL_DIFF_VIEW_LINES).toBe(100_000);
+    expect(newDiffViewBudget().limit).toBe(15_000);
+    expect(newDiffViewBudget().remaining).toBe(15_000);
+    expect(newDiffViewBudget(FULL_DIFF_VIEW_LINES).limit).toBe(100_000);
   });
 
   test("a patch under the budget passes through untouched", () => {

@@ -2,6 +2,7 @@
 // by stage: stale-while-revalidate across theme switches and the whole-file highlight budget are
 // stage's. Inline change markers are not maintained in this file — diff against upstream @059dd13
 // for exact provenance.
+import { disposeHighlighter } from "@pierre/diffs";
 import { useLayoutEffect, useState } from "react";
 import type { DiffFile } from "../../core/types";
 import type { AppTheme } from "../themes";
@@ -95,16 +96,51 @@ function enforceCacheLimit() {
   }
 }
 
+// STAGE: memory reclaim after a settings theme-picker crawl. Every previewed
+// theme and scrolled-past language registers PERMANENTLY in @pierre's shared
+// Shiki highlighter (grammars + themes + wasm engine) and in this result
+// cache; a ~65-theme crawl leaves all of it resident. flushHighlightCache
+// drops every cached result plus its meta and the in-flight promise map;
+// reclaimHighlighterMemory additionally disposes the shared highlighter. The
+// shell calls the latter when a crawl previewed more than a couple of themes
+// (see App.tsx).
+//
+// Clearing SHARED_HIGHLIGHT_PROMISES is load-bearing, not housekeeping: a
+// highlight already in flight when the flush runs will later call
+// commitHighlightResult, whose first guard is
+// `SHARED_HIGHLIGHT_PROMISES.get(cacheKey) !== promise`. With the map cleared
+// that lookup is undefined, so the guard rejects the late result and it can
+// never repopulate the just-emptied cache with a stale-highlighter entry. (The
+// HAST result itself stays valid for any component already holding it — the
+// dispose frees the engine, not already-rendered nodes.)
+export function flushHighlightCache() {
+  SHARED_HIGHLIGHTED_DIFF_CACHE.clear();
+  SHARED_CACHE_ENTRY_META.clear();
+  SHARED_HIGHLIGHT_PROMISES.clear();
+}
+
+/** Flush the highlight cache, then dispose @pierre's shared Shiki highlighter.
+ *  Safe to call repeatedly: disposeHighlighter no-ops when nothing is loaded,
+ *  and the maps are already empty after the flush.
+ *
+ *  A MOUNTED diff never flashes to plain text across this call.
+ *  useHighlightedDiff keeps its last committed spans in React state
+ *  (`highlighted`), which neither the flush nor the dispose touches — they only
+ *  clear module-level maps and the engine. resolveHighlightedSnapshot keeps
+ *  serving those in-state spans for the unchanged file (the stale-while-
+ *  revalidate arm) until a fresh render lands, and the shell prewarms one via
+ *  prefetchHighlightedDiff immediately after this resolves. */
+export async function reclaimHighlighterMemory() {
+  flushHighlightCache();
+  await disposeHighlighter();
+}
+
 // STAGE: test-only window onto the module-private cache, so eviction (row
 // budget, entry backstop, same-file theme dedup) can be unit-tested without
 // driving real Shiki highlighting. `insert` runs the exact eviction sequence
 // commitHighlightResult runs after its promise guard.
 export const __highlightCacheTestHooks = {
-  reset() {
-    SHARED_HIGHLIGHTED_DIFF_CACHE.clear();
-    SHARED_CACHE_ENTRY_META.clear();
-    SHARED_HIGHLIGHT_PROMISES.clear();
-  },
+  reset: flushHighlightCache,
   insert(cacheKey: string, fileKey: string, rows: number) {
     const entry: HighlightedDiffCode = {
       deletionLines: Array.from({ length: rows }),

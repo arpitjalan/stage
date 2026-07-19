@@ -508,6 +508,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "main.pageUp", keys: PAGE_UP, label: "page up", footer: false, help: false },
       { id: "main.first", keys: FIRST, label: "top/bottom", display: "</>" },
       { id: "main.last", keys: LAST, label: "bottom", footer: false, help: false },
+      // The full-diff escape hatch: when THIS view was cut at the display budget
+      // (MAX_DIFF_VIEW_LINES), rebuild it with the circuit-breaker ceiling. `+`
+      // reads as "show more" and collides with nothing in the diff-view chain
+      // (main + global). footer:false — the row is a no-op unless the view is
+      // truncated, so the TRUNCATION BANNER (which names this key) carries the
+      // discoverability; an always-on footer hint would overstate what works.
+      { id: "main.fullDiff", keys: [ch("+")], label: "full diff", footer: false },
     ],
 
     files: [

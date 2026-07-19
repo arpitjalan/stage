@@ -133,6 +133,41 @@ test("theme tab filter narrows the list; enter keeps it, enter again commits", a
   await harness.waitForGone("Settings");
 });
 
+test("a 3-theme crawl reclaims highlighter memory but keeps the diff painting", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  // A modified file so the main pane shows a real diff to keep on screen.
+  repo.write(
+    "src/app.ts",
+    fs
+      .readFileSync(path.join(repo.root, "src", "app.ts"), "utf8")
+      .replace("const delta = 1;", "const delta = 2;"),
+  );
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("src/app.ts");
+  await harness.waitForText("bravo"); // diff content is on screen
+
+  await harness.press(",");
+  await harness.waitForText("✓ github-dark-default");
+  // Crawl 3+ distinct previews (open notes the committed theme; each j notes
+  // one more), tripping the >2-distinct reclaim on close.
+  await harness.press("j");
+  await harness.press("j");
+  await harness.press("j");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+
+  // After the reclaim (dispose + flush + prewarm) the main pane still renders
+  // its diff content and the app did not crash. NOTE: char frames cannot see
+  // color, so this asserts CONTENT presence + liveness only — the no-flash-to-
+  // plain-text guarantee rests on the traced stale-while-revalidate argument
+  // (useHighlightedDiff keeps its committed spans in React state across the
+  // flush) plus manual/PTY verification, not on this frame.
+  await harness.waitForText("bravo");
+  expect(harness.screen()).toContain("delta");
+  expect(harness.quitCalled()).toBe(false);
+});
+
 test("short terminal: theme list windows around the cursor, footer stays visible", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);

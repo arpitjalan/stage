@@ -7,14 +7,26 @@ import { parseNumstat } from "./status";
 import type { StatusEntry } from "./types";
 
 /**
- * CIRCUIT BREAKER, not a working limit. Row windowing mounts only visible
- * rows, so ordinary giant diffs render fine (50k rows: ~0.4s load, instant
- * scroll) — but the JS-side row/geometry data is still whole-file, so a
- * pathological patch (hundreds of thousands of rows, ~megabytes per row of
- * minified text) could still exhaust memory. Views truncate with a banner
- * only past this bound; before windowing it sat at 4,000.
+ * The DEFAULT per-view display budget (`newDiffViewBudget()`). Row windowing
+ * mounts only visible rows, so a whole giant diff renders and scrolls fine —
+ * but the JS-side row/geometry objects plus the backing patch strings are
+ * whole-file, and on bun/JSC that high-water heap never returns to the OS, so
+ * this bound sets the steady-state RSS plateau. 10-20k covers any real reading
+ * session; a view past it truncates with a banner that names the full-diff
+ * escape hatch (a keypress rebuilds THAT view with FULL_DIFF_VIEW_LINES).
  */
-export const MAX_DIFF_VIEW_LINES = 100_000;
+export const MAX_DIFF_VIEW_LINES = 15_000;
+
+/**
+ * The CIRCUIT BREAKER ceiling — the true memory limit, not a working budget.
+ * Two roles: (1) the full-diff escape hatch rebuilds a truncated view with
+ * this budget (a pathological patch — hundreds of thousands of rows, megabytes
+ * of minified text per row — is still capped here so it can't exhaust memory);
+ * (2) the staging/resolve/patch-builder editors, which cannot use a truncated
+ * view (their rows must align with the full parsed patch) and have no escape
+ * hatch, refuse a file only past this bound. Before windowing it sat at 4,000.
+ */
+export const FULL_DIFF_VIEW_LINES = 100_000;
 
 /**
  * One VIEW's shared row budget. A single main-pane view can aggregate many

@@ -9,7 +9,7 @@ import {
   type ConflictChoice,
 } from "../../core/conflicts";
 import {
-  MAX_DIFF_VIEW_LINES,
+  FULL_DIFF_VIEW_LINES,
   MAX_SYNTHESIZED_PATCH_BYTES,
   patchRenderCost,
   patchToDiffFiles,
@@ -106,7 +106,7 @@ export function useResolveController(
     // Same renderer hazard the staging editor guards: this view cannot
     // truncate (block spans index the full row space), and a sub-1MB file of
     // long wrapping lines can still mount far beyond the row circuit breaker.
-    if (patchRenderCost(lens.patch) > MAX_DIFF_VIEW_LINES) {
+    if (patchRenderCost(lens.patch) > FULL_DIFF_VIEW_LINES) {
       return { kind: "too-large" };
     }
     // maxLines null: no display truncation (guarded above).

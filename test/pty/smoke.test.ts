@@ -31,7 +31,23 @@ beforeAll(async () => {
     // Same flags as the package.json `build` script — this suite guards the
     // shipped artifact, so the two must not drift. (No --bytecode: measured
     // ~0 startup gain for +22 MB — parse time is a tiny slice of stage's boot.)
-    [BUN, "build", "--compile", "--minify", "--sourcemap", ENTRYPOINT, "--outfile", binaryPath],
+    // The worker entrypoint MUST ride along: the shipped binary embeds
+    // grepWorker.js only when listed here, and its absence is a silent
+    // degrade (grep dead, everything else green) — exactly what this suite
+    // exists to catch.
+    [
+      BUN,
+      "build",
+      "--compile",
+      "--minify",
+      "--sourcemap",
+      ENTRYPOINT,
+      // Absolute like ENTRYPOINT — mixing forms shifts bun's common-base and
+      // the embedded worker path silently misses (grep dead, tests green).
+      path.join(REPO_ROOT, "src/search/grepWorker.ts"),
+      "--outfile",
+      binaryPath,
+    ],
     { cwd: REPO_ROOT, stderr: "pipe" },
   );
   if (build.exitCode !== 0) {
@@ -125,6 +141,25 @@ describe("stage in a real pseudo-terminal", () => {
     } finally {
       await session.stop();
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 45000);
+
+  test("the embedded grep worker answers in the shipped binary", async () => {
+    // Guards the $bunfs worker-URL branch (grepWorkerClient.ts) and the build
+    // entrypoint above: both break as a SILENT degrade — grep dead, every
+    // other test green — so only a compiled-binary round-trip can catch them.
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const session = await launchStage(repo);
+    try {
+      await session.screen.waitForText("[2] Files", { timeoutMs: 15000 });
+      await waitForInputReady(session); // keys before the stdin reader attaches are dropped
+      await sendRaw(session, "F"); // the search panel (live grep)
+      await session.screen.waitForText("Search", { timeoutMs: 15000 });
+      await sendRaw(session, "foxtrot"); // seeded in src/app.ts line 6
+      await session.screen.waitForText("src/app.ts:6", { timeoutMs: 15000 });
+    } finally {
+      await session.stop();
     }
   }, 45000);
 

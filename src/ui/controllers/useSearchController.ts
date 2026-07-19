@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { activeSearchClient, type GrepHit } from "../../search/fffClient";
 import type { ListPanelId } from "../panels";
 
-// Live grep debounce. searchGrep is a SYNCHRONOUS FFI call (7–161ms at 10k
-// files); running it once per keystroke inside render froze the UI. Instead we
-// run it from an effect (never during render) and coalesce bursts: a keystroke
-// after ≥LEADING_QUIET_MS of quiet fires immediately (the common "type a bit,
-// pause, read" rhythm feels instant), while keystrokes inside a burst schedule
-// a single TRAILING_MS-delayed call — one FFI call per pause, not per key. The
-// call can't be aborted mid-flight, but the engine's own 150ms budget bounds
-// each one.
+// Live grep debounce. searchGrepAsync runs the blocking FFI grep (7–161ms at
+// 10k files) in a WORKER thread — the render thread never blocks on it — but the
+// debounce still earns its keep: it coalesces bursts into one query per pause so
+// the worker isn't spammed. A keystroke after ≥LEADING_QUIET_MS of quiet fires
+// immediately (the common "type a bit, pause, read" rhythm feels instant), while
+// keystrokes inside a burst schedule a single TRAILING_MS-delayed call — one grep
+// per pause, not per key. The worker's own 150ms budget bounds each call.
 // Both constants must exceed the inter-keystroke interval for coalescing to
 // engage at normal typing (~150-250ms/char): the quiet window decides which
 // BRANCH a keystroke takes, and the trailing delay decides whether the timer
@@ -70,17 +69,39 @@ export function useSearchController(
       setSearchHits([]); // no fallback: the panel's empty text says so
       return;
     }
+    // Staleness: a superseded query's async result must never overwrite a newer
+    // one's. The cleanup flips `cancelled`, so only the latest effect run's
+    // response lands (the worker also tags replies by id, but this guard is what
+    // makes "keep only the latest" hold across the async hop).
+    let cancelled = false;
     const run = () => {
       lastGrepAtRef.current = Date.now();
-      const outcome = client.searchGrep(searchQuery, 100);
-      setSearchHits(outcome.ok ? outcome.hits : []);
+      void client
+        .searchGrepAsync(searchQuery, 100)
+        .then((outcome) => {
+          if (!cancelled) {
+            setSearchHits(outcome.ok ? outcome.hits : []);
+          }
+        })
+        // The client's contract is never-reject, but this runs off the render
+        // path where an unhandled rejection is a silent bug — belt over trust.
+        .catch(() => {
+          if (!cancelled) {
+            setSearchHits([]);
+          }
+        });
     };
     if (Date.now() - lastGrepAtRef.current >= LEADING_QUIET_MS) {
       run();
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
     const timer = setTimeout(run, TRAILING_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
     // scanVersion: a completed (re)scan re-runs against the fuller index.
   }, [searchQuery, root, scanVersion]);
 

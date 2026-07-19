@@ -14,23 +14,14 @@ import { FileFinder } from "@ff-labs/fff-bun";
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import { createGrepWorker, type GrepWorkerHandle } from "./grepWorkerClient";
 
-/**
- * Hard cap BEFORE the FFI boundary, spike-mandated: a needle over 5459
- * UTF-8 BYTES panics in the matcher (neo_frizbee u16 score overflow) and a
- * Rust panic cannot unwind across FFI — it aborts the WHOLE process,
- * uncatchably (probed 2026-07-17; review-probed as bytes via CJK input).
- * Over-cap queries are refused, never truncated silently, never passed
- * through. The cap counts UTF-16 code units (.length) while the native
- * limit is bytes: one code unit encodes to at most 3 UTF-8 bytes, so the
- * load-time check below pins cap×3 ≤ limit — raising the cap past 1819
- * must fail the build, not reopen the abort.
- */
-export const MAX_SEARCH_QUERY_LENGTH = 1024;
-const NATIVE_NEEDLE_BYTE_LIMIT = 5459;
-if (MAX_SEARCH_QUERY_LENGTH * 3 > NATIVE_NEEDLE_BYTE_LIMIT) {
-  throw new Error("MAX_SEARCH_QUERY_LENGTH×3 exceeds the native needle byte limit");
-}
+// Hard cap BEFORE the FFI boundary, spike-mandated (a needle over 5459 UTF-8
+// bytes panics the matcher and aborts the whole process — see queryCap.ts,
+// which both FFI doorways import). Re-exported: this module is the search
+// layer's public face and existing callers import the cap from here.
+import { MAX_SEARCH_QUERY_LENGTH } from "./queryCap";
+export { MAX_SEARCH_QUERY_LENGTH };
 
 export interface FileHit {
   /** Repo-relative path, "/"-separated (fff emits repo-relative already). */
@@ -111,8 +102,17 @@ export interface SearchClient {
   searchFiles(query: string, maxResults: number): SearchOutcome;
   /** Content grep, plain mode + smart case, time-budgeted. The SAME query
    *  cap applies — grep needles reach the same native matcher (the panic
-   *  documented on MAX_SEARCH_QUERY_LENGTH). */
+   *  documented on MAX_SEARCH_QUERY_LENGTH). SYNCHRONOUS bun:ffi: kept for
+   *  tests and as the in-process fallback, but NOT reachable from render/effects
+   *  — the UI must go through searchGrepAsync so the render thread never blocks. */
   searchGrep(query: string, maxResults: number): GrepOutcome;
+  /** The off-thread grep the UI uses: same result shape as searchGrep, but the
+   *  blocking FFI runs in a Worker (grepWorker.ts). The panic cap is enforced
+   *  HERE, on the main thread, BEFORE anything is posted to the worker (a Rust
+   *  panic aborts the whole process, worker thread included). A missing/dead
+   *  worker degrades to { ok: false }, never rejects, never hangs. The worker is
+   *  created LAZILY on first call — users who never grep pay no second index. */
+  searchGrepAsync(query: string, maxResults: number): Promise<GrepOutcome>;
   /** Re-walk the tree; cheap (~50–100ms even at 100k files). Called from the
    *  app's debounced refresh, mirroring what fff's own (disabled) watcher
    *  would have done. The returned promise resolves ONCE THE RESCAN HAS
@@ -125,16 +125,8 @@ export interface SearchClient {
 
 const SCAN_TIMEOUT_MS = 30_000;
 
-// reindex() restarts the background scan but returns synchronously, and the
-// native progress flags do not flip the instant the call returns. A bare
-// waitForIndexReady can therefore observe the PRE-restart ready state and
-// resolve before the rescan runs. We first wait (bounded) for the scan to
-// actually start; if it never appears within this window the tree was small
-// enough to finish before we could observe it — the index is already fresh, so
-// treating that as "done" is correct. We then wait for the index to be READY
-// (scan done AND the content/bigram WARMUP complete), not just scanned: content
-// grep answers from the warmup index, so scan-only completion would still miss
-// freshly added lines. Off the render path either way.
+// The bounded wait for a restarted scan to actually START (see reindexFinder
+// for why the poll exists) before waiting for the index to be READY.
 const REINDEX_START_TIMEOUT_MS = 300;
 const REINDEX_START_POLL_MS = 10;
 
@@ -172,6 +164,42 @@ function createClient(root: string): SearchClient | null {
     .waitForScan(SCAN_TIMEOUT_MS)
     .then((result) => result.ok && result.value)
     .catch(() => false);
+  // The grep worker is lazy and separate from the palette's finder: undefined =
+  // never attempted, null = attempted and unavailable (Worker ctor threw). We
+  // never recreate a null/dead worker — grep just degrades, honestly.
+  let grepWorker: GrepWorkerHandle | null | undefined;
+  const ensureGrepWorker = (): GrepWorkerHandle | null => {
+    if (grepWorker === undefined) {
+      grepWorker = createGrepWorker(root);
+    }
+    return grepWorker;
+  };
+  // reindex() restarts the background scan but returns synchronously, and the
+  // native progress flags do not flip the instant the call returns. A bare
+  // waitForIndexReady can therefore observe the PRE-restart ready state and
+  // resolve before the rescan runs. We first wait (bounded) for the scan to
+  // actually start; if it never appears within this window the tree was small
+  // enough to finish before we could observe it — the index is already fresh, so
+  // treating that as "done" is correct. We then wait for the index to be READY
+  // (scan done AND the content/bigram WARMUP complete), not just scanned: content
+  // grep answers from the warmup index, so scan-only completion would still miss
+  // freshly added lines. Never rejects: refresh must never surface a hiccup.
+  const reindexFinder = async (): Promise<boolean> => {
+    try {
+      const restarted = finder.reindex(root);
+      if (!restarted.ok) {
+        return false;
+      }
+      const startDeadline = Date.now() + REINDEX_START_TIMEOUT_MS;
+      while (!finder.isScanning() && Date.now() < startDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, REINDEX_START_POLL_MS));
+      }
+      const ready = await finder.waitForIndexReady(SCAN_TIMEOUT_MS);
+      return ready.ok && ready.value;
+    } catch {
+      return false;
+    }
+  };
   return {
     root,
     scanned,
@@ -238,22 +266,54 @@ function createClient(root: string): SearchClient | null {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
     },
-    async reindex() {
-      try {
-        const restarted = finder.reindex(root);
-        if (!restarted.ok) {
-          return false;
-        }
-        const startDeadline = Date.now() + REINDEX_START_TIMEOUT_MS;
-        while (!finder.isScanning() && Date.now() < startDeadline) {
-          await new Promise((resolve) => setTimeout(resolve, REINDEX_START_POLL_MS));
-        }
-        const ready = await finder.waitForIndexReady(SCAN_TIMEOUT_MS);
-        return ready.ok && ready.value;
-      } catch {
-        // Refresh must never surface a search-engine hiccup.
-        return false;
+    async searchGrepAsync(query, maxResults) {
+      // THE PANIC CAP, main-thread and BEFORE the worker hop: an over-cap needle
+      // aborts the whole process (worker thread included) — refuse it here, never
+      // post it. Blank short-circuits here too (no worker wake for nothing).
+      if (query.length > MAX_SEARCH_QUERY_LENGTH) {
+        return { ok: false, error: "query too long" };
       }
+      if (query.trim() === "") {
+        return { ok: true, hits: [] };
+      }
+      const worker = ensureGrepWorker();
+      if (!worker) {
+        // Degrade to the sync in-process grep rather than no grep at all: a
+        // worker that cannot spawn (embed/path breakage, exotic platforms) is
+        // rare, and grep-with-stalls beats a dead panel. The cap above already
+        // guarded this path too.
+        return this.searchGrep(query, maxResults);
+      }
+      const outcome = await worker.grep(query, maxResults);
+      // A worker that died AFTER creation (embed/path breakage surfaces as an
+      // async ModuleNotFound death, not a create failure) reports the dead
+      // outcome — same degrade as never-spawned: sync grep beats a dead panel.
+      // Probed for real: the smoke suite's mixed-path build shipped exactly
+      // this death.
+      if (!outcome.ok && outcome.error === "grep worker unavailable") {
+        return this.searchGrep(query, maxResults);
+      }
+      if (!outcome.ok) {
+        return { ok: false, error: outcome.error };
+      }
+      // Byte→char range mapping stays on the main thread (byteRangesToCharRanges
+      // lives here, off the worker's src/lib-only boundary); the worker ships raw
+      // byte offsets and untrimmed lines.
+      return {
+        ok: true,
+        hits: outcome.matches.map((match) => {
+          const { content, ranges } = byteRangesToCharRanges(match.lineContent, match.matchRanges);
+          return { path: match.relativePath, line: match.lineNumber, content, ranges };
+        }),
+      };
+    },
+    async reindex() {
+      // Fan-out: the palette's finder AND (if it exists) the grep worker's finder
+      // both re-walk. The promise resolves only once BOTH have landed, so a search
+      // right after sees fresh contents from either engine. A never-grepped session
+      // has no worker to reindex — that leg resolves true immediately.
+      const [main, worker] = await Promise.all([reindexFinder(), grepWorker?.reindex() ?? true]);
+      return main && worker;
     },
     destroy() {
       try {
@@ -261,6 +321,7 @@ function createClient(root: string): SearchClient | null {
       } catch {
         // Already-destroyed is fine; teardown must not throw.
       }
+      grepWorker?.terminate();
     },
   };
 }

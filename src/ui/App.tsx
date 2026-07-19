@@ -118,8 +118,17 @@ import { useSearchController } from "./controllers/useSearchController";
 import { useResolveController } from "./controllers/useResolveController";
 import { useStagingController } from "./controllers/useStagingController";
 import {
+  fileWithinHighlightBudget,
+  prefetchHighlightedDiff,
+  reclaimHighlighterMemory,
+} from "../hunkdiff/ui/diff/useHighlightedDiff";
+import { resolveHighlightSides } from "../hunkdiff/opentui/highlightSides";
+import { toInternalDiffFile } from "../hunkdiff/opentui";
+import { createThemePreviewSession } from "./lib/themePreviewSession";
+import {
   KEY_BINDINGS,
   bindingDisplay,
+  bindingDisplayById,
   contextChain,
   footerHints,
   isConfirmNoKey,
@@ -360,6 +369,12 @@ export function App({
     title: "stage",
     message: "loading repository…",
   });
+  // The full-diff escape hatch (main.fullDiff / the `+` key): when a view is
+  // cut at the display budget, rebuild THAT view with the circuit-breaker
+  // ceiling. View-scoped — a dedicated effect (below) resets it on any
+  // selection/source change, so it applies to the view the user asked to
+  // expand, never globally. Never cached (a full build is rare and huge).
+  const [fullBudget, setFullBudget] = useState(false);
   // Cursor inside the branch-log main view (cherry-pick target). See
   // LogCursor: reads resolve against the current content, so there is no
   // reset effect to keep in sync. The ref mirrors the state (settings-cycle
@@ -539,6 +554,100 @@ export function App({
   const diffContext = settings.diffContext.value;
   const scrollSpeed = settings.scrollSpeed.value;
   const confirmOnQuit = settings.confirmOnQuit.value;
+
+  // ── highlighter memory reclaim after a theme-picker crawl ────────────────
+  // Every previewed theme and scrolled-past language stays resident FOREVER in
+  // @pierre's shared Shiki highlighter (grammars + themes + wasm engine). A
+  // ~65-theme settings crawl leaves all of them loaded. When such a crawl
+  // closes we dispose the highlighter and flush the result cache, then re-warm
+  // the active theme for the currently visible files so the next paint serves
+  // fresh spans. A mounted diff never degrades to plain text across this — its
+  // committed spans live in React state (see reclaimHighlighterMemory).
+  const mainContentRef = useRef(mainContent);
+  mainContentRef.current = mainContent;
+  const themePreviewSessionRef = useRef(createThemePreviewSession());
+  const settingsWasOpenRef = useRef(false);
+  const settingsModalOpen = activeModal?.kind === "settings";
+
+  const reclaimVisibleHighlights = useCallback(async () => {
+    try {
+      const content = mainContentRef.current;
+      // The COMMITTED theme — the preview is gone the moment the picker closes.
+      const activeDiffTheme = resolveDiffTheme(
+        settings.theme.ref.current.id,
+        settings.transparentBackground.ref.current,
+      );
+      await reclaimHighlighterMemory();
+      const fileViewStyle = content.kind === "diff" ? content.fileView : undefined;
+      const files =
+        content.kind === "diff"
+          ? content.sections.flatMap((section) => section.files)
+          : content.kind === "commit"
+            ? content.files
+            : [];
+      // Prewarm BUDGET: warm what the reader is plausibly looking at, not the
+      // whole view. Unbounded, a 250-file tree view re-highlighted everything
+      // after the dispose and COST more heap than the reclaim freed (probed:
+      // +75MB RSS). Files render top-down, so the first rows-worth covers the
+      // viewport; anything past it lazy-highlights on scroll, same as a cache
+      // miss.
+      let prewarmRowsLeft = 5000;
+      for (const file of files) {
+        if (prewarmRowsLeft <= 0) {
+          break;
+        }
+        // Match the mounted body's cache key exactly (HunkDiffBody): same
+        // internal file, same theme object, same highlight sides — otherwise
+        // the prewarm warms a key nothing reads.
+        const sides = resolveHighlightSides(fileViewStyle, file.stats?.deletions);
+        const internal = toInternalDiffFile(file);
+        if (!fileWithinHighlightBudget(internal, sides)) {
+          continue;
+        }
+        prewarmRowsLeft -=
+          (internal.metadata.deletionLines?.length ?? 0) +
+          (internal.metadata.additionLines?.length ?? 0);
+        void prefetchHighlightedDiff({ file: internal, theme: activeDiffTheme, sides });
+      }
+    } catch {
+      // Best-effort memory reclaim — a dispose/prewarm failure must never
+      // crash the UI or surface as an unhandled rejection.
+    }
+  }, [settings.theme.ref, settings.transparentBackground.ref]);
+
+  // Accumulate the DISTINCT themes previewed while the picker is open. The
+  // preview is a render derivation (previewThemeId), so noting it here captures
+  // every path that moves the theme cursor — j/k, wheel, click, filter refine.
+  useEffect(() => {
+    if (settingsModalOpen && previewThemeId) {
+      themePreviewSessionRef.current.note(previewThemeId);
+    }
+  }, [settingsModalOpen, previewThemeId]);
+
+  // Open resets the session; close (apply OR cancel) reclaims iff the crawl
+  // previewed more than a couple of themes (≤2 stays hot and cheap).
+  useEffect(() => {
+    if (settingsModalOpen === settingsWasOpenRef.current) {
+      return;
+    }
+    settingsWasOpenRef.current = settingsModalOpen;
+    if (settingsModalOpen) {
+      themePreviewSessionRef.current = createThemePreviewSession();
+      // Seed the initially-displayed theme: the note effect above ran BEFORE
+      // this reset on the opening render, so its note landed in the discarded
+      // session — without the seed, "committed + 2 previews" under-counts by
+      // one (review-caught off-by-one).
+      if (previewThemeId) {
+        themePreviewSessionRef.current.note(previewThemeId);
+      }
+      return;
+    }
+    if (themePreviewSessionRef.current.shouldReclaim()) {
+      void reclaimVisibleHighlights();
+    }
+    // previewThemeId: read only on the open edge (the guard above no-ops other
+    // runs); listed so the seed reads the render it fired on.
+  }, [settingsModalOpen, reclaimVisibleHighlights, previewThemeId]);
 
   const files = useMemo(() => sortStatusEntries(status?.entries ?? []), [status]);
 
@@ -1427,6 +1536,7 @@ export function App({
       selectedCommit,
       selectedStash,
       diffing: diffCtl.diffing ?? undefined,
+      fullBudget,
     };
     // The cache key folds in refreshToken for every view except immutable commit
     // patches (see mainContentCacheKey) — so any save/mutation invalidates and a
@@ -1440,7 +1550,12 @@ export function App({
       inputs,
       `${repo.root}#${refreshToken}.${explorerVersion}`,
     );
-    const cached = readMainContentCache(cacheKey);
+    // The full-budget build BYPASSES the cache in BOTH directions: it is never
+    // served a budgeted entry (the key doesn't encode the budget), and its own
+    // huge result is never stored (it's rare, and caching a 100k-row build
+    // would defeat the RSS reduction the lower default budget buys). The
+    // budgeted entry for this key stays intact, so the reset serves it instantly.
+    const cached = fullBudget ? undefined : readMainContentCache(cacheKey);
     if (cached) {
       // A cache hit is free (no spawn): serve it instantly, never debounced —
       // scrolling back to a visited row must feel immediate.
@@ -1461,7 +1576,9 @@ export function App({
             controller.signal,
           );
           if (contentRequestRef.current === requestId) {
-            cacheMainContent(cacheKey, content);
+            if (!fullBudget) {
+              cacheMainContent(cacheKey, content);
+            }
             setMainContent(content);
           }
         } catch (error) {
@@ -1540,9 +1657,50 @@ export function App({
     selectedStash?.ref,
     diffCtl.diffing?.ref,
     diffCtl.diffing?.reverse,
+    // The full-diff hatch: flipping it true rebuilds the current view at the
+    // circuit-breaker ceiling; the reset effect flips it false on any
+    // selection/source change, which rebuilds budgeted.
+    fullBudget,
     // The ignored channel: an open ignored file's content re-reads when its
     // path was in a relevant burst (the gate bumps this).
     explorerVersion,
+  ]);
+
+  // The full-diff hatch is view-scoped: drop back to the budgeted build on any
+  // selection or source change (NOT on a mere refresh — the same view the user
+  // expanded stays expanded across an edit). Deps mirror the content effect's
+  // SELECTION identity, minus the refresh/build-gating ones and fullBudget
+  // itself (including it would reset the moment the handler set it). The
+  // content effect's AbortController tears down the in-flight full build when
+  // this reset re-renders, so navigating away wastes no giant spawn.
+  useEffect(() => {
+    setFullBudget(false);
+  }, [
+    contentSource,
+    selectedFile?.path,
+    selectedFile?.index,
+    selectedFile?.worktree,
+    filesViewMode,
+    selectedDir?.path,
+    selectedSearchHit?.path,
+    selectedSearchHit?.line,
+    panelFilters.search,
+    selectedExplorerFile?.path,
+    selectedExplorerFile?.index,
+    selectedExplorerFile?.worktree,
+    selectedExplorerDir?.path,
+    explorerViewMode,
+    explorerRev?.rev,
+    explorerRev?.base,
+    selectedBranch?.name,
+    selectedRemoteRow && PANEL_DEFS.remotes.itemKey(selectedRemoteRow),
+    selectedTag?.name,
+    selectedWorktree?.path,
+    selectedWorktree?.branch,
+    selectedCommit?.hash,
+    selectedStash?.ref,
+    diffCtl.diffing?.ref,
+    diffCtl.diffing?.reverse,
   ]);
 
   // ── focus / navigation ──────────────────────────────────────────────────────
@@ -2163,6 +2321,18 @@ export function App({
     "main.pageUp": () => mainScrollBy(-mainPage()),
     "main.first": () => mainScrollRef.current?.scrollTo(0),
     "main.last": () => mainScrollRef.current?.scrollTo(mainScrollRef.current.scrollHeight),
+    // The full-diff escape hatch: only when THIS view was truncated (else the
+    // rebuild would be identical but skip the cache pointlessly). The content
+    // effect rebuilds at the circuit-breaker ceiling; the reset effect clears
+    // it on the next selection change.
+    "main.fullDiff": () => {
+      if (
+        (mainContent.kind === "diff" || mainContent.kind === "commit") &&
+        mainContent.truncation !== undefined
+      ) {
+        setFullBudget(true);
+      }
+    },
 
     "cmdlog.back": () => setCmdlogFocused(false),
     "cmdlog.down": () => cmdlogScrollBy(scrollSpeed),
@@ -2899,6 +3069,18 @@ export function App({
               theme={theme}
               width={mainWidth}
               onFocus={focusMain}
+              // Named only while the hatch can still expand THIS view — once
+              // it's already at the full budget, pressing again does nothing,
+              // so the banner drops the hint. Derived from the live binding so
+              // a config override keeps it truthful.
+              fullDiffHint={
+                // Only while the pane is FOCUSED: the binding lives in the
+                // `main` context, so from a panel the key is inert — a hint
+                // that names a dead key is worse than none (review-caught).
+                fullBudget || focus !== "main"
+                  ? undefined
+                  : bindingDisplayById("main.fullDiff") || undefined
+              }
             />
           )}
         </PaneErrorBoundary>

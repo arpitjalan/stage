@@ -9,6 +9,7 @@ import {
   activeSearchClient,
   MAX_SEARCH_QUERY_LENGTH,
 } from "./fffClient";
+import { createGrepWorker } from "./grepWorkerClient";
 
 let root: string;
 
@@ -187,5 +188,91 @@ describe("fffClient", () => {
     destroySearchClients(root);
     const outcome = client.searchFiles("watcher", 10);
     expect(outcome.ok).toBe(false);
+  });
+
+  test("async grep runs off the render thread: hits, lines, and multibyte ranges survive the worker hop", async () => {
+    // A CJK (3-byte) char AND an emoji (4-byte, a JS surrogate pair) sit before
+    // the match on an indented line — the byte→char mapping (done main-thread on
+    // the worker's raw ranges) must survive all of it across the thread boundary.
+    fs.writeFileSync(
+      path.join(root, "src", "unicode.ts"),
+      '// 日本語コメント 🎯\n    const 変数🎯 = "grepRangeMarker";\n',
+    );
+    execSync("git add -A && git commit -qm unicode", { cwd: root });
+    const client = getSearchClient(root)!;
+    await client.scanned;
+    // The FIRST async grep spins the worker's own (second) index lazily; reindex()
+    // then lands BOTH engines so the assertions never race the worker's scan.
+    await client.searchGrepAsync("export", 20);
+    expect(await client.reindex()).toBe(true);
+
+    const hits = await client.searchGrepAsync("export const w", 20);
+    if (!hits.ok) throw new Error(hits.error);
+    expect(hits.hits.some((hit) => hit.path === "src/watcher.ts" && hit.line === 1)).toBe(true);
+
+    const uni = await client.searchGrepAsync("grepRangeMarker", 10);
+    if (!uni.ok) throw new Error(uni.error);
+    const hit = uni.hits.find((entry) => entry.path === "src/unicode.ts");
+    if (!hit) throw new Error("hit never appeared");
+    expect(hit.ranges.length).toBeGreaterThan(0);
+    for (const [start, end] of hit.ranges) {
+      expect(hit.content.slice(start, end)).toBe("grepRangeMarker");
+    }
+    // Blank short-circuits main-thread — no worker wake, empty result.
+    expect(await client.searchGrepAsync("", 10)).toEqual({ ok: true, hits: [] });
+  });
+
+  test("over-cap async grep is refused on the main thread, never reaching the worker", async () => {
+    const client = getSearchClient(root)!;
+    await client.scanned;
+    // No valid searchGrepAsync yet → no worker created. An over-cap needle must
+    // be refused by the main-thread cap BEFORE a worker is ever posted to: a
+    // ≥5460-byte needle panics the native matcher, and a Rust panic aborts the
+    // WHOLE process — worker thread included — so the process still running to
+    // make these assertions is itself the proof the cap held. The exact
+    // "query too long" string can ONLY originate from the main-thread guard; the
+    // worker never emits it.
+    for (const length of [MAX_SEARCH_QUERY_LENGTH + 1, 5460, 100_000]) {
+      const refused = await client.searchGrepAsync("a".repeat(length), 20);
+      expect(refused).toEqual({ ok: false, error: "query too long" });
+    }
+    // At-cap (worst legal case: 1024 three-byte CJK chars = 3072 bytes) passes the
+    // guard and the process survives to answer.
+    expect((await client.searchGrepAsync("中".repeat(MAX_SEARCH_QUERY_LENGTH), 20)).ok).toBe(true);
+  });
+
+  test("reindex fans out: the palette AND the worker's grep both see a freshly added file", async () => {
+    const client = getSearchClient(root)!;
+    await client.scanned;
+    // Spin the worker (lazy) so reindex() has a second engine to fan out to.
+    await client.searchGrepAsync("export", 20);
+    fs.writeFileSync(path.join(root, "src", "freshly-added.ts"), "grepFreshMarker\n");
+    execSync("git add -A && git commit -qm fresh", { cwd: root });
+    // reindex() resolves only once BOTH engines have re-walked and their indexes
+    // are ready — the searches right after must see the fresh contents.
+    expect(await client.reindex()).toBe(true);
+    // The palette (main-thread finder) sees the new filename.
+    const files = client.searchFiles("freshly-added", 10);
+    if (!files.ok) throw new Error(files.error);
+    expect(files.hits.map((hit) => hit.path)).toContain("src/freshly-added.ts");
+    // The worker's (second) finder sees the new file's contents.
+    const grep = await client.searchGrepAsync("grepFreshMarker", 10);
+    if (!grep.ok) throw new Error(grep.error);
+    expect(grep.hits.some((hit) => hit.path === "src/freshly-added.ts")).toBe(true);
+  });
+
+  test("a dead grep worker degrades: pending settles, future calls settle, no unhandled rejection", async () => {
+    const worker = createGrepWorker(root);
+    expect(worker).not.toBeNull();
+    // A grep in flight when the worker dies must SETTLE with a degraded outcome —
+    // not hang forever, not reject (an unhandled rejection off the render path is
+    // a silent bug). terminate() stands in for a mid-session crash/exit.
+    const pending = worker!.grep("export", 20);
+    worker!.terminate();
+    const settled = await pending;
+    expect(settled.ok).toBe(false);
+    // Every subsequent call degrades immediately, still RESOLVING (never rejecting).
+    expect((await worker!.grep("export", 20)).ok).toBe(false);
+    expect(await worker!.reindex()).toBe(false);
   });
 });

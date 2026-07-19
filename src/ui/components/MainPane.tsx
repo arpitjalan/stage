@@ -19,6 +19,7 @@ function TruncationBanner({
   theme,
   width,
   hintsView = false,
+  fullDiffHint,
 }: {
   truncation: DiffViewTruncation | undefined;
   theme: StageTheme;
@@ -26,6 +27,12 @@ function TruncationBanner({
   /** Hints hides deletion rows, so the budget's row counts would overstate
    *  what is on screen — say "truncated" without the numbers. */
   hintsView?: boolean;
+  /** The full-diff hatch key's display (from the binding table), appended so
+   *  the banner tells the reader how to expand this view — the notice-style
+   *  precedent of naming a key in content ("C to continue"). Absent when the
+   *  view is ALREADY at the full budget (pressing again would do nothing) or
+   *  the binding is unbound by config. */
+  fullDiffHint?: string;
 }) {
   if (!truncation) {
     return null;
@@ -34,13 +41,15 @@ function TruncationBanner({
     truncation.hiddenFiles > 0
       ? `, ${truncation.hiddenFiles} file${truncation.hiddenFiles === 1 ? "" : "s"} hidden`
       : "";
+  const hatch = fullDiffHint ? ` — ${fullDiffHint} for the full diff` : "";
   return (
     <box style={{ width: "100%", height: 1, paddingLeft: 1 }}>
       <text fg={theme.modified}>
         {fitText(
-          hintsView
+          (hintsView
             ? `⚠ file truncated — trailing content hidden${hidden}`
-            : `⚠ diff truncated — showing ~${truncation.shown} of ~${truncation.total} rows${hidden}`,
+            : `⚠ diff truncated — showing ~${truncation.shown} of ~${truncation.total} rows${hidden}`) +
+            hatch,
           Math.max(1, width - 2),
         )}
       </text>
@@ -115,6 +124,7 @@ function MainPaneComponent({
   width,
   wrap = false,
   onFocus,
+  fullDiffHint,
 }: {
   content: BrowseContent;
   diffLayout: "split" | "stack";
@@ -127,6 +137,9 @@ function MainPaneComponent({
   /** Wrap long lines (diff rows via the renderer, commit bodies here). */
   wrap?: boolean;
   onFocus: () => void;
+  /** The full-diff hatch key's display for the truncation banner; undefined
+   *  when the current view is already at the full budget (no further expand). */
+  fullDiffHint?: string;
 }) {
   const contentWidth = Math.max(20, width - 2);
   const stats = useMemo(() => contentStats(content), [content]);
@@ -288,6 +301,7 @@ function MainPaneComponent({
             theme={theme}
             width={width}
             hintsView={fileViewStyle === "hints"}
+            fullDiffHint={fullDiffHint}
           />
         ) : null}
 

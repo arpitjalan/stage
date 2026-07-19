@@ -4,8 +4,10 @@ import { describe, expect, test } from "bun:test";
 import {
   __highlightCacheTestHooks as cache,
   fileWithinHighlightBudget,
+  flushHighlightCache,
   HIGHLIGHT_MAX_ROWS,
   prefetchHighlightedDiff,
+  reclaimHighlighterMemory,
   resolveHighlightedSnapshot,
 } from "./useHighlightedDiff";
 import { parseDiffFromFile } from "@pierre/diffs";
@@ -249,5 +251,51 @@ describe("hints word-diff emphasis loss (DECIDED, not drift)", () => {
     const single = await prefetchHighlightedDiff({ file, theme, sides: "new" });
     expect(emphasized(both)).toBe(true);
     expect(emphasized(single)).toBe(false);
+  });
+});
+
+// STAGE: the theme-crawl memory reclaim — real Shiki, real dispose, no mocks.
+describe("highlighter memory reclaim", () => {
+  test("flushHighlightCache clears cache + meta, and reclaim disposes safely twice", async () => {
+    const theme = resolveTheme("github-dark-default", null);
+    const file = modifiedFile();
+
+    // A real highlight lands in the shared cache.
+    await prefetchHighlightedDiff({ file, theme });
+    expect(cache.size()).toBeGreaterThan(0);
+
+    flushHighlightCache();
+    expect(cache.size()).toBe(0);
+    expect(cache.keys()).toEqual([]);
+
+    // Repopulate, then reclaim (flush + dispose the shared highlighter).
+    await prefetchHighlightedDiff({ file, theme });
+    expect(cache.size()).toBeGreaterThan(0);
+    await reclaimHighlighterMemory();
+    expect(cache.size()).toBe(0);
+
+    // Calling it again with nothing loaded is a no-op, not a throw.
+    await reclaimHighlighterMemory();
+    expect(cache.size()).toBe(0);
+
+    // A fresh highlight round-trips after the dispose — the shared highlighter
+    // is transparently re-created on demand and colors real spans again.
+    const again = await prefetchHighlightedDiff({ file, theme });
+    expect(again.additionLines.filter(Boolean).length).toBeGreaterThan(0);
+  });
+
+  test("an in-flight highlight settling after a flush never repopulates the cache", async () => {
+    const theme = resolveTheme("github-dark-default", null);
+    const file = modifiedFile();
+    cache.reset();
+
+    // Start a highlight, then flush WHILE it is in flight (loadHighlightedDiff
+    // resolves on a macrotask, so the promise is genuinely pending here). The
+    // flush drops its promise-map entry, so commitHighlightResult's identity
+    // guard rejects the late result — the emptied cache stays empty.
+    const pending = prefetchHighlightedDiff({ file, theme });
+    flushHighlightCache();
+    await pending;
+    expect(cache.size()).toBe(0);
   });
 });

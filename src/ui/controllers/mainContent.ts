@@ -4,6 +4,7 @@ import { readBlobAt, readWorktreeFile } from "../../core/blob";
 import { isGitAbortError } from "../../core/gitRunner";
 import { loadCommitDetails, loadCommits } from "../../core/commits";
 import {
+  FULL_DIFF_VIEW_LINES,
   FULL_FILE_CONTEXT,
   fileContentToDiffFiles,
   loadDiffBetween,
@@ -87,6 +88,7 @@ async function buildDiffingContent(
   terminal: DiffTerminal,
   diffContext?: number,
   signal?: AbortSignal,
+  budgetLimit?: number,
 ): Promise<MainContent> {
   // Reverse swaps the endpoints (see loadDiffBetween for why not -R); the
   // title and note show the REAL order git receives so both stay truthful.
@@ -94,7 +96,7 @@ async function buildDiffingContent(
   const [from, to] = diffing.reverse ? [terminal, marked] : [marked, terminal];
   const title = `diffing ${from.label} → ${to.label}`;
   const note = `git diff ${from.ref} ${to.ref} · W options · esc exits`;
-  const budget = newDiffViewBudget();
+  const budget = newDiffViewBudget(budgetLimit);
   try {
     const files = await loadDiffBetween(
       root,
@@ -160,6 +162,18 @@ export interface MainContentInputs {
   /** Diffing mode (lazygit's W): while set, every diffable panel selection
    *  renders `git diff <ref> <selected>` instead of its normal view. */
   diffing?: { ref: string; label: string; reverse: boolean };
+  /** The full-diff escape hatch: when set, THIS view builds with the
+   *  circuit-breaker ceiling (FULL_DIFF_VIEW_LINES) instead of the default
+   *  display budget. The shell resets it on any selection/source change, so it
+   *  scopes to the one truncated view the user asked to expand. */
+  fullBudget?: boolean;
+}
+
+/** The row budget one view builds with: the circuit-breaker ceiling when the
+ *  full-diff hatch is armed, else the default display budget (newDiffViewBudget
+ *  reads MAX_DIFF_VIEW_LINES when passed undefined). */
+function budgetLimitFor(inputs: MainContentInputs): number | undefined {
+  return inputs.fullBudget ? FULL_DIFF_VIEW_LINES : undefined;
 }
 
 /** One thing diffing mode can compare: what git receives + what the user sees. */
@@ -270,9 +284,10 @@ async function buildFileViewContent(
   entry: StatusEntry,
   style: "hints" | "inplace",
   signal?: AbortSignal,
+  budgetLimit?: number,
 ): Promise<MainContent> {
   const title = `${entry.path} (file)`;
-  const budget = newDiffViewBudget();
+  const budget = newDiffViewBudget(budgetLimit);
   let files: HunkDiffFile[];
   let note: string | undefined;
   let conflictLens: { ours: string; theirs: string } | undefined;
@@ -340,9 +355,10 @@ async function buildDirContent(
   dir: { path: string; entries: StatusEntry[] },
   diffContext?: number,
   signal?: AbortSignal,
+  budgetLimit?: number,
 ): Promise<MainContent> {
   const title = `${dir.path}/`;
-  const budget = newDiffViewBudget();
+  const budget = newDiffViewBudget(budgetLimit);
   // Conflicts (naturally few) and untracked files (capped) load per entry;
   // tracked changes load as TWO pathspec-scoped bulk spawns — a 400-file
   // directory must not fan out 400 `git diff` processes on every refresh.
@@ -391,9 +407,10 @@ async function buildRevLensContent(
   const sliceEmptyMessage = lens.base
     ? "this branch carries no changes here"
     : "this commit did not touch this";
+  const limit = budgetLimitFor(inputs);
   if (inputs.selectedExplorerDir) {
     const title = `${inputs.selectedExplorerDir.path}/ @ ${lens.label}`;
-    const budget = newDiffViewBudget();
+    const budget = newDiffViewBudget(limit);
     const files = await loadRevSliceDiff(
       root,
       lens.rev,
@@ -418,7 +435,7 @@ async function buildRevLensContent(
   }
   const title = `${entry.path} @ ${lens.label}`;
   if (inputs.explorerViewMode === "diff") {
-    const budget = newDiffViewBudget();
+    const budget = newDiffViewBudget(limit);
     const files = await loadRevSliceDiff(
       root,
       lens.rev,
@@ -441,7 +458,7 @@ async function buildRevLensContent(
   // place — the full-context slice, mirroring the worktree explorer (a
   // plain-content default would make the lens read as a downgrade of the
   // same gesture). Files the rev didn't touch fall through to plain content.
-  const sliceBudget = newDiffViewBudget();
+  const sliceBudget = newDiffViewBudget(limit);
   const slice = await loadRevSliceDiff(
     root,
     lens.rev,
@@ -480,7 +497,7 @@ async function buildRevLensContent(
   if (read.text === "") {
     return { kind: "empty", title, message: "empty file" };
   }
-  const budget = newDiffViewBudget();
+  const budget = newDiffViewBudget(limit);
   const files = fileContentToDiffFiles(entry.path, read.text, budget);
   return {
     kind: "diff",
@@ -498,8 +515,9 @@ async function buildEntryDiffContent(
   entry: StatusEntry,
   diffContext?: number,
   signal?: AbortSignal,
+  budgetLimit?: number,
 ): Promise<MainContent> {
-  const budget = newDiffViewBudget();
+  const budget = newDiffViewBudget(budgetLimit);
   if (entry.isUntracked) {
     const untracked = await loadUntrackedFileDiff(root, entry, budget);
     return {
@@ -549,13 +567,14 @@ export async function buildMainContent(
   inputs: MainContentInputs,
   signal?: AbortSignal,
 ): Promise<MainContent> {
+  const limit = budgetLimitFor(inputs);
   // Diffing mode wins over every diffable panel's normal view; non-diffable
   // panels (files, explorer, …) keep theirs so the working tree stays
   // readable while the mode is armed.
   if (inputs.diffing) {
     const terminal = diffTerminalsForPanel(source, inputs)[0];
     if (terminal) {
-      return buildDiffingContent(root, inputs.diffing, terminal, inputs.diffContext, signal);
+      return buildDiffingContent(root, inputs.diffing, terminal, inputs.diffContext, signal, limit);
     }
   }
   switch (source) {
@@ -566,7 +585,7 @@ export async function buildMainContent(
       // One budget for the WHOLE view, drawn down sequentially in display
       // order — parallel draws would make which files survive truncation
       // nondeterministic across refreshes.
-      const budget = newDiffViewBudget();
+      const budget = newDiffViewBudget(limit);
       const conflictedLists: HunkDiffFile[][] = [];
       for (const entry of inputs.files.filter((item) => item.isUnmerged)) {
         conflictedLists.push(
@@ -611,7 +630,7 @@ export async function buildMainContent(
 
     case "files": {
       if (inputs.selectedDir) {
-        return buildDirContent(root, inputs.selectedDir, inputs.diffContext, signal);
+        return buildDirContent(root, inputs.selectedDir, inputs.diffContext, signal, limit);
       }
       const entry = inputs.selectedFile;
       if (!entry) {
@@ -622,9 +641,9 @@ export async function buildMainContent(
         };
       }
       if (inputs.filesViewMode === "hints" || inputs.filesViewMode === "inplace") {
-        return buildFileViewContent(root, entry, inputs.filesViewMode, signal);
+        return buildFileViewContent(root, entry, inputs.filesViewMode, signal, limit);
       }
-      return buildEntryDiffContent(root, entry, inputs.diffContext, signal);
+      return buildEntryDiffContent(root, entry, inputs.diffContext, signal, limit);
     }
 
     case "explorer": {
@@ -633,7 +652,7 @@ export async function buildMainContent(
         return buildRevLensContent(root, lens, inputs, signal);
       }
       if (inputs.selectedExplorerDir) {
-        return buildDirContent(root, inputs.selectedExplorerDir, inputs.diffContext, signal);
+        return buildDirContent(root, inputs.selectedExplorerDir, inputs.diffContext, signal, limit);
       }
       const entry = inputs.selectedExplorerFile;
       if (!entry) {
@@ -646,9 +665,9 @@ export async function buildMainContent(
       // The explorer's default is INVERTED from the files panel: file view
       // first (most files have no diff), v cycles toward the compact diff.
       if (inputs.explorerViewMode === "diff") {
-        return buildEntryDiffContent(root, entry, inputs.diffContext, signal);
+        return buildEntryDiffContent(root, entry, inputs.diffContext, signal, limit);
       }
-      return buildFileViewContent(root, entry, inputs.explorerViewMode ?? "hints", signal);
+      return buildFileViewContent(root, entry, inputs.explorerViewMode ?? "hints", signal, limit);
     }
 
     case "search": {
@@ -663,6 +682,7 @@ export async function buildMainContent(
         { path: hit.path, index: ".", worktree: ".", isUntracked: false, isUnmerged: false },
         "inplace",
         signal,
+        limit,
       );
       return content.kind === "diff"
         ? { ...content, focusLine: hit.line, focusQuery: inputs.searchQuery }
@@ -750,7 +770,7 @@ export async function buildMainContent(
       if (!commit) {
         return { kind: "empty", title: "Commits", message: PANEL_DEFS.commits.emptyText };
       }
-      const budget = newDiffViewBudget();
+      const budget = newDiffViewBudget(limit);
       const [details, patchFiles] = await Promise.all([
         loadCommitDetails(root, commit.hash, signal),
         loadCommitPatch(root, commit.hash, budget, inputs.diffContext, signal),
@@ -769,7 +789,7 @@ export async function buildMainContent(
       if (!stash) {
         return { kind: "empty", title: "Stash", message: PANEL_DEFS.stash.emptyText };
       }
-      const budget = newDiffViewBudget();
+      const budget = newDiffViewBudget(limit);
       const stashFiles = await loadStashPatch(root, stash.ref, budget, inputs.diffContext, signal);
       return {
         kind: "diff",

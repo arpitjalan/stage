@@ -59,14 +59,15 @@ test("files: jump-to-last paints the bottom rows of an 90-file list (no blank wi
   await harness.press("2"); // focus Files
   await harness.press(">"); // jump to last (list.last)
 
-  const frame = await harness.waitForText(".? f89.txt");
+  await harness.waitForText(".? f89.txt");
+  // The cursor row is ALWAYS mounted under windowing, so f89 can be in the
+  // frame BEFORE the viewport scrolls (contention-timing race, caught in the
+  // sharded suite). The settled state is the top row leaving the frame.
+  const frame = await harness.waitForGone(".? f00.txt");
   // The bottom RUN is contiguous and correct — a spacer-math slip would drop or
   // misplace rows adjacent to the cursor even if f89 itself showed.
   expect(frame).toContain(".? f88.txt");
   expect(frame).toContain(".? f87.txt");
-  // The top scrolled away (not merely present-but-off-frame): windowing didn't
-  // mount it, and the unwindowed list wouldn't show it here either.
-  expect(frame).not.toContain(".? f00.txt");
   expect(frame).not.toContain(".? f10.txt");
   // Position marker proves the cursor really sits on the last of all 90.
   expect(frame).toContain("90/90");
@@ -89,7 +90,9 @@ test("files: a filter that shrinks the list under a deep cursor clamps, never bl
   await harness.type("f8");
   await harness.press("RETURN"); // apply, back to the list
 
-  const frame = await harness.waitForText(".? f89.txt");
+  await harness.waitForText(".? f89.txt");
+  // Same settle rule as above: wait out the scroll, not just the cursor mount.
+  const frame = await harness.waitForGone(".? f00.txt");
   // The cursor end of the narrowed set renders as a real contiguous run — the
   // shrink didn't blank the window. (f80..f84 sit ABOVE the small viewport with
   // the cursor pinned to the bottom, exactly as the unwindowed list would.)
@@ -112,11 +115,11 @@ test("files tree mode: jump-to-last paints the bottom of a windowed tree", async
   await harness.waitForText("pkg/");
   await harness.press(">"); // jump to last child
 
-  const frame = await harness.waitForText("f89.txt");
+  await harness.waitForText("f89.txt");
+  // Settle rule (see the flat test): the cursor mounts before the scroll lands.
+  const frame = await harness.waitForGone("f00.txt");
   expect(frame).toContain("f88.txt");
   expect(frame).toContain("f87.txt");
-  // Early children scrolled off the windowed tree.
-  expect(frame).not.toContain("f00.txt");
   expect(frame).toContain("91/91"); // dir row + 90 files
 });
 
@@ -132,12 +135,12 @@ test("commits: jump-to-last paints the oldest commits at the bottom of an 85-dee
   await harness.press("4"); // focus Commits
   await harness.press(">"); // jump to last (oldest)
 
-  const frame = await harness.waitForText("L00");
+  await harness.waitForText("L00");
+  // Settle rule (see the flat test): the cursor mounts before the scroll lands.
+  const frame = await harness.waitForGone("L83");
   // The oldest few sit at the bottom, contiguous.
   expect(frame).toContain("L01");
   expect(frame).toContain("L02");
-  // The newest scrolled off the top of the windowed log.
-  expect(frame).not.toContain("L83");
   expect(frame).not.toContain("L70");
   // 84 seeded + the initial commit = 85, cursor on the last.
   expect(frame).toContain("85/85");
