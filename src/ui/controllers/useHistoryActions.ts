@@ -1,6 +1,8 @@
 import {
   amendIntoCommit,
+  autosquashFixups,
   cherryPick,
+  createFixupCommit,
   dropCommit,
   editCommitRange,
   fixupCommit,
@@ -171,6 +173,46 @@ export function useHistoryActions(
             );
             return true;
           },
+        ),
+    );
+  };
+
+  /** lazygit's F: commit the staged changes as a fixup! targeting the
+   *  selection. The commit persists until S consumes it — the success notice
+   *  advertises that second half. */
+  const confirmCreateFixup = (target: Commit) => {
+    if (deps.stagedCount() === 0) {
+      ctx.showNotice("nothing staged — stage the changes to fix up first");
+      return;
+    }
+    ctx.confirm(
+      "Create fixup commit?",
+      // shortHash early (col ~28): the one-line modal truncates the tail, and
+      // WHICH commit gets the fixup is the disclosure that must survive.
+      `Commit staged as fixup! of ${target.shortHash} "${target.subject}".`,
+      () =>
+        ctx.runAction(
+          `creating fixup for ${target.shortHash}`,
+          `created fixup! for ${target.shortHash} — S squashes it in`,
+          () => createFixupCommit(ctx.repo.root, target.hash),
+        ),
+    );
+  };
+
+  /** lazygit's S: autosquash every fixup!/squash!/amend! above (and onto) the
+   *  selection. Confirmed — it rewrites the whole span in one rebase. */
+  const confirmSquashFixups = (target: Commit) => {
+    ctx.confirm(
+      "Squash fixup commits?",
+      // shortHash early: the one-line modal truncates the tail, and WHERE the
+      // autosquash reaches down to is the part that must survive.
+      `Meld every fixup!/squash!/amend! above ${target.shortHash} onto its target (rebase).`,
+      () =>
+        ctx.runAction(
+          `squashing fixups above ${target.shortHash}`,
+          `squashed fixups above ${target.shortHash}`,
+          () => autosquashFixups(ctx.repo.root, target.hash),
+          ctx.conflictInterceptor,
         ),
     );
   };
@@ -406,6 +448,24 @@ export function useHistoryActions(
         const target = deps.selectedCommit();
         if (target) {
           squashSelected(target, "fixup");
+        }
+      }),
+    // Single-target by nature (like reset): an active range is dropped so the
+    // confirm never opens under a highlight suggesting a multi-commit verb.
+    "commits.createFixup": () =>
+      guardHistory(() => {
+        deps.clearRange?.();
+        const target = deps.selectedCommit();
+        if (target) {
+          confirmCreateFixup(target);
+        }
+      }),
+    "commits.squashFixups": () =>
+      guardHistory(() => {
+        deps.clearRange?.();
+        const target = deps.selectedCommit();
+        if (target) {
+          confirmSquashFixups(target);
         }
       }),
     "commits.drop": () =>

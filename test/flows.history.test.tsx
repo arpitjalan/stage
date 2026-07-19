@@ -208,6 +208,103 @@ describe("history editing", () => {
   });
 });
 
+describe("create fixup + squash fixups (F/S)", () => {
+  test("F commits the staged changes as a fixup! targeting the selection", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // "initial commit" with src/app.ts
+    seedCommit(repo, "later.txt", "later\n", "later commit");
+    repo.write("src/app.ts", "const fixed = 1;\n");
+    repo.git("add src/app.ts");
+    harness = await launchApp(repo);
+    await harness.waitForText("later commit");
+
+    await harness.press("4");
+    await harness.press(">"); // oldest row = initial commit
+    await harness.type("F");
+    await harness.waitForText("Create fixup commit?");
+    await harness.press("y");
+    await harness.waitForText("created fixup! for");
+    // A REAL commit at HEAD (not melded yet), clean index.
+    expect(repo.git("log -1 --format=%s").trim()).toBe("fixup! initial commit");
+    expect(repo.git("show HEAD:src/app.ts")).toContain("const fixed = 1;");
+    expect(repo.git("status --porcelain").trim()).toBe("");
+  });
+
+  test("F with nothing staged is a notice, not a git error", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.type("F");
+    await harness.waitForText("nothing staged");
+    expect(harness.screen()).not.toContain("Create fixup commit?");
+  });
+
+  test("S autosquashes the fixup! commits above the selection", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "later.txt", "later\n", "later commit");
+    repo.write("src/app.ts", "const fixed = 2;\n");
+    repo.git("add src/app.ts");
+    repo.git("commit -qm 'fixup! initial commit'");
+    harness = await launchApp(repo);
+    await harness.waitForText("fixup! initial commit");
+
+    await harness.press("4");
+    await harness.press(">"); // oldest row = initial commit (the fixup's target)
+    await harness.type("S");
+    await harness.waitForText("Squash fixup commits?");
+    await harness.press("y");
+    await harness.waitForText("squashed fixups above");
+    // The fixup melded into its target; the unrelated tip survived.
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "later commit",
+      "initial commit",
+    ]);
+    expect(repo.git("show HEAD^:src/app.ts")).toContain("const fixed = 2;");
+  });
+
+  test("F and S refuse while an operation is paused (guardHistory)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("MERGING");
+
+    await harness.press("4");
+    await harness.type("F");
+    await harness.waitForText("finish the current operation first");
+    expect(harness.screen()).not.toContain("Create fixup commit?");
+    // S routes through the same guard — prove ITS handler is gated too: the
+    // confirm must not open (the lingering notice can't vouch for S, but the
+    // absent modal can).
+    await harness.type("S");
+    await harness.press("j"); // any key round-trips the dispatch loop
+    expect(harness.screen()).not.toContain("Squash fixup commits?");
+  });
+
+  test("S with no fixups above refuses via the planner, history untouched", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "later.txt", "later\n", "plain commit");
+    harness = await launchApp(repo);
+    await harness.waitForText("plain commit");
+
+    await harness.press("4");
+    await harness.press(">");
+    await harness.type("S");
+    await harness.waitForText("Squash fixup commits?");
+    await harness.press("y");
+    await harness.waitForText("no fixup! commits above");
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "plain commit",
+      "initial commit",
+    ]);
+  });
+});
+
 describe("find fixup base (ctrl+f)", () => {
   test("jumps the commits panel to the staged changes' owner", async () => {
     const repo = createFixtureRepo();

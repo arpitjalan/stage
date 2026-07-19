@@ -15,9 +15,11 @@ import {
 import {
   amendRebaseTodo,
   planAmendRebase,
+  planAutosquash,
   planCommitRebase,
   planRangeRebase,
   PlanError,
+  runAutosquashRebase,
   runInteractivePlan,
   runTodoRebase,
   type HistoryAction,
@@ -651,6 +653,33 @@ export function amendIntoCommit(root: string, sha: string) {
       }
       throw error;
     }
+  });
+}
+
+/**
+ * Commit the STAGED changes as a `fixup! <target subject>` commit (lazygit's
+ * create-fixup-commit). Unlike amendIntoCommit's temporary plumbing commit
+ * this one PERSISTS as a real commit until an autosquash consumes it, so
+ * hooks run like any user-visible commit (no --no-verify). Nothing-staged is
+ * guarded in the UI; git's own refusal covers a bypass.
+ */
+export function createFixupCommit(root: string, sha: string) {
+  return enqueue(() => runGit(["commit", "--fixup", sha], { cwd: root }));
+}
+
+/**
+ * Squash every fixup!/squash!/amend! commit in `sha^..HEAD` onto its target
+ * (lazygit's squash-all-above-fixup-commits). Plan (which refuses merges,
+ * off-branch targets, and fixup-free ranges) and rebase share one enqueue, so
+ * no other mutation can slip between validation and execution.
+ */
+export function autosquashFixups(root: string, sha: string) {
+  return enqueue(async () => {
+    const plan = await planAutosquash(root, sha);
+    if ("error" in plan) {
+      throw new PlanError(plan.error);
+    }
+    return runAutosquashRebase(root, plan);
   });
 }
 

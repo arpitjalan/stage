@@ -3,10 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runGit, runGitText } from "./gitRunner";
-import { amendIntoCommit, continueOperation } from "./mutations";
+import {
+  amendIntoCommit,
+  autosquashFixups,
+  continueOperation,
+  createFixupCommit,
+} from "./mutations";
 import { readRebaseStop, readRepoActivity } from "./repo";
 import {
   PlanError,
+  planAutosquash,
   planCommitRebase,
   planFromEntries,
   planRangeRebase,
@@ -739,5 +745,197 @@ describe("amend staged changes into an arbitrary commit", () => {
     expect(log).not.toContain("fixup!");
     const status = await runGitText(["status", "--porcelain"], { cwd: root });
     expect(status.trim()).toBe("M  a.txt");
+  });
+});
+
+describe("create-fixup + autosquash (F/S)", () => {
+  test("createFixupCommit commits the staged changes as fixup! <target subject>", async () => {
+    await commitFile("a.txt", "a\n", "base");
+    const target = await commitFile("b.txt", "b\n", "target work");
+    await commitFile("c.txt", "c\n", "tip");
+    fs.writeFileSync(path.join(root, "b.txt"), "b fixed\n");
+    await git(["add", "b.txt"]);
+
+    await createFixupCommit(root, target);
+
+    const subject = (await runGitText(["log", "-1", "--format=%s"], { cwd: root })).trim();
+    expect(subject).toBe("fixup! target work");
+    const committed = await runGitText(["show", "HEAD:b.txt"], { cwd: root });
+    expect(committed).toBe("b fixed\n");
+    const status = await runGitText(["status", "--porcelain"], { cwd: root });
+    expect(status.trim()).toBe("");
+  });
+
+  test("autosquashFixups melds the fixup into its target, content and all", async () => {
+    await commitFile("a.txt", "a\n", "base");
+    const target = await commitFile("b.txt", "b\n", "target work");
+    await commitFile("c.txt", "c\n", "tip");
+    fs.writeFileSync(path.join(root, "b.txt"), "b fixed\n");
+    await git(["add", "b.txt"]);
+    await git(["commit", "-qm", "fixup! target work"]);
+
+    await autosquashFixups(root, target);
+
+    expect(await subjects()).toEqual(["base", "target work", "tip"]);
+    // The fix lives inside the TARGET commit's tree, not just at HEAD.
+    const inTarget = await runGitText(["show", "HEAD^:b.txt"], { cwd: root });
+    expect(inTarget).toBe("b fixed\n");
+    // The target's message survived the meld untouched.
+    const message = (await runGitText(["log", "--format=%B", "-1", "HEAD^"], { cwd: root })).trim();
+    expect(message).toBe("target work");
+  });
+
+  test("squash! commits keep their message appended (GIT_EDITOR accepts the combine)", async () => {
+    const target = await commitFile("a.txt", "a\n", "target work");
+    fs.writeFileSync(path.join(root, "a.txt"), "a more\n");
+    await git(["add", "a.txt"]);
+    await git(["commit", "-qm", "squash! target work\n\nextra detail"]);
+
+    await autosquashFixups(root, target);
+
+    expect(await subjects()).toEqual(["target work"]);
+    const message = await runGitText(["log", "--format=%B", "-1"], { cwd: root });
+    expect(message).toContain("extra detail");
+  });
+
+  test("a fixup whose target sits BELOW the base survives as a plain pick", async () => {
+    await commitFile("a.txt", "a\n", "below work");
+    const selected = await commitFile("b.txt", "b\n", "selected");
+    // Targets "below work", which is OUTSIDE selected^..HEAD — git autosquash
+    // leaves an unmatched fixup! in place rather than guessing.
+    fs.writeFileSync(path.join(root, "a.txt"), "a fixed\n");
+    await git(["add", "a.txt"]);
+    await git(["commit", "-qm", "fixup! below work"]);
+    fs.writeFileSync(path.join(root, "b.txt"), "b fixed\n");
+    await git(["add", "b.txt"]);
+    await git(["commit", "-qm", "fixup! selected"]);
+
+    await autosquashFixups(root, selected);
+
+    expect(await subjects()).toEqual(["below work", "selected", "fixup! below work"]);
+  });
+
+  test("selecting the root commit plans against --root", async () => {
+    const rootCommit = await commitFile("a.txt", "a\n", "root work");
+    fs.writeFileSync(path.join(root, "a.txt"), "a fixed\n");
+    await git(["add", "a.txt"]);
+    await git(["commit", "-qm", "fixup! root work"]);
+
+    const plan = await planAutosquash(root, rootCommit);
+    if ("error" in plan) throw new Error(plan.error);
+    expect(plan.baseArgs).toEqual(["--root"]);
+    expect(plan.fixupCount).toBe(1);
+
+    await autosquashFixups(root, rootCommit);
+    expect(await subjects()).toEqual(["root work"]);
+    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a fixed\n");
+  });
+
+  test("a conflicting autosquash pauses as a rebase; continue completes the meld", async () => {
+    await commitFile("f.txt", "l1\nl2\nl3\n", "base");
+    const target = await commitFile("f.txt", "l1\nBRANCH\nl3\n", "target work");
+    await commitFile("f.txt", "l1\nTIP\nl3\n", "tip");
+    // The fixup rewrites the line tip also edited, so transplanting it back
+    // over tip conflicts at the MELD step (merge base = tip), and the chosen
+    // resolution conflicts again when tip itself replays — the pause →
+    // continue contract is exercised twice.
+    fs.writeFileSync(path.join(root, "f.txt"), "l1\nFIX\nl3\n");
+    await git(["add", "f.txt"]);
+    await git(["commit", "-qm", "fixup! target work"]);
+
+    const error = await autosquashFixups(root, target).then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(PlanError);
+    expect(readRepoActivity(path.join(root, ".git"))).toBe("rebasing");
+
+    // Resolve the meld with the fixup's content and continue exactly as the
+    // app does (continueOperation) — tip's replay then pauses again.
+    fs.writeFileSync(path.join(root, "f.txt"), "l1\nFIX\nl3\n");
+    await git(["add", "f.txt"]);
+    const secondPause = await continueOperation(root, "rebasing").then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    expect(secondPause).toBeInstanceOf(Error);
+    expect(readRepoActivity(path.join(root, ".git"))).toBe("rebasing");
+
+    fs.writeFileSync(path.join(root, "f.txt"), "l1\nMERGED\nl3\n");
+    await git(["add", "f.txt"]);
+    await continueOperation(root, "rebasing");
+    expect(readRepoActivity(path.join(root, ".git"))).toBe("normal");
+    expect(await subjects()).toEqual(["base", "target work", "tip"]);
+    // The meld landed inside the target; tip carries the final resolution.
+    const inTarget = await runGitText(["show", "HEAD^:f.txt"], { cwd: root });
+    expect(inTarget).toBe("l1\nFIX\nl3\n");
+    expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toBe("l1\nMERGED\nl3\n");
+  });
+
+  test("createFixupCommit runs commit hooks (unlike amend-into's plumbing commit)", async () => {
+    const target = await commitFile("a.txt", "a\n", "target work");
+    const sentinel = path.join(root, ".git", "hook-ran");
+    fs.writeFileSync(
+      path.join(root, ".git", "hooks", "pre-commit"),
+      `#!/bin/sh\ntouch ${JSON.stringify(sentinel)}\n`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(path.join(root, "a.txt"), "a fixed\n");
+    await git(["add", "a.txt"]);
+
+    await createFixupCommit(root, target);
+
+    // The deliberate contrast with amendIntoCommit (--no-verify): this commit
+    // PERSISTS, so hooks must see it — "harmonizing" the two would regress here.
+    expect(fs.existsSync(sentinel)).toBe(true);
+    const subject = (await runGitText(["log", "-1", "--format=%s"], { cwd: root })).trim();
+    expect(subject).toBe("fixup! target work");
+  });
+
+  test("amend! commits REPLACE the target's message (fixup -C, no editor)", async () => {
+    const target = await commitFile("a.txt", "a\n", "target work");
+    fs.writeFileSync(path.join(root, "a.txt"), "a more\n");
+    await git(["add", "a.txt"]);
+    // Hand-built amend! (what `commit --fixup=amend:` makes without its editor
+    // stop): body = the replacement message.
+    await git(["commit", "-qm", "amend! target work\n\nreplaced subject\n\nreplaced body"]);
+
+    await autosquashFixups(root, target);
+
+    expect(await subjects()).toEqual(["replaced subject"]);
+    const message = (await runGitText(["log", "--format=%B", "-1"], { cwd: root })).trim();
+    expect(message).toBe("replaced subject\n\nreplaced body");
+    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a more\n");
+  });
+
+  test("refusals: no fixups, merge in range, off-branch commit — repo untouched", async () => {
+    await commitFile("a.txt", "a\n", "base");
+    const clean = await commitFile("b.txt", "b\n", "no fixups above me");
+    const noFixups = await planAutosquash(root, clean);
+    expect(noFixups).toEqual({ error: "no fixup! commits above the selected commit" });
+
+    // The mutation surfaces the same refusal as a PlanError, leaving history alone.
+    const before = await subjects();
+    const error = await autosquashFixups(root, clean).then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(PlanError);
+    expect(await subjects()).toEqual(before);
+
+    // A merge above the selection refuses (a flat replay would linearize it).
+    await git(["checkout", "-qb", "side", "HEAD~1"]);
+    await commitFile("s.txt", "s\n", "side work");
+    await git(["checkout", "-q", "main"]);
+    await git(["merge", "--no-edit", "-q", "side"]);
+    await git(["commit", "-qm", "fixup! base", "--allow-empty"]);
+    const merged = await planAutosquash(root, clean);
+    expect(merged).toEqual({ error: "the range contains a merge commit — not supported yet" });
+
+    // A commit not on the current branch refuses.
+    await git(["checkout", "-q", "side"]);
+    const offBranch = await planAutosquash(root, clean);
+    expect(offBranch).toEqual({ error: "commit is not on the current branch" });
   });
 });

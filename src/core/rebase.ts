@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { peelFixupSubject } from "./fixup";
 import { runGit, runGitText, type GitResult } from "./gitRunner";
 import { shellQuote } from "./shell";
 
@@ -262,6 +263,88 @@ export function amendRebaseTodo(plan: AmendPlan, targetSha: string, fixupSha: st
   return { baseArgs: plan.baseArgs, todo };
 }
 
+/** `baseSha..HEAD` (or all of HEAD) with parent counts and subjects.
+ *  %P (parents) flags merges; %s is one line (no embedded newlines), and \x1f
+ *  separates fields the way the commit parser does. sha/parents come first so
+ *  merge detection is exact; the subject is rejoined in case it (very rarely)
+ *  contains a literal \x1f. Default log order is newest-first = display order. */
+async function logRangeRows(
+  root: string,
+  baseSha: string | undefined,
+): Promise<{ sha: string; parentCount: number; subject: string }[]> {
+  const raw = await runGitText(
+    ["log", "--format=%H%x1f%P%x1f%s", baseSha ? `${baseSha}..HEAD` : "HEAD"],
+    { cwd: root },
+  );
+  return raw
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [sha, parents, ...subjectParts] = line.split("\x1f");
+      return {
+        sha: sha!,
+        parentCount: parents ? parents.split(" ").filter(Boolean).length : 0,
+        subject: subjectParts.join("\x1f"),
+      };
+    });
+}
+
+export interface AutosquashPlan {
+  /** Either ["<base-sha>"] or ["--root"]. */
+  baseArgs: string[];
+  /** fixup!/squash!/amend! commits in the range (the confirm's honesty check —
+   *  zero is refused before any rebase starts). */
+  fixupCount: number;
+}
+
+/**
+ * Plan squashing every fixup!/squash!/amend! commit in `sha^..HEAD` onto its
+ * target (lazygit's squash-all-above-fixup-commits). The base is the SELECTED
+ * commit's parent, so fixups targeting the selection itself get applied.
+ * Refuses the shapes every planner refuses (merge in range, off-branch
+ * target) plus a range with no fixup commits at all — running that rebase
+ * would rewrite nothing but still churn every sha.
+ */
+export async function planAutosquash(
+  root: string,
+  sha: string,
+): Promise<AutosquashPlan | { error: string }> {
+  const target = await resolveRebaseTarget(root, sha, "cannot autosquash above a merge commit");
+  if ("error" in target) {
+    return target;
+  }
+  const baseSha = target.parents[0];
+  const rows = await logRangeRows(root, baseSha);
+  if (!rows.some((row) => row.sha === sha)) {
+    return { error: "commit is not on the current branch" };
+  }
+  if (rows.some((row) => row.parentCount > 1)) {
+    return { error: "the range contains a merge commit — not supported yet" };
+  }
+  const fixupCount = rows.filter((row) => peelFixupSubject(row.subject).isFixup).length;
+  if (fixupCount === 0) {
+    return { error: "no fixup! commits above the selected commit" };
+  }
+  return { baseArgs: baseSha ? [baseSha] : ["--root"], fixupCount };
+}
+
+/**
+ * Execute an autosquash plan. The ONE rebase that uses `--autosquash` instead
+ * of a hand-built todo: the user is explicitly invoking git's subject-matching
+ * semantics (a fixup! whose target subject matches nothing stays a plain
+ * pick), so the coupling to message text that amendRebaseTodo avoids is the
+ * feature here. GIT_SEQUENCE_EDITOR=true accepts git's generated todo;
+ * GIT_EDITOR=true accepts the combined message a squash! line proposes.
+ * Same --autostash/--empty=keep contract as runTodoRebase — callers inspect
+ * the result the same way (a conflicting replay throws leaving "rebasing").
+ */
+export function runAutosquashRebase(root: string, plan: AutosquashPlan): Promise<GitResult> {
+  return runGit(
+    ["rebase", "--interactive", "--autosquash", "--autostash", "--empty=keep", ...plan.baseArgs],
+    { cwd: root, env: { GIT_SEQUENCE_EDITOR: "true", GIT_EDITOR: "true" } },
+  );
+}
+
 // ── interactive plan (the rebase-plan editor) ─────────────────────────────────
 
 /** One todo step. `reword` carries the new message; the rest just a sha.
@@ -307,25 +390,7 @@ export async function planRebaseRange(
     return target;
   }
   const baseSha = target.parents[0];
-  // %P (parents) flags merges; %s is one line (no embedded newlines), and \x1f
-  // separates fields the way the commit parser does. sha/parents come first so
-  // merge detection is exact; the subject is rejoined in case it (very rarely)
-  // contains a literal \x1f. Default log order is newest-first = display order.
-  const raw = await runGitText(
-    ["log", "--format=%H%x1f%P%x1f%s", baseSha ? `${baseSha}..HEAD` : "HEAD"],
-    { cwd: root },
-  );
-  const rows = raw
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [sha, parents, ...subjectParts] = line.split("\x1f");
-      return {
-        sha: sha!,
-        parentCount: parents ? parents.split(" ").filter(Boolean).length : 0,
-        subject: subjectParts.join("\x1f"),
-      };
-    });
+  const rows = await logRangeRows(root, baseSha);
   if (!rows.some((row) => row.sha === fromSha)) {
     return { error: "commit is not on the current branch" };
   }

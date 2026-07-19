@@ -2127,7 +2127,7 @@ export function App({
           setSelection((current) => ({ ...current, commits: index }));
           focusSlot("commits");
           const target = liveCommits[index]!;
-          showNotice(`base ${target.shortHash} — A amends staged into it, f fixups`);
+          showNotice(`base ${target.shortHash} — A amends staged into it, F commits a fixup!`);
         };
         if (result.addedHunksIgnored) {
           // lazygit's warning: added-only hunks were ignored (their neighbor

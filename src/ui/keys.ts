@@ -655,6 +655,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.rebasePlan", keys: [ch("i")], label: "rebase plan" },
       { id: "commits.squash", keys: [ch("s")], label: "squash" },
       { id: "commits.fixup", keys: [ch("f")], label: "fixup" },
+      // The other half of the fixup workflow (lazygit's F/S): F commits the
+      // staged changes as a fixup! targeting the selection; S autosquashes
+      // every fixup above (and onto) it in one rebase. F shadows global.grep
+      // while this panel is focused — deliberate, the amendInto (A) precedent;
+      // grep stays reachable from every other panel.
+      { id: "commits.createFixup", keys: [sh("f")], label: "create fixup", footer: false },
+      { id: "commits.squashFixups", keys: [sh("s")], label: "squash fixups", footer: false },
       { id: "commits.drop", keys: [ch("d")], label: "drop" },
       // lazygit's key. `v` (its old home) is the range-select toggle now.
       { id: "commits.revert", keys: [ch("t")], label: "revert" },
