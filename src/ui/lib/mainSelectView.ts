@@ -314,6 +314,17 @@ function rowAtBodyOffset(geometry: DiffSectionGeometry, bodyRow: number) {
  * selection is not this view's to interpret (caller falls back to the
  * painted text) and "" when the highlight covers no code (caller copies
  * nothing).
+ *
+ * OWNERSHIP is the caller's job (the App resolver checks the selection's
+ * renderables live in the main pane): coordinates cannot claim it, because
+ * auto-scroll CONTENT-TRACKS the native anchor — after scrolling, anchor.y
+ * legitimately sits above (negative) or below the pane rect, in the
+ * CURRENT screen space. Both endpoints therefore map through the release
+ * scrollTop, and out-of-range positions CLAMP: the anchor snaps into the
+ * content (its row may have scrolled past the mounted range), and a
+ * y-clamped focus goes boundary-complete (no meaningful release column) —
+ * an auto-scrolled drag copies the full pressed-to-released range,
+ * including rows never painted (the geometry knows them all).
  */
 export function paintedSelectionText(
   geometry: DiffSectionGeometry,
@@ -325,42 +336,54 @@ export function paintedSelectionText(
   wrap: boolean,
   theme: AppTheme,
 ): string | null {
-  const inPane = (point: SelectionEndpoint) =>
-    point.x >= pane.x &&
-    point.x < pane.x + pane.width &&
-    point.y >= pane.y &&
-    point.y < pane.y + pane.height;
-  if (!inPane(anchor) || !inPane(focus)) {
-    return null;
-  }
   // A plain click: the native zero-width selection copies nothing, and the
-  // inclusive-release-cell rule below must not turn it into one character
-  // (test-caught: the click-silence guard noticed "copied 1 line").
+  // exclusive-release-cell rule below must not misbehave on it (an earlier
+  // inclusive version was test-caught copying one character per click).
   if (anchor.x === focus.x && anchor.y === focus.y) {
     return "";
   }
   const toBodyRow = (point: SelectionEndpoint) =>
     point.y - pane.y + pane.scrollTop - target.offsetRows;
-  const anchorAt = rowAtBodyOffset(geometry, toBodyRow(anchor));
+  const clampX = (x: number) => Math.max(pane.x, Math.min(x, pane.x + pane.width));
+
+  // The content-tracked anchor may sit off the pane after auto-scroll;
+  // snap it to the nearest content row (top/bottom overshoot included).
+  const anchorBody = Math.max(0, toBodyRow(anchor));
+  const anchorAt =
+    rowAtBodyOffset(geometry, anchorBody) ??
+    (() => {
+      const snapped = selectableRowAtOffset(geometry, anchorBody);
+      return snapped === -1 ? null : { index: snapped, subRow: 0 };
+    })();
   if (anchorAt === null) {
-    return null; // pressed on chrome (banner/label) or off the content
+    return null; // no content rows at all
   }
-  // The release may land past the content's bottom edge — the highlight
-  // clamps to the last painted row (whole: no release column exists on it).
-  const focusBody = Math.max(0, toBodyRow(focus));
+  // A focus y-clamp means the release row carries no meaningful column —
+  // the far row goes boundary-complete, same as a release off the content.
+  const yClamped = focus.y < pane.y || focus.y >= pane.y + pane.height;
+  const clampedFocus = {
+    x: clampX(focus.x),
+    y: Math.max(pane.y, Math.min(focus.y, pane.y + pane.height - 1)),
+  };
+  const focusBody = Math.max(0, toBodyRow(clampedFocus));
   const resolvedFocus = rowAtBodyOffset(geometry, focusBody);
-  const focusOffContent = resolvedFocus === null;
+  const focusOffContent = yClamped || resolvedFocus === null;
   const focusAt = resolvedFocus ?? { index: lastSelectableRow(geometry), subRow: 0 };
   if (focusAt.index === -1) {
     return null;
   }
 
+  interface RangePoint {
+    at: { index: number; subRow: number };
+    x: number;
+    isFocus: boolean;
+  }
   const points = [
-    { at: anchorAt, x: anchor.x },
-    { at: focusAt, x: focus.x },
+    { at: anchorAt, x: clampX(anchor.x), isFocus: false },
+    { at: focusAt, x: clampedFocus.x, isFocus: true },
   ].sort((a, b) => a.at.index - b.at.index || a.at.subRow - b.at.subRow || a.x - b.x) as [
-    { at: { index: number; subRow: number }; x: number },
-    { at: { index: number; subRow: number }; x: number },
+    RangePoint,
+    RangePoint,
   ];
   const [top, bottom] = points;
 
@@ -382,9 +405,11 @@ export function paintedSelectionText(
 
   const firstText = rowCodeText(geometry, top.at.index, contentWidth, theme);
   if (firstText === null) {
-    return null; // anchor on a non-content row: not ours to interpret
+    return null; // top point on a non-content row: fall back to painted
   }
-  const startOffset = offsetAt(top);
+  // A y-clamped focus that sorted to the TOP (upward auto-scroll) has no
+  // meaningful column: its row starts from the line beginning.
+  const startOffset = top.isFocus && focusOffContent ? 0 : offsetAt(top);
   if (startOffset === null) {
     return null;
   }
@@ -407,10 +432,12 @@ export function paintedSelectionText(
     }
   }
   // The bottom row: start → release column (exclusive), like the paint;
-  // whole when the release landed off the content (no column exists).
+  // whole when the release landed off the content or was y-clamped there
+  // (no meaningful column exists). An ANCHOR at the bottom (upward drag)
+  // always keeps its real column.
   const bottomText = rowCodeText(geometry, bottom.at.index, contentWidth, theme);
   if (bottomText !== null) {
-    if (focusOffContent) {
+    if (bottom.isFocus && focusOffContent) {
       lines.push(bottomText);
     } else {
       const bottomEnd = offsetAt(bottom);

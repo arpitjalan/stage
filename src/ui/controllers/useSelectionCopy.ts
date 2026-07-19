@@ -10,6 +10,9 @@ export interface FinishedSelection {
   getSelectedText(): string;
   anchor: { x: number; y: number };
   focus: { x: number; y: number };
+  /** The renderables the walk selected — the ownership signal (confinement
+   *  keeps them all inside the pane the drag started in). */
+  selectedRenderables: unknown[];
 }
 
 /** The renderer surface used: its EventEmitter pair for the SELECTION event

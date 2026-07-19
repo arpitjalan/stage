@@ -124,6 +124,7 @@ import {
   selectGeometry,
   selectTargetOf,
 } from "./lib/mainSelectView";
+import { descendsFrom } from "./lib/mouseDrag";
 import { useStagingController } from "./controllers/useStagingController";
 import {
   fileWithinHighlightBudget,
@@ -1267,6 +1268,16 @@ export function App({
     const target = selectTargetOf(mainContentRef.current);
     const box = mainScrollRef.current;
     if (!target || !box) {
+      return null;
+    }
+    // The selection is OURS when its renderables live in the main pane's
+    // scrollbox. Confinement (selectionClimb) keeps PANE-origin selections
+    // inside their pane; footer/modal-origin drags are not confined (no
+    // scrollbox ancestor) — this ancestry walk is what rejects those.
+    // Coordinates cannot make the call: auto-scroll content-tracks the
+    // anchor, which then sits above/below the pane rect (PTY-caught: every
+    // auto-scrolled drag fell back to the painted gutters).
+    if (!descendsFrom(selection.selectedRenderables[0], box)) {
       return null;
     }
     const theme_ = resolveDiffTheme(

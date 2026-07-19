@@ -14,6 +14,7 @@ import {
   selectGeometry,
   type SelectTarget,
 } from "../src/ui/lib/mainSelectView";
+import { descendsFrom } from "../src/ui/lib/mouseDrag";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
 let harness: AppHarness | null = null;
@@ -146,6 +147,22 @@ test("a commit-view drag still copies via the painted fallback", async () => {
   await harness.waitForText("copied 2 lines");
 });
 
+// CI gap, stated deliberately: pane CONFINEMENT and the resolver's
+// OWNERSHIP claim only fully engage under real auto-scroll, which the
+// mock-mouse pipeline cannot drive (no auto-scroll timer). Both are
+// PTY-verified (payload decodes + confinement screenshots); here the
+// ancestry predicate is unit-pinned and the clamp math below covers the
+// coordinate paths ownership feeds into.
+
+test("descendsFrom walks parent chains (the selection ownership predicate)", () => {
+  const pane = {};
+  const row = { parent: { parent: pane } };
+  const foreign = { parent: { parent: {} } };
+  expect(descendsFrom(row, pane)).toBe(true);
+  expect(descendsFrom(foreign, pane)).toBe(false);
+  expect(descendsFrom(undefined, pane)).toBe(false);
+});
+
 // ── unit: the clean re-render maps painted cells to exact code text ──
 
 const CLEAN_THEME = resolveTheme("github-dark-default", null);
@@ -213,10 +230,53 @@ test("clean copy: a scrolled pane maps rows through scrollTop", () => {
   expect(text).toBe("row06\nrow");
 });
 
-test("clean copy: endpoints outside the pane fall back to painted (null)", () => {
+test("clean copy: a wandering focus clamps instead of bailing", () => {
   const { clean } = cleanFixture("alpha\nomega\n");
-  expect(clean({ x: -1, y: 0 }, { x: CODE_X, y: 1 })).toBeNull();
-  expect(clean({ x: CODE_X, y: 0 }, { x: CODE_X, y: 200 })).toBeNull();
+  // Below the pane (footer) → boundary-complete far row…
+  expect(clean({ x: CODE_X + 2, y: 0 }, { x: CODE_X, y: 200 })).toBe("pha\nomega");
+  // …left of the pane (sidebar) with y inside → column clamps to the line
+  // start of the release row.
+  expect(clean({ x: CODE_X + 2, y: 0 }, { x: -30, y: 1 })).toBe("pha\n");
+  // …and right of the pane → past every column (full line).
+  expect(clean({ x: CODE_X + 1, y: 0 }, { x: 500, y: 0 })).toBe("lpha");
+});
+
+test("clean copy: the content-tracked anchor resolves through the release scrollTop", () => {
+  const lines = Array.from({ length: 30 }, (_, i) => `row${String(i + 1).padStart(2, "0")}`);
+  const file = fileContentToDiffFiles("t.ts", lines.join("\n") + "\n", newDiffViewBudget())[0]!;
+  const target: SelectTarget = { file, fileViewStyle: "hints", offsetRows: 0 };
+  const geometry = selectGeometry(file, CLEAN_THEME, CLEAN_WIDTH, false, "hints");
+  const codeX = 7; // two-digit gutter
+  // Auto-scroll down: the native selection moved the anchor WITH its
+  // content, so it now sits ABOVE the pane (negative y, PTY-observed).
+  // anchor y=-8 with scrollTop 10 = body row 2 → row03; the copy spans the
+  // full pressed-to-released range, including rows scrolled off screen.
+  const pane = { x: 0, y: 0, width: CLEAN_WIDTH, height: 10, scrollTop: 10 };
+  const text = paintedSelectionText(
+    geometry,
+    target,
+    pane,
+    { x: codeX + 2, y: -8 },
+    { x: codeX + 3, y: 2 },
+    CLEAN_WIDTH,
+    false,
+    CLEAN_THEME,
+  );
+  expect(text).toBe(
+    [
+      "w03",
+      "row04",
+      "row05",
+      "row06",
+      "row07",
+      "row08",
+      "row09",
+      "row10",
+      "row11",
+      "row12",
+      "row",
+    ].join("\n"),
+  );
 });
 
 test("clean copy: wrapped sub-rows map columns into the logical line", () => {

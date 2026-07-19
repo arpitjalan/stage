@@ -24,3 +24,18 @@ export function selectionDragged(renderer: SelectionReader) {
     (selection.anchor.x !== selection.focus.x || selection.anchor.y !== selection.focus.y)
   );
 }
+
+/** True when `renderable` sits inside `ancestor`'s subtree — the ownership
+ *  test for a finished selection (its renderables live in the pane the drag
+ *  started in; coordinates cannot make that call because auto-scroll
+ *  content-tracks the selection anchor off the pane rect). */
+export function descendsFrom(renderable: unknown, ancestor: object): boolean {
+  let current = renderable as { parent?: unknown } | null | undefined;
+  while (current) {
+    if (current === ancestor) {
+      return true;
+    }
+    current = current.parent as { parent?: unknown } | null | undefined;
+  }
+  return false;
+}
