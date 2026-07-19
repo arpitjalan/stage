@@ -116,6 +116,7 @@ import { useSettingsModal } from "./controllers/useSettingsModal";
 import { useRebasePlanController } from "./controllers/useRebasePlanController";
 import { useSearchController } from "./controllers/useSearchController";
 import { useResolveController } from "./controllers/useResolveController";
+import { useMainSelect } from "./controllers/useMainSelect";
 import { useStagingController } from "./controllers/useStagingController";
 import {
   fileWithinHighlightBudget,
@@ -1248,6 +1249,19 @@ export function App({
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
   });
 
+  // Select mode: the read view's line cursor + yank (v in a file view).
+  // Reuses staging's deps shape; scroll state comes from the same scrollbox
+  // the mode's cursor follows.
+  const mainSelectCtl = useMainSelect(ctx, {
+    content: mainContent,
+    scrollTop: () => mainScrollRef.current?.scrollTop ?? 0,
+    viewportHeight: () => Math.max(1, mainScrollRef.current?.viewport.height ?? 20),
+    paneWidth: () => mainWidth,
+    wrap: () => settings.wrap.ref.current,
+    diffTheme: () =>
+      resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
+  });
+
   const resolveCtl = useResolveController(ctx, {
     onEnter: () => setFocus("main"),
     onExit: () => setFocus("files"),
@@ -1770,7 +1784,8 @@ export function App({
     resolveCtl.resolve !== null ||
     planCtl.plan !== null ||
     patchCtl.picker !== null ||
-    patchCtl.edit !== null;
+    patchCtl.edit !== null ||
+    mainSelectCtl.select !== null;
 
   // Clicking the strip focuses it — same mode guard as the panel callbacks,
   // and stable so the memoized pane keeps identity across shell re-renders.
@@ -2021,8 +2036,10 @@ export function App({
     ...historyActions.handlers,
     ...patchCtl.handlers,
     ...diffCtl.handlers,
+    ...mainSelectCtl.handlers,
 
     // Cross-domain wiring the shell owns.
+    "main.select": () => mainSelectCtl.enter(),
     "staging.commit": () => void commitCtl.openCommitModal(false),
     // lazygit's Universal.NewWorktree (w): one id in every ref-bearing
     // context; the ref comes from whichever panel is focused.
@@ -2692,6 +2709,7 @@ export function App({
       cmdlogFocused,
       patchPicker: patchCtl.picker !== null,
       patchEdit: patchCtl.edit !== null,
+      mainSelect: mainSelectCtl.select !== null,
     })) {
       // Custom commands in this context are checked FIRST, so a user's config
       // key deliberately shadows a built-in in that same panel (lazygit-like).
@@ -2766,6 +2784,9 @@ export function App({
   const filterOpen = filterEditing !== null;
   const patchPickerOpen = patchCtl.picker !== null;
   const patchEditOpen = patchCtl.edit !== null;
+  const mainSelectOpen = mainSelectCtl.select !== null;
+  const mainSelectAnchorActive =
+    mainSelectCtl.select !== null && mainSelectCtl.select.anchor !== null;
   const activeHints = useMemo(() => {
     const chain = contextChain({
       staging: stagingOpen,
@@ -2778,6 +2799,7 @@ export function App({
       cmdlogFocused,
       patchPicker: patchPickerOpen,
       patchEdit: patchEditOpen,
+      mainSelect: mainSelectOpen,
     });
     const base = footerHints(chain)
       // files.viewFile is a MODE toggle: the static table label would lie
@@ -2811,6 +2833,10 @@ export function App({
                 : "view file";
           return { ...hint, label };
         }
+        // v toggles the anchor; the label must name what THIS press does.
+        if (hint.id === "mainSelect.select") {
+          return { ...hint, label: mainSelectAnchorActive ? "clear anchor" : "anchor" };
+        }
         return hint;
       });
     // Custom commands active in this chain, shown after the built-ins.
@@ -2833,6 +2859,8 @@ export function App({
     cmdlogFocused,
     patchPickerOpen,
     patchEditOpen,
+    mainSelectOpen,
+    mainSelectAnchorActive,
     focus,
     mainIsLog,
     inConflict,
@@ -3071,6 +3099,7 @@ export function App({
               wrap={wrapLines}
               focused={focus === "main"}
               scrollRef={mainScrollRef}
+              select={mainSelectCtl.select}
               theme={theme}
               width={mainWidth}
               onFocus={focusMain}

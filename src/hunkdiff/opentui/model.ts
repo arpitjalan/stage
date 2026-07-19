@@ -40,12 +40,26 @@ function resolveHunkDiffFile(input: HunkDiffFileInput) {
   return createHunkDiffFile(input);
 }
 
+// STAGE: one internal file per (already-normalized) public file. The section
+// geometry cache is a WeakMap keyed by the INTERNAL file object, so every
+// caller building its own internal file (HunkDiffBody's useMemo, stream
+// geometry, the select-mode cursor) measured the same file into separate
+// cache entries. Raw input shapes are not cached — only normalized files
+// have the stable identity the cache needs.
+const INTERNAL_FILE_CACHE = new WeakMap<HunkDiffFile, DiffFile>();
+
 /** Adapt the public OpenTUI file shape into Hunk's internal review file model. */
 export function toInternalDiffFile(diff: HunkDiffFileInput): DiffFile {
+  const cached = NORMALIZED_HUNK_DIFF_FILES.has(diff as HunkDiffFile)
+    ? INTERNAL_FILE_CACHE.get(diff as HunkDiffFile)
+    : undefined;
+  if (cached) {
+    return cached;
+  }
   const normalized = resolveHunkDiffFile(diff);
   const patch = normalized.patch ?? "";
 
-  return {
+  const internal: DiffFile = {
     // STAGE: agent field excised from DiffFile (agent notes feature removed)
     id: normalized.id,
     isBinary: normalized.isBinary ?? patchLooksBinary(patch),
@@ -59,6 +73,8 @@ export function toInternalDiffFile(diff: HunkDiffFileInput): DiffFile {
     stats: normalized.stats,
     statsTruncated: normalized.statsTruncated,
   };
+  INTERNAL_FILE_CACHE.set(normalized, internal);
+  return internal;
 }
 
 /** Parse unified diff text into Hunk's public OpenTUI file model. */

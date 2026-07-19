@@ -81,6 +81,7 @@ export type KeyContext =
   | "pbedit"
   | "log"
   | "main"
+  | "mainSelect"
   | "files"
   | "worktrees"
   | "branches"
@@ -515,6 +516,35 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // truncated, so the TRUNCATION BANNER (which names this key) carries the
       // discoverability; an always-on footer hint would overstate what works.
       { id: "main.fullDiff", keys: [ch("+")], label: "full diff", footer: false },
+      // Select mode's entry: only file views are eligible (a notice explains
+      // elsewhere), so footer:false — the footer must not advertise a key
+      // that no-ops on commit/branch diffs. The help modal carries it.
+      { id: "main.select", keys: [ch("v")], label: "select lines", footer: false },
+    ],
+
+    // The main pane's select mode (v in a file view): a line cursor over the
+    // read view, staging's v/j/k/y muscle memory, yank as the only verb.
+    // Isolated like staging; help and force-quit reach through.
+    mainSelect: [
+      { id: "mainSelect.back", keys: [...BACK, ch("q")], label: "back", display: "esc" },
+      { id: "mainSelect.select", keys: [ch("v")], label: "anchor" },
+      { id: "mainSelect.yank", keys: [ch("y")], label: "yank" },
+      { id: "mainSelect.down", keys: DOWN, label: "move", display: "j/k" },
+      { id: "mainSelect.up", keys: UP, label: "up", footer: false, help: false },
+      {
+        id: "mainSelect.halfDown",
+        keys: [ctrl("d")],
+        label: "half page",
+        display: "ctrl+d/u",
+        footer: false,
+      },
+      { id: "mainSelect.halfUp", keys: [ctrl("u")], label: "half up", footer: false, help: false },
+      { id: "mainSelect.pageDown", keys: PAGE_DOWN, label: "page", display: "f/b", footer: false },
+      { id: "mainSelect.pageUp", keys: PAGE_UP, label: "page up", footer: false, help: false },
+      { id: "mainSelect.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
+      { id: "mainSelect.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "global.help", keys: [ch("?")], label: "help", footer: false },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
     files: [
@@ -730,7 +760,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "list.open", keys: [sp("enter"), ch("l"), sp("right")], label: "focus diff" },
       // lazygit's range select: v anchors (sticky — j/k then extends), esc
       // clears. In the files/explorer panels their own `v` (view cycle) wins
-      // by dispatch precedence; shift+j/k still selects ranges there.
+      // by dispatch precedence; shift+j/k still selects ranges in FILES only
+      // (explorer sets rangeSelect: false, so App degrades J/K to plain
+      // movement there — a highlighted span no verb consumes would lie).
       { id: "list.rangeToggle", keys: [ch("v")], label: "select", footer: false },
       // Starts a range when none is active, then behaves like the v anchor.
       // DELIBERATE collapse of lazygit's two modes: its shift+arrow range is
@@ -1213,6 +1245,7 @@ export function contextChain(state: {
   cmdlogFocused?: boolean;
   patchPicker?: boolean;
   patchEdit?: boolean;
+  mainSelect?: boolean;
 }): KeyContext[] {
   // A focused filter input owns every printable key; only its own apply/clear
   // rows exist so no stray keystroke can reach panel actions.
@@ -1249,6 +1282,12 @@ export function contextChain(state: {
   }
   if (state.patchPicker) {
     return state.inConflict ? ["conflict", "pbfiles"] : ["pbfiles"];
+  }
+  // Select mode isolates like staging: its j/k/v/y would otherwise fall
+  // through to the main context's scroll keys. C/x stay reachable while an
+  // operation is paused (the mode is read-only and can stay open).
+  if (state.mainSelect) {
+    return state.inConflict ? ["conflict", "mainSelect"] : ["mainSelect"];
   }
   const chain: KeyContext[] = [];
   if (state.inConflict) {
@@ -1319,6 +1358,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Stash panel", context: "stash" },
   { title: "During conflicts", context: "conflict" },
   { title: "Diff view", context: "main" },
+  { title: "Select lines (v in a file view)", context: "mainSelect" },
   { title: "Command log (@)", context: "cmdlog" },
   { title: "Custom patch: files (ctrl+p on a commit)", context: "pbfiles" },
   { title: "Custom patch: lines (enter on a file)", context: "pbedit" },

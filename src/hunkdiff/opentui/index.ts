@@ -18,6 +18,11 @@ export { countHunkDiffStats, createHunkDiffFile, createHunkDiffFilesFromPatch } 
 // directly (cursor on our own PatchRow model), so the pieces below are public here.
 export { toInternalDiffFile } from "./model";
 export { DiffRowView } from "../ui/diff/renderRows";
+// STAGE: select-mode surface — the main pane's line cursor yanks the
+// renderer-accurate row text and addresses planned-row indexes.
+export { renderCodeOnlyPlannedRowText } from "../ui/diff/renderRows";
+export type { PlannedReviewRow } from "../ui/diff/reviewRenderPlan";
+export type { LineCursor } from "./types";
 export {
   buildStackRows,
   type DiffRow,

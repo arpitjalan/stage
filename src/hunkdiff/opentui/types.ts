@@ -64,6 +64,21 @@ export interface HunkDiffBodyProps {
   // STAGE: paint one NEW-side line's row with this background (the search
   // preview's focus line). Stack rows only — file views always stack.
   focusLine?: { line: number; query: string; bg: string };
+  // STAGE: the main-pane select mode's cursor/range, in PLANNED-ROW indexes
+  // (the same positional space measureDiffSectionGeometry addresses). Rows in
+  // [rangeStart, rangeEnd] paint rangeBg; the cursor row's rail paints
+  // cursorColor. Also mounts a second window slice around the cursor so
+  // far jumps land on real rows, not spacers.
+  lineCursor?: LineCursor;
+}
+
+// STAGE: shared select-mode cursor shape (see HunkDiffBodyProps.lineCursor).
+export interface LineCursor {
+  index: number;
+  rangeStart: number;
+  rangeEnd: number;
+  cursorColor: string;
+  rangeBg: string;
 }
 
 /** Public props for the reusable OpenTUI diff convenience component. */
@@ -104,6 +119,9 @@ export interface HunkReviewStreamProps {
   // STAGE: paint one NEW-side line's row with this background (the search
   // preview's focus line). Stack rows only — file views always stack.
   focusLine?: { line: number; query: string; bg: string };
+  // STAGE: the main-pane select mode's cursor/range (single-file streams
+  // only — file views guarantee exactly one file; ignored otherwise).
+  lineCursor?: LineCursor;
 }
 
 export interface HunkFileNavProps {

@@ -627,8 +627,9 @@ export function usePatchBuilder(
     items.push({
       label: "copy patch to clipboard",
       run: () => {
-        copyToClipboard(forward.patch);
-        ctx.showNotice("patch copied");
+        // The return is the ONLY over-budget signal (OSC 52 has no reply);
+        // ignoring it made "patch copied" lie for >72KB patches.
+        ctx.showNotice(copyToClipboard(forward.patch) ? "patch copied" : "patch too large to copy");
       },
     });
     ctx.openModal({

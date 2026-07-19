@@ -1,0 +1,278 @@
+// Geometry/mapping for the main pane's SELECT MODE (v in a file view): a line
+// cursor over the read view's own planned rows. One module consumed by BOTH
+// useMainSelect (strides, yank text, cursor placement) and MainPane (cursor
+// render + scroll-follow) so the two sides can never derive different row
+// bounds from the same inputs — the stagingView idiom, minus the alignment
+// guards: the cursor addresses measureDiffSectionGeometry's OWN plannedRows,
+// so a second row model (and its misalignment class) never exists.
+
+import {
+  measureDiffSectionGeometry,
+  renderCodeOnlyPlannedRowText,
+  toInternalDiffFile,
+  type AppTheme,
+  type DiffSectionGeometry,
+  type HunkDiffFile,
+} from "../../hunkdiff/opentui";
+
+/** The file-view presentation select mode operates over (mainContent.fileView). */
+export type SelectFileViewStyle = "hints" | "inplace";
+
+/** The MainContent fields eligibility reads (structural: ui/lib must not
+ *  import controller types; MainContent satisfies this shape). */
+export interface SelectableContent {
+  kind: string;
+  fileView?: SelectFileViewStyle;
+  sections?: Array<{ label?: string; files: HunkDiffFile[] }>;
+  truncation?: unknown;
+  note?: string;
+}
+
+/** The content select mode can operate on, plus its scroll-offset context. */
+export interface SelectTarget {
+  file: HunkDiffFile;
+  fileViewStyle: SelectFileViewStyle;
+  /** Rows between scroll-content top and the file body (banner/note/label). */
+  offsetRows: number;
+}
+
+/**
+ * File views only: single file, single section, forced-stack rendering — the
+ * cursor's planned-row index space is exactly what HunkDiffBody mounts. THE
+ * single eligibility/offset source: the controller (enter/yank) and MainPane
+ * (render/scroll-follow) both resolve through here, so the two ends of the
+ * cursor's index↔scroll mapping cannot drift. offsetRows mirrors MainPane's
+ * streamOffsets: banner row, note row, section label; file views hide file
+ * headers, so the body starts at the stream offset.
+ */
+export function selectTargetOf(content: SelectableContent): SelectTarget | null {
+  if (content.kind !== "diff" || content.fileView === undefined) {
+    return null;
+  }
+  const section = content.sections?.[0];
+  const file = section?.files[0];
+  if (content.sections?.length !== 1 || !section || section.files.length !== 1 || !file) {
+    return null;
+  }
+  let offsetRows = content.truncation !== undefined ? 1 : 0;
+  if (content.note !== undefined) {
+    offsetRows += 1;
+  }
+  if (section.label) {
+    offsetRows += 1;
+  }
+  return { file, fileViewStyle: content.fileView, offsetRows };
+}
+
+/** The main pane's content width (PaneShell chrome), MainPane's own formula. */
+export function mainSelectContentWidth(paneWidth: number) {
+  return Math.max(20, paneWidth - 2);
+}
+
+/**
+ * Measured geometry for one file view, with the EXACT parameters MainPane's
+ * render path uses (stack layout, headers hidden) — the cursor's index space
+ * is geometry.plannedRows, positionally aligned with what HunkDiffBody
+ * mounts. toInternalDiffFile caches per normalized file, so this and
+ * HunkDiffBody's own measurement share one section-geometry cache entry:
+ * per-keypress calls are cache hits, never a re-measure.
+ */
+export function selectGeometry(
+  file: HunkDiffFile,
+  theme: AppTheme,
+  contentWidth: number,
+  wrap: boolean,
+  fileViewStyle: SelectFileViewStyle,
+): DiffSectionGeometry {
+  return measureDiffSectionGeometry(
+    toInternalDiffFile(file),
+    "stack",
+    false, // file views hide hunk headers (MainPane: showHunkHeaders={!fileView})
+    theme,
+    contentWidth,
+    true,
+    wrap,
+    undefined,
+    undefined,
+    fileViewStyle,
+  );
+}
+
+/** True for rows the cursor may rest on (visible rows; hidden headers are 0-high). */
+function selectable(geometry: DiffSectionGeometry, index: number) {
+  const bounds = geometry.rowBounds[index];
+  return bounds !== undefined && bounds.height > 0;
+}
+
+/** First selectable row index, or -1 when the view has none. */
+export function firstSelectableRow(geometry: DiffSectionGeometry) {
+  for (let index = 0; index < geometry.rowBounds.length; index += 1) {
+    if (selectable(geometry, index)) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/** Last selectable row index, or -1 when the view has none. */
+export function lastSelectableRow(geometry: DiffSectionGeometry) {
+  for (let index = geometry.rowBounds.length - 1; index >= 0; index -= 1) {
+    if (selectable(geometry, index)) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The selectable row at (or after) a body-local visual offset — where the
+ * cursor materializes when select mode opens mid-scroll: the top visible line,
+ * not row 0.
+ */
+export function selectableRowAtOffset(geometry: DiffSectionGeometry, bodyRow: number) {
+  const bounds = geometry.rowBounds;
+  let low = 0;
+  let high = bounds.length - 1;
+  let candidate = bounds.length;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const entry = bounds[mid]!;
+    if (entry.top + entry.height > bodyRow) {
+      candidate = mid;
+      high = mid - 1;
+    } else {
+      low = mid + 1;
+    }
+  }
+  for (let index = candidate; index < bounds.length; index += 1) {
+    if (selectable(geometry, index)) {
+      return index;
+    }
+  }
+  return lastSelectableRow(geometry);
+}
+
+/**
+ * A stored cursor re-validated against CURRENT geometry: an in-range
+ * selectable index passes through; anything else (content shrank under an
+ * open mode — the same-title refresh keeps the cursor) snaps to the nearest
+ * selectable row. -1 only when the view has no selectable rows at all.
+ */
+export function clampSelectableRow(geometry: DiffSectionGeometry, index: number) {
+  if (index >= 0 && index < geometry.rowBounds.length && selectable(geometry, index)) {
+    return index;
+  }
+  if (index >= geometry.rowBounds.length) {
+    return lastSelectableRow(geometry);
+  }
+  for (let candidate = Math.max(0, index); candidate < geometry.rowBounds.length; candidate += 1) {
+    if (selectable(geometry, candidate)) {
+      return candidate;
+    }
+  }
+  return lastSelectableRow(geometry);
+}
+
+/**
+ * The planned-row index of a NEW-side line number, or -1 — the search
+ * preview's focus line, so select mode can open ON the match instead of the
+ * viewport top (the stable `line:<hunk>:new:<n>` anchors, as
+ * measureFocusLineTop reads them).
+ */
+export function selectableRowForLine(geometry: DiffSectionGeometry, line: number) {
+  const suffix = `:new:${line}`;
+  for (const [index, bounds] of geometry.rowBounds.entries()) {
+    if (
+      bounds.height > 0 &&
+      bounds.stableKeys.some((key) => key.startsWith("line:") && key.endsWith(suffix))
+    ) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/** One selectable step from `from`, skipping hidden structural rows; clamps. */
+export function stepSelectableRow(geometry: DiffSectionGeometry, from: number, direction: 1 | -1) {
+  for (
+    let index = from + direction;
+    index >= 0 && index < geometry.rowBounds.length;
+    index += direction
+  ) {
+    if (selectable(geometry, index)) {
+      return index;
+    }
+  }
+  return from;
+}
+
+/**
+ * The selectable row ~`cells` of VISUAL height away — page strides stay one
+ * screenful when wrapped rows are taller than one cell (staging's stride
+ * semantics). Hidden rows contribute no height and are skipped at the end.
+ */
+export function strideSelectableRow(
+  geometry: DiffSectionGeometry,
+  from: number,
+  direction: 1 | -1,
+  cells: number,
+) {
+  let travelled = 0;
+  let index = from;
+  let landed = from;
+  while (travelled < cells) {
+    index += direction;
+    const bounds = geometry.rowBounds[index];
+    if (!bounds) {
+      break;
+    }
+    travelled += bounds.height;
+    if (bounds.height > 0) {
+      landed = index;
+    }
+  }
+  return landed === from ? stepSelectableRow(geometry, from, direction) : landed;
+}
+
+/**
+ * The yanked text for an inclusive planned-row range: the renderer-accurate
+ * code text of every content row shown (no gutters/signs), one line per
+ * logical row, trailing newline for line-wise paste (staging's convention).
+ * Tabs arrive EXPANDED (stage's two-space policy is applied at span build,
+ * before this reads them) — deliberate: select mode copies what the screen
+ * shows. Staging's yank differs (raw patch text, real tabs) because its
+ * model IS the patch. Returns "" when the range holds no content rows; a
+ * blank line legitimately yields "\n".
+ */
+export function selectRangeText(
+  geometry: DiffSectionGeometry,
+  start: number,
+  end: number,
+  contentWidth: number,
+  theme: AppTheme,
+): string {
+  const lines: string[] = [];
+  const options = {
+    width: contentWidth,
+    lineNumberDigits: geometry.lineNumberDigits,
+    showLineNumbers: true,
+    showHunkHeaders: false,
+    // Unwrapped: the clipboard wants the logical line once, not its visual
+    // continuation rows.
+    wrapLines: false,
+    codeHorizontalOffset: 0,
+    theme,
+  };
+  const first = Math.max(0, Math.min(start, end));
+  const last = Math.min(geometry.plannedRows.length - 1, Math.max(start, end));
+  for (let index = first; index <= last; index += 1) {
+    const planned = geometry.plannedRows[index]!;
+    if (planned.row.type !== "stack-line" || !selectable(geometry, index)) {
+      continue;
+    }
+    // renderCodeOnlyPlannedRowText filters empty strings (clipboard-noise
+    // policy for multi-row extracts); a blank LINE here must stay a line.
+    lines.push(renderCodeOnlyPlannedRowText(planned, options)[0] ?? "");
+  }
+  return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+}

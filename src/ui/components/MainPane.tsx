@@ -8,6 +8,8 @@ import {
 import { memo, useEffect, useMemo, type RefObject } from "react";
 import type { DiffViewTruncation } from "../../core/diffs";
 import { useScrollViewport } from "../lib/scrollViewport";
+import { useScrollRowIntoView } from "../lib/scroll";
+import { selectGeometry, selectTargetOf } from "../lib/mainSelectView";
 import { fitText, padText, wrapText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
 import { PaneShell } from "./PaneShell";
@@ -120,6 +122,7 @@ function MainPaneComponent({
   diffTheme,
   focused,
   scrollRef,
+  select,
   theme,
   width,
   wrap = false,
@@ -132,6 +135,9 @@ function MainPaneComponent({
   diffTheme: AppTheme;
   focused: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
+  /** Select mode's cursor/anchor (useMainSelect); null = mode off. Only
+   *  meaningful for file-view content — the mode is unenterable otherwise. */
+  select?: { cursor: number; anchor: number | null } | null;
   theme: StageTheme;
   width: number;
   /** Wrap long lines (diff rows via the renderer, commit bodies here). */
@@ -270,6 +276,41 @@ function MainPaneComponent({
     return offsets;
   }, [content, effectiveLayout, fileView, fileViewStyle, note, contentWidth, diffTheme, wrap]);
 
+  // Select mode: the cursor addresses the file view's own planned rows —
+  // the same measured geometry HunkDiffBody windows against (one cache
+  // entry: toInternalDiffFile caches per normalized file). Eligibility and
+  // the body's scroll offset come from selectTargetOf — the SAME resolver
+  // the controller measured against, so the mapping's two ends cannot drift.
+  const selectTarget = select ? selectTargetOf(content) : null;
+  const selectGeo = selectTarget
+    ? selectGeometry(
+        selectTarget.file,
+        diffTheme,
+        contentWidth,
+        wrap === true,
+        selectTarget.fileViewStyle,
+      )
+    : null;
+  const selectCursor =
+    select && selectGeo ? Math.min(select.cursor, selectGeo.rowBounds.length - 1) : -1;
+  const selectBounds = selectGeo?.rowBounds[selectCursor];
+  const lineCursor =
+    select && selectGeo && selectBounds
+      ? {
+          index: selectCursor,
+          rangeStart: select.anchor === null ? selectCursor : Math.min(select.anchor, selectCursor),
+          rangeEnd: select.anchor === null ? selectCursor : Math.max(select.anchor, selectCursor),
+          cursorColor: theme.accent,
+          rangeBg: theme.cursorBg,
+        }
+      : undefined;
+  // Follow the cursor with minimal scroll (the staging/sidebar behavior),
+  // in content coordinates: body-local top + the pre-body chrome rows.
+  useScrollRowIntoView(scrollRef, (selectTarget?.offsetRows ?? 0) + (selectBounds?.top ?? 0), {
+    enabled: lineCursor !== undefined,
+    height: selectBounds?.height ?? 1,
+  });
+
   return (
     <PaneShell
       borderColor={focused ? theme.accent : theme.border}
@@ -341,6 +382,7 @@ function MainPaneComponent({
                   viewport={viewport}
                   contentOffset={streamOffsets[index] ?? 0}
                   fileViewStyle={fileViewStyle}
+                  lineCursor={index === 0 ? lineCursor : undefined}
                 />
               </box>
             ))

@@ -41,6 +41,7 @@ export function HunkReviewStream({
   contentOffset = 0,
   fileViewStyle,
   focusLine,
+  lineCursor,
 }: HunkReviewStreamProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const activeSelection = resolveSelection(files, selection);
@@ -159,6 +160,9 @@ export function HunkReviewStream({
               visibleBodyBounds={visibleBodyBounds}
               fileViewStyle={fileViewStyle}
               focusLine={focusLine}
+              // STAGE: select-mode cursor — single-file streams only; a
+              // multi-file stream would need per-file index translation.
+              lineCursor={files.length === 1 ? lineCursor : undefined}
             />
           </box>
         );

@@ -14,6 +14,10 @@ import { resolveHighlightSides } from "./highlightSides";
 import type { HunkDiffBodyProps } from "./types";
 
 /** Render one diff file body without owning navigation, app chrome, or global shortcuts. */
+// STAGE: rows kept mounted around the select-mode cursor's window slice, so
+// a far jump (</>, page moves) lands on real rows in the same render.
+const CURSOR_OVERSCAN_ROWS = 30;
+
 export function HunkDiffBody({
   file,
   layout = "split",
@@ -28,6 +32,7 @@ export function HunkDiffBody({
   visibleBodyBounds,
   fileViewStyle,
   focusLine,
+  lineCursor,
 }: HunkDiffBodyProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
@@ -67,7 +72,11 @@ export function HunkDiffBody({
   // on any count mismatch, so misalignment degrades to the old behavior
   // instead of showing wrong rows. Highlight changes row heights never
   // (colors only), so the geometry stays valid across highlight arrival.
-  const window = useMemo(() => {
+  // With a select-mode cursor, mount (up to) two disjoint slices — viewport
+  // and cursor — merged only when they overlap: spanning viewport-to-cursor
+  // would mount everything between them, the exact crash windowing prevents
+  // (the StagingPane dual-window pattern).
+  const windows = useMemo(() => {
     if (!visibleBodyBounds || !internalFile || internalFile.metadata.hunks.length === 0) {
       return null;
     }
@@ -85,11 +94,44 @@ export function HunkDiffBody({
       undefined,
       fileViewStyle,
     );
-    return resolveVisiblePlannedRowWindow({
-      plannedRows: rows,
-      sectionGeometry: geometry,
-      visibleBodyBounds,
-    });
+    // The cursor slice is only safe when rows↔geometry align: on a count
+    // mismatch the windower falls back to ALL rows per slice, and two such
+    // slices would double-mount every row (and collide keys). Misalignment
+    // degrades to the plain single-window path instead.
+    const aligned = geometry.rowBounds.length === rows.length;
+    const cursorBounds = aligned && lineCursor ? geometry.rowBounds[lineCursor.index] : undefined;
+    const intervals = cursorBounds
+      ? [
+          visibleBodyBounds,
+          {
+            top: cursorBounds.top - CURSOR_OVERSCAN_ROWS,
+            height: cursorBounds.height + 2 * CURSOR_OVERSCAN_ROWS,
+          },
+        ].sort((a, b) => a.top - b.top)
+      : [visibleBodyBounds];
+    const merged =
+      intervals.length === 2 && intervals[0]!.top + intervals[0]!.height >= intervals[1]!.top
+        ? [
+            {
+              top: intervals[0]!.top,
+              height:
+                Math.max(
+                  intervals[0]!.top + intervals[0]!.height,
+                  intervals[1]!.top + intervals[1]!.height,
+                ) - intervals[0]!.top,
+            },
+          ]
+        : intervals;
+    return {
+      bodyHeight: geometry.bodyHeight,
+      slices: merged.map((interval) =>
+        resolveVisiblePlannedRowWindow({
+          plannedRows: rows,
+          sectionGeometry: geometry,
+          visibleBodyBounds: interval,
+        }),
+      ),
+    };
   }, [
     visibleBodyBounds,
     internalFile,
@@ -101,6 +143,7 @@ export function HunkDiffBody({
     wrapLines,
     rows,
     fileViewStyle,
+    lineCursor?.index,
   ]);
 
   if (!internalFile) {
@@ -121,52 +164,83 @@ export function HunkDiffBody({
     );
   }
 
-  // STAGE: with a window, mount only the visible slice and stand in for the
-  // skipped rows with fixed-height spacers so scroll geometry is unchanged.
-  const mountedRows = window ? window.plannedRows : rows;
+  // STAGE: with windows, mount only the visible slices and stand in for the
+  // skipped rows with exact-height spacers so scroll geometry is unchanged.
+  // Slice spacer fields are body-absolute (topSpacerHeight = first mounted
+  // row's top), so stitching gaps between slices is plain subtraction. The
+  // children stay FLAT — gaps and rows as siblings, rows keyed by row.key —
+  // so scrolling reconciles surviving rows instead of remounting a keyed
+  // segment subtree (the pre-dual-window behavior, and this is the most
+  // expensive subtree in the app).
+  let previousEnd = 0;
+  const segments = (
+    windows
+      ? windows.slices.filter((slice) => slice.plannedRows.length > 0)
+      : [{ plannedRows: rows, startIndex: 0, topSpacerHeight: 0, bottomSpacerHeight: 0 }]
+  ).map((slice) => {
+    const gapBefore = Math.max(0, slice.topSpacerHeight - previousEnd);
+    previousEnd = windows ? windows.bodyHeight - slice.bottomSpacerHeight : 0;
+    return { slice, gapBefore };
+  });
+  const trailingGap = windows ? Math.max(0, windows.bodyHeight - previousEnd) : 0;
 
   return (
     <box style={{ width: "100%", flexDirection: "column" }}>
-      {window && window.topSpacerHeight > 0 ? (
-        <box style={{ width: "100%", height: window.topSpacerHeight }} />
-      ) : null}
-      {mountedRows.map((row) => {
-        // STAGE: the search preview's focus line — the MATCHED KEYWORD is
-        // painted (VS Code's model), by splitting the row's highlighted
-        // spans at the occurrences. One shallow-copied row per render is
-        // nothing (a single row); the wrap layout reflows the split spans.
-        const focused =
-          focusLine !== undefined &&
-          row.type === "stack-line" &&
-          row.cell.newLineNumber === focusLine.line;
-        const rendered = focused
-          ? {
-              ...row,
-              cell: {
-                ...row.cell,
-                spans: overlayMatchSpans(row.cell.spans, focusLine.query, focusLine.bg),
-              },
-            }
-          : row;
-        return (
-          <box key={row.key} style={{ width: "100%", flexDirection: "column" }}>
-            <DiffRowView
-              row={rendered}
-              width={width}
-              lineNumberDigits={lineNumberDigits}
-              showLineNumbers={showLineNumbers}
-              showHunkHeaders={showHunkHeaders}
-              wrapLines={wrapLines}
-              codeHorizontalOffset={horizontalOffset}
-              theme={resolvedTheme}
-              selected={row.hunkIndex === selectedHunkIndex}
-            />
-          </box>
-        );
-      })}
-      {window && window.bottomSpacerHeight > 0 ? (
-        <box style={{ width: "100%", height: window.bottomSpacerHeight }} />
-      ) : null}
+      {segments.flatMap(({ slice, gapBefore }) => [
+        ...(gapBefore > 0
+          ? [<box key={`gap:${slice.startIndex}`} style={{ width: "100%", height: gapBefore }} />]
+          : []),
+        ...slice.plannedRows.map((row, offset) => {
+          const absoluteIndex = slice.startIndex + offset;
+          // STAGE: the search preview's focus line — the MATCHED KEYWORD is
+          // painted (VS Code's model), by splitting the row's highlighted
+          // spans at the occurrences. One shallow-copied row per render is
+          // nothing (a single row); the wrap layout reflows the split spans.
+          const focused =
+            focusLine !== undefined &&
+            row.type === "stack-line" &&
+            row.cell.newLineNumber === focusLine.line;
+          const rendered = focused
+            ? {
+                ...row,
+                cell: {
+                  ...row.cell,
+                  spans: overlayMatchSpans(row.cell.spans, focusLine.query, focusLine.bg),
+                },
+              }
+            : row;
+          return (
+            <box key={row.key} style={{ width: "100%", flexDirection: "column" }}>
+              <DiffRowView
+                row={rendered}
+                width={width}
+                lineNumberDigits={lineNumberDigits}
+                showLineNumbers={showLineNumbers}
+                showHunkHeaders={showHunkHeaders}
+                wrapLines={wrapLines}
+                codeHorizontalOffset={horizontalOffset}
+                theme={resolvedTheme}
+                selected={row.hunkIndex === selectedHunkIndex}
+                // STAGE: select-mode cursor/range paint, by absolute
+                // planned-row index (the same space the geometry measures).
+                lineCursorColor={
+                  lineCursor && absoluteIndex === lineCursor.index
+                    ? lineCursor.cursorColor
+                    : undefined
+                }
+                lineRangeBg={
+                  lineCursor &&
+                  absoluteIndex >= lineCursor.rangeStart &&
+                  absoluteIndex <= lineCursor.rangeEnd
+                    ? lineCursor.rangeBg
+                    : undefined
+                }
+              />
+            </box>
+          );
+        }),
+      ])}
+      {trailingGap > 0 ? <box style={{ width: "100%", height: trailingGap }} /> : null}
     </box>
   );
 }
