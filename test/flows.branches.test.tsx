@@ -754,6 +754,16 @@ describe("paper cuts: fast-forward, stash menu, universal yank", () => {
     await harness.waitForText("main is already up to date");
 
     seedCommit(repo, "ahead.txt", "a\n", "unpushed work");
+    // seedCommit is an EXTERNAL mutation (worktree write + commit). The worktree
+    // write alone only runs the worktree-class loaders (status/files); the
+    // branch ahead/behind count is .git-derived and reloads on a FULL refresh.
+    // Force one deterministically rather than racing whether fs.watch delivers
+    // the coincident .git/index event inside the 300ms debounce (flaky under
+    // load). Refresh is R (Shift+r), but the branches panel shadows it with
+    // rename — so refresh from the files panel, then return to branches.
+    await harness.press("2");
+    await harness.press("R");
+    await harness.press("3");
     // Same sync rule as above: wait for the ↑1 glyph the guard actually reads.
     await harness.waitForText("↑1");
     await harness.press("f");

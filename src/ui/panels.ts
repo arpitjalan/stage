@@ -78,8 +78,11 @@ interface PanelDef<Id extends ListPanelId> {
    *  bespoke sha/range yank, which shadows list.yank by dispatch order). */
   yankText?: (item: PanelItems[Id][number]) => string;
   /** Mount only the viewport∪cursor row windows (lib/listWindow). Opt-in for
-   *  lists that can be repo-sized (the explorer); the git panels are small or
-   *  capped (commits: 300) and skip the machinery. */
+   *  lists that can grow large: the explorer (repo-sized), files (a dirty tree
+   *  runs to hundreds of rows) and commits (capped at 300). Mounting every row
+   *  costs CPU per mounted row on scroll, so the big lists window; the small
+   *  panels (branches/stash/…) skip the machinery. Static per panel — the branch
+   *  is chosen at mount, so a runtime flip would remount. */
   windowed?: boolean;
 }
 
@@ -102,6 +105,9 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     yankText: (row) => row.path,
     rangeSelect: true,
     flexGrow: 4,
+    // A dirty tree can run to hundreds of rows; scroll cost tracks mounted
+    // rows, so window it like the explorer (tree and flat modes both).
+    windowed: true,
     emptyText: "working tree clean",
     // Kind participates: a dir and a file can briefly share a path. The key
     // is also stable across tree/flat toggles, so the selection survives.
@@ -168,6 +174,9 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     title: "Commits",
     rangeSelect: true,
     flexGrow: 4,
+    // Up to 300 rows (the log cap); window it so deep scrolls don't mount
+    // every row.
+    windowed: true,
     emptyText: "no commits yet",
     itemKey: (commit) => commit.hash,
     filterText: (commit) => `${commit.shortHash} ${commit.subject}`,

@@ -188,3 +188,22 @@ describe("resolveListWindows", () => {
     }
   });
 });
+
+// The WindowedRows clamp contract (Panel.tsx): the resolver does NOT clamp an
+// out-of-range cursor itself — a stale post-shrink cursor collapses both
+// windows to spacers (one blank frame) unless the CALLER clamps first. The
+// e2e suites can only observe the eventual restored frame, so this pins the
+// exact line: clamp-then-resolve mounts rows, raw-resolve does not.
+import { clampIndex } from "../../lib/list";
+
+test("out-of-range cursor mounts nothing; the caller's clampIndex restores the mount", () => {
+  const geometry = { rowCount: 10, viewportTop: 80, viewportHeight: 24, overscan: 8 };
+
+  const raw = resolveListWindows({ ...geometry, cursor: 89 });
+  expect(raw.segments.some((s) => s.end > s.start)).toBe(false); // all-spacer frame
+
+  const clamped = resolveListWindows({ ...geometry, cursor: clampIndex(89, 10) });
+  const mounted = clamped.segments.some((s) => 9 >= s.start && 9 < s.end);
+  expect(mounted).toBe(true);
+  expect(clamped.segments.some((s) => s.end > s.start)).toBe(true);
+});

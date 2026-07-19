@@ -3,7 +3,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { watchRepo } from "./watcher";
+import { classifyBurst, classifyWatchEvent, type RefreshSignal, watchRepo } from "./watcher";
 
 let root: string;
 let dispose: (() => void) | null = null;
@@ -37,14 +37,80 @@ function waitFor(predicate: () => boolean, timeoutMs = 2000) {
   });
 }
 
+describe("burst classification (the loader-split / reindex-gate source of truth)", () => {
+  // gitPrefix ".git" is the in-tree case (fs.watch reports ".git/…" paths).
+  const GP = ".git";
+
+  test("routes a single event by channel", () => {
+    // .git signal files/prefixes → the full channel.
+    expect(classifyWatchEvent(GP, ".git/HEAD")).toBe("signal");
+    expect(classifyWatchEvent(GP, ".git/index")).toBe("signal");
+    expect(classifyWatchEvent(GP, ".git/refs/heads/feature")).toBe("signal");
+    expect(classifyWatchEvent(GP, ".git/rebase-merge/done")).toBe("signal");
+    // .git churn the panels never display → dropped.
+    expect(classifyWatchEvent(GP, ".git/objects/ab/cdef")).toBe("git-noise");
+    expect(classifyWatchEvent(GP, ".git/index.lock")).toBe("git-noise");
+    // Working-tree paths → the worktree channel.
+    expect(classifyWatchEvent(GP, "src/app.ts")).toBe("worktree");
+    expect(classifyWatchEvent(GP, "README.md")).toBe("worktree");
+    // A filename-less event can't be placed → conservatively a signal.
+    expect(classifyWatchEvent(GP, null)).toBe("signal");
+  });
+
+  test(".git-internal-only burst → full, no worktree touch", () => {
+    const burst = classifyBurst(GP, [".git/HEAD", ".git/refs/heads/main", ".git/objects/aa/bb"]);
+    expect(burst).toEqual({ cause: "full", hasWorktreePaths: false, fires: true });
+  });
+
+  test("worktree-only burst → worktree class, worktree-touched", () => {
+    const burst = classifyBurst(GP, ["src/app.ts", "notes.txt"]);
+    expect(burst).toEqual({ cause: "worktree", hasWorktreePaths: true, fires: true });
+  });
+
+  test("mixed burst (checkout: files + HEAD) → full AND worktree-touched", () => {
+    // A checkout rewrites files and moves HEAD in one debounce window: the
+    // loaders must run FULL, yet the fff index is stale — both flags true.
+    const burst = classifyBurst(GP, ["src/app.ts", ".git/HEAD", ".git/index"]);
+    expect(burst).toEqual({ cause: "full", hasWorktreePaths: true, fires: true });
+  });
+
+  test("a burst of only git-noise never fires", () => {
+    const burst = classifyBurst(GP, [".git/objects/aa/bb", ".git/index.lock"]);
+    expect(burst.fires).toBe(false);
+  });
+
+  test("null gitPrefix (external .git) treats every named path as worktree", () => {
+    // Linked worktrees watch their external .git separately; the root watcher's
+    // in-tree events are then all worktree paths.
+    expect(classifyWatchEvent(null, "src/app.ts")).toBe("worktree");
+    expect(classifyBurst(null, ["a.txt", null])).toEqual({
+      cause: "full", // the null event forces the signal
+      hasWorktreePaths: true,
+      fires: true,
+    });
+  });
+});
+
 describe("watchRepo behavior", () => {
-  test("worktree writes trigger a (debounced) refresh", async () => {
-    let fired = 0;
-    dispose = watchRepo(root, gitDir(), gitDir(), () => (fired += 1));
+  test("worktree writes trigger a (debounced) worktree-class refresh", async () => {
+    const signals: RefreshSignal[] = [];
+    dispose = watchRepo(root, gitDir(), gitDir(), (signal) => signals.push(signal));
     await Bun.sleep(50);
     fs.writeFileSync(path.join(root, "file.txt"), "hello\n");
-    await waitFor(() => fired >= 1);
-    expect(fired).toBeGreaterThanOrEqual(1);
+    await waitFor(() => signals.length >= 1);
+    expect(signals[0]).toEqual({ cause: "worktree", worktreeTouched: true });
+  });
+
+  test("a .git ref write is the FULL class (branches must reload)", async () => {
+    const signals: RefreshSignal[] = [];
+    fs.writeFileSync(path.join(root, "seed.txt"), "x\n");
+    execSync("git add -A && git -c user.email=t@t -c user.name=t commit -qm seed", { cwd: root });
+    dispose = watchRepo(root, gitDir(), gitDir(), (signal) => signals.push(signal));
+    await Bun.sleep(400);
+    signals.length = 0;
+    execSync("git branch feature", { cwd: root });
+    await waitFor(() => signals.length >= 1);
+    expect(signals.every((s) => s.cause === "full")).toBe(true);
   });
 
   test("GITIGNORED dir writes skip the git channel and land on the ignored one", async () => {

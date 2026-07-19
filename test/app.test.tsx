@@ -264,4 +264,42 @@ describe("refresh", () => {
     await app.type("R"); // refresh (uppercase, lazygit parity)
     await app.waitForText("brand-new.txt");
   });
+
+  // The refresh SPLIT (worktree vs full): these drive the REAL fs watcher — no
+  // manual R — so they prove each class's loaders actually run. Generous wait
+  // budgets absorb the 300ms debounce + git spawns under sharded CPU contention.
+  test("a worktree file save refreshes files panel and status header (worktree class)", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("1 new"); // notes.txt is the only untracked file
+    app.repo.write("brand-new.txt", "hello\n");
+    // Files panel reloaded (listRepoFiles) AND status recounted (loadStatus) —
+    // both worktree-class loaders — with no R keypress.
+    await app.waitForText("brand-new.txt", 120);
+    await app.waitForText("2 new", 120);
+  });
+
+  test("an externally-created branch still appears (full class — over-gating guard)", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("main"); // branches panel populated
+    // `git branch` writes .git/refs/heads/… → a .git SIGNAL → the burst is
+    // "full", so loadBranches runs. If the split mis-classified this as
+    // worktree, the branch would never appear — the failure mode this guards.
+    app.repo.git("branch feature-xyz");
+    await app.waitForText("feature-xyz", 120);
+  });
+
+  test("an external commit updates the commits panel (full class)", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("initial commit");
+    app.repo.git("add -A");
+    app.repo.git('commit -qm "zzexternalmark"');
+    // A commit UPDATES an existing loose ref via rename-into-place; macOS
+    // fs.watch delivers new-ref-file CREATION (see the branch test above) but
+    // not that in-place update reliably in the tmpdir test env, so this drives
+    // the deterministic R path. It still proves the FULL batch reloads commits
+    // (loadCommits) — the watcher's own commit→"full" classification is pinned
+    // by watcher.test.ts's ".git ref write is the FULL class" case.
+    await app.type("R");
+    await app.waitForText("zzexternalmark", 120);
+  });
 });

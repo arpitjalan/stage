@@ -53,7 +53,7 @@ import {
   type DiffLayoutMode,
   type PullMode,
 } from "../core/config";
-import { watchRepo } from "../core/watcher";
+import { type RefreshCause, watchRepo } from "../core/watcher";
 import { activeSearchClient, destroySearchClients, getSearchClient } from "../search/fffClient";
 import { clampIndex } from "../lib/list";
 import { copyToClipboard } from "./lib/clipboard";
@@ -296,7 +296,38 @@ export function App({
   const [rebaseStop, setRebaseStop] = useState<RebaseStop | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
-  const bumpRefresh = useCallback(() => setRefreshToken((token) => token + 1), []);
+  // The class of the LATEST bump, read by the loader effect when it fires.
+  // A ref (not state) so the effect keyed on refreshToken reads the value set
+  // by the SAME bump without a second dependency; it is always written before
+  // the refreshToken setState that schedules the effect. Defaults "full" so the
+  // initial mount (and any bump-less repo remount) loads all 9 loaders.
+  const refreshCauseRef = useRef<RefreshCause>("full");
+  // A separate monotonic counter for the fff reindex: it advances ONLY when a
+  // refresh carried a working-tree file write (worktreeTouched), so a
+  // commit/stage/fetch (index- or ref-only) never triggers a ~0.5s native
+  // rescan while a checkout/reset/merge always does. refreshToken still bumps on
+  // every refresh — phase 1's content cache keys off it.
+  const [reindexToken, setReindexToken] = useState(0);
+  // With no live watcher there is no worktreeTouched signal at all — the gate
+  // would freeze the fff index forever. Degraded mode falls back to the old
+  // every-bump reindex, trading redundant rescans for correctness.
+  const watchDegradedRef = useRef(false);
+  const bumpRefresh = useCallback(
+    (signal?: { cause?: RefreshCause; worktreeTouched?: boolean }) => {
+      // UNION, never last-write-wins: two bumps can land in one React batch
+      // (one loader-effect run). A "worktree" bump must not downgrade a
+      // pending "full" — the effect consumes the ref and resets it to the
+      // "worktree" floor, so "full" here sticks until a run has served it.
+      if ((signal?.cause ?? "full") === "full") {
+        refreshCauseRef.current = "full";
+      }
+      if (signal?.worktreeTouched || watchDegradedRef.current) {
+        setReindexToken((token) => token + 1);
+      }
+      setRefreshToken((token) => token + 1);
+    },
+    [],
+  );
 
   const [focus, setFocus] = useState<FocusArea>("files");
   // The command-log strip's focus is a MODE (isolated key context), not a
@@ -513,46 +544,82 @@ export function App({
 
   useEffect(() => {
     let cancelled = false;
+    // A "worktree" burst (a file save under the tree) can only have changed
+    // status/files/ignored — the panels whose inputs live in the working tree.
+    // Branches/remotes/tags/commits/stashes/worktrees are all .git-derived, so
+    // a pure worktree event cannot move them; skipping their loaders is the
+    // per-save win. A .gitignore edit IS a worktree event that changes the
+    // ignored listing and status scope, so listIgnoredEntries stays in this
+    // set. Anything else (a .git signal, a mutation, manual r, auto-fetch, the
+    // initial mount) is "full" and reloads all 9 — the conservative default,
+    // so an externally-created branch/tag/stash never appears late.
+    const cause = refreshCauseRef.current;
+    // Consume-and-reset to the floor: the union in bumpRefresh only ever
+    // upgrades, so without this reset one "full" would make every later
+    // worktree save reload all 9 loaders forever. `served` guards the other
+    // direction — a full run cancelled mid-flight never delivered its data, so
+    // the cleanup re-arms the ref and the successor runs full again.
+    refreshCauseRef.current = "worktree";
+    let served = false;
     void (async () => {
       try {
-        const [
-          nextStatus,
-          nextBranches,
-          nextRemotes,
-          nextTags,
-          nextCommits,
-          nextStashes,
-          nextRepoPaths,
-          nextWorktrees,
-          nextIgnored,
-        ] = await Promise.all([
-          loadStatus(repo.root),
-          loadBranches(repo.root),
-          loadRemotes(repo.root),
-          loadTags(repo.root),
-          loadCommits(repo.root),
-          loadStashes(repo.root),
-          listRepoFiles(repo.root),
-          loadWorktrees(repo.root),
-          listIgnoredEntries(repo.root),
-        ]);
-        if (cancelled) {
-          return;
+        if (cause === "worktree") {
+          const [nextStatus, nextRepoPaths, nextIgnored] = await Promise.all([
+            loadStatus(repo.root),
+            listRepoFiles(repo.root),
+            listIgnoredEntries(repo.root),
+          ]);
+          if (cancelled) {
+            return;
+          }
+          setStatus(nextStatus);
+          setRepoPaths(nextRepoPaths);
+          setIgnoredListing(nextIgnored);
+        } else {
+          const [
+            nextStatus,
+            nextBranches,
+            nextRemotes,
+            nextTags,
+            nextCommits,
+            nextStashes,
+            nextRepoPaths,
+            nextWorktrees,
+            nextIgnored,
+          ] = await Promise.all([
+            loadStatus(repo.root),
+            loadBranches(repo.root),
+            loadRemotes(repo.root),
+            loadTags(repo.root),
+            loadCommits(repo.root),
+            loadStashes(repo.root),
+            listRepoFiles(repo.root),
+            loadWorktrees(repo.root),
+            listIgnoredEntries(repo.root),
+          ]);
+          if (cancelled) {
+            return;
+          }
+          setStatus(nextStatus);
+          setBranches(nextBranches);
+          setRemotes(nextRemotes);
+          setTags(nextTags);
+          setCommits(nextCommits);
+          setStashes(nextStashes);
+          setRepoPaths(nextRepoPaths);
+          worktreesRef.current = nextWorktrees;
+          setWorktrees(nextWorktrees);
+          setIgnoredListing(nextIgnored);
         }
-        setStatus(nextStatus);
-        setBranches(nextBranches);
-        setRemotes(nextRemotes);
-        setTags(nextTags);
-        setCommits(nextCommits);
-        setStashes(nextStashes);
-        setRepoPaths(nextRepoPaths);
-        worktreesRef.current = nextWorktrees;
-        setWorktrees(nextWorktrees);
-        setIgnoredListing(nextIgnored);
+        // Rebase/merge state lives under .git, so a "worktree" burst can't have
+        // changed it — but these are cheap synchronous marker-file reads, and a
+        // conflict flow's continue/abort must never see stale activity, so they
+        // run in BOTH classes rather than being gated on cause.
         const nextActivity = readRepoActivity(repo.gitDir);
         setActivity(nextActivity);
         setRebaseStop(nextActivity === "rebasing" ? readRebaseStop(repo.gitDir) : null);
         setLoadError(null);
+        served = true;
       } catch (error) {
         if (!cancelled) {
           setLoadError(error instanceof Error ? error.message.split("\n")[0]! : String(error));
@@ -561,6 +628,9 @@ export function App({
     })();
     return () => {
       cancelled = true;
+      if (cause === "full" && !served) {
+        refreshCauseRef.current = "full";
+      }
     };
   }, [repo.root, repo.gitDir, refreshToken]);
 
@@ -604,7 +674,12 @@ export function App({
       repo.gitDir,
       repo.commonDir,
       bumpRefresh,
-      setWatchWarning,
+      (message) => {
+        // Flip the reindex fallback BEFORE surfacing the warning: from here on
+        // no burst will ever carry worktreeTouched (see bumpRefresh).
+        watchDegradedRef.current = true;
+        setWatchWarning(message);
+      },
       onIgnoredPaths,
     );
   }, [repo.root, repo.gitDir, repo.commonDir, bumpRefresh, onIgnoredPaths]);
@@ -671,7 +746,7 @@ export function App({
     filesQuery: panelFilters.files,
     filterEditing,
     explorerLensActive: explorerRev !== null,
-    refreshToken,
+    reindexToken,
   });
 
   // Files-panel tree view: which dirs are folded (session state, like

@@ -38,10 +38,14 @@ export function useSearchController(
     /** A revision lens pins the explorer to a commit tree — fff searches
      *  the WORKTREE, so the lens filter never gets engine service. */
     explorerLensActive: boolean;
-    /** The app's debounced refresh counter. Each bump re-walks the fff index
-     *  (the one-watcher rule: fff's own watcher is off) and, once the rescan
-     *  lands, re-derives whatever is searching against the fresh contents. */
-    refreshToken: number;
+    /** A monotonic counter that advances ONLY on refreshes carrying a
+     *  working-tree file write (worktreeTouched) — the one-watcher rule, but
+     *  GATED: a commit/stage/fetch alters .git, not the files fff indexes, and
+     *  must not pay a ~0.5s native rescan. A file save (worktree burst) and a
+     *  checkout/reset/merge (mixed burst) both change indexed contents and bump
+     *  it. Each bump re-walks the fff index and, once the rescan lands,
+     *  re-derives whatever is searching against the fresh contents. */
+    reindexToken: number;
   },
 ) {
   // A completed scan (initial warm-up OR a refresh rescan) re-derives whatever
@@ -118,18 +122,22 @@ export function useSearchController(
     };
   }, [searchOpen, root]);
 
-  // Refresh freshness (the one-watcher rule): each debounced refresh re-walks
-  // the fff index. reindex() leaves the index transiently EMPTY while the
-  // background rescan runs, so a grep issued right after can see 0 hits — its
-  // promise resolves only once the rescan LANDS, and we bump scanVersion then
-  // to re-derive against fresh contents. A refresh must never surface a
-  // search-engine hiccup: reindex swallows its own errors and never rejects.
-  // (refreshToken 0 is the initial mount; the scanned subscription above owns
-  // the first scan, so reindexing there would needlessly restart it.)
+  // Reindex freshness (the one-watcher rule, GATED on worktree writes): a
+  // working-tree change re-walks the fff index. reindex() leaves the index
+  // transiently EMPTY while the background rescan runs, so a grep issued right
+  // after can see 0 hits — its promise resolves only once the rescan LANDS, and
+  // we bump scanVersion then to re-derive against fresh contents. A refresh must
+  // never surface a search-engine hiccup: reindex swallows its own errors and
+  // never rejects. A commit/stage/branch-switch alters .git, not the files fff
+  // indexes, so reindexToken doesn't advance for those (App gates it on
+  // worktreeTouched) — a checkout's on-disk file writes DO advance it, via the
+  // watcher's mixed burst. (reindexToken 0 is the initial mount; the scanned
+  // subscription above owns the first scan, so reindexing there would
+  // needlessly restart it.)
   const searchOpenRef = useRef(searchOpen);
   searchOpenRef.current = searchOpen;
   useEffect(() => {
-    if (inputs.refreshToken === 0) {
+    if (inputs.reindexToken === 0) {
       return;
     }
     const client = activeSearchClient(root);
@@ -147,7 +155,7 @@ export function useSearchController(
     return () => {
       cancelled = true;
     };
-  }, [inputs.refreshToken, root]);
+  }, [inputs.reindexToken, root]);
 
   return { scanVersion, searchHits, explorerFffServed, filesFffServed };
 }
