@@ -27,8 +27,8 @@ beforeEach(() => {
   restoreConfigHome = claimTempConfigHome("stage-fileview-");
 });
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   restoreConfigHome();
 });

@@ -17,8 +17,8 @@ import {
 
 let harness: AppHarness | null = null;
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
 });
 

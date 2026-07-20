@@ -18,8 +18,8 @@ import {
 
 let harness: AppHarness | null = null;
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   // Tests that pin the no-engine path set this; never leak it forward.
   delete process.env["STAGE_NO_FFF"];
@@ -106,7 +106,10 @@ describe("custom patch building", () => {
     await harness.press("RETURN");
     await harness.waitForText("custom patch reset");
     await harness.waitForGone("patch @");
-  });
+    // 60s: the recorded slow-recovery canary (lazy real `git diff` behind the
+    // space-toggle) — it can legitimately spend >30s of summed waits in a
+    // full sequential run, and its timeout used to seed the act cascade.
+  }, 60000);
 });
 
 describe("history editing", () => {

@@ -35,8 +35,8 @@ beforeEach(() => {
   expect(setKeyOverrides({})).toEqual([]);
 });
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   process.env.VISUAL = savedVisual;
   process.env.EDITOR = savedEditor;

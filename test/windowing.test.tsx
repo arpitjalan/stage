@@ -30,9 +30,9 @@ beforeEach(() => {
   process.env["STAGE_NO_FFF"] = "1";
 });
 
-afterEach(() => {
+afterEach(async () => {
   delete process.env["STAGE_NO_FFF"];
-  harness?.dispose();
+  await harness?.dispose();
   harness = null;
 });
 

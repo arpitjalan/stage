@@ -12,8 +12,8 @@ import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./
 
 let harness: AppHarness | null = null;
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   // Overrides mutate the shared module table; never leak into other files.
   expect(setKeyOverrides({})).toEqual([]);

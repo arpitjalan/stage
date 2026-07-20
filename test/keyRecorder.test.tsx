@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  harness?.dispose();
+  await harness?.dispose();
   harness = null;
   expect(setKeyOverrides({})).toEqual([]);
   // A straggler write after teardown would land in the NEXT sandbox.

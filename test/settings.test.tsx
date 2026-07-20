@@ -24,8 +24,8 @@ beforeEach(() => {
   restoreConfigHome = claimTempConfigHome("stage-settings-");
 });
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   restoreConfigHome();
 });

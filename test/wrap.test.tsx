@@ -22,8 +22,8 @@ beforeEach(() => {
   restoreConfigHome = claimTempConfigHome("stage-wrap-");
 });
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   restoreConfigHome();
 });

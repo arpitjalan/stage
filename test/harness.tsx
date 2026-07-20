@@ -56,7 +56,36 @@ export interface AppHarness {
   /** Wait until the frame no longer contains `needle`. */
   waitForGone: (needle: string, maxPasses?: number) => Promise<string>;
   quitCalled: () => boolean;
-  dispose: () => void;
+  dispose: () => Promise<void>;
+}
+
+// ── the cascade kill-switch ───────────────────────────────────────────────────
+//
+// bun cannot cancel a promise: a test killed at its timeout ABANDONS its
+// wait loop mid-act, but the loop keeps polling (concurrent act() calls =
+// React's "overlapping act()" corruption, starving the NEXT tests' renders)
+// and its eventual throw lands as an unhandled rejection bun pins on
+// whichever test runs ~8s later. One bad ending cascaded into 63 bystander
+// failures this way (2026-07-20). Two mechanisms close it:
+// - every act() in the harness chains through one serializer, so an
+//   abandoned act delays the next act by milliseconds instead of
+//   overlapping it (destroy's internal sync-act unmount included);
+// - dispose() flips the harness's `disposed` flag first, which the wait
+//   loops check each pass — an abandoned loop exits quietly at its next
+//   tick instead of polling a dead renderer and throwing into the void.
+let actChain: Promise<void> = Promise.resolve();
+function runAct(body: () => Promise<void> | void): Promise<void> {
+  const next = actChain.then(() =>
+    act(async () => {
+      await body();
+    }),
+  );
+  // The chain must survive a rejected link or every later act inherits it.
+  actChain = next.then(
+    () => {},
+    () => {},
+  );
+  return next;
 }
 
 /** Render the real App against a fixture repo inside the test renderer. */
@@ -94,8 +123,9 @@ export async function launchApp(
   // bleed into this one's strip.
   clearCmdlogEntries();
   let quit = false;
+  let disposed = false;
   let setup!: Awaited<ReturnType<typeof testRender>>;
-  await act(async () => {
+  await runAct(async () => {
     setup = await testRender(
       <Session
         repo={info}
@@ -117,7 +147,13 @@ export async function launchApp(
   });
 
   const settle = async (sleepMs = 0) => {
-    await act(async () => {
+    if (disposed) {
+      return;
+    }
+    await runAct(async () => {
+      if (disposed) {
+        return;
+      }
       await Bun.sleep(sleepMs);
       await setup.renderOnce();
       await Bun.sleep(0);
@@ -143,6 +179,13 @@ export async function launchApp(
       if (predicate(frame)) {
         return frame;
       }
+      if (disposed) {
+        // Only an ABANDONED loop can observe this (dispose runs in
+        // afterEach, after the test body settled or was killed): exit
+        // quietly — nobody reads the result, and throwing here would
+        // surface as an unhandled rejection inside an unrelated test.
+        return frame;
+      }
       await settle(30);
       frame = setup.captureCharFrame();
     }
@@ -161,7 +204,7 @@ export async function launchApp(
   };
 
   const click = async (x: number, y: number) => {
-    await act(async () => {
+    await runAct(async () => {
       await setup.mockMouse.click(x, y);
     });
     await settle();
@@ -172,7 +215,7 @@ export async function launchApp(
     repo,
     screen: () => setup.captureCharFrame(),
     press: async (key, modifiers) => {
-      await act(async () => {
+      await runAct(() => {
         setup.mockInput.pressKey(key, modifiers);
       });
       await settle();
@@ -184,13 +227,13 @@ export async function launchApp(
       await click(at.x + (offset?.dx ?? 0), at.y + (offset?.dy ?? 0));
     },
     scroll: async (x, y, direction) => {
-      await act(async () => {
+      await runAct(async () => {
         await setup.mockMouse.scroll(x, y, direction);
       });
       await settle();
     },
     type: async (text) => {
-      await act(async () => {
+      await runAct(async () => {
         await setup.mockInput.typeText(text);
       });
       await settle();
@@ -200,8 +243,23 @@ export async function launchApp(
     waitForGone: (needle, attempts = 60) =>
       waitPredicate((frame) => !frame.includes(needle), `gone: ${needle}`, attempts),
     quitCalled: () => quit,
-    dispose: () => {
-      setup.renderer.destroy();
+    dispose: async () => {
+      // Flag first: an abandoned wait loop exits at its next pass instead
+      // of polling a renderer we are about to destroy.
+      disposed = true;
+      // Ride the serializer behind any in-flight act (a killed test's last
+      // settle), bounded so a truly wedged act cannot wedge teardown; the
+      // destroy goes through runAct too because its onDestroy unmounts
+      // inside its own SYNC act, which must not overlap an async one.
+      await Promise.race([actChain, Bun.sleep(2000)]);
+      await runAct(() => {
+        setup.renderer.destroy();
+      }).catch(() => {});
+      // One macrotask drain: unmount cleanups set their cancelled flags and
+      // in-flight closures pass their checks BEFORE the repo dir vanishes —
+      // a git spawn into a deleted cwd is an unhandled ENOENT pinned on an
+      // unrelated test.
+      await Bun.sleep(0);
       // A worktree-switch flow chdirs the TEST process (Session.switchRepo);
       // restore BEFORE the rm below so the process never sits in a deleted
       // directory, and later tests never inherit the switched cwd.

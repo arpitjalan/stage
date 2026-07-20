@@ -16,8 +16,8 @@ const savedEnv: Record<string, string | undefined> = {
   GH_CONFIG_DIR: process.env["GH_CONFIG_DIR"],
 };
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   void server?.stop(true);
   server = null;

@@ -19,8 +19,8 @@ import {
 
 let harness: AppHarness | null = null;
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   // Tests that pin the no-engine path set this; never leak it forward.
   delete process.env["STAGE_NO_FFF"];

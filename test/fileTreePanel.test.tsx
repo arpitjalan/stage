@@ -23,8 +23,8 @@ beforeEach(() => {
   restoreConfigHome = claimTempConfigHome("stage-tree-");
 });
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   restoreConfigHome();
 });

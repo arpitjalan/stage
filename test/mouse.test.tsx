@@ -25,8 +25,8 @@ beforeEach(() => {
   restoreConfigHome = claimTempConfigHome("stage-mouse-");
 });
 
-afterEach(() => {
-  harness?.dispose();
+afterEach(async () => {
+  await harness?.dispose();
   harness = null;
   restoreConfigHome();
 });
