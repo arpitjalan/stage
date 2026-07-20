@@ -15,6 +15,7 @@ export function PaneShell({
   theme,
   children,
   onMouseDown,
+  footer,
 }: {
   borderColor: string;
   header: ReactNode;
@@ -22,6 +23,8 @@ export function PaneShell({
   theme: StageTheme;
   children: ReactNode;
   onMouseDown?: () => void;
+  /** A fixed one-row strip below the scrollbox (the main-search strip). */
+  footer?: ReactNode;
 }) {
   return (
     <box
@@ -46,6 +49,7 @@ export function PaneShell({
       >
         {children}
       </scrollbox>
+      {footer}
     </box>
   );
 }

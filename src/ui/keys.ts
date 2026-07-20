@@ -87,6 +87,7 @@ export type KeyContext =
   | "log"
   | "main"
   | "mainSelect"
+  | "mainSearch"
   | "files"
   | "worktrees"
   | "submodules"
@@ -527,6 +528,18 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // elsewhere), so footer:false — the footer must not advertise a key
       // that no-ops on commit/branch diffs. The help modal carries it.
       { id: "main.select", keys: [ch("v")], label: "select lines", footer: false },
+      // In-view content search (/ n N). footer:false — a search only exists on
+      // eligible stack diff/commit/file views, and n/N no-op with no committed
+      // query; the STRIP carries discoverability (the main.fullDiff precedent).
+      { id: "main.search", keys: [ch("/")], label: "search in view", footer: false },
+      {
+        id: "main.nextMatch",
+        keys: [ch("n")],
+        label: "next/prev match",
+        display: "n/N",
+        footer: false,
+      },
+      { id: "main.prevMatch", keys: [sh("n")], label: "prev match", footer: false, help: false },
     ],
 
     // The main pane's select mode (v in a file view): a line cursor over the
@@ -551,6 +564,24 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "mainSelect.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "mainSelect.last", keys: LAST, label: "last", footer: false, help: false },
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+    ],
+
+    // The main pane's search input (/ in a diff): printable keys belong to the
+    // strip input, so the chain isolates like the panel filter. esc cancels the
+    // input back to any committed query (peeling continues in main.back).
+    mainSearch: [
+      { id: "mainSearch.apply", keys: [sp("enter")], label: "jump" },
+      { id: "mainSearch.clear", keys: [sp("escape")], label: "cancel" },
+      // Backspacing past an empty query closes the search (handler no-ops while
+      // text remains — the input consumes the deletion); the filter.dismiss idiom.
+      {
+        id: "mainSearch.dismiss",
+        keys: [sp("backspace"), sp("delete")],
+        label: "close",
+        footer: false,
+        help: false,
+      },
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
@@ -1288,6 +1319,7 @@ export function contextChain(state: {
   mainIsLog: boolean;
   inConflict: boolean;
   filterEditing?: boolean;
+  mainSearchEditing?: boolean;
   cmdlogFocused?: boolean;
   patchPicker?: boolean;
   patchEdit?: boolean;
@@ -1297,6 +1329,11 @@ export function contextChain(state: {
   // rows exist so no stray keystroke can reach panel actions.
   if (state.filterEditing) {
     return ["filter"];
+  }
+  // The main-search input isolates the same way (its own printable keys); the
+  // committed-query and back peeling live in the `main` context, not here.
+  if (state.mainSearchEditing) {
+    return ["mainSearch"];
   }
   // The focused command log is isolated like staging, and for the same reason:
   // its scroll keys (j/k, d/u, </>) would otherwise fall through to panel
@@ -1406,6 +1443,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Stash panel", context: "stash" },
   { title: "During conflicts", context: "conflict" },
   { title: "Diff view", context: "main" },
+  { title: "Search in view (/ in the diff)", context: "mainSearch" },
   { title: "Select lines (v in a file view)", context: "mainSelect" },
   { title: "Command log (@)", context: "cmdlog" },
   { title: "Custom patch: files (ctrl+p on a commit)", context: "pbfiles" },

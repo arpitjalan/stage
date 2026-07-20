@@ -33,6 +33,7 @@ export function HunkDiffBody({
   fileViewStyle,
   focusLine,
   lineCursor,
+  searchOverlay,
 }: HunkDiffBodyProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
@@ -200,15 +201,35 @@ export function HunkDiffBody({
             focusLine !== undefined &&
             row.type === "stack-line" &&
             row.cell.newLineNumber === focusLine.line;
-          const rendered = focused
-            ? {
-                ...row,
-                cell: {
-                  ...row.cell,
-                  spans: overlayMatchSpans(row.cell.spans, focusLine.query, focusLine.bg),
-                },
-              }
-            : row;
+          // STAGE: the in-view search overlay paints occurrences on EVERY
+          // mounted row (a no-op on rows without the query); the current
+          // match's row paints them in the STRONG tier instead — no row band
+          // (bands mean cursors here; a search match is not one). Old-side
+          // lines (deletions) can be current, so the tier keys on side, not
+          // just the new line number.
+          const searchCurrent =
+            searchOverlay?.current !== undefined &&
+            row.type === "stack-line" &&
+            (searchOverlay.current.side === "new"
+              ? row.cell.newLineNumber === searchOverlay.current.line
+              : row.cell.oldLineNumber === searchOverlay.current.line);
+          let renderedSpans = row.type === "stack-line" ? row.cell.spans : undefined;
+          if (focused && renderedSpans) {
+            renderedSpans = overlayMatchSpans(renderedSpans, focusLine!.query, focusLine!.bg);
+          }
+          if (searchOverlay && renderedSpans) {
+            renderedSpans = overlayMatchSpans(
+              renderedSpans,
+              searchOverlay.query,
+              searchCurrent && searchOverlay.current
+                ? searchOverlay.current.bg
+                : searchOverlay.matchBg,
+            );
+          }
+          const rendered =
+            row.type === "stack-line" && renderedSpans && renderedSpans !== row.cell.spans
+              ? { ...row, cell: { ...row.cell, spans: renderedSpans } }
+              : row;
           return (
             <box key={row.key} style={{ width: "100%", flexDirection: "column" }}>
               <DiffRowView

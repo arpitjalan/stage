@@ -10,8 +10,10 @@ import type { DiffViewTruncation } from "../../core/diffs";
 import { useScrollViewport } from "../lib/scrollViewport";
 import { useScrollRowIntoView } from "../lib/scroll";
 import { commitBodyLines, selectGeometry, selectTargetOf } from "../lib/mainSelectView";
+import { matchScrollRow } from "../lib/mainSearch";
 import { fitText, padText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
+import type { MainSearchView } from "../controllers/useMainSearch";
 import { PaneShell } from "./PaneShell";
 import type { StageTheme } from "../theme";
 
@@ -105,6 +107,58 @@ function SectionLabel({
 }
 
 /**
+ * The bottom search strip: the focused input while editing, else the committed
+ * position ("3/17 · n/N · esc"). The n/N/esc names are strip content, not footer
+ * hints (the main.nextMatch/prevMatch rows carry footer:false — the strip is
+ * their discoverability, the main.fullDiff precedent).
+ */
+function SearchStrip({
+  strip,
+  theme,
+  width,
+}: {
+  strip: MainSearchView["strip"];
+  theme: StageTheme;
+  width: number;
+}) {
+  if (strip.editing) {
+    const count =
+      strip.query.trim() === ""
+        ? ""
+        : strip.matchCount === 0
+          ? " no matches"
+          : ` ${strip.matchCount} match${strip.matchCount === 1 ? "" : "es"}`;
+    return (
+      <box style={{ width: "100%", height: 1, paddingLeft: 1, flexDirection: "row" }}>
+        <text fg={theme.accent}>/</text>
+        <input
+          width={Math.max(1, width - 4 - count.length)}
+          value={strip.query}
+          focused={true}
+          backgroundColor={theme.panelAlt}
+          textColor={theme.text}
+          onInput={strip.onInput}
+        />
+        <text fg={theme.muted}>{count}</text>
+      </box>
+    );
+  }
+  const text =
+    strip.matchCount === 0
+      ? "no matches · esc"
+      : `${strip.index + 1}/${strip.matchCount} · n/N · esc`;
+  return (
+    <box style={{ width: "100%", height: 1, paddingLeft: 1 }}>
+      <text fg={theme.muted}>
+        <span fg={theme.accent}>/</span>
+        {`${strip.query}  `}
+        {fitText(text, Math.max(1, width - 4 - strip.query.length))}
+      </text>
+    </box>
+  );
+}
+
+/**
  * The right-hand review pane: a hunk-style header line plus a scrollbox that hosts
  * hunkdiff's review stream (or commit text views). Scrolling is imperative via
  * scrollRef so the App's keymap can drive it, exactly like hunk's DiffPane.
@@ -121,6 +175,7 @@ function MainPaneComponent({
   wrap = false,
   onFocus,
   fullDiffHint,
+  mainSearch,
 }: {
   content: BrowseContent;
   diffLayout: "split" | "stack";
@@ -139,6 +194,9 @@ function MainPaneComponent({
   /** The full-diff hatch key's display for the truncation banner; undefined
    *  when the current view is already at the full budget (no further expand). */
   fullDiffHint?: string;
+  /** In-view search (useMainSearch): the highlight query, current match, and
+   *  the bottom strip; null = no search. */
+  mainSearch?: MainSearchView | null;
 }) {
   const contentWidth = Math.max(20, width - 2);
   const stats = useMemo(() => contentStats(content), [content]);
@@ -304,12 +362,61 @@ function MainPaneComponent({
     height: selectBounds?.height ?? 1,
   });
 
+  // In-view search: the current match's absolute scroll row, resolved through
+  // the SAME geometry the controller measured (ui/lib/mainSearch), so the jump
+  // and the match list cannot disagree. Keyed on the match identity so unrelated
+  // re-renders (a query keystroke, a data refresh) don't re-center.
+  const searchQuery = mainSearch?.query ?? "";
+  const searchTarget = useMemo(() => {
+    const current = mainSearch?.current;
+    if (!current) {
+      return null;
+    }
+    const row = matchScrollRow(content, current, {
+      contentWidth,
+      theme: diffTheme,
+      wrap: wrap === true,
+      diffLayout,
+    });
+    return row === null
+      ? null
+      : {
+          row,
+          key: `${current.sectionIndex}:${current.fileIndex}:${current.side}:${current.line}`,
+        };
+  }, [mainSearch?.current, content, contentWidth, diffTheme, wrap, diffLayout]);
+  useEffect(() => {
+    if (!searchTarget) {
+      return;
+    }
+    const scrollToTarget = () => {
+      const box = scrollRef.current;
+      if (!box) {
+        return;
+      }
+      const viewportHeight = Math.max(1, box.viewport.height || 20);
+      box.scrollTo(Math.max(0, searchTarget.row - Math.floor(viewportHeight / 2)));
+    };
+    // scrollTo clamps against the pre-layout range: retry after layout settles
+    // (the focusTarget effect's idiom).
+    scrollToTarget();
+    const retries = [setTimeout(scrollToTarget, 0), setTimeout(scrollToTarget, 60)];
+    return () => {
+      for (const timer of retries) {
+        clearTimeout(timer);
+      }
+    };
+  }, [content.title, searchTarget?.row, searchTarget?.key, scrollRef]);
+
   return (
     <PaneShell
       borderColor={focused ? theme.accent : theme.border}
       theme={theme}
       scrollRef={scrollRef}
       onMouseDown={onFocus}
+      footer={
+        mainSearch ? <SearchStrip strip={mainSearch.strip} theme={theme} width={width} /> : null
+      }
       header={
         <>
           <text fg={focused ? theme.text : theme.muted}>{padText(content.title, titleWidth)}</text>
@@ -376,6 +483,23 @@ function MainPaneComponent({
                   contentOffset={streamOffsets[index] ?? 0}
                   fileViewStyle={fileViewStyle}
                   lineCursor={index === 0 ? lineCursor : undefined}
+                  searchOverlay={
+                    searchQuery !== ""
+                      ? {
+                          query: searchQuery,
+                          matchBg: theme.searchMatchBg,
+                          current:
+                            mainSearch?.current && mainSearch.current.sectionIndex === index
+                              ? {
+                                  fileIndex: mainSearch.current.fileIndex,
+                                  line: mainSearch.current.line,
+                                  side: mainSearch.current.side,
+                                  bg: theme.searchCurrentBg,
+                                }
+                              : undefined,
+                        }
+                      : undefined
+                  }
                 />
               </box>
             ))
@@ -419,6 +543,22 @@ function MainPaneComponent({
               wrapLines={wrap}
               viewport={viewport}
               contentOffset={streamOffsets[0] ?? 0}
+              searchOverlay={
+                searchQuery !== ""
+                  ? {
+                      query: searchQuery,
+                      matchBg: theme.searchMatchBg,
+                      current: mainSearch?.current
+                        ? {
+                            fileIndex: mainSearch.current.fileIndex,
+                            line: mainSearch.current.line,
+                            side: mainSearch.current.side,
+                            bg: theme.searchCurrentBg,
+                          }
+                        : undefined,
+                    }
+                  : undefined
+              }
             />
           </>
         ) : null}

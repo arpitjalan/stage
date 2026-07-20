@@ -98,7 +98,7 @@ export function useMainSelect(
         )
       : null;
 
-  const enter = () => {
+  const enter = (openAtLine?: number) => {
     if (!target) {
       ctx.showNotice("select works in file views (v on a file, or enter in the explorer)");
       return;
@@ -108,13 +108,11 @@ export function useMainSelect(
       ctx.showNotice("nothing to select");
       return;
     }
-    // The cursor materializes where the reader's eye is: the search
-    // preview's centered match line when there is one, else the top VISIBLE
-    // line — never row 0.
-    const focusRow =
-      content.kind === "diff" && content.focusLine !== undefined
-        ? selectableRowForLine(measured, content.focusLine)
-        : -1;
+    // The cursor materializes where the reader's eye is: an in-view search's
+    // current match (openAtLine) or the search preview's centered match line
+    // when there is one, else the top VISIBLE line — never row 0.
+    const targetLine = openAtLine ?? (content.kind === "diff" ? content.focusLine : undefined);
+    const focusRow = targetLine !== undefined ? selectableRowForLine(measured, targetLine) : -1;
     const cursor =
       focusRow !== -1
         ? focusRow

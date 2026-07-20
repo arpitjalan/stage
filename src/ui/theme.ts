@@ -69,6 +69,11 @@ export interface StageTheme {
   removedBg: string;
   /** Cursor / range-selection row tint in the patch editor. */
   cursorBg: string;
+  /** The in-view search highlight pair: every match's occurrence bg (dim) and
+   *  the current match's (strong). The two must differ visibly even on tinted
+   *  diff rows (addedBg/removedBg compress the delta), hence the wide spread. */
+  searchMatchBg: string;
+  searchCurrentBg: string;
 }
 
 /** Return a high-contrast foreground layered over an arbitrary surface. */
@@ -170,6 +175,18 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
     text,
     isLight ? 0.18 : 0.28,
   );
+  const searchMatchBg = readableTintedBackground(
+    diffColors?.modified ?? fallback.modified,
+    background,
+    text,
+    isLight ? 0.08 : 0.13,
+  );
+  const searchCurrentBg = readableTintedBackground(
+    diffColors?.modified ?? fallback.modified,
+    background,
+    text,
+    isLight ? 0.28 : 0.42,
+  );
 
   return {
     id: themeId,
@@ -188,6 +205,8 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
     addedBg,
     removedBg,
     cursorBg,
+    searchMatchBg,
+    searchCurrentBg,
   };
 }
 

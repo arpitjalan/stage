@@ -70,6 +70,11 @@ export interface HunkDiffBodyProps {
   // cursorColor. Also mounts a second window slice around the cursor so
   // far jumps land on real rows, not spacers.
   lineCursor?: LineCursor;
+  // STAGE: in-view content search — every mounted row's occurrences of `query`
+  // paint matchBg; the CURRENT match's occurrences paint current.bg instead
+  // (two-tier, no row band — bands mean cursors, occurrence bg means matches).
+  // Coexists with focusLine (separate props). Stack rows only.
+  searchOverlay?: SearchOverlay;
 }
 
 // STAGE: shared select-mode cursor shape (see HunkDiffBodyProps.lineCursor).
@@ -79,6 +84,17 @@ export interface LineCursor {
   rangeEnd: number;
   cursorColor: string;
   rangeBg: string;
+}
+
+// STAGE: the main-search overlay for one file body — a highlight query and,
+// when the current match sits in THIS file, its {line, side} + the stronger
+// occurrence bg its row paints instead of matchBg. Old-side lines (deletions)
+// can be current; the current match keys on side, not just the new line
+// number, so a deletion row can carry the strong tier.
+export interface SearchOverlay {
+  query: string;
+  matchBg: string;
+  current?: { line: number; side: "old" | "new"; bg: string };
 }
 
 /** Public props for the reusable OpenTUI diff convenience component. */
@@ -122,6 +138,14 @@ export interface HunkReviewStreamProps {
   // STAGE: the main-pane select mode's cursor/range (single-file streams
   // only — file views guarantee exactly one file; ignored otherwise).
   lineCursor?: LineCursor;
+  // STAGE: in-view content search. The highlight query paints on every file's
+  // rows; the current match's strong tier is scoped by fileIndex to that one
+  // file's body.
+  searchOverlay?: {
+    query: string;
+    matchBg: string;
+    current?: { fileIndex: number; line: number; side: "old" | "new"; bg: string };
+  };
 }
 
 export interface HunkFileNavProps {

@@ -1,6 +1,14 @@
 import type { KeyEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { loadBranches } from "../core/branches";
 import {
   getEntries as getCmdlogEntries,
@@ -125,6 +133,8 @@ import { useRebasePlanController } from "./controllers/useRebasePlanController";
 import { useSearchController } from "./controllers/useSearchController";
 import { useResolveController } from "./controllers/useResolveController";
 import { useMainSelect } from "./controllers/useMainSelect";
+import { useMainSearch } from "./controllers/useMainSearch";
+import { searchEligible } from "./lib/mainSearch";
 import { useSelectionCopy } from "./controllers/useSelectionCopy";
 import { mainSelectContentWidth, mainSelectionCopyText } from "./lib/mainSelectView";
 import { descendsFrom } from "./lib/mouseDrag";
@@ -1371,6 +1381,25 @@ export function App({
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
   });
 
+  // In-view content search (/ n N): reads MainContent, drives the scroll +
+  // highlight through the shared ui/lib/mainSearch geometry (no git). The
+  // diffLayout getter mirrors the render-time formula (search is refused unless
+  // stack — the split-copy precedent).
+  const mainSearchCtl = useMainSearch(ctx, {
+    content: mainContent,
+    diffLayout: () =>
+      diffLayoutMode === "auto"
+        ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
+          ? "split"
+          : "stack"
+        : diffLayoutMode,
+    scrollTop: () => mainScrollRef.current?.scrollTop ?? 0,
+    paneWidth: () => mainWidth,
+    wrap: () => settings.wrap.ref.current,
+    diffTheme: () =>
+      resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
+  });
+
   const resolveCtl = useResolveController(ctx, {
     onEnter: () => setFocus("main"),
     onExit: () => setFocus("files"),
@@ -2195,9 +2224,11 @@ export function App({
     ...patchCtl.handlers,
     ...diffCtl.handlers,
     ...mainSelectCtl.handlers,
+    ...mainSearchCtl.handlers,
 
-    // Cross-domain wiring the shell owns.
-    "main.select": () => mainSelectCtl.enter(),
+    // Cross-domain wiring the shell owns. v opens select mode ON the current
+    // search match when one is committed (else the top visible line).
+    "main.select": () => mainSelectCtl.enter(mainSearchCtl.currentAnchorLine()),
     "staging.commit": () => void commitCtl.openCommitModal(false),
     // lazygit's Universal.NewWorktree (w): one id in every ref-bearing
     // context; the ref comes from whichever panel is focused.
@@ -2509,7 +2540,14 @@ export function App({
     // Through focusPanel, not a bare setFocus: leaving must forget the cursor.
     "log.back": () => focusPanel(contentSource),
 
-    "main.back": () => setFocus(contentSource),
+    // esc peels a committed search first (the list.clearFilter idiom); with
+    // none, the pane hands focus back to its source panel.
+    "main.back": () => {
+      if (mainSearchCtl.peelBack()) {
+        return;
+      }
+      setFocus(contentSource);
+    },
     "main.down": () => mainScrollBy(scrollSpeed),
     "main.up": () => mainScrollBy(-scrollSpeed),
     "main.halfDown": () => mainScrollBy(Math.ceil(mainPage() / 2)),
@@ -2897,6 +2935,7 @@ export function App({
       mainIsLog,
       inConflict,
       filterEditing: filterEditing !== null,
+      mainSearchEditing: mainSearchCtl.editing,
       cmdlogFocused,
       patchPicker: patchCtl.picker !== null,
       patchEdit: patchCtl.edit !== null,
@@ -2967,6 +3006,18 @@ export function App({
         ? "split"
         : "stack"
       : diffLayoutMode;
+  // An auto-layout flip can turn a searchable stack view into a split one
+  // (mainWidth crossing SPLIT_LAYOUT_MIN_WIDTH) while a query is committed — the
+  // overlay and current-match paint render nothing in split, so a surviving
+  // search would silently lie (count + n/N with no highlight). beginSearch only
+  // refuses at open time; this clears any active search the moment the resolved
+  // layout makes it ineligible (file views stay eligible in any layout).
+  const mainSearchEligible = searchEligible(mainContent, diffLayout);
+  useLayoutEffect(() => {
+    if (!mainSearchEligible) {
+      mainSearchCtl.reset();
+    }
+  }, [mainSearchEligible, mainSearchCtl.reset]);
   // Hints come from the same table + context chain that dispatches keys, so the
   // footer always describes exactly what the keys do right now. Memoized on
   // exactly the chain's inputs: staging cursor moves and data refreshes
@@ -2978,6 +3029,7 @@ export function App({
   const mainSelectOpen = mainSelectCtl.select !== null;
   const mainSelectAnchorActive =
     mainSelectCtl.select !== null && mainSelectCtl.select.anchor !== null;
+  const mainSearchEditingOpen = mainSearchCtl.editing;
   const activeHints = useMemo(() => {
     const chain = contextChain({
       staging: stagingOpen,
@@ -2987,6 +3039,7 @@ export function App({
       mainIsLog,
       inConflict,
       filterEditing: filterOpen,
+      mainSearchEditing: mainSearchEditingOpen,
       cmdlogFocused,
       patchPicker: patchPickerOpen,
       patchEdit: patchEditOpen,
@@ -3052,6 +3105,7 @@ export function App({
     patchEditOpen,
     mainSelectOpen,
     mainSelectAnchorActive,
+    mainSearchEditingOpen,
     focus,
     mainIsLog,
     inConflict,
@@ -3300,6 +3354,7 @@ export function App({
               focused={focus === "main"}
               scrollRef={mainScrollRef}
               select={mainSelectCtl.select}
+              mainSearch={mainSearchCtl.view}
               theme={theme}
               width={mainWidth}
               onFocus={focusMain}
