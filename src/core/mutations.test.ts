@@ -10,14 +10,18 @@ import {
   checkoutCommitDetached,
   checkoutPreviousBranch,
   checkoutTag,
+  cleanUntracked,
   commit as commitMutation,
   commitMessage,
   createTag,
   deleteTag,
+  discardAllChanges,
+  discardUnstagedChanges,
   gitignorePattern,
   isBranchMerged,
   isPushRejection,
   mergeBranch,
+  previewClean,
   pull,
   push,
   pushTag,
@@ -645,5 +649,182 @@ describe("setIdentity", () => {
         process.env.GIT_CONFIG_GLOBAL = saved;
       }
     }
+  });
+});
+
+describe("discard / clean whole-tree mutations", () => {
+  /** A rich working tree: committed file, an ignored file+dir, an untracked
+   *  file+dir, and a nested git repo (which `clean` skips without -ff). */
+  function seedRichTree() {
+    commit("base");
+    fs.writeFileSync(path.join(root, ".gitignore"), "*.log\nbuild/\n");
+    git("add .gitignore");
+    git('commit -qm "ignore rules"');
+    // untracked
+    fs.writeFileSync(path.join(root, "untracked.txt"), "u\n");
+    fs.mkdirSync(path.join(root, "udir"));
+    fs.writeFileSync(path.join(root, "udir", "a.txt"), "a\n");
+    // ignored file + dir
+    fs.writeFileSync(path.join(root, "app.log"), "log\n");
+    fs.mkdirSync(path.join(root, "build"));
+    fs.writeFileSync(path.join(root, "build", "out.txt"), "o\n");
+    // nested git repo
+    const nested = path.join(root, "nested");
+    fs.mkdirSync(nested);
+    execSync("git init -q -b main", { cwd: nested });
+    fs.writeFileSync(path.join(nested, "n.txt"), "n\n");
+    execSync("git -c user.email=t@t -c user.name=t add n.txt", { cwd: nested });
+    execSync("git -c user.email=t@t -c user.name=t commit -qm nn", { cwd: nested });
+  }
+
+  test("discardAllChanges resets tracked changes, deletes untracked, keeps ignored", async () => {
+    // No nested repo here: this asserts a fully-clean tree, and a nested repo
+    // legitimately survives a nuke (clean skips it) as an untracked entry.
+    commit("base");
+    fs.writeFileSync(path.join(root, ".gitignore"), "*.log\n");
+    git("add .gitignore");
+    git('commit -qm "ignore rules"');
+    // f.txt: a staged change AND a further unstaged change.
+    fs.writeFileSync(path.join(root, "f.txt"), "base\nstaged edit\n");
+    git("add f.txt");
+    fs.appendFileSync(path.join(root, "f.txt"), "unstaged edit\n");
+    // an untracked file + dir, and an ignored file
+    fs.writeFileSync(path.join(root, "untracked.txt"), "u\n");
+    fs.mkdirSync(path.join(root, "udir"));
+    fs.writeFileSync(path.join(root, "udir", "a.txt"), "a\n");
+    fs.writeFileSync(path.join(root, "app.log"), "log\n");
+
+    await discardAllChanges(root);
+
+    // Nothing dirty (ignored files are not reported by porcelain anyway).
+    expect(git("status --porcelain").trim()).toBe("");
+    // Tracked file reverted to the committed content.
+    expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toBe("base\n");
+    // Untracked file + dir gone.
+    expect(fs.existsSync(path.join(root, "untracked.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "udir"))).toBe(false);
+    // Ignored file survives (that is -fd, not -fdx).
+    expect(fs.existsSync(path.join(root, "app.log"))).toBe(true);
+  });
+
+  test("discardAllChanges wipes an unborn-HEAD repo's staged + untracked files", async () => {
+    // No commit at all: reset has no HEAD to land on (the fallback path).
+    fs.writeFileSync(path.join(root, "staged.txt"), "s\n");
+    git("add staged.txt");
+    fs.writeFileSync(path.join(root, "loose.txt"), "l\n");
+
+    await discardAllChanges(root);
+
+    expect(git("status --porcelain").trim()).toBe("");
+    expect(fs.existsSync(path.join(root, "staged.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "loose.txt"))).toBe(false);
+  });
+
+  test("discardAllChanges wipes an untracked-only unborn repo (empty index)", async () => {
+    // Nothing staged: `rm -r --cached -- .` matches no index entry and exits
+    // 128 — the fallback's load-bearing tolerance. Narrowing it to [0] makes
+    // this nuke fail outright.
+    fs.writeFileSync(path.join(root, "loose.txt"), "l\n");
+
+    await discardAllChanges(root);
+
+    expect(git("status --porcelain").trim()).toBe("");
+    expect(fs.existsSync(path.join(root, "loose.txt"))).toBe(false);
+  });
+
+  test("discardAllChanges rethrows a non-unborn reset failure — the tree is NOT wiped", async () => {
+    // A committed repo with tracked + untracked work. A held index.lock makes
+    // reset --hard fail for a reason that is NOT an unborn HEAD; the fallback
+    // (index wipe + clean -fd) must NOT run, or the whole tree is destroyed.
+    commit("base"); // f.txt = "base\n" committed
+    fs.writeFileSync(path.join(root, "f.txt"), "base\ndirty\n");
+    fs.writeFileSync(path.join(root, "untracked.txt"), "u\n");
+    const lock = path.join(root, ".git", "index.lock");
+    fs.writeFileSync(lock, "");
+
+    let failure: unknown;
+    try {
+      await discardAllChanges(root);
+    } catch (error) {
+      failure = error;
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+
+    // The reset error surfaced instead of being swallowed into a wipe.
+    expect(failure).toBeInstanceOf(GitError);
+    // HEAD resolves, so the guard rethrew: tracked + untracked files survive.
+    expect(fs.existsSync(path.join(root, "f.txt"))).toBe(true);
+    expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toBe("base\ndirty\n");
+    expect(fs.existsSync(path.join(root, "untracked.txt"))).toBe(true);
+  });
+
+  test("discardUnstagedChanges keeps the staged blob and untracked files", async () => {
+    commit("base"); // f.txt = "base\n"
+    fs.writeFileSync(path.join(root, "f.txt"), "base\nstaged\n");
+    git("add f.txt");
+    fs.appendFileSync(path.join(root, "f.txt"), "unstaged\n");
+    fs.writeFileSync(path.join(root, "untracked.txt"), "u\n");
+
+    await discardUnstagedChanges(root);
+
+    // The staged blob is intact — assert via git's index, not the fs alone.
+    expect(git("show :f.txt")).toBe("base\nstaged\n");
+    // Worktree matches the staged content (the unstaged tail is gone).
+    expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toBe("base\nstaged\n");
+    // Untracked file is untouched — deleting it is a different option.
+    expect(fs.existsSync(path.join(root, "untracked.txt"))).toBe(true);
+  });
+
+  test("cleanUntracked -fd removes untracked files and dirs but keeps ignored + nested", async () => {
+    seedRichTree();
+    await cleanUntracked(root, { ignored: false });
+    expect(fs.existsSync(path.join(root, "untracked.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "udir"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "app.log"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "build"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "nested"))).toBe(true);
+  });
+
+  test("cleanUntracked ignored:true removes untracked AND ignored (still skips nested)", async () => {
+    seedRichTree();
+    await cleanUntracked(root, { ignored: true });
+    expect(fs.existsSync(path.join(root, "untracked.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "udir"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "app.log"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "build"))).toBe(false);
+    // Nested repo STILL survives — -fdx is not -ff.
+    expect(fs.existsSync(path.join(root, "nested", "n.txt"))).toBe(true);
+  });
+
+  test("previewClean(-fd) predicts exactly what clean deletes (nested repo excluded)", async () => {
+    seedRichTree();
+    const preview = await previewClean(root, { ignored: false });
+    // No overpromise: the nested repo is NOT listed (clean would skip it).
+    expect(preview).not.toContain("nested/");
+    expect(new Set(preview)).toEqual(new Set(["udir/", "untracked.txt"]));
+
+    // Prove the prediction against reality: after a real clean, every previewed
+    // path is gone and nothing previewed survives.
+    await cleanUntracked(root, { ignored: false });
+    for (const rel of preview) {
+      expect(fs.existsSync(path.join(root, rel))).toBe(false);
+    }
+    // Paths the preview did NOT list are still present.
+    expect(fs.existsSync(path.join(root, "app.log"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "nested", "n.txt"))).toBe(true);
+  });
+
+  test("previewClean(-fdx) predicts exactly what clean -fdx deletes (nested excluded)", async () => {
+    seedRichTree();
+    const preview = await previewClean(root, { ignored: true });
+    expect(preview).not.toContain("nested/");
+    expect(new Set(preview)).toEqual(new Set(["app.log", "build/", "udir/", "untracked.txt"]));
+
+    await cleanUntracked(root, { ignored: true });
+    for (const rel of preview) {
+      expect(fs.existsSync(path.join(root, rel))).toBe(false);
+    }
+    expect(fs.existsSync(path.join(root, "nested", "n.txt"))).toBe(true);
   });
 });

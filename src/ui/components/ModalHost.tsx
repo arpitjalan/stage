@@ -114,6 +114,7 @@ export function ModalHost({
         <ConfirmModal
           title={modal.title}
           message={modal.message}
+          detail={modal.detail}
           terminalHeight={terminalHeight}
           terminalWidth={terminalWidth}
           theme={theme}

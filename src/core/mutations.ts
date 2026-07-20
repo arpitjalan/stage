@@ -104,6 +104,103 @@ export function discardFile(root: string, entry: StatusEntry) {
 }
 
 /**
+ * Discard EVERYTHING (the `D` menu's nuke): `reset --hard` drops staged and
+ * unstaged changes to tracked files, then `clean -fd` deletes untracked files
+ * and dirs. Ignored files SURVIVE — that is `-fd`, not `-fdx`; the pristine
+ * wipe is `cleanUntracked({ ignored: true })`.
+ *
+ * Unborn-HEAD fallback per unstageAll: before the first commit there is no HEAD
+ * to reset onto (git errors), so drop whatever is in the index and let clean
+ * sweep the now-entirely-untracked tree — semantically the same "discard all".
+ */
+export function discardAllChanges(root: string) {
+  return enqueue(async () => {
+    try {
+      await runGit(["reset", "--hard", "-q"], { cwd: root });
+    } catch (error) {
+      if (!(error instanceof GitError)) {
+        throw error;
+      }
+      // ONLY an unborn HEAD (no commit to reset onto) is a tolerable reset
+      // failure. Any other reason — an unwritable worktree file, a corrupt
+      // object, index.lock contention — must NOT fall through to the index
+      // wipe + clean below, which would delete the whole tracked tree. HEAD
+      // resolves (exit 0) once a commit exists, so a real repo rethrows.
+      const head = await runGit(["rev-parse", "-q", "--verify", "HEAD"], {
+        cwd: root,
+        acceptExitCodes: [0, 1],
+      });
+      if (head.exitCode === 0) {
+        throw error;
+      }
+      // 128 tolerated: an empty index (untracked-only unborn repo) has nothing
+      // to drop — clean below still sweeps the working tree.
+      await runGit(["rm", "-r", "--cached", "-q", "--", "."], {
+        cwd: root,
+        acceptExitCodes: [0, 128],
+      });
+    }
+    await runGit(["clean", "-fd"], { cwd: root });
+  });
+}
+
+/**
+ * Discard UNSTAGED changes to tracked files (`restore -- .`): every worktree
+ * modification is reverted from the index, so STAGED changes survive (the
+ * worktree just returns to the index's content) and untracked files are left
+ * alone — deleting them is cleanUntracked's job, never a side effect. The UI
+ * gates on a non-empty affected set, so the index has a source to restore from.
+ */
+export function discardUnstagedChanges(root: string) {
+  return enqueue(() => runGit(["restore", "--", "."], { cwd: root }));
+}
+
+/**
+ * Delete untracked files and dirs (`clean -fd`), plus ignored ones when
+ * `ignored` is set (`-fdx`). Nested git repositories survive either way — clean
+ * skips them without `-ff`, which previewClean mirrors so the confirm can't
+ * overpromise.
+ */
+export function cleanUntracked(root: string, options: { ignored: boolean }) {
+  return enqueue(() => runGit(["clean", options.ignored ? "-fdx" : "-fd"], { cwd: root }));
+}
+
+/**
+ * The paths a `clean -fd`/`-fdx` would delete, as a dry-run READ (bypasses the
+ * mutation queue). Built from `ls-files --others` plumbing rather than parsed
+ * `clean -n` prose (the no-prose-detection convention): `--directory` collapses
+ * a wholly-untracked dir into one entry the way clean reports it, and
+ * `--exclude-standard` drops ignored paths unless `ignored` asks to include
+ * them. `-z` emits literal NUL-separated paths (DIFF_PREFIX_ARGS exempt, like
+ * `--numstat -z`). Nested git repos are filtered out — clean without `-ff`
+ * SKIPS them, so listing them would promise a delete that does not happen.
+ */
+export async function previewClean(root: string, options: { ignored: boolean }): Promise<string[]> {
+  const args = ["ls-files", "--others", "--directory", "-z"];
+  if (!options.ignored) {
+    args.push("--exclude-standard");
+  }
+  const raw = await runGitText(args, { cwd: root });
+  const entries = raw.split("\0").filter(Boolean);
+  const kept: string[] = [];
+  for (const entry of entries) {
+    // A collapsed directory entry that is itself a git repo (holds a .git):
+    // `clean` without -ff leaves it, so the preview must too.
+    if (entry.endsWith("/")) {
+      const isRepo = await fs
+        .stat(path.join(root, entry, ".git"))
+        .then(() => true)
+        .catch(() => false);
+      if (isRepo) {
+        continue;
+      }
+    }
+    kept.push(entry);
+  }
+  return kept;
+}
+
+/**
  * A gitignore pattern for one literal path, lazygit's escapeFilename with two
  * deliberate additions: `?` (an fnmatch wildcard — `file?abc` would also
  * ignore `file1abc`) and `\` (a file `a\b` would yield `\b` = an escaped b).

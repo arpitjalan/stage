@@ -6,8 +6,12 @@ import {
 } from "../../core/editor";
 import {
   addToIgnoreFile,
+  cleanUntracked,
+  discardAllChanges,
   discardFile,
+  discardUnstagedChanges,
   fetchAll,
+  previewClean,
   stageAll,
   stageFile,
   stashPush,
@@ -16,7 +20,7 @@ import {
   unstageFile,
   type StashMode,
 } from "../../core/mutations";
-import type { StatusEntry } from "../../core/types";
+import type { RepoActivity, StatusEntry } from "../../core/types";
 import type { FileRow } from "../panels";
 import type { BindingHandlers, ControllerContext } from "./context";
 
@@ -36,6 +40,9 @@ export function useFileActions(
     /** What the files panel currently shows (narrowed by an active filter). */
     visibleFiles: () => StatusEntry[];
     filesFiltered: () => boolean;
+    /** The repo's multi-step operation state; the discard menu refuses to nuke
+     *  a paused merge/rebase (same gate as the commits-panel reset menu). */
+    activity: () => RepoActivity;
     /** Range-selected ROWS (panel order); null = no range active. */
     selectedRangeRows?: () => FileRow[] | null;
     /** Drop the active range (called when a range verb actually runs). */
@@ -314,6 +321,153 @@ export function useFileActions(
     });
   };
 
+  /** Open a confirm around one discard option: always requireYes (the menu is
+   *  picked with Enter, so a double Enter must not carry into a destructive
+   *  run), with the dry-run path list as detail lines. */
+  const confirmDiscardOption = (opts: {
+    title: string;
+    message: string;
+    paths: string[];
+    run: () => Promise<void>;
+  }) => {
+    ctx.openModal({
+      kind: "confirm",
+      title: opts.title,
+      message: opts.message,
+      requireYes: true,
+      detail: opts.paths,
+      action: opts.run,
+    });
+  };
+
+  /** The `D` whole-tree discard/reset menu (d = discard one file; D = the
+   *  tree). Nuking mid-merge/rebase would shred paused state, so it gates on a
+   *  normal repo like the commits-panel reset menu. Each pick computes its
+   *  affected set (a dry-run READ for the clean variants), shows it in the
+   *  confirm, and skips with a notice when nothing is affected. */
+  const openDiscardMenu = () => {
+    if (deps.activity() !== "normal") {
+      ctx.showNotice("finish the current operation first (C continue · x abort)");
+      return;
+    }
+    // Whole-tree semantics: drop any active range so the menu doesn't open
+    // under a highlight suggesting a scoped operation (openResetMenu precedent).
+    deps.clearRange?.();
+    const plural = (count: number) => (count === 1 ? "file" : "files");
+    ctx.openModal({
+      kind: "menu",
+      title: "Discard / reset working tree",
+      selectedIndex: 0,
+      items: [
+        // Descriptions must fit the menu's width budget (textWidth − label − 3)
+        // or fitText clips them mid-word; the real warning surface is the
+        // confirm's dry-run file list, so these stay terse.
+        {
+          label: "discard all changes (nuke)",
+          description: "reset --hard + clean",
+          danger: true,
+        },
+        { label: "discard unstaged changes", description: "staged changes survive" },
+        { label: "delete untracked files", description: "git clean -fd" },
+        {
+          label: "delete untracked + ignored files",
+          description: "git clean -fdx",
+          danger: true,
+        },
+      ],
+      onPick: (index) => {
+        ctx.closeModal();
+        const root = ctx.repo.root;
+        if (index === 0) {
+          // The untracked half comes from the dry-run READ, not the status
+          // list: status shows nested git repos (`?? nested/`) that clean
+          // without -ff SKIPS, so listing them would promise a delete that
+          // does not happen. Tracked changes can't include nested repos, so
+          // the status list is exact for that half.
+          void (async () => {
+            const tracked = deps
+              .files()
+              .filter((entry) => !entry.isUntracked)
+              .map((entry) => entry.path);
+            let untracked: string[];
+            try {
+              untracked = await previewClean(root, { ignored: false });
+            } catch (error) {
+              ctx.reportError(error);
+              return;
+            }
+            const paths = [...tracked, ...untracked];
+            if (paths.length === 0) {
+              ctx.showNotice("working tree clean");
+              return;
+            }
+            confirmDiscardOption({
+              title: "Discard all changes?",
+              message: `Permanently discard changes in ${paths.length} ${plural(paths.length)}.`,
+              paths,
+              run: () =>
+                ctx.runAction("discarding", "discarded all changes", () => discardAllChanges(root)),
+            });
+          })();
+          return;
+        }
+        if (index === 1) {
+          // Tracked files with a dirty worktree; untracked survive (item 2/3),
+          // staged survive. (Unmerged entries can't appear here — a conflict
+          // means an operation is in progress, which the activity gate refused.)
+          const targets = deps
+            .files()
+            .filter((entry) => !entry.isUntracked && entry.worktree !== ".");
+          if (targets.length === 0) {
+            ctx.showNotice("no unstaged changes");
+            return;
+          }
+          confirmDiscardOption({
+            title: "Discard unstaged changes?",
+            // Short enough for the modal's single fitText line — the "staged
+            // changes survive" note lives in the menu item's description.
+            message: `Permanently revert unstaged changes in ${targets.length} ${plural(
+              targets.length,
+            )}.`,
+            paths: targets.map((entry) => entry.path),
+            run: () =>
+              ctx.runAction("discarding", "discarded unstaged changes", () =>
+                discardUnstagedChanges(root),
+              ),
+          });
+          return;
+        }
+        // Items 2 and 3: a dry-run READ of exactly what clean would delete.
+        const ignored = index === 3;
+        void (async () => {
+          let paths: string[];
+          try {
+            paths = await previewClean(root, { ignored });
+          } catch (error) {
+            ctx.reportError(error);
+            return;
+          }
+          if (paths.length === 0) {
+            ctx.showNotice(ignored ? "nothing to clean" : "no untracked files");
+            return;
+          }
+          const noun = ignored ? "untracked + ignored" : "untracked";
+          confirmDiscardOption({
+            title: ignored ? "Delete untracked + ignored files?" : "Delete untracked files?",
+            message: `Permanently delete ${paths.length} ${noun} ${plural(paths.length)}.`,
+            paths,
+            run: () =>
+              ctx.runAction(
+                "cleaning",
+                `deleted ${paths.length} ${noun} ${plural(paths.length)}`,
+                () => cleanUntracked(root, { ignored }),
+              ),
+          });
+        })();
+      },
+    });
+  };
+
   const handlers: BindingHandlers = {
     "files.stage": () => {
       const range = activeRange();
@@ -362,6 +516,7 @@ export function useFileActions(
     },
     "files.stash": () => openStashModal(),
     "files.stashMenu": () => openStashMenu(),
+    "files.discardMenu": () => openDiscardMenu(),
     // Fetch-all lives HERE now (lazygit's files-panel f); the branches f is
     // fast-forward.
     "files.fetch": () =>

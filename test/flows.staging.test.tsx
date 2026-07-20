@@ -101,6 +101,210 @@ describe("staging editor depth", () => {
   });
 });
 
+describe("discard / reset menu (D)", () => {
+  test("delete untracked files: preview, requireYes gate, then clean keeps ignored", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // Commit an ignore rule, then leave one untracked and one ignored file.
+    repo.write(".gitignore", "*.log\n");
+    repo.git("add .gitignore");
+    repo.git('commit -qm "ignore rules"');
+    repo.write("scratch.txt", "temp\n");
+    repo.write("debug.log", "noise\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("scratch.txt");
+
+    await harness.press("2"); // focus the files panel
+    await harness.press("D", { shift: true });
+    // The menu shows all four options.
+    await harness.waitForText("Discard / reset working tree");
+    const menu = harness.screen();
+    expect(menu).toContain("discard all changes (nuke)");
+    expect(menu).toContain("discard unstaged changes");
+    expect(menu).toContain("delete untracked files");
+    expect(menu).toContain("delete untracked + ignored files");
+
+    // esc closes it.
+    await harness.press("ESCAPE");
+    await harness.waitForGone("Discard / reset working tree");
+
+    // Reopen and pick the third item, "delete untracked files".
+    await harness.press("D", { shift: true });
+    await harness.waitForText("Discard / reset working tree");
+    await harness.press("j");
+    await harness.press("j");
+    await harness.press("RETURN");
+
+    // The confirm names the count and shows the real untracked path as detail
+    // (the ignored file is NOT previewed — clean -fd leaves it).
+    await harness.waitForText("Delete untracked files?");
+    const confirm = harness.screen();
+    expect(confirm).toContain("Permanently delete 1 untracked file.");
+    expect(confirm).toContain("scratch.txt");
+    expect(confirm).not.toContain("debug.log");
+
+    // requireYes: Enter must NOT run it — the file survives and the modal stays.
+    await harness.press("RETURN");
+    expect(fs.existsSync(path.join(repo.root, "scratch.txt"))).toBe(true);
+    expect(harness.screen()).toContain("Delete untracked files?");
+
+    // y runs it: the untracked file is gone, the ignored file untouched.
+    await harness.press("y");
+    await harness.waitForText("deleted 1 untracked file");
+    expect(fs.existsSync(path.join(repo.root, "scratch.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(repo.root, "debug.log"))).toBe(true);
+  });
+
+  test("discard all changes (nuke): y wipes tracked + untracked", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "totally rewritten\n"); // unstaged tracked change
+    repo.write("scratch.txt", "temp\n"); // untracked
+    // A nested git repo: clean without -ff SKIPS it, so the nuke confirm must
+    // not list it — its preview would otherwise promise a delete that never
+    // happens (the untracked half comes from previewClean for this reason).
+    repo.write("nested/n.txt", "n\n");
+    repo.git("init -q nested");
+    harness = await launchApp(repo);
+    await harness.waitForText("scratch.txt");
+
+    await harness.press("2");
+    await harness.press("D", { shift: true });
+    await harness.waitForText("Discard / reset working tree");
+    await harness.press("RETURN"); // item 0 = nuke
+    await harness.waitForText("Discard all changes?");
+    const confirm = harness.screen();
+    expect(confirm).toContain("scratch.txt"); // path shown as detail
+    // Count 2 (src/app.ts + scratch.txt), NOT 3: the skipped nested repo is
+    // not promised. (The sidebar behind the modal still shows nested/, so a
+    // screen-wide not-toContain can't pin this — the count does.)
+    expect(confirm).toContain("Permanently discard changes in 2 files.");
+
+    // requireYes gate: Enter does nothing.
+    await harness.press("RETURN");
+    expect(harness.screen()).toContain("Discard all changes?");
+
+    await harness.press("y");
+    await harness.waitForText("discarded all changes");
+    // Everything is gone EXCEPT the nested repo clean skips.
+    expect(repo.git("status --porcelain").trim()).toBe("?? nested/");
+    expect(fs.existsSync(path.join(repo.root, "scratch.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(repo.root, "nested/n.txt"))).toBe(true);
+  });
+
+  test("discard unstaged changes: filter excludes staged-only + untracked, then reverts", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const committed = fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8");
+    // An unstaged tracked change (the only thing this option targets).
+    repo.write("src/app.ts", "totally rewritten unstaged\n");
+    // A staged-only change: worktree matches the index, so worktree === "."
+    // and the filter must NOT count it (staged changes survive this option).
+    repo.write("README.md", "# staged only\n");
+    repo.git("add README.md");
+    // An untracked file: isUntracked, so the filter must NOT count it either.
+    repo.write("scratch.txt", "temp\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("scratch.txt");
+
+    await harness.press("2");
+    await harness.press("D", { shift: true });
+    await harness.waitForText("Discard / reset working tree");
+    await harness.press("j"); // item 0 (nuke) → item 1 (discard unstaged)
+    await harness.press("RETURN");
+
+    await harness.waitForText("Discard unstaged changes?");
+    const confirm = harness.screen();
+    // Count 1 pins the filter: only src/app.ts qualifies. The staged-only
+    // README and the untracked scratch.txt are both excluded (the sidebar
+    // behind the modal still lists them, so the count is the load-bearing
+    // assertion, not a screen-wide not-toContain).
+    expect(confirm).toContain("Permanently revert unstaged changes in 1 file.");
+    expect(confirm).toContain("src/app.ts");
+
+    // requireYes gate: Enter does not run it.
+    await harness.press("RETURN");
+    expect(harness.screen()).toContain("Discard unstaged changes?");
+
+    await harness.press("y");
+    await harness.waitForText("discarded unstaged changes");
+    // src/app.ts reverted to the committed blob (it was unstaged).
+    expect(fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8")).toBe(committed);
+    // The staged README blob survives; the untracked file is untouched.
+    expect(repo.git("show :README.md")).toBe("# staged only\n");
+    expect(fs.existsSync(path.join(repo.root, "scratch.txt"))).toBe(true);
+  });
+
+  test("discard unstaged changes: empty target set reports, runs nothing", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // Only a staged-only change and an untracked file — no unstaged tracked
+    // modification, so the option's target set is empty.
+    repo.write("README.md", "# staged only\n");
+    repo.git("add README.md");
+    repo.write("scratch.txt", "temp\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("scratch.txt");
+
+    await harness.press("2");
+    await harness.press("D", { shift: true });
+    await harness.waitForText("Discard / reset working tree");
+    await harness.press("j"); // item 1 (discard unstaged)
+    await harness.press("RETURN");
+
+    // The empty branch: a notice, no confirm, nothing touched.
+    await harness.waitForText("no unstaged changes");
+    expect(harness.screen()).not.toContain("Discard unstaged changes?");
+    expect(repo.git("show :README.md")).toBe("# staged only\n");
+    expect(fs.existsSync(path.join(repo.root, "scratch.txt"))).toBe(true);
+  });
+
+  test("clean tree: nuke and clean picks notice instead of an empty confirm", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("working tree clean"); // the panel's emptyText
+
+    // Nuke on a clean tree: the 0-length guard notices and never confirms
+    // ("Permanently discard changes in 0 files." must be unrepresentable).
+    await harness.press("2");
+    await harness.press("D", { shift: true });
+    await harness.waitForText("Discard / reset working tree");
+    await harness.press("RETURN"); // item 0 = nuke
+    await harness.waitForGone("Discard / reset working tree");
+    expect(harness.screen()).not.toContain("Discard all changes?");
+
+    // Same for the clean -fd pick.
+    await harness.press("D", { shift: true });
+    await harness.waitForText("Discard / reset working tree");
+    await harness.press("j");
+    await harness.press("j");
+    await harness.press("RETURN"); // item 2 = delete untracked
+    await harness.waitForText("no untracked files");
+    expect(harness.screen()).not.toContain("Delete untracked files?");
+  });
+
+  test("D mid-merge refuses: the activity gate keeps paused state intact", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("MERGING");
+
+    await harness.press("2");
+    await harness.waitForText("UU README.md");
+    await harness.press("D", { shift: true });
+
+    // The gate fires the notice instead of opening the nuke menu — a regression
+    // dropping deps.activity() would run reset --hard + clean and shred the
+    // paused merge, so this asserts the notice AND that MERGE_HEAD survives.
+    await harness.waitForText("finish the current operation first");
+    expect(harness.screen()).not.toContain("Discard / reset working tree");
+    expect(fs.existsSync(path.join(repo.root, ".git", "MERGE_HEAD"))).toBe(true);
+    expect(repo.git("status --porcelain")).toContain("UU README.md");
+  });
+});
+
 describe("conflict continue", () => {
   test("resolve → stage → C completes the merge in-app", async () => {
     const repo = createFixtureRepo();

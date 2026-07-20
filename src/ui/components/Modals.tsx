@@ -106,22 +106,32 @@ interface ModalProps {
   onCancel: () => void;
 }
 
+/** Up to this many detail lines render; the rest fold into "… and N more". */
+const CONFIRM_DETAIL_MAX = 8;
+
 /** Destructive-action confirmation, answered with y / n / esc (App owns the keys). */
 export function ConfirmModal({
   message,
+  detail,
   terminalHeight,
   terminalWidth,
   theme,
   title,
   onCancel,
-}: ModalProps & { message: string; title: string }) {
+}: ModalProps & { message: string; detail?: string[]; title: string }) {
   const textWidth = modalTextWidth(56, terminalWidth);
+  const shown = detail?.slice(0, CONFIRM_DETAIL_MAX) ?? [];
+  const more = (detail?.length ?? 0) - shown.length;
+  // The detail block adds its own leading blank, one line per shown path, and
+  // the overflow line — the height grows so the list always fits (modalGeometry
+  // still clamps it to the terminal).
+  const detailLines = shown.length > 0 ? 1 + shown.length + (more > 0 ? 1 : 0) : 0;
 
   return (
     <ModalFrame
       borderColor={theme.removed}
       width={56}
-      height={7}
+      height={7 + detailLines}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -130,6 +140,17 @@ export function ConfirmModal({
       <text fg={theme.removed}>{padText(title, textWidth)}</text>
       <text> </text>
       <text fg={theme.text}>{fitText(message, textWidth)}</text>
+      {shown.length > 0 ? (
+        <>
+          <text> </text>
+          {shown.map((line, index) => (
+            <text key={index} fg={theme.muted}>
+              {fitText(line, textWidth)}
+            </text>
+          ))}
+          {more > 0 ? <text fg={theme.muted}>{`… and ${more} more`}</text> : null}
+        </>
+      ) : null}
       <text> </text>
       <text>
         <span fg={theme.accent}>y</span>

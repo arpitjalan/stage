@@ -31,6 +31,10 @@ export type ActiveModal =
        *  Enter-driven prompt step — a repeat/double Enter must not carry that
        *  keystroke into "run" and skip the deliberate approval. */
       requireYes?: boolean;
+      /** Dim preview lines shown between the message and the y/n row (the `D`
+       *  discard menu's dry-run file list). The modal shows ~8 and appends
+       *  "… and N more"; height grows with the list. */
+      detail?: string[];
     }
   | {
       kind: "commit";

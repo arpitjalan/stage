@@ -615,6 +615,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's S: the stash-variant menu; plain s stays the quick
       // include-untracked stash.
       { id: "files.stashMenu", keys: [sh("s")], label: "stash options", footer: false },
+      // The whole-tree discard/reset menu, mirroring d = discard one file (the
+      // s/S stash pairing); every pick is a requireYes confirm with a dry-run
+      // file preview.
+      { id: "files.discardMenu", keys: [sh("d")], label: "discard options", footer: false },
       ...TAB_ROWS,
     ],
 

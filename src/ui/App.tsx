@@ -1483,6 +1483,7 @@ export function App({
         row.kind === "file" ? [row.item] : row.collapsed ? row.items : [],
       ),
     filesFiltered: () => panelFilters.files !== "",
+    activity: () => activity,
     selectedRangeRows: () => rangeItems("files"),
     clearRange: () => clearRange("files"),
     runExternal,
