@@ -105,6 +105,7 @@ import {
 import { useDiffingMode } from "./controllers/useDiffingMode";
 import { useAutoFetch } from "./controllers/useAutoFetch";
 import { usePrStatus } from "./controllers/usePrStatus";
+import { useAbout } from "./controllers/useAbout";
 import { useBranchActions, useStashActions } from "./controllers/useBranchActions";
 import { useRemoteActions } from "./controllers/useRemoteActions";
 import { useUndoActions } from "./controllers/useUndoActions";
@@ -860,6 +861,15 @@ export function App({
     branches,
     remotes,
     services: settings.services.value,
+  });
+
+  // Settings about tab diagnostics. The token probe is deferred to the first
+  // about-tab open (comment + guards live with the hook).
+  const aboutRows = useAbout({
+    root: repo.root,
+    remotes,
+    services: settings.services.value,
+    onAboutTab: activeModal?.kind === "settings" && activeModal.tab === "about",
   });
 
   // `/` filters: one live query per panel, narrowing as the user types. All
@@ -3323,6 +3333,7 @@ export function App({
         stagedCount={stagedCount}
         customCommands={customCommands}
         settings={settings}
+        aboutRows={aboutRows}
         helpScrollRef={helpScrollRef}
         onClose={closeModal}
         onSettingsSelectTab={settingsModal.selectTab}

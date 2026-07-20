@@ -189,11 +189,44 @@ function githubTokenFromGh(host: string): Promise<string | null> {
   });
 }
 
+/** Which of go-gh's three discovery paths produced the token, or null when none
+ *  did — the actual debugging value (the about tab surfaces it; the token
+ *  itself is never shown). */
+export type GithubTokenSource = "env" | "hosts.yml" | "gh" | null;
+
+interface GithubTokenResolution {
+  token: string | null;
+  source: GithubTokenSource;
+}
+
+/** The single walk of go-gh's order (env → hosts.yml → gh), carrying BOTH the
+ *  token and which path won so the two public entry points below can't drift.
+ *  The `gh` shell-out fires only when both synchronous sources miss. */
+async function resolveGithubTokenWithSource(host: string): Promise<GithubTokenResolution> {
+  const envToken = githubTokenFromEnv(host);
+  if (envToken) {
+    return { token: envToken, source: "env" };
+  }
+  const fileToken = oauthTokenFromHostsFile(host);
+  if (fileToken) {
+    return { token: fileToken, source: "hosts.yml" };
+  }
+  const ghToken = await githubTokenFromGh(host);
+  if (ghToken) {
+    return { token: ghToken, source: "gh" };
+  }
+  return { token: null, source: null };
+}
+
 /** Resolve a GitHub token for `host`, go-gh's order: env → hosts.yml → gh. */
 export async function resolveGithubToken(host: string): Promise<string | null> {
-  return (
-    githubTokenFromEnv(host) ?? oauthTokenFromHostsFile(host) ?? (await githubTokenFromGh(host))
-  );
+  return (await resolveGithubTokenWithSource(host)).token;
+}
+
+/** Which discovery path won (or null) — presence + source without the token,
+ *  for diagnostics. Same order and short-circuiting as resolveGithubToken. */
+export async function resolveGithubTokenSource(host: string): Promise<GithubTokenSource> {
+  return (await resolveGithubTokenWithSource(host)).source;
 }
 
 // ── the GraphQL query ───────────────────────────────────────────────────────

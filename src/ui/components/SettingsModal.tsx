@@ -7,6 +7,7 @@ import {
   filterKeysRows,
   filterThemeIds,
   themeSelectionLabel,
+  type AboutRow,
   type KeysRow,
   type SettingsRow,
   type SettingsTab,
@@ -106,8 +107,8 @@ function FooterHints({ hints, theme }: { hints: [string, string][]; theme: Stage
 }
 
 /**
- * Settings: three sections (theme / options / keys), tab or [ ] or a click
- * on the tab bar to switch. Theme tab: j/k (or the wheel) previews LIVE,
+ * Settings: four sections (theme / options / keys / about), tab or [ ] or a
+ * click on the tab bar to switch. Theme tab: j/k (or the wheel) previews LIVE,
  * enter commits + persists, / filters, leaving without enter reverts;
  * L/D set the cursored theme as the auto light/dark target (☀/☾ markers).
  * Options tab: j/k picks a row, h/l cycles its value — changes apply live
@@ -116,7 +117,9 @@ function FooterHints({ hints, theme }: { hints: [string, string][]; theme: Stage
  * to default, / filters. `e` (or the tab-bar affordance) opens config.json
  * in $EDITOR from ANY tab, reloading it on return. Mouse: click selects a
  * row, clicking the selected row activates it (commit theme / cycle option /
- * record key); the wheel moves the cursor.
+ * record key); the wheel moves the cursor. About tab: read-only diagnostics
+ * (version, github token source, fff availability, config path) — no cursor,
+ * no interaction beyond tab/esc.
  */
 export function SettingsModal({
   tab,
@@ -126,6 +129,7 @@ export function SettingsModal({
   recording,
   optionsRows,
   keysRows,
+  aboutRows,
   activeThemeId,
   autoLight,
   autoDark,
@@ -146,6 +150,8 @@ export function SettingsModal({
   recording: boolean;
   optionsRows: SettingsRow[];
   keysRows: KeysRow[];
+  /** About tab: derived read-only diagnostics (display-only, no cursor). */
+  aboutRows: AboutRow[];
   /** The COMMITTED selection — a theme id or "auto" (checkmark); the cursor
    *  previews without moving it. */
   activeThemeId: string;
@@ -283,6 +289,29 @@ export function SettingsModal({
     hints = [
       ["j/k", "row"],
       ["h/l", "change (live)"],
+      ["tab", "section"],
+      ["esc", "close"],
+    ];
+  } else if (tab === "about") {
+    // Display-only: no cursor, no `‹ ›` chevrons, no per-row click handler.
+    // The value column fitText-truncates a long path exactly like every other
+    // tab's value column, so the frame width is never exceeded.
+    const labelWidth = 14; // longest label ("github token") + one gap column
+    const valueWidth = Math.max(1, textWidth - labelWidth - 2);
+    body = (
+      <>
+        {aboutRows.map((row) => (
+          <box key={row.label} style={{ width: "100%", height: 1, flexDirection: "row" }}>
+            <text>
+              <span fg={theme.muted}>{padText(row.label, labelWidth)}</span>
+              <span fg={theme.text}>{fitText(row.value, valueWidth)}</span>
+            </text>
+          </box>
+        ))}
+      </>
+    );
+    // Never "h/l change (live)" — nothing here cycles. Tab-switching + esc only.
+    hints = [
       ["tab", "section"],
       ["esc", "close"],
     ];

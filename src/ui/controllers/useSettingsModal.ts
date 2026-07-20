@@ -98,7 +98,11 @@ export function useSettingsModal(
       ? filterThemeIds(modal.filter).length
       : modal.tab === "options"
         ? settings.optionsRows.length
-        : filterKeysRows(settings.keysRows, modal.filter).length;
+        : // The about tab is display-only: no navigable rows, so j/k and the
+          // wheel are no-ops (they clamp against a zero count).
+          modal.tab === "about"
+          ? 0
+          : filterKeysRows(settings.keysRows, modal.filter).length;
   /** L/D on a theme-tab row: set it as the auto light/dark target. Always
    *  writes (targets are configurable BEFORE switching to auto); the notice
    *  carries the scope when nothing visibly changes. */

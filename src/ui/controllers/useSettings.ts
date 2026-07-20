@@ -26,8 +26,8 @@ import {
 } from "../theme";
 
 /** The settings modal's sections; tab/[/] cycle through them in this order. */
-export type SettingsTab = "theme" | "options" | "keys";
-export const SETTINGS_TABS: readonly SettingsTab[] = ["theme", "options", "keys"];
+export type SettingsTab = "theme" | "options" | "keys" | "about";
+export const SETTINGS_TABS: readonly SettingsTab[] = ["theme", "options", "keys", "about"];
 
 /** The auto row's display label; the filter matches it too — a label that
  *  says "match terminal" and then refuses the query "terminal" reads broken. */
@@ -65,6 +65,13 @@ export type SettingsRowId =
 
 export interface SettingsRow {
   id: SettingsRowId;
+  label: string;
+  value: string;
+}
+
+/** One about-tab row: a derived, read-only diagnostic fact. No cycling, no
+ *  cursor — the modal renders label + value with no `‹ ›` chevrons. */
+export interface AboutRow {
   label: string;
   value: string;
 }

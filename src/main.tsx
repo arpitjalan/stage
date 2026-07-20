@@ -15,9 +15,10 @@ import { Session } from "./ui/Session";
 import { setKeyOverrides } from "./ui/keys";
 import { compileCustomCommands } from "./ui/customCommands";
 import { AUTO_THEME_ID, availableThemeIds, resolveThemeSelection } from "./ui/theme";
+import { VERSION } from "./version";
 
 function parseArgs(argv: string[]) {
-  const args = { theme: undefined as string | undefined, help: false };
+  const args = { theme: undefined as string | undefined, help: false, version: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--theme" || arg === "-t") {
@@ -25,6 +26,8 @@ function parseArgs(argv: string[]) {
       index += 1;
     } else if (arg === "--help" || arg === "-h") {
       args.help = true;
+    } else if (arg === "--version" || arg === "-v") {
+      args.version = true;
     }
   }
   return args;
@@ -53,15 +56,20 @@ Usage:
   stage [--theme <id>]
 
 Options:
-  --theme, -t <id>   Any hunkdiff theme id, or "auto" to follow the terminal's
-                     light/dark background (default: github-dark-default)
-  --help,  -h        Show this help
+  --theme,   -t <id>   Any hunkdiff theme id, or "auto" to follow the terminal's
+                       light/dark background (default: github-dark-default)
+  --version, -v        Print the version and exit
+  --help,    -h        Show this help
 
 Themes include: ${availableThemeIds().slice(0, 6).join(", ")}, …
 `;
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (args.version) {
+    process.stdout.write(`stage ${VERSION}\n`);
+    process.exit(0);
+  }
   if (args.help) {
     process.stdout.write(HELP_TEXT);
     process.exit(0);

@@ -134,6 +134,29 @@ const REINDEX_START_POLL_MS = 10;
  *  failed dlopen, not one per keystroke. */
 const clients = new Map<string, SearchClient | null>();
 
+/** Why fff is (un)available — reported by the settings about tab. Availability
+ *  stays a VALUE, never a boot dependency (CLAUDE.md). */
+export type FffAvailability = "active" | "disabled (STAGE_NO_FFF)" | "unavailable";
+
+/** The about tab's fff row. A read-only diagnostic must NOT leave a resident
+ *  client: getSearchClient caches, and a cached client makes the refresh path's
+ *  reindex fire a native rescan on every worktree change for the rest of the
+ *  session (and holds the index in memory) — all for a user who never searched.
+ *  So: reuse an already-built client's status if a search feature made one,
+ *  else probe with a throwaway finder and tear it down at once. */
+export function fffAvailability(root: string): FffAvailability {
+  if (process.env["STAGE_NO_FFF"] === "1") {
+    return "disabled (STAGE_NO_FFF)";
+  }
+  const existing = clients.get(root);
+  if (existing !== undefined) {
+    return existing ? "active" : "unavailable";
+  }
+  const probe = createClient(root);
+  probe?.destroy();
+  return probe ? "active" : "unavailable";
+}
+
 function frecencyDbPath(root: string): string {
   const cacheHome = process.env["XDG_CACHE_HOME"] || path.join(os.homedir(), ".cache");
   // Hashed root: frecency must not leak across repos, and roots are paths

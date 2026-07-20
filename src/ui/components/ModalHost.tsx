@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { COMMIT_KIND_META } from "../controllers/useCommitController";
 import type { ActiveModal } from "../controllers/context";
-import type { useSettings, SettingsTab } from "../controllers/useSettings";
+import type { AboutRow, useSettings, SettingsTab } from "../controllers/useSettings";
 import type { CompiledCommand } from "../customCommands";
 import type { StageTheme } from "../theme";
 import { PaneErrorBoundary } from "./ErrorBoundary";
@@ -26,6 +26,7 @@ export function ModalHost({
   stagedCount,
   customCommands,
   settings,
+  aboutRows,
   helpScrollRef,
   onClose,
   onSettingsSelectTab,
@@ -44,6 +45,8 @@ export function ModalHost({
   stagedCount: number;
   customCommands: CompiledCommand[];
   settings: ReturnType<typeof useSettings>;
+  /** The about tab's derived diagnostics (owned by the shell's useAbout). */
+  aboutRows: AboutRow[];
   helpScrollRef: RefObject<ScrollBoxRenderable | null>;
   onClose: () => void;
   onSettingsSelectTab: (tab: SettingsTab) => void;
@@ -74,6 +77,7 @@ export function ModalHost({
           recording={modal.recording}
           optionsRows={settings.optionsRows}
           keysRows={settings.keysRows}
+          aboutRows={aboutRows}
           activeThemeId={settings.themeSelection.value}
           autoLight={settings.themeAuto.value.light}
           autoDark={settings.themeAuto.value.dark}

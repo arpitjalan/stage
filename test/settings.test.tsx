@@ -6,9 +6,11 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { act } from "react";
 import { configPath } from "../src/core/config";
+import { VERSION } from "../src/version";
 import {
   claimTempConfigHome,
   createFixtureRepo,
@@ -20,6 +22,40 @@ import {
 let harness: AppHarness | null = null;
 let restoreConfigHome: () => void;
 
+// The about tab's github-token probe honors these; snapshot to restore, since
+// the harness shares one process (env leaks poison later tests).
+const GH_ENV_KEYS = [
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+  "GH_CONFIG_DIR",
+  "GH_PATH",
+];
+const savedGhEnv: Record<string, string | undefined> = {};
+for (const key of GH_ENV_KEYS) {
+  savedGhEnv[key] = process.env[key];
+}
+
+/** Make the about tab's token probe fully hermetic: no env token, an EMPTY gh
+ *  config dir (so hosts.yml can never be read from the developer's real
+ *  ~/.config/gh), and GH_PATH pointed at a nonexistent exe (so the last-resort
+ *  `gh auth token` spawn ENOENT-fails instead of hitting a real gh). Resolves
+ *  to "not found" unless a caller then sets a token env var. */
+function isolateGh(): void {
+  for (const key of [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+  ]) {
+    delete process.env[key];
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-gh-"));
+  process.env["GH_CONFIG_DIR"] = dir;
+  process.env["GH_PATH"] = path.join(dir, "no-such-gh");
+}
+
 beforeEach(() => {
   restoreConfigHome = claimTempConfigHome("stage-settings-");
 });
@@ -28,7 +64,27 @@ afterEach(async () => {
   await harness?.dispose();
   harness = null;
   restoreConfigHome();
+  delete process.env["STAGE_NO_FFF"];
+  for (const key of GH_ENV_KEYS) {
+    if (savedGhEnv[key] === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = savedGhEnv[key];
+    }
+  }
 });
+
+/** Open settings and step theme → options → keys → about. */
+async function openAboutTab(h: AppHarness): Promise<void> {
+  await h.press(",");
+  await h.waitForText("[ theme ]");
+  await h.press("TAB");
+  await h.waitForText("[ options ]");
+  await h.press("TAB");
+  await h.waitForText("[ keys ]");
+  await h.press("TAB");
+  await h.waitForText("[ about ]");
+}
 
 const savedConfig = () =>
   fs.existsSync(configPath()) ? JSON.parse(fs.readFileSync(configPath(), "utf8")) : {};
@@ -646,4 +702,76 @@ test('committing auto persists theme "auto" and reopening lands on it', async ()
   await harness.press(",");
   const reopened = await harness.waitForText("Settings");
   expect(reopened).toContain("▌ ✓ auto");
+});
+
+// ── the "about" tab (read-only diagnostics) ──────────────────────────────────
+
+test("tab cycles theme → options → keys → about; about shows read-only diagnostics", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh(); // opening about fires the token probe — keep it off the real gh
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  const about = harness.screen();
+  // The read-only rows render: labels + the live version string + the config
+  // label (the path itself is env-dependent, so anchor on the label).
+  expect(about).toContain("version");
+  expect(about).toContain(VERSION); // the actual package.json version
+  expect(about).toContain("github token");
+  expect(about).toContain("fff");
+  expect(about).toContain("config");
+  // Never the options tab's live-cycle promise on this display-only tab.
+  expect(about).not.toContain("change (live)");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("about: github token row reports 'found via env' when GH_TOKEN is set", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  process.env["GH_TOKEN"] = "gh_test_token"; // env wins first — no spawn
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("found via env");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("about: github token row reports 'not found' with no env, no hosts.yml, no gh", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  // Hermetic: isolateGh() empties GH_CONFIG_DIR (no real hosts.yml) and points
+  // GH_PATH at a nonexistent exe (the gh spawn ENOENT-fails), so all three
+  // discovery paths miss regardless of the developer's machine.
+  isolateGh();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("not found");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("about: fff row reports 'disabled (STAGE_NO_FFF)' under the escape hatch", async () => {
+  process.env["STAGE_NO_FFF"] = "1";
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("disabled (STAGE_NO_FFF)");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
 });

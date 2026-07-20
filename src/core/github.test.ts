@@ -8,6 +8,7 @@ import {
   graphQLEndpoint,
   oauthTokenFromHostsYml,
   parsePullRequestsResponse,
+  resolveGithubTokenSource,
   shouldShowPr,
 } from "./github";
 import { resolveService } from "./hostingService";
@@ -75,6 +76,16 @@ describe("githubTokenFromEnv", () => {
   test("no env → null", () => {
     clearTokenEnv();
     expect(githubTokenFromEnv("github.com")).toBeNull();
+  });
+});
+
+describe("resolveGithubTokenSource", () => {
+  test("an env token short-circuits to 'env' (no hosts.yml/gh probe)", async () => {
+    clearTokenEnv();
+    process.env["GH_TOKEN"] = "t";
+    // env wins first in go-gh's order, so this never touches the filesystem or
+    // spawns gh — hermetic without pinning either.
+    expect(await resolveGithubTokenSource("github.com")).toBe("env");
   });
 });
 
