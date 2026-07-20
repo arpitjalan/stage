@@ -11,6 +11,7 @@ import {
   CommitsPanel,
   ExplorerPanel,
   FilesPanel,
+  ReflogPanel,
   RemotesPanel,
   SearchPanel,
   StashPanel,
@@ -60,8 +61,10 @@ export function Sidebar({
   prMap,
   filesTab,
   branchesTab,
+  commitsTab,
   filesSlotTabs,
   branchSlotTabs,
+  commitsSlotTabs,
   commitsTitle,
   graphEnabled,
 }: {
@@ -95,8 +98,10 @@ export function Sidebar({
   /** Which tab each tabbed slot is showing (activeTabOf). */
   filesTab: PanelId;
   branchesTab: PanelId;
+  commitsTab: PanelId;
   filesSlotTabs: SlotTab[] | undefined;
   branchSlotTabs: SlotTab[] | undefined;
+  commitsSlotTabs: SlotTab[] | undefined;
   commitsTitle: string | undefined;
   graphEnabled: boolean;
 }) {
@@ -235,22 +240,45 @@ export function Sidebar({
                 onSelect={panelCallbacks.branches.onSelect}
               />
             )}
-            <CommitsPanel
-              focused={focus === "commits"}
-              hotkey={panelHotkey("commits")}
-              title={commitsTitle}
-              items={items.commits}
-              selectedIndex={selection.commits}
-              filterQuery={filters.commits}
-              filterEditing={filterEditing === "commits"}
-              range={rangeOf("commits")}
-              onFilterInput={onFilterInput.commits}
-              graphEnabled={graphEnabled}
-              theme={theme}
-              width={width}
-              onFocus={panelCallbacks.commits.onFocus}
-              onSelect={panelCallbacks.commits.onSelect}
-            />
+            {commitsTab === "reflog" ? (
+              <ReflogPanel
+                focused={focus === "reflog"}
+                hotkey={panelHotkey("reflog")}
+                tabs={commitsSlotTabs}
+                items={items.reflog}
+                selectedIndex={selection.reflog}
+                filterQuery={filters.reflog}
+                filterEditing={filterEditing === "reflog"}
+                range={rangeOf("reflog")}
+                onFilterInput={onFilterInput.reflog}
+                theme={theme}
+                width={width}
+                onFocus={panelCallbacks.reflog.onFocus}
+                onSelect={panelCallbacks.reflog.onSelect}
+              />
+            ) : (
+              <CommitsPanel
+                focused={focus === "commits"}
+                hotkey={panelHotkey("commits")}
+                // The patch/diffing indicator claims the title row when active;
+                // otherwise the tab strip shows (Commits · Reflog). Panel renders
+                // one or the other — the indicator is the transient signal that
+                // wins while it is up (the ] binding still cycles regardless).
+                title={commitsTitle}
+                tabs={commitsTitle ? undefined : commitsSlotTabs}
+                items={items.commits}
+                selectedIndex={selection.commits}
+                filterQuery={filters.commits}
+                filterEditing={filterEditing === "commits"}
+                range={rangeOf("commits")}
+                onFilterInput={onFilterInput.commits}
+                graphEnabled={graphEnabled}
+                theme={theme}
+                width={width}
+                onFocus={panelCallbacks.commits.onFocus}
+                onSelect={panelCallbacks.commits.onSelect}
+              />
+            )}
             <StashPanel
               focused={focus === "stash"}
               hotkey={panelHotkey("stash")}

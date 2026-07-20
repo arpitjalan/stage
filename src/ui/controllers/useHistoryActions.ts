@@ -29,6 +29,9 @@ export function useHistoryActions(
   ctx: ControllerContext,
   deps: {
     selectedCommit: () => Commit | undefined;
+    /** The reflog panel's selected entry in Commit shape (reflog.checkout /
+     *  reflog.reset reuse the commits-panel paths). */
+    selectedReflogCommit?: () => Commit | undefined;
     /** Range selection (panel order, newest first); null = none active. */
     selectedRangeCommits?: () => Commit[] | null;
     /** Drop the active range (called when a range verb actually runs). */
@@ -314,6 +317,17 @@ export function useHistoryActions(
     });
   };
 
+  /** Detach HEAD at a commit-ish, behind the detach confirm. Shared by the
+   *  commits-panel space and the reflog panel's space (both guardHistory-gated
+   *  by their callers). */
+  const confirmCheckoutCommit = (target: Commit) => {
+    ctx.confirm("Checkout commit?", `Detach HEAD at ${target.shortHash} "${target.subject}".`, () =>
+      ctx.runAction(`checking out ${target.shortHash}`, `detached at ${target.shortHash}`, () =>
+        checkoutCommitDetached(ctx.repo.root, target.hash),
+      ),
+    );
+  };
+
   /** Cherry-pick one commit (from the branch-log view) onto the current branch. */
   const cherryPickCommit = (target: Commit, currentBranch: string) => {
     guardHistory(() =>
@@ -496,20 +510,25 @@ export function useHistoryActions(
     "commits.checkout": () =>
       guardHistory(() => {
         const target = deps.selectedCommit();
-        if (!target) {
-          return;
+        if (target) {
+          confirmCheckoutCommit(target);
         }
-        ctx.confirm(
-          "Checkout commit?",
-          `Detach HEAD at ${target.shortHash} "${target.subject}".`,
-          () =>
-            ctx.runAction(
-              `checking out ${target.shortHash}`,
-              `detached at ${target.shortHash}`,
-              () => checkoutCommitDetached(ctx.repo.root, target.hash),
-            ),
-        );
       }),
+    // lazygit's reflog space: check the entry's commit out, detaching HEAD.
+    "reflog.checkout": () =>
+      guardHistory(() => {
+        const target = deps.selectedReflogCommit?.();
+        if (target) {
+          confirmCheckoutCommit(target);
+        }
+      }),
+    // openResetMenu guards itself, exactly like commits.reset.
+    "reflog.reset": () => {
+      const target = deps.selectedReflogCommit?.();
+      if (target) {
+        openResetMenu(target);
+      }
+    },
     "commits.yank": () => {
       // Through activeRange so a one-row range collapses (anchor cleared)
       // exactly like every other range verb.

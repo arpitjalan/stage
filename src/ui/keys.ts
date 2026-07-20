@@ -9,6 +9,7 @@ export type PanelId =
   | "remotes"
   | "tags"
   | "commits"
+  | "reflog"
   | "stash"
   | "explorer"
   | "search";
@@ -38,6 +39,7 @@ export const ALL_PANELS: PanelId[] = [
   "remotes",
   "tags",
   "commits",
+  "reflog",
   "stash",
   "explorer",
   "search",
@@ -53,6 +55,7 @@ export const ALL_PANELS: PanelId[] = [
 export const PANEL_TABS: Partial<Record<PanelId, Array<Exclude<PanelId, "status">>>> = {
   files: ["files", "worktrees"], // lazygit's files window: Files · Worktrees
   branches: ["branches", "remotes", "tags"], // lazygit's order: Local · Remotes · Tags
+  commits: ["commits", "reflog"], // lazygit's commits window: Commits · Reflog
 };
 
 /** The jump slot a panel renders in — itself, unless it is someone's tab. */
@@ -88,6 +91,7 @@ export type KeyContext =
   | "remotes"
   | "tags"
   | "commits"
+  | "reflog"
   | "stash"
   | "explorer"
   | "search"
@@ -711,6 +715,30 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.findFixupBase", keys: [ctrl("f")], label: "find fixup base", footer: false },
       DIFFING_MENU_ROW,
       WORKTREE_FROM_REF_ROW,
+      // The commits slot gained a Reflog tab (PANEL_TABS): ]/[ cycle to it.
+      ...TAB_ROWS,
+    ],
+
+    // Shares the commits slot as a tab (lazygit's commits window: Commits ·
+    // Reflog). HEAD's reflog as a browsable log — full commit-diff main pane
+    // per entry, lazygit's reflog action set.
+    reflog: [
+      // lazygit's reflog space: check the entry out, detaching HEAD.
+      { id: "reflog.checkout", keys: [sp("space")], label: "checkout", footer: false },
+      // lazygit's reflog g: reset onto the entry (soft/mixed/hard menu).
+      { id: "reflog.reset", keys: [ch("g")], label: "reset" },
+      // lazygit's reflog c copies-for-cherry-pick (its paste model); ours is
+      // the direct confirm-gated pick, the log.pick idiom. DELIBERATE SHADOW:
+      // c shadows global.commit while reflog is focused — lazygit's reflog c
+      // shadows its commit key the same way, and commit stays reachable from
+      // every other panel (the commits.createFixup F precedent).
+      { id: "reflog.cherryPick", keys: [ch("c")], label: "cherry-pick" },
+      { id: "reflog.newBranch", keys: [ch("n")], label: "new branch" },
+      // The revision lens (see branches.tree for why `b`).
+      { id: "reflog.tree", keys: [ch("b")], label: "browse tree" },
+      DIFFING_MENU_ROW,
+      WORKTREE_FROM_REF_ROW,
+      ...TAB_ROWS,
     ],
 
     stash: [
@@ -1354,6 +1382,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Remotes panel (] from branches)", context: "remotes" },
   { title: "Tags panel (] ] from branches)", context: "tags" },
   { title: "Commits panel (history editing)", context: "commits" },
+  { title: "Reflog panel (] from commits)", context: "reflog" },
   { title: "Branch log (enter on a branch)", context: "log" },
   { title: "Stash panel", context: "stash" },
   { title: "During conflicts", context: "conflict" },

@@ -29,6 +29,7 @@ const items: PanelItems = {
   remotes: [],
   tags: [],
   commits: [commit("abc1234", "fix the parser"), commit("def5678", "add filtering")],
+  reflog: [],
   stash: [],
   explorer: [],
 };

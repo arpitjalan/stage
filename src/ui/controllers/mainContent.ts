@@ -33,6 +33,7 @@ import type {
 } from "../../core/types";
 import { sanitizeLine } from "../../lib/text";
 import { remoteBranchFullName, type RemoteRow } from "../lib/remoteRows";
+import type { ReflogRow } from "../lib/reflogRows";
 import type { PanelId } from "../keys";
 
 /** One labeled group of diff files (e.g. "Unstaged changes" vs "Staged changes"). */
@@ -158,6 +159,8 @@ export interface MainContentInputs {
   selectedTag?: Tag;
   selectedWorktree?: Worktree;
   selectedCommit?: Commit;
+  /** The reflog panel's selected entry (commit-diff main pane). */
+  selectedReflogEntry?: ReflogRow;
   selectedStash?: StashEntry;
   /** Diffing mode (lazygit's W): while set, every diffable panel selection
    *  renders `git diff <ref> <selected>` instead of its normal view. */
@@ -209,6 +212,10 @@ export function diffTerminalsForPanel(source: PanelId, inputs: MainContentInputs
     case "commits": {
       const commit = inputs.selectedCommit;
       return commit ? [{ ref: commit.hash, label: commit.shortHash }] : [];
+    }
+    case "reflog": {
+      const entry = inputs.selectedReflogEntry;
+      return entry ? [{ ref: entry.sha, label: entry.shortHash }] : [];
     }
     case "tags": {
       const tag = inputs.selectedTag;
@@ -784,6 +791,41 @@ export async function buildMainContent(
       };
     }
 
+    case "reflog": {
+      const entry = inputs.selectedReflogEntry;
+      if (!entry) {
+        return {
+          kind: "empty",
+          title: "Reflog",
+          message: inputs.statusLoaded ? PANEL_DEFS.reflog.emptyText : "loading…",
+        };
+      }
+      const budget = newDiffViewBudget(limit);
+      // The reflog message IS the row's identity, so it titles the view; the
+      // commit's subject shows in the details header.
+      const title = `reflog: ${entry.shortHash} — ${entry.message}`;
+      try {
+        const [details, patchFiles] = await Promise.all([
+          loadCommitDetails(root, entry.sha, signal),
+          loadCommitPatch(root, entry.sha, budget, inputs.diffContext, signal),
+        ]);
+        return {
+          kind: "commit",
+          title,
+          details,
+          files: patchFiles,
+          truncation: viewTruncation(budget) ?? undefined,
+        };
+      } catch (error) {
+        if (isGitAbortError(error)) {
+          throw error;
+        }
+        // A 500-deep entry can outlive its object under gc's unreachable-expiry
+        // — an honest empty pane, not the red error surface.
+        return { kind: "empty", title, message: "object no longer exists" };
+      }
+    }
+
     case "stash": {
       const stash = inputs.selectedStash;
       if (!stash) {
@@ -836,6 +878,10 @@ function selectionKey(source: PanelId, inputs: MainContentInputs): string {
       ? `w:${inputs.selectedWorktree.path}:${inputs.selectedWorktree.branch ?? ""}`
       : "",
     inputs.selectedCommit?.hash ?? "",
+    // The reflog row's occurrence key is its identity: two entries can share a
+    // sha yet must not collide on the LRU key (they diff to the same patch, so
+    // a collision is benign here, but the key stays honest either way).
+    inputs.selectedReflogEntry ? `rl:${inputs.selectedReflogEntry.key}` : "",
     inputs.selectedStash?.ref ?? "",
   ].join("|");
 }

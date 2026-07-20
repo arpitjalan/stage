@@ -29,6 +29,7 @@ import type { CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
 import { loadStashes } from "../core/stash";
+import { loadReflog, type ReflogEntry } from "../core/reflog";
 import { loadWorktrees, worktreeForBranch } from "../core/worktrees";
 import { diffIgnoresWhitespace, setIgnoreWhitespace } from "../core/diffs";
 import { findFixupBase } from "../core/fixup";
@@ -62,6 +63,7 @@ import { listIgnoredEntries, listRepoFiles } from "../core/blob";
 import { fffFilterEntries } from "./lib/fffFilter";
 import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
 import { buildRemoteRows, defaultRemoteExpansion, remoteBranchFullName } from "./lib/remoteRows";
+import { buildReflogRows, reflogRowAsCommit } from "./lib/reflogRows";
 import {
   filterPanelItems,
   INITIAL_SELECTION,
@@ -292,6 +294,7 @@ export function App({
   // Which tab each tabbed slot is showing; unset = the slot's own first tab.
   const [activeTabs, setActiveTabs] = useState<Partial<Record<PanelId, PanelId>>>({});
   const [commits, setCommits] = useState<Commit[]>([]);
+  const [reflogEntries, setReflogEntries] = useState<ReflogEntry[]>([]);
   const [stashes, setStashes] = useState<StashEntry[]>([]);
   // State+ref lockstep: handlers (checkout/delete/ff guards) read the ref so a
   // batched keypress can't act on a stale snapshot; the state drives the
@@ -313,7 +316,7 @@ export function App({
   // A ref (not state) so the effect keyed on refreshToken reads the value set
   // by the SAME bump without a second dependency; it is always written before
   // the refreshToken setState that schedules the effect. Defaults "full" so the
-  // initial mount (and any bump-less repo remount) loads all 9 loaders.
+  // initial mount (and any bump-less repo remount) loads all 10 loaders.
   const refreshCauseRef = useRef<RefreshCause>("full");
   // A separate monotonic counter for the fff reindex: it advances ONLY when a
   // refresh carried a working-tree file write (worktreeTouched), so a
@@ -664,12 +667,12 @@ export function App({
     // per-save win. A .gitignore edit IS a worktree event that changes the
     // ignored listing and status scope, so listIgnoredEntries stays in this
     // set. Anything else (a .git signal, a mutation, manual r, auto-fetch, the
-    // initial mount) is "full" and reloads all 9 — the conservative default,
+    // initial mount) is "full" and reloads all 10 — the conservative default,
     // so an externally-created branch/tag/stash never appears late.
     const cause = refreshCauseRef.current;
     // Consume-and-reset to the floor: the union in bumpRefresh only ever
     // upgrades, so without this reset one "full" would make every later
-    // worktree save reload all 9 loaders forever. `served` guards the other
+    // worktree save reload all 10 loaders forever. `served` guards the other
     // direction — a full run cancelled mid-flight never delivered its data, so
     // the cleanup re-arms the ref and the successor runs full again.
     refreshCauseRef.current = "worktree";
@@ -699,6 +702,7 @@ export function App({
             nextRepoPaths,
             nextWorktrees,
             nextIgnored,
+            nextReflog,
           ] = await Promise.all([
             loadStatus(repo.root),
             loadBranches(repo.root),
@@ -709,6 +713,8 @@ export function App({
             listRepoFiles(repo.root),
             loadWorktrees(repo.root),
             listIgnoredEntries(repo.root),
+            // .git-derived like commits, so the "worktree" burst class skips it.
+            loadReflog(repo.root),
           ]);
           if (cancelled) {
             return;
@@ -723,6 +729,7 @@ export function App({
           worktreesRef.current = nextWorktrees;
           setWorktrees(nextWorktrees);
           setIgnoredListing(nextIgnored);
+          setReflogEntries(nextReflog);
         }
         // Rebase/merge state lives under .git, so a "worktree" burst can't have
         // changed it — but these are cheap synchronous marker-file reads, and a
@@ -976,6 +983,7 @@ export function App({
     [remotes, remotesExpanded, remotesDefaultExpansion, panelFilters.remotes],
   );
 
+  const reflogRows = useMemo(() => buildReflogRows(reflogEntries), [reflogEntries]);
   const panelItems: PanelItems = useMemo(
     () => ({
       files: fileRows,
@@ -984,6 +992,7 @@ export function App({
       remotes: remoteRows,
       tags,
       commits,
+      reflog: reflogRows,
       stash: stashes,
       explorer: explorerCtl.rows,
       search: search.searchHits,
@@ -995,6 +1004,7 @@ export function App({
       remoteRows,
       tags,
       commits,
+      reflogRows,
       stashes,
       explorerCtl.rows,
       search.searchHits,
@@ -1120,6 +1130,7 @@ export function App({
   const selectedWorktree = visibleItems.worktrees[selection.worktrees];
   const selectedTag = visibleItems.tags[selection.tags];
   const selectedCommit = visibleItems.commits[selection.commits];
+  const selectedReflogEntry = visibleItems.reflog[selection.reflog];
   const selectedStash = visibleItems.stash[selection.stash];
   // One pass for the shell and the StatusPanel (which takes these as props —
   // components never re-derive from core).
@@ -1417,6 +1428,7 @@ export function App({
         selectedRemoteRow,
         selectedTag,
         selectedCommit,
+        selectedReflogEntry,
         selectedStash,
       }),
   });
@@ -1508,6 +1520,8 @@ export function App({
 
   const historyActions = useHistoryActions(ctx, {
     selectedCommit: () => selectedCommit,
+    // The reflog entry adapted to the Commit shape checkout/reset take.
+    selectedReflogCommit: () => selectedReflogEntry && reflogRowAsCommit(selectedReflogEntry),
     selectedRangeCommits: () => rangeItems("commits"),
     clearRange: () => clearRange("commits"),
     activity: () => activity,
@@ -1597,6 +1611,7 @@ export function App({
       selectedTag,
       selectedWorktree,
       selectedCommit,
+      selectedReflogEntry,
       selectedStash,
       diffing: diffCtl.diffing ?? undefined,
       fullBudget,
@@ -1717,6 +1732,8 @@ export function App({
     selectedWorktree?.path,
     selectedWorktree?.branch,
     selectedCommit?.hash,
+    // The reflog row's occurrence key: identity for the commit-diff main pane.
+    selectedReflogEntry?.key,
     selectedStash?.ref,
     diffCtl.diffing?.ref,
     diffCtl.diffing?.reverse,
@@ -1761,6 +1778,7 @@ export function App({
     selectedWorktree?.path,
     selectedWorktree?.branch,
     selectedCommit?.hash,
+    selectedReflogEntry?.key,
     selectedStash?.ref,
     diffCtl.diffing?.ref,
     diffCtl.diffing?.reverse,
@@ -2123,6 +2141,8 @@ export function App({
         open({ refLabel: selectedTag.name, base: selectedTag.name });
       } else if (focus === "commits" && selectedCommit) {
         open({ refLabel: selectedCommit.shortHash, base: selectedCommit.hash });
+      } else if (focus === "reflog" && selectedReflogEntry) {
+        open({ refLabel: selectedReflogEntry.shortHash, base: selectedReflogEntry.sha });
       } else if (focus === "stash" && selectedStash) {
         open({ refLabel: selectedStash.ref, base: selectedStash.ref });
       }
@@ -2311,6 +2331,26 @@ export function App({
     "commits.tree": () => {
       if (selectedCommit) {
         openRevLens({ rev: selectedCommit.hash, label: selectedCommit.shortHash });
+      }
+    },
+    // Reflog cross-domain wiring (the log.pick / commits.tree precedents):
+    // cherry-pick, browse-tree, and new-branch all target the selected entry.
+    "reflog.cherryPick": () => {
+      if (selectedReflogEntry) {
+        historyActions.cherryPickCommit(
+          reflogRowAsCommit(selectedReflogEntry),
+          status?.branch.head ?? "HEAD",
+        );
+      }
+    },
+    "reflog.tree": () => {
+      if (selectedReflogEntry) {
+        openRevLens({ rev: selectedReflogEntry.sha, label: selectedReflogEntry.shortHash });
+      }
+    },
+    "reflog.newBranch": () => {
+      if (selectedReflogEntry) {
+        branchActions.openNewBranchAt(selectedReflogEntry.sha);
       }
     },
     "branches.tree": () => {
@@ -2969,6 +3009,13 @@ export function App({
       active: tab === active,
     }));
   }, [activeTabOf]);
+  const commitsSlotTabs = useMemo(() => {
+    const active = activeTabOf("commits");
+    return PANEL_TABS.commits?.map((tab) => ({
+      title: PANEL_DEFS[tab].title,
+      active: tab === active,
+    }));
+  }, [activeTabOf]);
   // Swapping sidebar groups renders a DIFFERENT subtree — a crash in one
   // must retry when the user switches to the other, not wait for a refresh.
   const sidebarResetKey = useMemo(
@@ -3022,8 +3069,10 @@ export function App({
           prMap={prMap}
           filesTab={activeTabOf("files")}
           branchesTab={activeTabOf("branches")}
+          commitsTab={activeTabOf("commits")}
           filesSlotTabs={filesSlotTabs}
           branchSlotTabs={branchSlotTabs}
+          commitsSlotTabs={commitsSlotTabs}
           commitsTitle={
             patchCtl.builder && patchCtl.isActive()
               ? `Commits \u00b7 patch @ ${patchCtl.builder.shortHash}`

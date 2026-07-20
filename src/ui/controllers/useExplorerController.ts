@@ -165,7 +165,14 @@ export function useExplorerController(deps: {
       if (!cancelled) {
         setRevListing({ rev: explorerRev.rev, paths, stats });
       }
-    })();
+    })().catch(() => {
+      // The chain spawns git AFTER earlier awaits resolve, so a load that
+      // straddles unmount can spawn into a directory that no longer exists
+      // (fixture teardown in tests; a vanished repo live). That rejection has
+      // no owner — unhandled, it kills an UNRELATED test in bun's shared
+      // process. Swallow: cancelled runs are teardown noise, and a live
+      // failure degrades to the previous listing like any aborted load.
+    });
     return () => {
       cancelled = true;
     };

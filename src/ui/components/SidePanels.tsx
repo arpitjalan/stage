@@ -13,6 +13,8 @@ import type {
 } from "../../core/types";
 import { PANEL_DEFS, type FileRow, type ListPanelId, type PanelItems } from "../panels";
 import type { RemoteRow } from "../lib/remoteRows";
+import type { ReflogRow } from "../lib/reflogRows";
+import { REDO_REFLOG_ACTION, UNDO_REFLOG_ACTION } from "../../core/reflog";
 import { getPipeSets, mergeGraphRow, renderGraphRows } from "../lib/commitGraph";
 import { graphLaneColor, type StageTheme } from "../theme";
 import { Panel, PanelMessage, SelectableList } from "./Panel";
@@ -811,6 +813,47 @@ function CommitsPanelComponent({
   return <ListPanel id="commits" {...props} renderItem={renderCommitRow} />;
 }
 
+/** [4b] Reflog — HEAD's reflog, the commits slot's second tab (lazygit's
+ *  commits window). Short hash + reflog message; no graph, no date column.
+ *  Our own [stage undo]/[stage redo] marks render muted so a glance tells
+ *  them apart from real user actions. */
+function ReflogPanelComponent(props: ListPanelProps<ReflogRow>) {
+  const { theme, width } = props;
+  const textWidth = Math.max(1, width - 2);
+
+  const renderReflogRow = useCallback(
+    (row: ReflogRow) => {
+      const hashWidth = row.shortHash.length;
+      const messageWidth = Math.max(1, textWidth - ROW_MARGIN_W - hashWidth - GAP_W);
+      const message = fitText(row.message, messageWidth);
+      const tag = message.startsWith(UNDO_REFLOG_ACTION)
+        ? UNDO_REFLOG_ACTION
+        : message.startsWith(REDO_REFLOG_ACTION)
+          ? REDO_REFLOG_ACTION
+          : null;
+      return (
+        <text>
+          <span fg={theme.modified}>{row.shortHash}</span>
+          <span> </span>
+          {tag ? (
+            <>
+              <span fg={theme.muted}>{tag}</span>
+              <span fg={theme.text}>
+                {padText(message.slice(tag.length), Math.max(0, messageWidth - tag.length))}
+              </span>
+            </>
+          ) : (
+            <span fg={theme.text}>{padText(message, messageWidth)}</span>
+          )}
+        </text>
+      );
+    },
+    [textWidth, theme],
+  );
+
+  return <ListPanel id="reflog" {...props} renderItem={renderReflogRow} />;
+}
+
 /** [5] Stash — stashed changesets. */
 function StashPanelComponent(props: ListPanelProps<StashEntry>) {
   const { theme, width } = props;
@@ -843,5 +886,6 @@ export const RemotesPanel = memo(RemotesPanelComponent);
 export const TagsPanel = memo(TagsPanelComponent);
 
 export const CommitsPanel = memo(CommitsPanelComponent);
+export const ReflogPanel = memo(ReflogPanelComponent);
 
 export const StashPanel = memo(StashPanelComponent);

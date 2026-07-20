@@ -36,6 +36,22 @@ test("an unborn repo has nothing to undo, not an error", async () => {
   expect(nextRedoAction([])).toBeNull();
 });
 
+test("each entry carries the commit's short hash and subject (%h/%s), plus %gs last", async () => {
+  const first = commit("one");
+  const second = commit("two");
+
+  const entries = await loadReflog(root);
+  // Newest first: the two commit entries.
+  expect(entries[0]).toMatchObject({ sha: second, subject: "two" });
+  expect(entries[1]).toMatchObject({ sha: first, subject: "one" });
+  // shortHash (%h) is an abbreviation of the full sha.
+  expect(second.startsWith(entries[0]!.shortHash)).toBe(true);
+  expect(entries[0]!.shortHash.length).toBeGreaterThan(0);
+  // message is %gs (the reflog subject), distinct from the commit subject %s.
+  expect(entries[0]!.message).toContain("commit");
+  expect(entries[1]!.message).toContain("initial");
+});
+
 test("a commit undoes as a soft reset to the previous tip", async () => {
   const first = commit("one");
   const second = commit("two");

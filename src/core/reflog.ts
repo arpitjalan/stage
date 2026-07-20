@@ -15,6 +15,12 @@ import { runGit } from "./gitRunner";
 
 export interface ReflogEntry {
   sha: string;
+  /** Abbreviated commit hash (%h) — the reflog VIEW's row identity/label. */
+  shortHash: string;
+  /** The COMMIT's subject (%s), distinct from %gs the reflog subject. The
+   *  action confirms embed it, so a reflog row must show the commit's subject
+   *  there or the confirm text lies. */
+  subject: string;
   message: string;
 }
 
@@ -49,10 +55,14 @@ const COMMIT_ISH = /^commit|^reset: moving to|^pull/;
  * yet ("does not have any commits"), which is simply "nothing to undo".
  */
 export async function loadReflog(root: string, limit = 500): Promise<ReflogEntry[]> {
-  // %gs (the reflog subject) is free-form — a commit entry embeds the commit
-  // subject — so it sits LAST behind a NUL; records are newline-separated
-  // (reflog messages are single-line by construction).
-  const result = await runGit(["reflog", `--format=%H%x00%gs`, "-n", String(limit)], {
+  // `git reflog` is `git log -g`, so the commit placeholders resolve per entry
+  // (zero extra spawns). Fields split at the FIRST THREE NULs: %H/%h are
+  // fixed-charset and %s CANNOT hold a NUL (git refuses NUL in commit objects)
+  // or a newline (%s IS the first line), so only %gs — free-form, a commit
+  // entry embeds the commit subject — can carry stray bytes, which is why it
+  // stays LAST. Records are newline-separated (reflog messages are single-line
+  // by construction).
+  const result = await runGit(["reflog", `--format=%H%x00%h%x00%s%x00%gs`, "-n", String(limit)], {
     cwd: root,
     acceptExitCodes: [0, 128],
   });
@@ -63,11 +73,20 @@ export async function loadReflog(root: string, limit = 500): Promise<ReflogEntry
     .split("\n")
     .filter(Boolean)
     .flatMap((line) => {
-      const split = line.indexOf("\0");
-      if (split < 0) {
+      const nul1 = line.indexOf("\0");
+      const nul2 = nul1 < 0 ? -1 : line.indexOf("\0", nul1 + 1);
+      const nul3 = nul2 < 0 ? -1 : line.indexOf("\0", nul2 + 1);
+      if (nul3 < 0) {
         return [];
       }
-      return [{ sha: line.slice(0, split), message: line.slice(split + 1) }];
+      return [
+        {
+          sha: line.slice(0, nul1),
+          shortHash: line.slice(nul1 + 1, nul2),
+          subject: line.slice(nul2 + 1, nul3),
+          message: line.slice(nul3 + 1),
+        },
+      ];
     });
 }
 

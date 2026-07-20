@@ -2,6 +2,7 @@ import type { Branch, Commit, StashEntry, StatusEntry, Tag, Worktree } from "../
 import type { GrepHit } from "../search/fffClient";
 import { fileRowKey, type FileTreeRow } from "./lib/fileTree";
 import { remoteBranchFullName, type RemoteRow } from "./lib/remoteRows";
+import type { ReflogRow } from "./lib/reflogRows";
 import { clampIndex } from "../lib/list";
 import { ALL_PANELS, panelJumpDisplay, PANEL_ORDER, slotOf, type PanelId } from "./keys";
 
@@ -23,6 +24,8 @@ export interface PanelItems {
   remotes: RemoteRow[];
   tags: Tag[];
   commits: Commit[];
+  /** HEAD's reflog as a browsable log (the commits slot's second tab). */
+  reflog: ReflogRow[];
   stash: StashEntry[];
   /** The whole-repo tree (clean files as synthetic "." entries). */
   explorer: FileRow[];
@@ -40,6 +43,7 @@ export const INITIAL_SELECTION: PanelSelection = {
   remotes: 0,
   tags: 0,
   commits: 0,
+  reflog: 0,
   stash: 0,
   explorer: 0,
   search: 0,
@@ -56,6 +60,7 @@ export const NO_RANGE_ANCHORS: RangeAnchors = {
   remotes: null,
   tags: null,
   commits: null,
+  reflog: null,
   stash: null,
   explorer: null,
   search: null,
@@ -181,6 +186,18 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     itemKey: (commit) => commit.hash,
     filterText: (commit) => `${commit.shortHash} ${commit.subject}`,
   },
+  reflog: {
+    title: "Reflog",
+    yankText: (row) => row.sha,
+    rangeSelect: false,
+    // Shares the commits slot as a tab: equal shares keep the swap invisible.
+    flexGrow: 4,
+    // Windowed like commits — the reflog is capped at 500 rows (loadReflog).
+    windowed: true,
+    emptyText: "no reflog entries",
+    itemKey: (row) => row.key,
+    filterText: (row) => `${row.shortHash} ${row.subject} ${row.message}`,
+  },
   stash: {
     title: "Stash",
     yankText: (stash) => stash.ref,
@@ -239,6 +256,7 @@ export const NO_FILTERS: PanelFilters = {
   remotes: "",
   tags: "",
   commits: "",
+  reflog: "",
   stash: "",
   explorer: "",
   search: "",
