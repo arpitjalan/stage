@@ -118,8 +118,9 @@ function FooterHints({ hints, theme }: { hints: [string, string][]; theme: Stage
  * in $EDITOR from ANY tab, reloading it on return. Mouse: click selects a
  * row, clicking the selected row activates it (commit theme / cycle option /
  * record key); the wheel moves the cursor. About tab: read-only diagnostics
- * (version, github token source, fff availability, config path) — no cursor,
- * no interaction beyond tab/esc.
+ * (version, github token source, fff availability, config path) plus two
+ * SELECTABLE identity rows (repo / global) — j/k moves between the identity
+ * rows, enter (or a click) opens the identity editor.
  */
 export function SettingsModal({
   tab,
@@ -293,25 +294,60 @@ export function SettingsModal({
       ["esc", "close"],
     ];
   } else if (tab === "about") {
-    // Display-only: no cursor, no `‹ ›` chevrons, no per-row click handler.
-    // The value column fitText-truncates a long path exactly like every other
-    // tab's value column, so the frame width is never exceeded.
-    const labelWidth = 14; // longest label ("github token") + one gap column
-    const valueWidth = Math.max(1, textWidth - labelWidth - 2);
+    // Four read-only diagnostics + two SELECTABLE identity rows (a scope
+    // marks them). Only identity rows take the cursor, so a fact row can never
+    // be "selected" — the "enter edit" hint would then lie. The value column
+    // fitText-truncates like every other tab's, so the frame width holds.
+    const labelWidth = 18; // longest label ("identity (global)", 17) + one gap
+    const valueWidth = Math.max(1, textWidth - labelWidth - 4);
+    // The ordinal among identity rows IS the cursor index; fact rows get -1.
+    let ordinal = -1;
+    const rows = aboutRows.map((row) => ({ row, ordinal: row.scope ? (ordinal += 1) : -1 }));
     body = (
       <>
-        {aboutRows.map((row) => (
-          <box key={row.label} style={{ width: "100%", height: 1, flexDirection: "row" }}>
+        {rows.map(({ row, ordinal: ord }) => {
+          const selectable = row.scope !== undefined;
+          const selected = selectable && ord === selectedIndex;
+          const content = (
             <text>
+              <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
               <span fg={theme.muted}>{padText(row.label, labelWidth)}</span>
               <span fg={theme.text}>{fitText(row.value, valueWidth)}</span>
             </text>
-          </box>
-        ))}
+          );
+          if (!selectable) {
+            return (
+              <box key={row.label} style={{ width: "100%", height: 1, flexDirection: "row" }}>
+                {content}
+              </box>
+            );
+          }
+          return (
+            <box
+              key={row.label}
+              style={{
+                width: "100%",
+                height: 1,
+                flexDirection: "row",
+                backgroundColor: selected ? theme.panelAlt : theme.surface,
+              }}
+              onMouseUp={(event) => {
+                event.stopPropagation();
+                if (event.isDragging && selectionDragged(renderer)) {
+                  return;
+                }
+                onRowClick(ord);
+              }}
+            >
+              {content}
+            </box>
+          );
+        })}
       </>
     );
-    // Never "h/l change (live)" — nothing here cycles. Tab-switching + esc only.
     hints = [
+      ["j/k", "move"],
+      ["enter", "edit"],
       ["tab", "section"],
       ["esc", "close"],
     ];

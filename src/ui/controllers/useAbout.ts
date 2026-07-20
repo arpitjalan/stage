@@ -2,10 +2,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { configPath } from "../../core/config";
 import { type GithubTokenSource, resolveGithubTokenSource } from "../../core/github";
 import { resolveService } from "../../core/hostingService";
+import { formatIdentity, type Identity, readIdentity } from "../../core/identity";
 import type { Remote } from "../../core/types";
 import { fffAvailability, type FffAvailability } from "../../search/fffClient";
 import { VERSION } from "../../version";
-import type { AboutRow } from "./useSettings";
+import { IDENTITY_SCOPES, type AboutRow } from "./useSettings";
+
+/** Identity value while its `git config` read is in flight — "…" avoids
+ *  flashing "not set" before the real value lands (both keys still absent
+ *  legitimately resolves to "not set"). */
+type IdentityValue = Identity | "loading";
+
+function identityRowValue(value: IdentityValue): string {
+  return value === "loading" ? "…" : formatIdentity(value);
+}
 
 /** The host to probe for a token: the github remote the PR feature would use
  *  (origin if it's github, else the first github remote), else github.com so a
@@ -61,6 +71,37 @@ export function useAbout(deps: {
   const probedRef = useRef(false);
   const [fff, setFff] = useState<FffAvailability | "pending">("pending");
   const [tokenSource, setTokenSource] = useState<GithubTokenSource | "pending">("pending");
+  const [identity, setIdentity] = useState<Record<string, IdentityValue>>({
+    repo: "loading",
+    global: "loading",
+  });
+
+  // Identity is FRESH per about-tab open (cheap `git config --get` reads, no
+  // spawn concern): the effect keys on onAboutTab, and the return-to-settings
+  // reopen (the form is a DIFFERENT modal kind, so onAboutTab genuinely goes
+  // false→true) re-fires it — that is how an edit's new value shows on return.
+  useEffect(() => {
+    if (!onAboutTab) {
+      return;
+    }
+    let cancelled = false;
+    setIdentity({ repo: "loading", global: "loading" });
+    for (const scope of IDENTITY_SCOPES) {
+      // A read failure (a malformed git config exits 128) must not become an
+      // unhandledRejection — main.tsx turns those into a hard app crash. Fall
+      // back to an unset identity ("not set") rather than tearing the TUI down.
+      void readIdentity(root, scope)
+        .catch((): Identity => ({ name: null, email: null }))
+        .then((value) => {
+          if (!cancelled) {
+            setIdentity((current) => ({ ...current, [scope]: value }));
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [onAboutTab, root]);
 
   useEffect(() => {
     if (!onAboutTab || probedRef.current) {
@@ -87,5 +128,17 @@ export function useAbout(deps: {
     },
     { label: "fff", value: fff === "pending" ? "checking…" : fff },
     { label: "config", value: configPath() },
+    // The two identity rows ARE the scope picker: selectable, enter opens the
+    // editor. Their order matches IDENTITY_SCOPES (the about-tab cursor index).
+    {
+      label: "identity (repo)",
+      value: identityRowValue(identity.repo ?? "loading"),
+      scope: "repo",
+    },
+    {
+      label: "identity (global)",
+      value: identityRowValue(identity.global ?? "loading"),
+      scope: "global",
+    },
   ];
 }

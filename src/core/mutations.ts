@@ -344,6 +344,31 @@ export function checkoutTag(root: string, name: string) {
   return enqueue(() => runGit(["checkout", `refs/tags/${name}`], { cwd: root }));
 }
 
+// ── identity ────────────────────────────────────────────────────────────────
+
+/**
+ * Write user.name / user.email at one scope — repo = the local .git/config
+ * (git's default write target, so a bare `git config`), global = ~/.gitconfig
+ * (--global). ONE runGit per PROVIDED key: an omitted field leaves that key
+ * untouched (v1 is an identity editor, not a config unsetter). Through enqueue
+ * + the command log like the submodule config writes.
+ */
+export function setIdentity(
+  root: string,
+  scope: "repo" | "global",
+  changes: { name?: string; email?: string },
+) {
+  return enqueue(async () => {
+    const scopeArgs = scope === "global" ? ["--global"] : [];
+    if (changes.name !== undefined) {
+      await runGit(["config", ...scopeArgs, "user.name", changes.name], { cwd: root });
+    }
+    if (changes.email !== undefined) {
+      await runGit(["config", ...scopeArgs, "user.email", changes.email], { cwd: root });
+    }
+  });
+}
+
 export interface ShellCommandResult {
   exitCode: number;
   stdout: string;

@@ -60,6 +60,22 @@ export type ActiveModal =
       onSubmit: (name: string, message: string) => void | Promise<void>;
     }
   | {
+      kind: "identity";
+      /** Which config scope this form edits (drives the write and the title). */
+      scope: "repo" | "global";
+      /** Prefilled with the scope-specific value ("" when unset at this scope). */
+      initialName: string;
+      initialEmail: string;
+      /** The effective (inherited) value shown when the field is empty — honest
+       *  "inheriting X" rather than minting a redundant override. */
+      placeholderName: string;
+      placeholderEmail: string;
+      /** Both esc and submit RETURN to the settings about tab (the caller
+       *  reopens); an empty field leaves that key untouched. */
+      onSubmit: (name: string, email: string) => void | Promise<void>;
+      onCancel: () => void;
+    }
+  | {
       kind: "menu";
       title: string;
       items: MenuItem[];

@@ -7,7 +7,14 @@ import type { CompiledCommand } from "../customCommands";
 import type { StageTheme } from "../theme";
 import { PaneErrorBoundary } from "./ErrorBoundary";
 import { HelpModal } from "./HelpModal";
-import { CommitModal, ConfirmModal, InputModal, MenuModal, TagModal } from "./Modals";
+import {
+  CommitModal,
+  ConfirmModal,
+  IdentityModal,
+  InputModal,
+  MenuModal,
+  TagModal,
+} from "./Modals";
 import { SettingsModal } from "./SettingsModal";
 
 /**
@@ -153,6 +160,23 @@ export function ModalHost({
           theme={theme}
           onCancel={onClose}
           onSubmit={(name, message) => void modal.onSubmit(name, message)}
+        />
+      ) : null}
+
+      {modal?.kind === "identity" ? (
+        <IdentityModal
+          key={modalSeq} // same remount rule as InputModal (chained same-kind)
+          title={`Edit git identity (${modal.scope})`}
+          scope={modal.scope}
+          initialName={modal.initialName}
+          initialEmail={modal.initialEmail}
+          placeholderName={modal.placeholderName}
+          placeholderEmail={modal.placeholderEmail}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onCancel={modal.onCancel}
+          onSubmit={(name, email) => void modal.onSubmit(name, email)}
         />
       ) : null}
 

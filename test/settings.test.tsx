@@ -22,6 +22,14 @@ import {
 let harness: AppHarness | null = null;
 let restoreConfigHome: () => void;
 
+// The about tab now reads `git config --global` for the identity (global) row.
+// Pin it to a throwaway file for EVERY test in this file so a rendered about
+// tab can never surface — or a test's write can never touch — the developer's
+// real ~/.gitconfig. runGit spreads process.env, so this env pin reaches it.
+let globalConfigDir: string;
+let globalConfigFile: string;
+let savedGlobalConfig: string | undefined;
+
 // The about tab's github-token probe honors these; snapshot to restore, since
 // the harness shares one process (env leaks poison later tests).
 const GH_ENV_KEYS = [
@@ -58,12 +66,22 @@ function isolateGh(): void {
 
 beforeEach(() => {
   restoreConfigHome = claimTempConfigHome("stage-settings-");
+  globalConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-gitconfig-"));
+  globalConfigFile = path.join(globalConfigDir, "gitconfig");
+  savedGlobalConfig = process.env["GIT_CONFIG_GLOBAL"];
+  process.env["GIT_CONFIG_GLOBAL"] = globalConfigFile;
 });
 
 afterEach(async () => {
   await harness?.dispose();
   harness = null;
   restoreConfigHome();
+  if (savedGlobalConfig === undefined) {
+    delete process.env["GIT_CONFIG_GLOBAL"];
+  } else {
+    process.env["GIT_CONFIG_GLOBAL"] = savedGlobalConfig;
+  }
+  fs.rmSync(globalConfigDir, { recursive: true, force: true });
   delete process.env["STAGE_NO_FFF"];
   for (const key of GH_ENV_KEYS) {
     if (savedGhEnv[key] === undefined) {
@@ -771,6 +789,224 @@ test("about: fff row reports 'disabled (STAGE_NO_FFF)' under the escape hatch", 
 
   await openAboutTab(harness);
   await harness.waitForText("disabled (STAGE_NO_FFF)");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+// ── the "about" tab: git identity editor ─────────────────────────────────────
+
+/** Write a name/email into the pinned global git config — the source for the
+ *  identity (global) row and the inherited placeholders. Written directly (not
+ *  through git) to keep the setup hermetic and spawn-free. */
+function writeGlobalIdentity(name: string, email: string): void {
+  fs.writeFileSync(globalConfigFile, `[user]\n\tname = ${name}\n\temail = ${email}\n`);
+}
+
+test("about: identity rows show the repo's local identity and the pinned global", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  writeGlobalIdentity("Global Dev", "global@example.com");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("identity (repo)");
+  // The fixture's LOCAL identity (Test / test@example.com).
+  await harness.waitForText("Test <test@example.com>");
+  // The pinned global config — never the developer's real ~/.gitconfig.
+  await harness.waitForText("identity (global)");
+  await harness.waitForText("Global Dev <global@example.com>");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("about: identity (global) reads 'not set' when the global config is empty", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  // No writeGlobalIdentity: the pinned global file does not exist yet.
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("identity (global)");
+  await harness.waitForText("Test <test@example.com>"); // repo row set
+  await harness.waitForText("not set"); // global row inherits nothing
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("about: j/k picks a row, enter opens the prefilled editor, edit + submit writes identity", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("Test <test@example.com>"); // repo identity loaded
+
+  // Cursor starts on the repo row (index 0); j → global, k → back to repo.
+  await harness.press("j");
+  await harness.press("k");
+  await harness.press("RETURN");
+  await harness.waitForText("Edit git identity (repo)");
+  const form = harness.screen();
+  expect(form).toContain("Test");
+  expect(form).toContain("test@example.com");
+
+  // Tab to the email field, clear the prefill (cursor sits at end), type new.
+  await harness.press("TAB");
+  for (let i = 0; i < "test@example.com".length; i += 1) {
+    await harness.press("BACKSPACE");
+  }
+  await harness.type("ada@example.com");
+  await harness.press("RETURN"); // submit
+
+  // Returned to the settings about tab with the new value shown.
+  await harness.waitForText("[ about ]");
+  await harness.waitForText("Test <ada@example.com>");
+  // The real write in the fixture repo.
+  expect(repo.git("config user.email").trim()).toBe("ada@example.com");
+  expect(repo.git("config user.name").trim()).toBe("Test"); // name untouched
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("about: esc from the identity editor returns to settings and writes nothing", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("Test <test@example.com>");
+
+  await harness.press("RETURN"); // open the repo editor
+  await harness.waitForText("Edit git identity (repo)");
+  await harness.press("ESCAPE");
+
+  // Back on the about tab, identity unchanged (await the reopen before the
+  // next key — esc must clear the parser's disambiguation window).
+  await harness.waitForText("[ about ]");
+  await harness.waitForText("Test <test@example.com>");
+  expect(repo.git("config user.email").trim()).toBe("test@example.com");
+  expect(repo.git("config user.name").trim()).toBe("Test");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("about: an unset repo identity prefills empty, showing the inherited value as placeholder", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  // Remove the fixture's local identity so the repo scope inherits from global.
+  repo.git("config --unset user.name");
+  repo.git("config --unset user.email");
+  writeGlobalIdentity("Inherited Dev", "inherited@example.com");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("identity (repo)");
+  await harness.waitForText("not set"); // repo scope unset
+
+  await harness.press("RETURN");
+  await harness.waitForText("Edit git identity (repo)");
+  // Fields are empty; the placeholders show the inherited (effective) value.
+  const form = await harness.waitForText("inherited@example.com");
+  expect(form).toContain("Inherited Dev");
+
+  await harness.press("ESCAPE");
+  await harness.waitForText("[ about ]");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("about: submitting the identity editor with both fields empty writes nothing", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  // Unset the fixture's local identity so the repo form prefills EMPTY (and no
+  // global config, so no placeholder-backed inherited value either).
+  repo.git("config --unset user.name");
+  repo.git("config --unset user.email");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("identity (repo)");
+  await harness.waitForText("not set"); // repo scope unset, empty form
+
+  await harness.press("RETURN");
+  await harness.waitForText("Edit git identity (repo)");
+  await harness.press("RETURN"); // submit with both fields still empty
+
+  // The no-op branch: a "nothing to change" notice and a return to the about
+  // tab, with NO git write (not even an empty-string write that would blank the
+  // key — the regression this guards against).
+  await harness.waitForText("nothing to change");
+  await harness.waitForText("[ about ]");
+  const localValue = (key: string): string | null => {
+    try {
+      return repo.git(`config --local --get ${key}`).trim();
+    } catch {
+      return null; // unset at the local scope exits non-zero
+    }
+  };
+  expect(localValue("user.name")).toBeNull();
+  expect(localValue("user.email")).toBeNull();
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("about: j selects the global row, and submitting writes global — not the repo — identity", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  writeGlobalIdentity("Global Dev", "global@example.com");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  await harness.waitForText("Global Dev <global@example.com>"); // global row loaded
+
+  // Cursor starts on repo (index 0); j → the global row.
+  await harness.press("j");
+  await harness.press("RETURN");
+  await harness.waitForText("Edit git identity (global)");
+  const form = harness.screen();
+  expect(form).toContain("Global Dev"); // prefilled from the global scope
+  expect(form).toContain("global@example.com");
+
+  // Change the email, submit.
+  await harness.press("TAB");
+  for (let i = 0; i < "global@example.com".length; i += 1) {
+    await harness.press("BACKSPACE");
+  }
+  await harness.type("new@example.com");
+  await harness.press("RETURN"); // submit
+
+  await harness.waitForText("[ about ]");
+  // The notice names the value WRITTEN AT THE GLOBAL SCOPE (global name
+  // untouched + new global email), never git's unscoped effective value, which
+  // the local override "Test <test@example.com>" would otherwise shadow in.
+  await harness.waitForText("identity set: Global Dev <new@example.com> (global)");
+  // The real writes: the pinned global config changed (name untouched, email
+  // replaced), the repo's local identity untouched.
+  const globalConfig = fs.readFileSync(globalConfigFile, "utf8");
+  expect(globalConfig).toContain("new@example.com");
+  expect(globalConfig).toContain("Global Dev");
+  expect(globalConfig).not.toContain("global@example.com");
+  expect(repo.git("config --local user.email").trim()).toBe("test@example.com");
 
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");

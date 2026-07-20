@@ -22,6 +22,7 @@ import {
   push,
   pushTag,
   revertCommit,
+  setIdentity,
   skipOperation,
   stashPushMode,
 } from "./mutations";
@@ -587,5 +588,62 @@ describe("merge variants, revert -m, detached checkout", () => {
     expect(git("rev-parse HEAD").trim()).toBe(first);
     // Detached: HEAD is not a symbolic ref anymore.
     expect(() => git("symbolic-ref -q HEAD")).toThrow();
+  });
+});
+
+describe("setIdentity", () => {
+  test("repo scope writes user.name and user.email to the LOCAL config", async () => {
+    await setIdentity(root, "repo", { name: "Ada Lovelace", email: "ada@example.com" });
+    expect(git("config --get user.name").trim()).toBe("Ada Lovelace");
+    expect(git("config --get user.email").trim()).toBe("ada@example.com");
+    // Local scope specifically — not written to any --global file.
+    expect(git("config --local --get user.name").trim()).toBe("Ada Lovelace");
+    expect(git("config --local --get user.email").trim()).toBe("ada@example.com");
+  });
+
+  test("partial change (email only) leaves the name key untouched", async () => {
+    // beforeEach already set local user.name t / user.email t@t.
+    git('config user.name "Original Name"');
+    git("config user.email original@example.com");
+    await setIdentity(root, "repo", { email: "new@example.com" });
+    expect(git("config --get user.name").trim()).toBe("Original Name");
+    expect(git("config --get user.email").trim()).toBe("new@example.com");
+  });
+
+  test("global scope writes to GIT_CONFIG_GLOBAL, never the real ~/.gitconfig", async () => {
+    // Pin the global config to a throwaway file: runGit spreads process.env
+    // (gitRunner.ts:114 — proven by the file-contents assertion below), so this
+    // makes it IMPOSSIBLE to touch the developer's real ~/.gitconfig. Restored
+    // in the finally no matter what.
+    const globalFile = path.join(dir, "fake-gitconfig");
+    const saved = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = globalFile;
+    // Bun's node execSync snapshots the env and ignores later process.env
+    // mutations, so the readback helper must pass the pin EXPLICITLY (the app's
+    // Bun.spawn spreads it live — that is the path under test).
+    const globalGit = (args: string) =>
+      execSync(`git ${args}`, {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, GIT_CONFIG_GLOBAL: globalFile },
+      });
+    try {
+      await setIdentity(root, "global", { name: "Global User", email: "global@example.com" });
+      // The values land in the pinned file...
+      const contents = fs.readFileSync(globalFile, "utf8");
+      expect(contents).toContain("Global User");
+      expect(contents).toContain("global@example.com");
+      // ...and read back as --global.
+      expect(globalGit("config --global --get user.name").trim()).toBe("Global User");
+      expect(globalGit("config --global --get user.email").trim()).toBe("global@example.com");
+      // The repo's LOCAL identity is untouched (still the beforeEach values).
+      expect(git("config --local --get user.name").trim()).toBe("t");
+    } finally {
+      if (saved === undefined) {
+        delete process.env.GIT_CONFIG_GLOBAL;
+      } else {
+        process.env.GIT_CONFIG_GLOBAL = saved;
+      }
+    }
   });
 });

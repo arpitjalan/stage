@@ -69,11 +69,18 @@ export interface SettingsRow {
   value: string;
 }
 
-/** One about-tab row: a derived, read-only diagnostic fact. No cycling, no
- *  cursor — the modal renders label + value with no `‹ ›` chevrons. */
+/** The two editable identity rows on the about tab, in cursor order. The
+ *  ordinal IS the about-tab selectedIndex, so the enter/click dispatch maps a
+ *  cursor position straight to its scope. */
+export const IDENTITY_SCOPES = ["repo", "global"] as const;
+
+/** One about-tab row. The first four are read-only diagnostics; a row WITH a
+ *  scope is an editable identity row (selectable, enter opens the form). */
 export interface AboutRow {
   label: string;
   value: string;
+  /** Present only on the two identity rows — marks them navigable/editable. */
+  scope?: (typeof IDENTITY_SCOPES)[number];
 }
 
 /** One keys-tab row: a binding with its LIVE keys and override state. */

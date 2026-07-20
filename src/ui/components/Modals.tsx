@@ -387,6 +387,134 @@ export function TagModal({
   );
 }
 
+/**
+ * Git identity editor (name + email) for one config scope. Two `<input>`s —
+ * both fields are single-line refs, unlike TagModal's message textarea. Tab
+ * moves between them, enter or ctrl+s submits from either, esc cancels. Both
+ * submit AND cancel RETURN to the settings about tab (the caller reopens),
+ * so esc goes through onCancel, never a bare close.
+ *
+ * A field left empty leaves that key untouched — its placeholder shows the
+ * effective (inherited) value so an unset scope reads "inheriting X" rather
+ * than looking broken or minting a redundant override.
+ */
+export function IdentityModal({
+  terminalHeight,
+  terminalWidth,
+  theme,
+  title,
+  scope,
+  initialName,
+  initialEmail,
+  placeholderName,
+  placeholderEmail,
+  onCancel,
+  onSubmit,
+}: ModalProps & {
+  title: string;
+  scope: "repo" | "global";
+  initialName: string;
+  initialEmail: string;
+  placeholderName: string;
+  placeholderEmail: string;
+  onSubmit: (name: string, email: string) => void;
+}) {
+  const [name, setName] = useState(initialName);
+  const [email, setEmail] = useState(initialEmail);
+  const [field, setField] = useState<"name" | "email">("name");
+  const textWidth = modalTextWidth(72, terminalWidth);
+  // Marker (2) + label column (7): the input must fit beside them exactly.
+  const inputWidth = textWidth - 9;
+
+  const submit = () => onSubmit(name, email);
+
+  // Shared by both inputs so they cannot disagree about which keys are
+  // structural. Tab must be swallowed here or the input would try to consume it.
+  const fieldKeys = (key: KeyEvent) => {
+    if (isEscapeKey(key)) {
+      key.preventDefault();
+      key.stopPropagation();
+      onCancel();
+      return;
+    }
+    if (key.name === "tab") {
+      key.preventDefault();
+      key.stopPropagation();
+      setField((current) => (current === "name" ? "email" : "name"));
+      return;
+    }
+    if (key.ctrl && (key.name === "s" || key.sequence === "\u0013")) {
+      key.preventDefault();
+      key.stopPropagation();
+      submit();
+    }
+  };
+
+  return (
+    <ModalFrame
+      borderColor={theme.accent}
+      width={72}
+      height={10}
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      onDismiss={onCancel}
+    >
+      <text fg={theme.accent}>{padText(title, textWidth)}</text>
+      <box style={{ width: "100%", height: 1, marginTop: 1, flexDirection: "row" }}>
+        <text fg={field === "name" ? theme.accent : theme.muted}>
+          {field === "name" ? "▌ " : "  "}
+          {padText("name", 7)}
+        </text>
+        <input
+          width={inputWidth}
+          value={name}
+          placeholder={placeholderName}
+          focused={field === "name"}
+          backgroundColor={field === "name" ? theme.cursorBg : theme.panelAlt}
+          textColor={theme.text}
+          onInput={setName}
+          onSubmit={submit}
+          onKeyDown={fieldKeys}
+        />
+      </box>
+      <box
+        style={{ width: "100%", height: 1, marginTop: 1, marginBottom: 1, flexDirection: "row" }}
+      >
+        <text fg={field === "email" ? theme.accent : theme.muted}>
+          {field === "email" ? "▌ " : "  "}
+          {padText("email", 7)}
+        </text>
+        <input
+          width={inputWidth}
+          value={email}
+          placeholder={placeholderEmail}
+          focused={field === "email"}
+          backgroundColor={field === "email" ? theme.cursorBg : theme.panelAlt}
+          textColor={theme.text}
+          onInput={setEmail}
+          onSubmit={submit}
+          onKeyDown={fieldKeys}
+        />
+      </box>
+      <text fg={theme.muted}>
+        {padText(
+          `writes ${scope === "repo" ? ".git/config" : "~/.gitconfig"} · empty field = keep current`,
+          textWidth,
+        )}
+      </text>
+      <text>
+        <span fg={theme.accent}>tab</span>
+        <span fg={theme.muted}> field </span>
+        <span fg={theme.accent}>enter</span>
+        <span fg={theme.muted}> save </span>
+        <span fg={theme.accent}>esc</span>
+        <span fg={theme.muted}> cancel</span>
+      </text>
+    </ModalFrame>
+  );
+}
+
 export function CommitModal({
   ctaLabel,
   initialMessage,

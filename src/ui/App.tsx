@@ -27,6 +27,7 @@ import {
 } from "../core/mutations";
 import type { CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
+import type { IdentityScope } from "../core/identity";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
 import { loadStashes } from "../core/stash";
 import { loadReflog, type ReflogEntry } from "../core/reflog";
@@ -117,7 +118,8 @@ import { useCustomCommands } from "./controllers/useCustomCommands";
 import { useExplorerController } from "./controllers/useExplorerController";
 import { useFileActions } from "./controllers/useFileActions";
 import { useHistoryActions } from "./controllers/useHistoryActions";
-import { filterThemeIds, useSettings } from "./controllers/useSettings";
+import { useIdentityController } from "./controllers/useIdentityController";
+import { filterThemeIds, IDENTITY_SCOPES, useSettings } from "./controllers/useSettings";
 import { useSettingsModal } from "./controllers/useSettingsModal";
 import { useRebasePlanController } from "./controllers/useRebasePlanController";
 import { useSearchController } from "./controllers/useSearchController";
@@ -1272,6 +1274,20 @@ export function App({
 
   // ── controllers ─────────────────────────────────────────────────────────────
 
+  // Reopen settings on the about tab with the cursor on the edited scope's row.
+  // The identity form REPLACED the settings modal, so this reopen makes
+  // onAboutTab go false→true — re-firing useAbout's fresh identity read.
+  const reopenSettingsAbout = (scope: IdentityScope) =>
+    openModal({
+      kind: "settings",
+      tab: "about",
+      selectedIndex: Math.max(0, IDENTITY_SCOPES.indexOf(scope)),
+      filter: "",
+      filterEditing: false,
+      recording: false,
+    });
+  const identityCtl = useIdentityController(ctx, reopenSettingsAbout);
+
   // The settings modal's whole behavior (transitions, recorder, config-editor
   // session, its keyboard gate) — see useSettingsModal.
   const settingsModal = useSettingsModal(ctx, settings, {
@@ -1283,6 +1299,7 @@ export function App({
     themeMode: () => themeModeRef.current,
     onCommandLogHidden: () => setCmdlogFocused(false),
     setCustomCommands,
+    openIdentityForm: identityCtl.openIdentityForm,
   });
 
   const staging = useStagingController(ctx, {
@@ -2810,6 +2827,15 @@ export function App({
           // the gate is the only layer left that can free the keyboard.
           if (isEscapeKey(key)) {
             closeModal();
+          }
+          return;
+        case "identity":
+          // Like the input modals above, but esc RETURNS to settings (onCancel),
+          // not a bare close — the crash-safety fallback must still land the user
+          // back on the about tab. Healthy, this doubles the inline esc-cancel
+          // (both reopen the same settings modal, harmless).
+          if (isEscapeKey(key)) {
+            gateModal.onCancel();
           }
           return;
         case "confirm": {

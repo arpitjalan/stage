@@ -19,9 +19,11 @@ import {
 } from "../keys";
 import { AUTO_THEME_ID } from "../theme";
 import type { ActiveModal, ControllerContext } from "./context";
+import type { IdentityScope } from "../../core/identity";
 import {
   filterKeysRows,
   filterThemeIds,
+  IDENTITY_SCOPES,
   SETTINGS_TABS,
   type SettingsTab,
   type useSettings,
@@ -67,6 +69,9 @@ export function useSettingsModal(
     /** A config reload that hides the command-log strip must drop its focus. */
     onCommandLogHidden: () => void;
     setCustomCommands: (commands: CompiledCommand[]) => void;
+    /** Open the identity editor for one scope (reads current values first, then
+     *  opens — owned by the shell's identity controller). About-tab enter/click. */
+    openIdentityForm: (scope: IdentityScope) => void;
   },
 ) {
   const renderer = useRenderer();
@@ -98,10 +103,10 @@ export function useSettingsModal(
       ? filterThemeIds(modal.filter).length
       : modal.tab === "options"
         ? settings.optionsRows.length
-        : // The about tab is display-only: no navigable rows, so j/k and the
-          // wheel are no-ops (they clamp against a zero count).
+        : // The about tab's only navigable rows are the two identity rows —
+          // j/k/wheel move the cursor between THEM (the fact rows are inert).
           modal.tab === "about"
-          ? 0
+          ? IDENTITY_SCOPES.length
           : filterKeysRows(settings.keysRows, modal.filter).length;
   /** L/D on a theme-tab row: set it as the auto light/dark target. Always
    *  writes (targets are configurable BEFORE switching to auto); the notice
@@ -151,6 +156,12 @@ export function useSettingsModal(
       }
     } else if (modal.tab === "options") {
       settings.cycle(index, 1);
+    } else if (modal.tab === "about") {
+      // Clicking the already-selected identity row opens its editor (enter's twin).
+      const scope = IDENTITY_SCOPES[clampIndex(index, IDENTITY_SCOPES.length)];
+      if (scope) {
+        deps.openIdentityForm(scope);
+      }
     } else {
       // Activating a keys row records its next keypress (enter does the same).
       deps.applyModal((current) =>
@@ -536,6 +547,12 @@ export function useSettingsModal(
       const id = selectedKeysRowId(modal);
       if (id) {
         resetBinding(id);
+      }
+    } else if (modal.tab === "about" && isEnterKey(key)) {
+      // Enter on the cursored identity row opens its editor (the whole feature).
+      const scope = IDENTITY_SCOPES[clampIndex(modal.selectedIndex, IDENTITY_SCOPES.length)];
+      if (scope) {
+        deps.openIdentityForm(scope);
       }
     } else if (modal.tab === "keys" && key.sequence === "/") {
       update(() => ({ filterEditing: true }));
