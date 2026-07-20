@@ -1,4 +1,12 @@
-import type { Branch, Commit, StashEntry, StatusEntry, Tag, Worktree } from "../core/types";
+import type {
+  Branch,
+  Commit,
+  StashEntry,
+  StatusEntry,
+  Submodule,
+  Tag,
+  Worktree,
+} from "../core/types";
 import type { GrepHit } from "../search/fffClient";
 import { fileRowKey, type FileTreeRow } from "./lib/fileTree";
 import { remoteBranchFullName, type RemoteRow } from "./lib/remoteRows";
@@ -20,6 +28,8 @@ export const LIST_PANEL_ORDER = ALL_PANELS.filter((id): id is ListPanelId => id 
 export interface PanelItems {
   files: FileRow[];
   worktrees: Worktree[];
+  /** The current root's `.gitmodules` entries (the files slot's third tab). */
+  submodules: Submodule[];
   branches: Branch[];
   remotes: RemoteRow[];
   tags: Tag[];
@@ -39,6 +49,7 @@ export type PanelSelection = Record<ListPanelId, number>;
 export const INITIAL_SELECTION: PanelSelection = {
   files: 0,
   worktrees: 0,
+  submodules: 0,
   branches: 0,
   remotes: 0,
   tags: 0,
@@ -56,6 +67,7 @@ export type RangeAnchors = Record<ListPanelId, number | null>;
 export const NO_RANGE_ANCHORS: RangeAnchors = {
   files: null,
   worktrees: null,
+  submodules: null,
   branches: null,
   remotes: null,
   tags: null,
@@ -133,6 +145,17 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     // Paths are unique (git refuses duplicates); names may collide (basename).
     itemKey: (worktree) => worktree.path,
     filterText: (worktree) => `${worktree.name} ${worktree.branch ?? ""}`,
+  },
+  submodules: {
+    title: "Submodules",
+    yankText: (submodule) => submodule.name,
+    rangeSelect: false,
+    // Shares the files slot as a tab: equal shares keep the swap invisible.
+    flexGrow: 4,
+    emptyText: "no submodules",
+    // The section name is git's own unique key for a submodule.
+    itemKey: (submodule) => submodule.name,
+    filterText: (submodule) => `${submodule.name} ${submodule.path}`,
   },
   branches: {
     title: "Branches",
@@ -252,6 +275,7 @@ export type PanelFilters = Record<ListPanelId, string>;
 export const NO_FILTERS: PanelFilters = {
   files: "",
   worktrees: "",
+  submodules: "",
   branches: "",
   remotes: "",
   tags: "",

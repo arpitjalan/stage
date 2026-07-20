@@ -48,10 +48,32 @@ export function Panel({
   const textWidth = Math.max(1, width - 2);
   const positionText = focused && position ? position : "";
   const titleWidth = Math.max(1, textWidth - positionText.length - (positionText ? 1 : 0));
+  // A strip wider than the row must never clip the ACTIVE tab off the right
+  // edge (the header would lie about what the list shows) — INACTIVE titles
+  // shrink to an even share of what remains beside the full active title.
+  const tabPrefixWidth = hotkey === null ? 0 : hotkey.length + 3;
+  const fittedTabs = (() => {
+    if (!tabs) {
+      return tabs;
+    }
+    const rawWidth =
+      tabPrefixWidth +
+      tabs.reduce((total, tab, index) => total + tab.title.length + (index === 0 ? 0 : 1), 0);
+    if (rawWidth <= titleWidth) {
+      return tabs;
+    }
+    const activeWidth = tabs.find((tab) => tab.active)?.title.length ?? 0;
+    const inactiveCount = Math.max(1, tabs.length - 1);
+    const share = Math.max(
+      2,
+      Math.floor((titleWidth - tabPrefixWidth - (tabs.length - 1) - activeWidth) / inactiveCount),
+    );
+    return tabs.map((tab) => (tab.active ? tab : { ...tab, title: fitText(tab.title, share) }));
+  })();
   // What the tab row occupies: "[N] " plus the titles and their single gaps.
-  const tabsWidth = tabs
-    ? (hotkey === null ? 0 : hotkey.length + 3) +
-      tabs.reduce((total, tab, index) => total + tab.title.length + (index === 0 ? 0 : 1), 0)
+  const tabsWidth = fittedTabs
+    ? tabPrefixWidth +
+      fittedTabs.reduce((total, tab, index) => total + tab.title.length + (index === 0 ? 0 : 1), 0)
     : 0;
 
   return (
@@ -68,7 +90,7 @@ export function Panel({
       onMouseDown={onFocus}
     >
       <box style={{ width: "100%", height: 1, paddingLeft: 1, flexDirection: "row" }}>
-        {tabs ? (
+        {fittedTabs ? (
           // The tabs ARE the title: the badge addresses the slot, and the active
           // tab is the one lit, so the row still reads as "what am I looking at".
           // The trailing pad keeps the position marker right-aligned with every
@@ -79,9 +101,10 @@ export function Panel({
             ) : (
               <span fg={focused ? theme.accent : theme.muted}>{`[${hotkey}] `}</span>
             )}
-            {tabs.map((tab, index) => (
+            {fittedTabs.map((tab, index) => (
+              // Keyed by slot position: fitting can shorten two titles alike.
               <span
-                key={tab.title}
+                key={index}
                 fg={tab.active ? (focused ? theme.accent : theme.text) : theme.muted}
               >
                 {index === 0 ? tab.title : ` ${tab.title}`}

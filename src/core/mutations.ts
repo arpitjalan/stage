@@ -1137,6 +1137,109 @@ export function removeWorktree(root: string, target: string, options: { force?: 
   );
 }
 
+// ── submodules ──────────────────────────────────────────────────────────────
+
+/** `git submodule update --init -- <path>`: clone + checkout the recorded sha. */
+export function updateSubmodule(root: string, subPath: string) {
+  return enqueue(() => runGit(["submodule", "update", "--init", "--", subPath], { cwd: root }));
+}
+
+/** `git submodule init -- <path>`: register the URL into .git/config only. */
+export function initSubmodule(root: string, subPath: string) {
+  return enqueue(() => runGit(["submodule", "init", "--", subPath], { cwd: root }));
+}
+
+/**
+ * Remove a submodule: deinit + `git rm` (which also drops the `.gitmodules`
+ * section). `.git/modules/<name>` survives by git's design (unpushed submodule
+ * commits stay recoverable, re-add is instant) unless deleteGitDir is set.
+ *
+ * Directionality is chosen by PROBING the index, never by sniffing deinit's
+ * stderr (the exit-codes-not-prose rule): a staged gitlink means the normal
+ * deinit+rm; its absence is lazygit's already-deinitialized edge, where deinit
+ * would fail "did not match any file(s)" — there we drop the config sections
+ * directly (128 = section already gone, accepted).
+ */
+export function removeSubmodule(
+  root: string,
+  { path: subPath, name, deleteGitDir }: { path: string; name: string; deleteGitDir: boolean },
+) {
+  return enqueue(async () => {
+    const staged = await runGitText(["ls-files", "--stage", "-z", "--", subPath], { cwd: root });
+    const hasGitlink = staged.split("\0").some((entry) => entry.startsWith("160000 "));
+    if (hasGitlink) {
+      await runGit(["submodule", "deinit", "--force", "--", subPath], { cwd: root });
+      await runGit(["rm", "--force", "-r", "--", subPath], { cwd: root });
+    } else {
+      await runGit(["config", "--file", ".gitmodules", "--remove-section", `submodule.${name}`], {
+        cwd: root,
+        acceptExitCodes: [0, 128],
+      });
+      await runGit(["config", "--remove-section", `submodule.${name}`], {
+        cwd: root,
+        acceptExitCodes: [0, 128],
+      });
+    }
+    if (deleteGitDir) {
+      // Resolve the module git dir HONESTLY — worktrees carry a gitfile, so
+      // never hardcode `.git/`: the common dir plus /modules/<name>. Delete
+      // only when the resolved path stays inside `modules/` itself — a name
+      // like `../objects` or `../config` normalizes to a SIBLING of modules/
+      // that still lives under the common dir, so guarding on absCommon alone
+      // would happily delete the object store or config. force tolerates an
+      // already-absent dir.
+      const commonDir = (await runGitText(["rev-parse", "--git-common-dir"], { cwd: root })).trim();
+      const absCommon = path.resolve(root, commonDir);
+      const modulesRoot = path.join(absCommon, "modules");
+      const moduleDir = path.join(modulesRoot, name);
+      if (moduleDir.startsWith(modulesRoot + path.sep)) {
+        await fs.rm(moduleDir, { recursive: true, force: true });
+      }
+    }
+  });
+}
+
+/** `git submodule add --force --name <name> -- <url> <path>`. */
+export function addSubmodule(
+  root: string,
+  { name, path: subPath, url }: { name: string; path: string; url: string },
+) {
+  return enqueue(() =>
+    runGit(["submodule", "add", "--force", "--name", name, "--", url, subPath], { cwd: root }),
+  );
+}
+
+/** Rewrite a submodule's URL in `.gitmodules`, then sync it into .git/config. */
+export function setSubmoduleUrl(
+  root: string,
+  { name, path: subPath, url }: { name: string; path: string; url: string },
+) {
+  return enqueue(async () => {
+    await runGit(["config", "--file", ".gitmodules", `submodule.${name}.url`, url], { cwd: root });
+    await runGit(["submodule", "sync", "--", subPath], { cwd: root });
+  });
+}
+
+/** `git submodule init` (all): register every submodule's URL. */
+export function bulkInitSubmodules(root: string) {
+  return enqueue(() => runGit(["submodule", "init"], { cwd: root }));
+}
+
+/** `git submodule update` (all): checkout each recorded sha. */
+export function bulkUpdateSubmodules(root: string) {
+  return enqueue(() => runGit(["submodule", "update"], { cwd: root }));
+}
+
+/** `git submodule update --init --recursive` (all): the full recursive sync. */
+export function bulkUpdateRecursiveSubmodules(root: string) {
+  return enqueue(() => runGit(["submodule", "update", "--init", "--recursive"], { cwd: root }));
+}
+
+/** `git submodule deinit --all --force`: unregister every submodule. */
+export function bulkDeinitSubmodules(root: string) {
+  return enqueue(() => runGit(["submodule", "deinit", "--all", "--force"], { cwd: root }));
+}
+
 // ── stash ─────────────────────────────────────────────────────────────────────
 
 /** Stash all changes including untracked files, with an optional message. */

@@ -16,6 +16,7 @@ import {
   SearchPanel,
   StashPanel,
   StatusPanel,
+  SubmodulesPanel,
   TagsPanel,
   WorktreesPanel,
 } from "./SidePanels";
@@ -170,6 +171,22 @@ export function Sidebar({
                 width={width}
                 onFocus={panelCallbacks.worktrees.onFocus}
                 onSelect={panelCallbacks.worktrees.onSelect}
+              />
+            ) : filesTab === "submodules" ? (
+              <SubmodulesPanel
+                focused={focus === "submodules"}
+                hotkey={panelHotkey("submodules")}
+                tabs={filesSlotTabs}
+                items={items.submodules}
+                selectedIndex={selection.submodules}
+                filterQuery={filters.submodules}
+                filterEditing={filterEditing === "submodules"}
+                range={rangeOf("submodules")}
+                onFilterInput={onFilterInput.submodules}
+                theme={theme}
+                width={width}
+                onFocus={panelCallbacks.submodules.onFocus}
+                onSelect={panelCallbacks.submodules.onSelect}
               />
             ) : (
               <FilesPanel

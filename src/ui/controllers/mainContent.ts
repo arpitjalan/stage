@@ -1,3 +1,4 @@
+import path from "node:path";
 import { PANEL_DEFS } from "../panels";
 import type { HunkDiffFile } from "../../hunkdiff/opentui";
 import { readBlobAt, readWorktreeFile } from "../../core/blob";
@@ -28,6 +29,7 @@ import type {
   CommitDetails,
   StashEntry,
   StatusEntry,
+  Submodule,
   Tag,
   Worktree,
 } from "../../core/types";
@@ -158,6 +160,8 @@ export interface MainContentInputs {
   selectedRemoteRow?: RemoteRow;
   selectedTag?: Tag;
   selectedWorktree?: Worktree;
+  /** The submodules panel's selected entry (its repo's log in the main pane). */
+  selectedSubmodule?: Submodule;
   selectedCommit?: Commit;
   /** The reflog panel's selected entry (commit-diff main pane). */
   selectedReflogEntry?: ReflogRow;
@@ -759,6 +763,25 @@ export async function buildMainContent(
       return { kind: "log", title, commits: worktreeCommits };
     }
 
+    case "submodules": {
+      const submodule = inputs.selectedSubmodule;
+      if (!submodule) {
+        return { kind: "empty", title: "Submodules", message: PANEL_DEFS.submodules.emptyText };
+      }
+      const title = `submodule: ${submodule.name}`;
+      if (submodule.state === "uninitialized") {
+        // Not cloned/checked out yet (or the dir is gone): there is no repo to
+        // log. Show the URL and the way to populate it.
+        const url = submodule.url || "no URL configured";
+        return { kind: "empty", title, message: `${url} — not initialized — press u to update` };
+      }
+      // The submodule's own repo: its HEAD log, loaded against its absolute
+      // path as root (the gitlink path is relative to the superproject).
+      const subRoot = path.resolve(root, submodule.path);
+      const submoduleCommits = await loadCommits(subRoot, undefined, 100, signal);
+      return { kind: "log", title, commits: submoduleCommits };
+    }
+
     case "tags": {
       const tag = inputs.selectedTag;
       if (!tag) {
@@ -876,6 +899,9 @@ function selectionKey(source: PanelId, inputs: MainContentInputs): string {
     inputs.selectedTag?.name ?? "",
     inputs.selectedWorktree
       ? `w:${inputs.selectedWorktree.path}:${inputs.selectedWorktree.branch ?? ""}`
+      : "",
+    inputs.selectedSubmodule
+      ? `sm:${inputs.selectedSubmodule.name}:${inputs.selectedSubmodule.state}:${inputs.selectedSubmodule.sha}`
       : "",
     inputs.selectedCommit?.hash ?? "",
     // The reflog row's occurrence key is its identity: two entries can share a

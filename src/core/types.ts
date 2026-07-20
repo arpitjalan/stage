@@ -144,6 +144,24 @@ export interface Worktree {
   pathMissing: boolean;
 }
 
+/** One entry from `.gitmodules`, joined with `git submodule status`. */
+export interface Submodule {
+  /** The `.gitmodules` section name (usually equals path, but may differ). */
+  name: string;
+  /** The gitlink path, relative to the superproject root. */
+  path: string;
+  /** The configured URL (fetch). */
+  url: string;
+  /**
+   * `git submodule status` prefix: `-` uninitialized, ` ` clean, `+` the
+   * checked-out sha differs from the recorded one, `U` merge conflict. A
+   * `.gitmodules` entry with no status line reads uninitialized.
+   */
+  state: "uninitialized" | "clean" | "modified" | "conflict";
+  /** The recorded/checked-out sha from the status line; "" when unparseable. */
+  sha: string;
+}
+
 export interface Commit {
   hash: string;
   shortHash: string;

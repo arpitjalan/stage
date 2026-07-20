@@ -8,6 +8,7 @@ import type {
   RepoActivity,
   StashEntry,
   StatusModel,
+  Submodule,
   Tag,
   Worktree,
 } from "../../core/types";
@@ -467,6 +468,39 @@ function WorktreesPanelComponent(props: ListPanelProps<Worktree>) {
   return <ListPanel id="worktrees" {...props} renderItem={renderWorktreeRow} />;
 }
 
+/** [2c] Submodules — the files slot's third tab (lazygit's submodules window).
+ *  `<name>  <badge>` where the badge marks non-clean states. */
+function SubmodulesPanelComponent(props: ListPanelProps<Submodule>) {
+  const { theme, width } = props;
+  const textWidth = Math.max(1, width - 2);
+
+  const renderSubmoduleRow = useCallback(
+    (submodule: Submodule) => {
+      // uninitialized → dim "−"; modified → accent "+"; conflict → "U" (red);
+      // clean → no badge.
+      const badge =
+        submodule.state === "uninitialized"
+          ? { text: "−", fg: theme.muted }
+          : submodule.state === "modified"
+            ? { text: "+", fg: theme.accent }
+            : submodule.state === "conflict"
+              ? { text: "U", fg: theme.removed }
+              : null;
+      const badgeSection = badge ? measureTextWidth(badge.text) + GAP_W : 0;
+      const nameWidth = Math.max(1, textWidth - ROW_MARGIN_W - badgeSection);
+      return (
+        <text>
+          <span fg={theme.text}>{padText(fitText(submodule.name, nameWidth), nameWidth)}</span>
+          {badge ? <span fg={badge.fg}>{` ${badge.text}`}</span> : null}
+        </text>
+      );
+    },
+    [textWidth, theme],
+  );
+
+  return <ListPanel id="submodules" {...props} renderItem={renderSubmoduleRow} />;
+}
+
 /** [6] Explorer — the WHOLE repo as a tree (rendered alone, full sidebar
  *  height); changed files keep their status decorations, clean files render
  *  plain. A pinned revision lens retitles the panel and swaps decorations. */
@@ -876,6 +910,7 @@ export const StatusPanel = memo(StatusPanelComponent);
 
 export const FilesPanel = memo(FilesPanelComponent);
 export const WorktreesPanel = memo(WorktreesPanelComponent);
+export const SubmodulesPanel = memo(SubmodulesPanelComponent);
 
 export const ExplorerPanel = memo(ExplorerPanelComponent);
 

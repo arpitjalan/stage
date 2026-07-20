@@ -31,6 +31,7 @@ import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo"
 import { loadStashes } from "../core/stash";
 import { loadReflog, type ReflogEntry } from "../core/reflog";
 import { loadWorktrees, worktreeForBranch } from "../core/worktrees";
+import { loadSubmodules } from "../core/submodules";
 import { diffIgnoresWhitespace, setIgnoreWhitespace } from "../core/diffs";
 import { findFixupBase } from "../core/fixup";
 import { loadStatus, sortStatusEntries, statusCounts } from "../core/status";
@@ -42,6 +43,7 @@ import type {
   RepoInfo,
   StashEntry,
   StatusModel,
+  Submodule,
   Tag,
   Worktree,
 } from "../core/types";
@@ -108,6 +110,7 @@ import { useRemoteActions } from "./controllers/useRemoteActions";
 import { useUndoActions } from "./controllers/useUndoActions";
 import { useTagActions } from "./controllers/useTagActions";
 import { useWorktreeActions } from "./controllers/useWorktreeActions";
+import { useSubmoduleActions } from "./controllers/useSubmoduleActions";
 import { useCommitController } from "./controllers/useCommitController";
 import { useCustomCommands } from "./controllers/useCustomCommands";
 import { useExplorerController } from "./controllers/useExplorerController";
@@ -221,6 +224,9 @@ export function App({
   initialServices,
   initialExplorerIgnored = true,
   onSwitchRepo,
+  onEnterRepo,
+  onPopRepo,
+  repoStackDepth = 0,
   keyOverrides: initialKeyOverrides = {},
   initialCustomCommands = [],
   initialNotice = null,
@@ -267,6 +273,13 @@ export function App({
   /** Session's switch: re-points the whole App at another worktree (remount).
    *  Returns an error message instead of switching when the target is bad. */
   onSwitchRepo?: (path: string, label: string) => Promise<string | null>;
+  /** Session's descent into a submodule: pushes the current root and re-points
+   *  the App (remount). Returns an error message instead of entering on failure. */
+  onEnterRepo?: (path: string, label: string) => Promise<string | null>;
+  /** Session's pop back to the superproject (the top-level esc fallback). */
+  onPopRepo?: () => Promise<string | null>;
+  /** How many superprojects deep this session is (>0 enables the esc pop). */
+  repoStackDepth?: number;
   /** Validated key overrides from config.json (the recorder edits them live). */
   keyOverrides?: Record<string, string>;
   /** Compiled custom commands from config.json (recompiled on reload). */
@@ -301,6 +314,7 @@ export function App({
   // branches-panel worktree markers.
   const [worktrees, setWorktrees] = useState<Worktree[]>([]);
   const worktreesRef = useRef<Worktree[]>([]);
+  const [submodules, setSubmodules] = useState<Submodule[]>([]);
   const [repoPaths, setRepoPaths] = useState<string[]>([]);
   // The explorer's ignored layer: top entries from git (--directory collapses
   // fully-ignored dirs), plus lazily-read children of EXPANDED ignored dirs.
@@ -703,6 +717,7 @@ export function App({
             nextWorktrees,
             nextIgnored,
             nextReflog,
+            nextSubmodules,
           ] = await Promise.all([
             loadStatus(repo.root),
             loadBranches(repo.root),
@@ -715,6 +730,9 @@ export function App({
             listIgnoredEntries(repo.root),
             // .git-derived like commits, so the "worktree" burst class skips it.
             loadReflog(repo.root),
+            // .gitmodules + submodule status; skipped by the cheap burst like
+            // worktrees (a working-tree save can't add or remove a submodule).
+            loadSubmodules(repo.root),
           ]);
           if (cancelled) {
             return;
@@ -730,6 +748,7 @@ export function App({
           setWorktrees(nextWorktrees);
           setIgnoredListing(nextIgnored);
           setReflogEntries(nextReflog);
+          setSubmodules(nextSubmodules);
         }
         // Rebase/merge state lives under .git, so a "worktree" burst can't have
         // changed it — but these are cheap synchronous marker-file reads, and a
@@ -988,6 +1007,7 @@ export function App({
     () => ({
       files: fileRows,
       worktrees,
+      submodules,
       branches,
       remotes: remoteRows,
       tags,
@@ -1000,6 +1020,7 @@ export function App({
     [
       fileRows,
       worktrees,
+      submodules,
       branches,
       remoteRows,
       tags,
@@ -1128,6 +1149,7 @@ export function App({
   const selectedBranch = visibleItems.branches[selection.branches];
   const selectedRemoteRow = visibleItems.remotes[selection.remotes];
   const selectedWorktree = visibleItems.worktrees[selection.worktrees];
+  const selectedSubmodule = visibleItems.submodules[selection.submodules];
   const selectedTag = visibleItems.tags[selection.tags];
   const selectedCommit = visibleItems.commits[selection.commits];
   const selectedReflogEntry = visibleItems.reflog[selection.reflog];
@@ -1480,6 +1502,12 @@ export function App({
     switchRepo: onSwitchRepo,
   });
 
+  const submoduleActions = useSubmoduleActions(ctx, {
+    selectedSubmodule: () => selectedSubmodule,
+    patchActive: () => patchCtl.isActive(),
+    enterRepo: onEnterRepo,
+  });
+
   const tagActions = useTagActions(ctx, {
     selectedTag: () => selectedTag,
     remotes: () => remotes,
@@ -1610,6 +1638,7 @@ export function App({
       selectedRemoteRow,
       selectedTag,
       selectedWorktree,
+      selectedSubmodule,
       selectedCommit,
       selectedReflogEntry,
       selectedStash,
@@ -1731,6 +1760,10 @@ export function App({
     // Path is the identity; pathMissing/branch changes repaint via refreshToken.
     selectedWorktree?.path,
     selectedWorktree?.branch,
+    // Name is the identity; state/sha changes (an update populated it) repaint
+    // via refreshToken.
+    selectedSubmodule?.name,
+    selectedSubmodule?.state,
     selectedCommit?.hash,
     // The reflog row's occurrence key: identity for the commit-diff main pane.
     selectedReflogEntry?.key,
@@ -2089,6 +2122,36 @@ export function App({
   };
   const mainPage = () => Math.max(1, (mainScrollRef.current?.viewport.height ?? 21) - 1);
 
+  // The esc-fallback pop back to a superproject: fires ONLY when nothing else
+  // consumed esc (it is the last branch of list.clearFilter). Same guards as
+  // the worktree switch — refuse over a live patch, drain first, and a
+  // re-entrancy ref, since drain/detect leave the old App interactive.
+  const poppingRef = useRef(false);
+  const popRepoBack = () => {
+    if (repoStackDepth <= 0 || !onPopRepo) {
+      return;
+    }
+    if (patchCtl.isActive()) {
+      showNotice("custom patch active — apply or reset it first (ctrl+p)");
+      return;
+    }
+    if (poppingRef.current) {
+      return;
+    }
+    poppingRef.current = true;
+    void (async () => {
+      try {
+        await drainMutations();
+        const error = await onPopRepo();
+        if (error !== null && error !== undefined) {
+          showNotice(`✗ ${error}`);
+        }
+      } finally {
+        poppingRef.current = false;
+      }
+    })();
+  };
+
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {
     ...staging.handlers,
     ...resolveCtl.handlers,
@@ -2098,6 +2161,7 @@ export function App({
     ...stashActions.handlers,
     ...remoteActions.handlers,
     ...worktreeActions.handlers,
+    ...submoduleActions.handlers,
     ...tagActions.handlers,
     ...undoActions.handlers,
     ...historyActions.handlers,
@@ -2536,11 +2600,13 @@ export function App({
         setExplorerViewMode("hints");
       } else if (focus === "explorer" && explorerRev) {
         setExplorerRev(null);
-      } else {
-        // The outermost layer: an armed diffing mode (the mark is global,
-        // so esc releases it from any LIST panel; from the main pane the
-        // first esc is main.back). No-op when inactive.
-        diffCtl.exit();
+      } else if (!diffCtl.exit()) {
+        // The outermost layer: an armed diffing mode (the mark is global, so
+        // esc releases it from any LIST panel; from the main pane the first esc
+        // is main.back). exit() returns false when nothing was armed — then the
+        // FINAL fallback is popping back to the superproject after a submodule
+        // descent (no-op when the stack is empty).
+        popRepoBack();
       }
     },
 

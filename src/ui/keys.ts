@@ -5,6 +5,7 @@ export type PanelId =
   | "status"
   | "files"
   | "worktrees"
+  | "submodules"
   | "branches"
   | "remotes"
   | "tags"
@@ -35,6 +36,7 @@ export const ALL_PANELS: PanelId[] = [
   "status",
   "files",
   "worktrees",
+  "submodules",
   "branches",
   "remotes",
   "tags",
@@ -53,7 +55,7 @@ export const ALL_PANELS: PanelId[] = [
 // Values exclude "status" (panels.ts's ListPanelId, inlined to keep this module
 // free of a cycle): a tab has a list body, and PANEL_DEFS has no status entry.
 export const PANEL_TABS: Partial<Record<PanelId, Array<Exclude<PanelId, "status">>>> = {
-  files: ["files", "worktrees"], // lazygit's files window: Files · Worktrees
+  files: ["files", "worktrees", "submodules"], // lazygit's files window + Submodules
   branches: ["branches", "remotes", "tags"], // lazygit's order: Local · Remotes · Tags
   commits: ["commits", "reflog"], // lazygit's commits window: Commits · Reflog
 };
@@ -87,6 +89,7 @@ export type KeyContext =
   | "mainSelect"
   | "files"
   | "worktrees"
+  | "submodules"
   | "branches"
   | "remotes"
   | "tags"
@@ -593,6 +596,21 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "worktrees.new", keys: [ch("n")], label: "new" },
       { id: "worktrees.delete", keys: [ch("d")], label: "remove" },
       { id: "worktrees.open", keys: [ch("o")], label: "open in editor" },
+      ...TAB_ROWS,
+    ],
+
+    // Shares the files slot as a third tab (lazygit's submodules window).
+    // space enters the submodule (a repo-stack descent — esc pops back);
+    // enter keeps the generic focus-main, and `y` the generic list.yank of
+    // the registry's yankText (the submodule name).
+    submodules: [
+      { id: "submodules.enter", keys: [sp("space")], label: "enter" },
+      { id: "submodules.update", keys: [ch("u")], label: "update" },
+      { id: "submodules.init", keys: [ch("i")], label: "init" },
+      { id: "submodules.remove", keys: [ch("d")], label: "remove" },
+      { id: "submodules.add", keys: [ch("n")], label: "add" },
+      { id: "submodules.editUrl", keys: [ch("e")], label: "edit url" },
+      { id: "submodules.bulk", keys: [ch("b")], label: "bulk actions" },
       ...TAB_ROWS,
     ],
 
@@ -1373,6 +1391,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Filter input (/ in a panel)", context: "filter" },
   { title: "Files panel", context: "files" },
   { title: "Worktrees panel (] from files)", context: "worktrees" },
+  { title: "Submodules panel (] ] from files)", context: "submodules" },
   { title: "Explorer (6 — the whole repo)", context: "explorer" },
   { title: "Search (F — live grep)", context: "search" },
   { title: "Staging editor (enter on a file)", context: "staging" },
