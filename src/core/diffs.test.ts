@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   FULL_DIFF_VIEW_LINES,
   fileContentToDiffFiles,
+  loadCommitPatchText,
   loadDiffBetween,
   loadFullUnstagedDiff,
   loadRawUnstagedPatch,
@@ -351,6 +352,30 @@ describe("revision lens loaders against real git", () => {
     const slice = await loadRevSliceDiff(root, "side", "HEAD", "a.txt", newDiffViewBudget());
     expect(slice).toHaveLength(1);
     expect(slice[0]!.stats).toMatchObject({ additions: 1 });
+  });
+});
+
+describe("loadCommitPatchText (yank diff) against real git", () => {
+  const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
+
+  test("returns the raw patch with a/ b/ prefixes and the added line", async () => {
+    git("init -q -b main");
+    git("config user.email t@t");
+    git("config user.name t");
+    fs.writeFileSync(path.join(root, "a.txt"), "one\n");
+    git("add -A");
+    git('commit -qm "root"');
+    fs.writeFileSync(path.join(root, "a.txt"), "one\ntwo\n");
+    git("add -A");
+    git('commit -qm "second"');
+
+    const text = await loadCommitPatchText(root, "HEAD");
+    expect(text).toContain("diff --git a/a.txt b/a.txt");
+    expect(text).toContain("--- a/a.txt");
+    expect(text).toContain("+++ b/a.txt");
+    expect(text).toContain("+two");
+    // --format= emits the patch only — none of the commit-message subject.
+    expect(text).not.toContain("second");
   });
 });
 

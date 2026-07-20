@@ -753,6 +753,31 @@ export async function loadCommitPatch(
   return patchToDiffFiles(patch, `commit:${hash}`, budget);
 }
 
+/**
+ * The RAW patch text of one commit — the yank-diff payload. Mirrors
+ * loadCommitPatch's git invocation (a/b prefixes, empty --format so only the
+ * patch is emitted, merge/rename handling) but returns git's stdout verbatim
+ * instead of parsing it into diff files.
+ */
+export async function loadCommitPatchText(
+  root: string,
+  hash: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  return runGitText(
+    [
+      ...DIFF_PREFIX_ARGS,
+      "show",
+      "--format=",
+      "--no-ext-diff",
+      "--no-color",
+      "--find-renames",
+      hash,
+    ],
+    viewReadOpts(root, signal),
+  );
+}
+
 /** Load the patch of one stash entry for the stash view. */
 export async function loadStashPatch(
   root: string,

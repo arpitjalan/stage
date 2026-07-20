@@ -183,7 +183,26 @@ describe("history editing", () => {
     expect(harness.screen()).not.toContain("Amend into commit?");
   });
 
-  test("y yanks the selected commit sha (notice; clipboard is TTY-only)", async () => {
+  test("y opens the yank menu; enter picks sha (notice; clipboard is TTY-only)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    const shortHash = repo.git("rev-parse --short HEAD").trim();
+    await harness.press("4");
+    await harness.press("y");
+    const frame = await harness.waitForText("Yank from");
+    expect(frame).toContain("subject");
+    expect(frame).toContain("full message");
+    // The menu opens on sha (first item); enter picks it.
+    await harness.press("RETURN");
+    // The notice names the exact short sha of the selected commit.
+    await harness.waitForText(`yanked ${shortHash}`);
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: navigate to subject and pick it", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     harness = await launchApp(repo);
@@ -191,8 +210,197 @@ describe("history editing", () => {
 
     await harness.press("4");
     await harness.press("y");
-    // The notice names the exact short sha of the selected commit.
-    await harness.waitForText(`yanked ${repo.git("rev-parse --short HEAD").trim()}`);
+    await harness.waitForText("Yank from");
+    await harness.press("j"); // subject is the second item
+    await harness.waitForText("▌ subject");
+    await harness.press("RETURN");
+    await harness.waitForText("yanked subject");
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: full message (the async loadCommitDetails path)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText("Yank from");
+    for (let step = 0; step < 3; step += 1) {
+      await harness.press("j"); // sha → subject → author → full message
+    }
+    await harness.waitForText("▌ full message");
+    await harness.press("RETURN");
+    await harness.waitForText("yanked message");
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: author (the name <email> projection)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText("Yank from");
+    await harness.press("j");
+    await harness.press("j"); // sha → subject → author
+    await harness.waitForText("▌ author");
+    await harness.press("RETURN");
+    await harness.waitForText("yanked author");
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: diff on a merge commit refuses instead of copying nothing", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // A clean merge: git show emits NO combined diff for it, so the pick must
+    // notice honestly instead of claiming a yank of an empty clipboard.
+    repo.git("checkout -qb side");
+    seedCommit(repo, "side.txt", "side\n", "side work");
+    repo.git("checkout -q main");
+    seedCommit(repo, "main.txt", "main\n", "main work");
+    repo.git('merge -q --no-ff side -m "merge side"');
+    harness = await launchApp(repo);
+    await harness.waitForText("merge side");
+
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText("Yank from");
+    for (let step = 0; step < 4; step += 1) {
+      await harness.press("j"); // sha → subject → author → full message → diff
+    }
+    await harness.waitForText("▌ diff");
+    await harness.press("RETURN");
+    await harness.waitForText("no diff to copy");
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: diff copies the commit patch", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText("Yank from");
+    for (let step = 0; step < 4; step += 1) {
+      await harness.press("j"); // sha → subject → author → full message → diff
+    }
+    await harness.waitForText("▌ diff");
+    await harness.press("RETURN");
+    await harness.waitForText("yanked diff");
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: a diff past the OSC-52 budget reports the copy refusal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // A patch well past clipboard.ts's 72KB budget → copyToClipboard returns false.
+    seedCommit(repo, "big.txt", "x\n".repeat(40_000), "huge file");
+    harness = await launchApp(repo);
+    await harness.waitForText("huge file");
+
+    await harness.press("4"); // commits panel, parked on the tip (huge file)
+    await harness.press("y");
+    await harness.waitForText("Yank from");
+    for (let step = 0; step < 4; step += 1) {
+      await harness.press("j");
+    }
+    await harness.waitForText("▌ diff");
+    await harness.press("RETURN");
+    await harness.waitForText("diff too large to copy");
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: url copies the forge commit URL when origin is a known host", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("remote add origin https://github.com/owner/repo.git");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText("Yank from");
+    for (let step = 0; step < 5; step += 1) {
+      await harness.press("j"); // … → diff → url
+    }
+    await harness.waitForText("▌ url");
+    await harness.press("RETURN");
+    await harness.waitForText("yanked url");
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: url with no remote says there is nothing to copy", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText("Yank from");
+    for (let step = 0; step < 5; step += 1) {
+      await harness.press("j");
+    }
+    await harness.waitForText("▌ url");
+    await harness.press("RETURN");
+    await harness.waitForText("no remote — nothing to copy");
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: url on an unsupported host says so", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("remote add origin https://example.com/owner/repo.git");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText("Yank from");
+    for (let step = 0; step < 5; step += 1) {
+      await harness.press("j");
+    }
+    await harness.waitForText("▌ url");
+    await harness.press("RETURN");
+    await harness.waitForText("unsupported git host");
+    await harness.waitForGone("Yank from");
+  });
+
+  test("y menu: esc closes without copying", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("y");
+    await harness.waitForText("Yank from");
+    await harness.press("ESCAPE");
+    await harness.waitForGone("Yank from");
+    expect(harness.screen()).not.toContain("yanked");
+  });
+
+  test("y on a range stays the instant multi-sha yank (no menu)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    harness = await launchApp(repo);
+    await harness.waitForText("add b");
+
+    await harness.press("4");
+    await harness.press("<");
+    await harness.press("v");
+    await harness.press("j");
+    await harness.waitForText("2 selected");
+    await harness.press("y");
+    await harness.waitForText("yanked 2 shas");
+    expect(harness.screen()).not.toContain("Yank from");
   });
 
   test("g opens the reset menu with a marked-destructive hard option", async () => {

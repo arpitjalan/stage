@@ -812,9 +812,12 @@ describe("paper cuts: fast-forward, stash menu, universal yank", () => {
     await harness.press("y");
     await harness.waitForText("yanked stash@{0}");
 
-    // Commits keeps its bespoke sha yank (shadows the registry row).
+    // Commits keeps its bespoke yank (shadows the registry row): y opens the
+    // attribute menu, whose first item (sha) yanks the short hash.
     await harness.press("4");
     await harness.press("y");
+    await harness.waitForText("Yank from");
+    await harness.press("RETURN");
     await harness.waitForText(`yanked ${repo.git("rev-parse --short HEAD").trim()}`);
   });
 });

@@ -15,9 +15,11 @@ import {
   type ResetMode,
 } from "../../core/mutations";
 import type { AuthorChange } from "../../core/author";
+import { loadCommitDetails } from "../../core/commits";
+import { loadCommitPatchText } from "../../core/diffs";
 import { openUrlCommand } from "../../core/editor";
 import { commitUrl, resolveOriginService } from "../../core/hostingService";
-import type { Commit, Remote, RepoActivity, StatusModel } from "../../core/types";
+import type { Commit, CommitDetails, Remote, RepoActivity, StatusModel } from "../../core/types";
 import { copyToClipboard } from "../lib/clipboard";
 import type { BindingHandlers, ControllerContext } from "./context";
 
@@ -424,6 +426,92 @@ export function useHistoryActions(
     });
   };
 
+  /**
+   * lazygit's `y` copyMenu on a single commit: pick which attribute of the
+   * commit lands on the clipboard. sha/subject read the loaded Commit;
+   * author/message need `git show -s` (loadCommitDetails); diff is the raw
+   * patch text; url is origin's forge page. Every copy checks the OSC 52
+   * budget — copyToClipboard returns false when the payload is too large.
+   */
+  const openYankMenu = (target: Commit) => {
+    const copyText = (text: string, ok: string) => {
+      if (!copyToClipboard(text)) {
+        ctx.showNotice("too long to copy");
+        return;
+      }
+      ctx.showNotice(ok);
+    };
+    const copyDetail = (pick: (details: CommitDetails) => string, ok: string) => {
+      ctx.closeModal();
+      void (async () => {
+        try {
+          const details = await loadCommitDetails(ctx.repo.root, target.hash);
+          copyText(pick(details), ok);
+        } catch (error) {
+          ctx.reportError(error);
+        }
+      })();
+    };
+    ctx.openModal({
+      kind: "menu",
+      title: `Yank from ${target.shortHash}`,
+      selectedIndex: 0,
+      items: [
+        { label: "sha" },
+        { label: "subject" },
+        { label: "author" },
+        { label: "full message" },
+        { label: "diff" },
+        { label: "url" },
+      ],
+      onPick: (index) => {
+        if (index === 0) {
+          ctx.closeModal();
+          copyText(target.hash, `yanked ${target.shortHash}`);
+        } else if (index === 1) {
+          ctx.closeModal();
+          copyText(target.subject, "yanked subject");
+        } else if (index === 2) {
+          copyDetail((details) => `${details.author} <${details.email}>`, "yanked author");
+        } else if (index === 3) {
+          copyDetail((details) => details.body, "yanked message");
+        } else if (index === 4) {
+          ctx.closeModal();
+          void (async () => {
+            try {
+              const patch = await loadCommitPatchText(ctx.repo.root, target.hash);
+              // git show emits no combined diff for a merge without -m/-c —
+              // copying "" would claim a yank that pastes nothing.
+              if (patch === "") {
+                ctx.showNotice("no diff to copy");
+                return;
+              }
+              if (!copyToClipboard(patch)) {
+                ctx.showNotice("diff too large to copy");
+                return;
+              }
+              ctx.showNotice("yanked diff");
+            } catch (error) {
+              ctx.reportError(error);
+            }
+          })();
+        } else {
+          ctx.closeModal();
+          const result = resolveOriginService(deps.remotes?.() ?? [], deps.services?.());
+          if (!result.ok) {
+            ctx.showNotice(
+              result.reason === "no-remote"
+                ? "no remote — nothing to copy"
+                : "unsupported git host",
+            );
+            return;
+          }
+          copyText(commitUrl(result.service, target.hash), "yanked url");
+        }
+      },
+    });
+  };
+
   const handlers: BindingHandlers = {
     "commits.amendAttribute": () => guardHistory(openAmendAttributeMenu),
     "commits.amendInto": () =>
@@ -546,11 +634,7 @@ export function useHistoryActions(
       }
       const target = deps.selectedCommit();
       if (target) {
-        if (!copyToClipboard(target.hash)) {
-          ctx.showNotice("too long to copy");
-          return;
-        }
-        ctx.showNotice(`yanked ${target.shortHash}`);
+        openYankMenu(target);
       }
     },
     // openResetMenu guards itself.

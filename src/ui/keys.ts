@@ -720,7 +720,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's binding, in both panels that reset. Shadows list.first only in
       // the sense that it once did: top/bottom is </> now, so `g` is free.
       { id: "commits.reset", keys: [ch("g")], label: "reset" },
-      { id: "commits.yank", keys: [ch("y")], label: "yank sha", footer: false },
+      { id: "commits.yank", keys: [ch("y")], label: "yank", footer: false },
       // lazygit's commits o: open the commit's web page (forge from origin).
       { id: "commits.openInBrowser", keys: [ch("o")], label: "open in browser", footer: false },
       // The revision lens: the explorer pinned to this commit's tree (see
