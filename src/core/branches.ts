@@ -94,6 +94,41 @@ async function describeExactTag(root: string): Promise<string | null> {
   }
 }
 
+/** A detected base branch: its fully-qualified ref (an unambiguous rev) plus
+ *  the short name the UI shows and compares against the current branch. */
+export interface BaseBranch {
+  ref: string;
+  shortName: string;
+}
+
+// Preference order: a LOCAL main/master is the base if present, else the
+// remote-tracking origin/main|master a fresh clone carries. First existing wins.
+const BASE_CANDIDATES: readonly BaseBranch[] = [
+  { ref: "refs/heads/main", shortName: "main" },
+  { ref: "refs/heads/master", shortName: "master" },
+  { ref: "refs/remotes/origin/main", shortName: "origin/main" },
+  { ref: "refs/remotes/origin/master", shortName: "origin/master" },
+];
+
+/**
+ * The repo's base branch (lazygit's "main branches" heuristic), or null when
+ * none of the conventional names exist. Existence is `show-ref --verify`'s exit
+ * code (0 present / 1 absent), never parsed output. The caller decides whether
+ * the CURRENT branch already IS the base by comparing shortName.
+ */
+export async function findBaseBranch(root: string): Promise<BaseBranch | null> {
+  for (const candidate of BASE_CANDIDATES) {
+    const result = await runGit(["show-ref", "--verify", "--quiet", candidate.ref], {
+      cwd: root,
+      acceptExitCodes: [0, 1], // 1 = the ref does not exist
+    });
+    if (result.exitCode === 0) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 /** Parse `%(upstream:track)` text like "[ahead 1, behind 2]" or "[gone]". */
 function parseTrack(raw: string | undefined): Branch["track"] {
   if (!raw) {

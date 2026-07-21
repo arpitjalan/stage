@@ -27,6 +27,7 @@ import {
 } from "./rebase";
 import { runRewriteAuthors, type AuthorChange } from "./author";
 import { REDO_REFLOG_ACTION, UNDO_REFLOG_ACTION } from "./reflog";
+import { readRepoActivity } from "./repo";
 import type { RepoActivity, StatusEntry } from "./types";
 
 /**
@@ -318,6 +319,12 @@ export function forceCheckoutBranch(root: string, name: string) {
 /** Create a branch off `from` and check it out. */
 export function createBranch(root: string, name: string, from: string) {
   return enqueue(() => runGit(["checkout", "-b", name, from], { cwd: root }));
+}
+
+/** Create a branch at `startPoint` WITHOUT checking it out (sibling of
+ *  createBranch, which checks out). */
+export function createBranchAt(root: string, name: string, startPoint: string) {
+  return enqueue(() => runGit(["branch", name, startPoint], { cwd: root }));
 }
 
 /**
@@ -920,64 +927,327 @@ export function undoSoftReset(root: string, sha: string, tag: "undo" | "redo") {
   return enqueue(() => runGit(["reset", "--soft", sha], { cwd: root, env: undoEnv(tag) }));
 }
 
+/** The current `refs/stash` sha, or "" when the stash reflog is empty — the
+ *  before/after value the autostash dance compares to prove a push made a
+ *  stash. */
+async function refsStashTip(root: string): Promise<string> {
+  return (
+    await runGit(["rev-parse", "-q", "--verify", "refs/stash"], {
+      cwd: root,
+      acceptExitCodes: [0, 1],
+    })
+  ).stdout.trim();
+}
+
+/**
+ * Whether the tree is dirty in a way `stash push` will actually carry.
+ * --ignore-submodules=all mirrors lazygit's IsWorkingTreeDirtyExceptSubmodules:
+ * a submodule pointer looks dirty but `stash push` DECLINES it (exit 0, no
+ * stash), so counting it would make the caller pop a stash it never created.
+ * --untracked-files=no matches `stash push` without -u (untracked files survive
+ * a hard reset untouched, so they need no stashing).
+ */
+async function isDirtyIgnoringSubmodules(root: string): Promise<boolean> {
+  return (
+    (
+      await runGit(["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"], {
+        cwd: root,
+      })
+    ).stdout.trim() !== ""
+  );
+}
+
+/**
+ * Run `operation` with the dirty tree autostashed around it and restored
+ * afterwards (lazygit's hardResetWithAutoStash shape), shared by undoHardReset
+ * and moveCommitsToNewBranchStacked so every autostash-wrapped write behaves
+ * identically. The CALLER must already be inside one enqueue slot — nothing may
+ * interleave between the push and the pop, or the pop would strand.
+ *
+ * The pop fires ONLY when the push verifiably CREATED a stash (refs/stash
+ * compared before/after, never inferred): a declined push — a dirty submodule
+ * pointer, an intent-to-add entry, both exit 0 with no stash — would otherwise
+ * be followed by a pop that destroys the user's UNRELATED top stash.
+ *
+ * `onDeclined` returns the message thrown when git refuses to stash (it may
+ * first clean up caller state — e.g. delete a branch created before the wrap);
+ * `onPopConflict` returns the message thrown when the restore conflicts after
+ * the operation already LANDED (stash kept, UU markers left).
+ */
+async function withAutostash(
+  root: string,
+  label: string,
+  operation: () => Promise<unknown>,
+  hooks: {
+    onDeclined: (gitFirstLine: string) => string | Promise<string>;
+    onPopConflict: () => string;
+  },
+): Promise<void> {
+  let stashed = false;
+  if (await isDirtyIgnoringSubmodules(root)) {
+    const before = await refsStashTip(root);
+    try {
+      await runGit(["stash", "push", "-m", label], { cwd: root });
+    } catch (error) {
+      // e.g. an intent-to-add entry ("Entry not uptodate. Cannot merge."): git
+      // refuses to stash and the tree is untouched — refuse the whole operation
+      // with guidance instead of git's cryptic line.
+      const first =
+        error instanceof GitError ? (error.message.split("\n")[0] ?? "") : String(error);
+      throw new Error(await hooks.onDeclined(first));
+    }
+    stashed = (await refsStashTip(root)) !== before;
+  }
+  await operation();
+  if (stashed) {
+    try {
+      await runGit(["stash", "pop", "-q"], { cwd: root });
+    } catch {
+      throw new Error(hooks.onPopConflict());
+    }
+  }
+}
+
 /**
  * Undo/redo a rebase: hard reset, autostashing dirty TRACKED files around it
- * (lazygit's hardResetWithAutoStash; untracked files survive a hard reset
- * untouched, and `git stash push` without -u matches). One queue slot end to
- * end, so nothing interleaves between the stash and the reset that would
- * strand it. A conflicting pop throws with the stash entry KEPT — the caller
- * says so.
- *
- * Two safeguards the naive shape lacks (review-caught, both proven live):
- * --ignore-submodules=all mirrors lazygit's IsWorkingTreeDirtyExceptSubmodules
- * (a submodule pointer looks dirty but `stash push` DECLINES it with exit 0),
- * and the pop only runs if the push verifiably CREATED a stash — otherwise a
- * declined push followed by `stash pop` would pop the user's UNRELATED top
- * stash after the reset. refs/stash is compared before/after, never inferred.
+ * (lazygit's hardResetWithAutoStash — see withAutostash for the safeguards).
+ * One queue slot end to end, so nothing interleaves between the stash and the
+ * reset that would strand it. A conflicting pop throws with the stash KEPT.
  */
 export function undoHardReset(root: string, sha: string, tag: "undo" | "redo") {
-  const stashTip = async (root_: string) =>
-    (
-      await runGit(["rev-parse", "-q", "--verify", "refs/stash"], {
-        cwd: root_,
-        acceptExitCodes: [0, 1],
-      })
-    ).stdout.trim();
+  return enqueue(() =>
+    withAutostash(
+      root,
+      `stage ${tag} autostash`,
+      // undoEnv tags the reset in the reflog so the undo counter can skip it —
+      // this env must stay on the reset command exactly as before the factoring.
+      () => runGit(["reset", "--hard", sha], { cwd: root, env: undoEnv(tag) }),
+      {
+        onDeclined: (first) => `cannot autostash the dirty tree (${first}) — stash or commit first`,
+        // The reset LANDED; only the restore conflicted (the dirty edit
+        // overlapped what the undo rewrote). Git keeps the stash and leaves UU
+        // markers — say both, never a bare exit-code message.
+        onPopConflict: () =>
+          `${tag} done, but restoring your uncommitted changes conflicted — resolve the UU files (original kept in stash)`,
+      },
+    ),
+  );
+}
+
+// ── move commits to a new branch (the "committed to the wrong branch" rescue) ──
+
+/** Enough about a completed move for a notice: how many commits landed, and the
+ *  branch names on either end. */
+export interface MoveCommitsResult {
+  movedCount: number;
+  oldBranch: string;
+  newBranch: string;
+}
+
+/** The checked-out branch's short name; throws on a detached HEAD (no branch to
+ *  rescue commits off of). */
+async function currentBranchName(root: string): Promise<string> {
+  const result = await runGit(["symbolic-ref", "-q", "--short", "HEAD"], {
+    cwd: root,
+    acceptExitCodes: [0, 1], // 1 = detached HEAD (no branch symref)
+  });
+  const name = result.stdout.trim();
+  if (result.exitCode !== 0 || name === "") {
+    throw new Error("HEAD is detached — check out a branch first");
+  }
+  return name;
+}
+
+/** The current branch's upstream as a fully-qualified ref plus its sha; throws
+ *  cleanly when no upstream is configured. */
+async function resolveUpstream(root: string): Promise<{ ref: string; sha: string }> {
+  const symbolic = await runGit(["rev-parse", "--symbolic-full-name", "@{u}"], {
+    cwd: root,
+    acceptExitCodes: [0, 128], // 128 = no upstream configured for this branch
+  });
+  const ref = symbolic.stdout.trim();
+  if (symbolic.exitCode !== 0 || ref === "") {
+    throw new Error("no upstream — this branch has nothing pushed to move against");
+  }
+  const sha = (await runGitText(["rev-parse", ref], { cwd: root })).trim();
+  return { ref, sha };
+}
+
+function pluralCommits(count: number): string {
+  return `${count} commit${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * Stacked "move to new branch" (lazygit's N, keep-on-base variant): the
+ * unpushed commits (`@{u}..HEAD`) become a new branch while the current branch
+ * rewinds to its upstream. One enqueue slot end to end — nothing may interleave
+ * between the autostash push and pop.
+ */
+export function moveCommitsToNewBranchStacked(
+  root: string,
+  newName: string,
+): Promise<MoveCommitsResult> {
   return enqueue(async () => {
-    const dirty =
-      (
-        await runGit(["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"], {
-          cwd: root,
-        })
-      ).stdout.trim() !== "";
+    const oldBranch = await currentBranchName(root);
+    const upstream = await resolveUpstream(root);
+    const movedCount = Number(
+      (await runGitText(["rev-list", "--count", `${upstream.sha}..HEAD`], { cwd: root })).trim(),
+    );
+    // Create the new branch at HEAD BEFORE anything destructive: the unpushed
+    // commits are reachable by name before the hard reset discards them from the
+    // old branch, so a crash between the two can never lose work.
+    await runGit(["branch", newName, "HEAD"], { cwd: root });
+    await withAutostash(
+      root,
+      "stage move autostash",
+      async () => {
+        await runGit(["reset", "--hard", upstream.sha], { cwd: root });
+        await runGit(["checkout", newName], { cwd: root });
+      },
+      {
+        onDeclined: async (first) => {
+          // The autostash was refused, so nothing destructive ran — undo the
+          // branch we created up front so no half-state remains.
+          await runGit(["branch", "-D", newName], { cwd: root });
+          return `cannot autostash the dirty tree (${first}) — stash or commit first`;
+        },
+        onPopConflict: () =>
+          `moved ${pluralCommits(movedCount)} to ${newName}, but restoring your uncommitted changes conflicted — resolve the UU files (original kept in stash)`,
+      },
+    );
+    return { movedCount, oldBranch, newBranch: newName };
+  });
+}
+
+/**
+ * Off-base "move to new branch" (lazygit's N, rebase-onto-base variant): replay
+ * the unpushed commits onto `baseRef` as a new branch, then reset the old branch
+ * to its upstream. One enqueue slot end to end.
+ *
+ * SAFETY ORDERING (deliberately unlike lazygit): the old branch is reset ONLY
+ * after the replay fully succeeds. A conflicting cherry-pick therefore rolls
+ * back to the exact starting state instead of leaving the old branch already
+ * rewound with a half-replayed sibling.
+ */
+export function moveCommitsToNewBranchOffBase(
+  root: string,
+  newName: string,
+  baseRef: string,
+): Promise<MoveCommitsResult> {
+  return enqueue(async () => {
+    const oldBranch = await currentBranchName(root);
+    const headSha = (await runGitText(["rev-parse", "HEAD"], { cwd: root })).trim();
+    const upstream = await resolveUpstream(root);
+    const range = `${upstream.sha}..${headSha}`;
+    const movedCount = Number(
+      (await runGitText(["rev-list", "--count", range], { cwd: root })).trim(),
+    );
+    if (movedCount === 0) {
+      throw new Error("no unpushed commits to move");
+    }
+    // cherry-pick cannot replay a merge commit without being told which parent
+    // to follow, and there is no sane default here — refuse and point at the
+    // stacked variant, which moves merges intact.
+    const mergeCount = Number(
+      (await runGitText(["rev-list", "--merges", "--count", range], { cwd: root })).trim(),
+    );
+    if (mergeCount > 0) {
+      throw new Error(
+        "unpushed range contains a merge commit — cherry-pick can't replay it; use the stacked variant",
+      );
+    }
+    // A taken name must fail BEFORE the autostash: `checkout -b` rejecting
+    // after the stash push would strand the user's changes in a stash nothing
+    // ever pops.
+    const nameTaken = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${newName}`], {
+      cwd: root,
+      acceptExitCodes: [0, 1],
+    });
+    if (nameTaken.exitCode === 0) {
+      throw new Error(`branch ${newName} already exists`);
+    }
+
+    // Autostash a dirty tree — same proven shape as withAutostash, but managed
+    // inline: the conflict path below must roll back AND pop the stash as one
+    // restore, which the shared wrapper (pop only after the operation succeeds)
+    // cannot express.
     let stashed = false;
-    if (dirty) {
-      const before = await stashTip(root);
+    if (await isDirtyIgnoringSubmodules(root)) {
+      const before = await refsStashTip(root);
       try {
-        await runGit(["stash", "push", "-m", `stage ${tag} autostash`], { cwd: root });
+        await runGit(["stash", "push", "-m", "stage move autostash"], { cwd: root });
       } catch (error) {
-        // e.g. an intent-to-add entry ("Entry not uptodate. Cannot merge."):
-        // git refuses to stash, HEAD is untouched — refuse the whole undo
-        // with guidance instead of git's cryptic line.
         const first = error instanceof GitError ? error.message.split("\n")[0] : String(error);
         throw new Error(`cannot autostash the dirty tree (${first}) — stash or commit first`);
       }
-      stashed = (await stashTip(root)) !== before;
+      stashed = (await refsStashTip(root)) !== before;
     }
-    await runGit(["reset", "--hard", sha], { cwd: root, env: undoEnv(tag) });
+
+    // --no-track: when baseRef is a remote branch (origin/main), the default
+    // autoSetupMerge would silently make origin/main this rescue branch's push
+    // target — it must inherit no upstream from the base it forks off.
+    await runGit(["checkout", "--no-track", "-b", newName, baseRef], { cwd: root });
+
+    let replayed = false;
+    try {
+      await runGit(["cherry-pick", range], { cwd: root });
+      replayed = true;
+    } catch {
+      // The replay conflicted; fall through to the rollback below.
+    }
+
+    if (!replayed) {
+      // FULL ROLLBACK to the exact starting state. Detect an in-progress
+      // cherry-pick from its marker file, never stderr (a mid-range conflict
+      // leaves CHERRY_PICK_HEAD; an empty/redundant pick may not).
+      const gitDir = (await runGitText(["rev-parse", "--absolute-git-dir"], { cwd: root })).trim();
+      let restored = true;
+      let detail = "";
+      try {
+        if (readRepoActivity(gitDir) === "cherry-picking") {
+          await runGit(["cherry-pick", "--abort"], { cwd: root });
+        }
+        await runGit(["checkout", oldBranch], { cwd: root });
+        await runGit(["branch", "-D", newName], { cwd: root });
+      } catch (error) {
+        restored = false;
+        detail = error instanceof GitError ? (error.message.split("\n")[0] ?? "") : String(error);
+      }
+      // The tree is back on the old branch's original commit, so the stash pops
+      // cleanly onto the exact state it was taken from.
+      if (restored && stashed) {
+        try {
+          await runGit(["stash", "pop", "-q"], { cwd: root });
+        } catch {
+          restored = false;
+          detail = "the stash would not reapply";
+        }
+      }
+      if (!restored) {
+        throw new Error(
+          `replaying onto ${baseRef} conflicted, and the rollback left state behind (${detail})` +
+            `${stashed ? " — your uncommitted changes may remain in a stash" : ""}; inspect the repo`,
+        );
+      }
+      throw new Error(
+        `replaying onto ${baseRef} conflicted — everything restored; use the stacked variant instead`,
+      );
+    }
+
+    // Replay succeeded: only NOW is the old branch safe to rewind (it was never
+    // touched while the cherry-pick could still fail). -f moves its ref without
+    // checking it out — HEAD stays on the new branch.
+    await runGit(["branch", "-f", oldBranch, upstream.sha], { cwd: root });
     if (stashed) {
       try {
-        return await runGit(["stash", "pop", "-q"], { cwd: root });
+        await runGit(["stash", "pop", "-q"], { cwd: root });
       } catch {
-        // The reset LANDED; only the restore conflicted (the dirty edit
-        // overlapped what the undo rewrote). Git keeps the stash entry and
-        // leaves UU markers — say both, never a bare exit-code message.
         throw new Error(
-          `${tag} done, but restoring your uncommitted changes conflicted — resolve the UU files (original kept in stash)`,
+          `moved ${pluralCommits(movedCount)} onto ${baseRef}, but restoring your uncommitted changes conflicted — resolve the UU files (original kept in stash)`,
         );
       }
     }
-    return undefined;
+    return { movedCount, oldBranch, newBranch: newName };
   });
 }
 
