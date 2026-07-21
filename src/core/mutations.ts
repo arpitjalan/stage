@@ -1186,7 +1186,29 @@ export function moveCommitsToNewBranchOffBase(
     // --no-track: when baseRef is a remote branch (origin/main), the default
     // autoSetupMerge would silently make origin/main this rescue branch's push
     // target — it must inherit no upstream from the base it forks off.
-    await runGit(["checkout", "--no-track", "-b", newName, baseRef], { cwd: root });
+    //
+    // The name-collision check above is not the only way this checkout fails:
+    // an untracked worktree file colliding with one tracked in baseRef aborts
+    // it too, AFTER the autostash. `checkout -b` that fails a precondition
+    // never switches branches, so we are still on the old branch on its
+    // original commit — pop the stash back before surfacing the failure, or
+    // the user's uncommitted work is stranded in a stash nothing ever pops.
+    try {
+      await runGit(["checkout", "--no-track", "-b", newName, baseRef], { cwd: root });
+    } catch (error) {
+      const first =
+        error instanceof GitError ? (error.message.split("\n")[0] ?? "") : String(error);
+      if (stashed) {
+        try {
+          await runGit(["stash", "pop", "-q"], { cwd: root });
+        } catch {
+          throw new Error(
+            `cannot create ${newName} (${first}), and restoring your uncommitted changes failed — they remain in a stash; inspect the repo`,
+          );
+        }
+      }
+      throw new Error(`cannot create ${newName} (${first})`);
+    }
 
     let replayed = false;
     try {

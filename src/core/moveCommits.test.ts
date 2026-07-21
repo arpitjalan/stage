@@ -252,6 +252,37 @@ test("off-base, taken branch name: refusal BEFORE the autostash — dirty tree u
   expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toContain("dirty edit");
 });
 
+test("off-base, checkout fails AFTER the autostash (untracked collision): the stash is popped back, not stranded", async () => {
+  const { root, headSha } = offBaseFixture();
+  // main gains a tracked file AFTER feature forked, so checking out a main-based
+  // branch must materialise it in the worktree.
+  git("checkout -q main", root);
+  fs.writeFileSync(path.join(root, "newdoc.md"), "from main\n");
+  git("add -A", root);
+  git("commit -qm add-newdoc", root);
+  git("checkout -q feature", root);
+  // An UNTRACKED file colliding with main's newdoc.md — `checkout -b` refuses,
+  // but only AFTER the name check passes and the autostash has already run.
+  fs.writeFileSync(path.join(root, "newdoc.md"), "local untracked\n");
+  // A dirty tracked edit forces the autostash; it must survive the failure.
+  fs.appendFileSync(path.join(root, "f.txt"), "dirty edit\n");
+
+  let failure: unknown = null;
+  try {
+    await moveCommitsToNewBranchOffBase(root, "rescued", "main");
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(String(failure)).toContain("cannot create rescued");
+  expect(git("branch --show-current", root).trim()).toBe("feature"); // never switched
+  expect(git("rev-parse feature", root).trim()).toBe(headSha);
+  expect(git("branch --list rescued", root).trim()).toBe(""); // no branch made
+  expect(git("stash list", root).trim()).toBe(""); // popped back, NOT stranded
+  expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toContain("dirty edit"); // restored
+  expect(fs.readFileSync(path.join(root, "newdoc.md"), "utf8")).toBe("local untracked\n");
+});
+
 // ── findBaseBranch ─────────────────────────────────────────────────────────────
 
 test("findBaseBranch: a local main is the base", async () => {

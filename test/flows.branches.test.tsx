@@ -1437,4 +1437,98 @@ describe("move commits to new branch (N on branches)", () => {
     expect(repo.git("rev-parse HEAD").trim()).toBe(headBefore);
     expect(repo.git("branch --show-current").trim()).toBe("feature");
   });
+
+  test("N acts on the checked-out branch, not the highlighted row", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // main @ initial commit (real-time date → oldest here)
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    // Explicit committer dates pin the -committerdate panel order so ONE `j`
+    // lands on a known non-head row instead of racing second-granularity ties.
+    const commitAt = (file: string, content: string, message: string, date: string) => {
+      fs.writeFileSync(path.join(repo.root, file), content);
+      execSync(`git add -A && git commit -qm ${JSON.stringify(message)}`, {
+        cwd: repo.root,
+        env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+      });
+    };
+    // A branch with NO upstream, dated below feature so it sits at index 1.
+    repo.git("checkout -qb sidework");
+    commitAt("s.txt", "s\n", "side work", "2028-01-01T00:00:00");
+    // The checked-out branch: an upstream and two unpushed commits, dated
+    // newest so it tops the recency sort (index 0, the initial selection).
+    repo.git("checkout -q main");
+    repo.git("checkout -qb feature");
+    repo.git("push -q -u origin feature");
+    commitAt("f1.txt", "f\n", "feature one", "2030-01-01T00:00:00");
+    commitAt("f2.txt", "g\n", "feature two", "2030-01-02T00:00:00"); // feature ↑2
+    harness = await launchApp(repo);
+    await harness.waitForText("↑2");
+
+    await harness.press("3");
+    // Highlight OFF the checked-out branch onto sidework (a non-head row with
+    // no upstream). N must still resolve HEAD (feature), never this selection.
+    await harness.press("j");
+    await harness.press("N", { shift: true });
+    // Proof HEAD was used: the menu opens against feature (↑2, base main
+    // distinct from it) and names feature in the stacked label. A regression
+    // reading the selected row would hit sidework's missing upstream and
+    // refuse with "no upstream" — no menu at all.
+    await harness.waitForText("Move commits to new branch");
+    await harness.waitForText("new branch stacked on feature");
+    expect(harness.screen()).not.toContain("no upstream");
+
+    await harness.press("ESCAPE");
+    await harness.waitForGone("Move commits to new branch");
+    expect(repo.git("branch --show-current").trim()).toBe("feature");
+  });
+
+  test("behind upstream is gated: pull first, no modal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    seedCommit(repo, "one.txt", "1\n", "pushed work");
+    repo.git("push -q -u origin main");
+    repo.git("reset -q --hard HEAD~1"); // main is now ↓1, ahead 0
+    harness = await launchApp(repo);
+    await harness.waitForText("↓1");
+
+    await harness.press("3");
+    await harness.press("N", { shift: true });
+    await harness.waitForText("behind upstream — pull first");
+    expect(harness.screen()).not.toContain("Move commits to new branch");
+    expect(harness.screen()).not.toContain("resets to");
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+  });
+
+  test("in sync with upstream is gated: nothing unpushed, no modal", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main"); // upstream at tip — ahead 0, behind 0
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("N", { shift: true });
+    await harness.waitForText("no unpushed commits to move");
+    expect(harness.screen()).not.toContain("Move commits to new branch");
+    expect(harness.screen()).not.toContain("resets to");
+  });
+
+  test("detached HEAD is gated: terse notice, not the mutation's raw error", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    repo.git("checkout -q --detach");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("N", { shift: true });
+    await harness.waitForText("not on a branch — nothing to move");
+    expect(harness.screen()).not.toContain("Move commits to new branch");
+    expect(harness.screen()).not.toContain("resets to");
+  });
 });
