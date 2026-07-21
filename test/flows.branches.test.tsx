@@ -1314,3 +1314,127 @@ describe("merge options menu (m on branches)", () => {
     expect(repo.git("log --merges --format=%s").trim()).not.toBe("");
   });
 });
+
+describe("move commits to new branch (N on branches)", () => {
+  test("on main (the base) skips the menu and stacks straight from the prompt", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // main @ initial commit
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main"); // upstream set, in sync
+    seedCommit(repo, "one.txt", "1\n", "unpushed one");
+    seedCommit(repo, "two.txt", "2\n", "unpushed two"); // main is now ↑2
+    const upstreamSha = repo.git("rev-parse origin/main").trim();
+    harness = await launchApp(repo);
+    // Sync on the track glyph the gate reads, not a subject (the fast-forward
+    // precedent — the panel data races the main-pane log).
+    await harness.waitForText("↑2");
+
+    await harness.press("3");
+    await harness.press("N", { shift: true });
+    // On the base itself an off-base replay is meaningless, so no menu opens —
+    // the stacked name prompt appears directly.
+    await harness.waitForText("move 2 commits to a new branch");
+    expect(harness.screen()).not.toContain("Move commits to new branch"); // no menu
+    await harness.type("rescue");
+    await harness.press("RETURN");
+    await harness.waitForText("moved 2 commits to rescue");
+
+    expect(repo.git("branch --show-current").trim()).toBe("rescue");
+    // main rewound to its upstream; the unpushed commits live on the new branch.
+    expect(repo.git("rev-parse main").trim()).toBe(upstreamSha);
+    expect(repo.git("log rescue --format=%s").trim().split("\n")).toEqual([
+      "unpushed two",
+      "unpushed one",
+      "initial commit",
+    ]);
+  });
+
+  test("on a feature branch the menu offers both variants; off-base replays onto main", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // main @ initial commit
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    repo.git("checkout -qb feature");
+    repo.git("push -q -u origin feature"); // origin/feature @ initial commit
+    repo.git("checkout -q main");
+    seedCommit(repo, "adv.txt", "a\n", "main advance"); // main moves past feature's base
+    repo.git("checkout -q feature");
+    seedCommit(repo, "f1.txt", "f\n", "feature one");
+    seedCommit(repo, "f2.txt", "g\n", "feature two"); // feature is ↑2 vs origin/feature
+    const featureUpstream = repo.git("rev-parse origin/feature").trim();
+    harness = await launchApp(repo);
+    await harness.waitForText("↑2");
+
+    await harness.press("3");
+    await harness.press("N", { shift: true });
+    // A base distinct from the current branch → the two-item menu, off-base first.
+    await harness.waitForText("Move commits to new branch");
+    await harness.waitForText("new branch from main");
+    await harness.waitForText("new branch stacked on feature");
+    await harness.press("RETURN"); // top item (off-base) is preselected
+    await harness.waitForText("replay 2 commits onto main");
+    await harness.type("moved-off");
+    await harness.press("RETURN");
+    await harness.waitForText("moved 2 commits to moved-off");
+
+    expect(repo.git("branch --show-current").trim()).toBe("moved-off");
+    // The new branch = main's tip with feature's commits replayed on top.
+    expect(repo.git("log moved-off --format=%s").trim().split("\n")).toEqual([
+      "feature two",
+      "feature one",
+      "main advance",
+      "initial commit",
+    ]);
+    // feature reset to its upstream — its unpushed commits are gone from it.
+    expect(repo.git("rev-parse feature").trim()).toBe(featureUpstream);
+    expect(repo.git("log feature --format=%s").trim()).toBe("initial commit");
+  });
+
+  test("no upstream is gated before any modal opens", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "one.txt", "1\n", "some work"); // commits, but nothing pushed
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("N", { shift: true });
+    await harness.waitForText("no upstream — nothing is unpushed");
+    expect(harness.screen()).not.toContain("Move commits to new branch"); // no menu
+    expect(harness.screen()).not.toContain("to a new branch"); // no name prompt either
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+  });
+
+  test("esc at the menu and esc at the prompt mutate nothing", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    repo.git("checkout -qb feature");
+    repo.git("push -q -u origin feature");
+    seedCommit(repo, "f1.txt", "f\n", "feature one");
+    seedCommit(repo, "f2.txt", "g\n", "feature two"); // ↑2
+    const headBefore = repo.git("rev-parse HEAD").trim();
+    harness = await launchApp(repo);
+    await harness.waitForText("↑2");
+
+    await harness.press("3");
+    // esc at the menu.
+    await harness.press("N", { shift: true });
+    await harness.waitForText("Move commits to new branch");
+    await harness.press("ESCAPE");
+    await harness.waitForGone("Move commits to new branch");
+    expect(repo.git("rev-parse HEAD").trim()).toBe(headBefore);
+    expect(repo.git("branch --show-current").trim()).toBe("feature");
+
+    // esc at the name prompt (after picking off-base).
+    await harness.press("N", { shift: true });
+    await harness.waitForText("Move commits to new branch");
+    await harness.press("RETURN");
+    await harness.waitForText("replay 2 commits onto main");
+    await harness.press("ESCAPE");
+    await harness.waitForGone("replay 2 commits onto main");
+    expect(repo.git("rev-parse HEAD").trim()).toBe(headBefore);
+    expect(repo.git("branch --show-current").trim()).toBe("feature");
+  });
+});

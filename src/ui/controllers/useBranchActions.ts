@@ -9,6 +9,7 @@ import {
   resolveOriginService,
 } from "../../core/hostingService";
 import { previousBranchName } from "../../core/worktrees";
+import { type BaseBranch, findBaseBranch } from "../../core/branches";
 import {
   checkoutBranch,
   checkoutPreviousBranch,
@@ -20,6 +21,8 @@ import {
   isPushRejection,
   mergeBranch,
   type MergeVariant,
+  moveCommitsToNewBranchOffBase,
+  moveCommitsToNewBranchStacked,
   pull,
   push,
   rebaseBranch,
@@ -614,6 +617,104 @@ export function useBranchActions(
     });
   };
 
+  // lazygit's N (moveCommitsToNewBranch): rescue commits made on the wrong
+  // branch. Always the CHECKED-OUT branch (like pull/push), never the selected
+  // row. The name prompt IS the deliberate step — no extra confirm after it.
+  const plural = (count: number) => `${count} commit${count === 1 ? "" : "s"}`;
+
+  const openMoveNamePrompt = (
+    variant: "stacked" | "off-base",
+    current: Branch,
+    ahead: number,
+    base?: BaseBranch,
+  ) => {
+    const title =
+      variant === "stacked"
+        ? `move ${plural(ahead)} to a new branch — ${current.name} resets to ${current.upstream}`
+        : `replay ${plural(ahead)} onto ${base!.shortName} as a new branch — ${current.name} resets to ${current.upstream}`;
+    ctx.openModal({
+      kind: "input",
+      title,
+      placeholder: "branch name",
+      initial: "",
+      onSubmit: (value) => {
+        ctx.closeModal();
+        const name = value.trim();
+        if (name === "") {
+          return;
+        }
+        // done is resolved from the mutation's result (real moved count / new
+        // name), the branches.previous pattern for a post-action message.
+        let done = `moved commits to ${name}`;
+        void ctx.runAction(
+          "moving commits",
+          done,
+          async () => {
+            const result =
+              variant === "stacked"
+                ? await moveCommitsToNewBranchStacked(ctx.repo.root, name)
+                : await moveCommitsToNewBranchOffBase(ctx.repo.root, name, base!.ref);
+            done = `moved ${plural(result.movedCount)} to ${result.newBranch}`;
+          },
+          undefined,
+          () => done,
+        );
+      },
+    });
+  };
+
+  // Gates read plumbing data (Branch.track from for-each-ref) only — no modal
+  // ever opens for a doomed action. The mutations re-check, but gating first
+  // keeps a terse notice instead of a name prompt the run would reject.
+  const openMoveToNewBranch = () => {
+    const current = deps.branches?.().find((branch) => branch.isHead);
+    if (!current || current.detached || current.unborn) {
+      ctx.showNotice("not on a branch — nothing to move");
+      return;
+    }
+    const track = current.track;
+    if (!current.upstream || track?.gone) {
+      ctx.showNotice("no upstream — nothing is unpushed");
+      return;
+    }
+    if ((track?.behind ?? 0) > 0) {
+      ctx.showNotice("behind upstream — pull first");
+      return;
+    }
+    const ahead = track?.ahead ?? 0;
+    if (ahead === 0) {
+      ctx.showNotice("no unpushed commits to move");
+      return;
+    }
+    void (async () => {
+      const base = await findBaseBranch(ctx.repo.root);
+      // On the base itself (main/master) an "off base" replay is meaningless —
+      // skip the menu and go straight to the stacked prompt.
+      if (!base || base.shortName === current.name) {
+        openMoveNamePrompt("stacked", current, ahead);
+        return;
+      }
+      ctx.openModal({
+        kind: "menu",
+        title: "Move commits to new branch",
+        selectedIndex: 0,
+        // lazygit lists the off-base variant first — keep that order.
+        items: [
+          { label: `new branch from ${base.shortName}` },
+          { label: `new branch stacked on ${current.name}` },
+        ],
+        onPick: (index) => {
+          ctx.closeModal();
+          if (index === 0) {
+            openMoveNamePrompt("off-base", current, ahead, base);
+          } else {
+            openMoveNamePrompt("stacked", current, ahead);
+          }
+        },
+      });
+    })();
+  };
+
   const handlers: BindingHandlers = {
     "branches.checkout": () => {
       const branch = deps.selectedBranch();
@@ -674,6 +775,7 @@ export function useBranchActions(
           ),
       ),
     "branches.push": () => pushCurrent(),
+    "branches.moveToNewBranch": () => guardOperation(() => openMoveToNewBranch()),
     "branches.openPr": () => {
       const branch = deps.selectedBranch();
       if (branch) {

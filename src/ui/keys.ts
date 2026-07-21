@@ -673,6 +673,14 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.rebase", keys: [ch("r")], label: "rebase onto" },
       { id: "branches.pull", keys: [ch("p")], label: "pull/push", display: "p/P" },
       { id: "branches.push", keys: [sh("p")], label: "push", footer: false, help: false },
+      // lazygit's N: rescue unpushed commits onto a new branch (the current
+      // branch rewinds to its upstream). Operates on the CHECKED-OUT branch.
+      {
+        id: "branches.moveToNewBranch",
+        keys: [sh("n")],
+        label: "move to new branch",
+        footer: false,
+      },
       // lazygit's branches f: fast-forward the SELECTED branch without
       // checking it out. Fetch-all moved to the files panel's f (also lazygit).
       { id: "branches.fastForward", keys: [ch("f")], label: "fast-forward" },
