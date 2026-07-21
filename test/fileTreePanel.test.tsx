@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
-import { configPath } from "../src/core/config";
+import { configPath, flushConfigWrites } from "../src/core/config";
 import {
   claimTempConfigHome,
   createFixtureRepo,
@@ -29,8 +29,13 @@ afterEach(async () => {
   restoreConfigHome();
 });
 
-const savedConfig = () =>
-  fs.existsSync(configPath()) ? JSON.parse(fs.readFileSync(configPath(), "utf8")) : {};
+// Drain the fire-and-forget save chain first: the UI paints its notice from
+// React state before the write lands, so a bare read races it under load
+// (see the settings.test.tsx copy of this helper).
+const savedConfig = async () => {
+  await flushConfigWrites();
+  return fs.existsSync(configPath()) ? JSON.parse(fs.readFileSync(configPath(), "utf8")) : {};
+};
 
 /** src/app.ts modified; src/ui/panel.ts + docs/notes.md untracked. */
 function seedNestedRepo() {
@@ -57,7 +62,7 @@ test("backtick toggles tree view, persists, and the selection keeps its file", a
   expect(tree).toContain("▾  ui/");
   expect(tree).toContain("  .M app.ts");
   expect(tree).not.toContain(".M src/app.ts");
-  expect(savedConfig().fileTree).toBe(true);
+  expect((await savedConfig()).fileTree).toBe(true);
 
   // Selection identity survived the toggle: still on src/app.ts, and enter
   // still opens the staging editor for it (the row carries the entry).
@@ -69,7 +74,7 @@ test("backtick toggles tree view, persists, and the selection keeps its file", a
   // Toggle back: flat full paths return and the preference persists off.
   await harness.press("`");
   await harness.waitForText(".M src/app.ts");
-  expect(savedConfig().fileTree).toBe(false);
+  expect((await savedConfig()).fileTree).toBe(false);
 });
 
 test("enter collapses/expands a dir; space stages exactly its descendants", async () => {

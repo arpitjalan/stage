@@ -49,7 +49,10 @@ test("t on a commit pins the explorer to that rev; esc peels back to the worktre
   // The tree AT the first commit: sub/ exists (b.txt not yet deleted),
   // new.txt (untracked, worktree-only) does not.
   expect(lens).toContain(`Explorer @ ${firstShort}`);
-  expect(lens).not.toContain("new.txt");
+  // The pane rebuilds BEHIND the tree, so a frame with the lens listing can
+  // still hold the worktree file's diff — wait it out rather than asserting
+  // on this frame (the esc peel below waits on the same lag).
+  await harness.waitForGone("new.txt");
 
   // a.txt at that rev, DEFAULT (hints) view: the root commit added it, so
   // the whole file shows with added-line gutter bars, no hunk chrome.

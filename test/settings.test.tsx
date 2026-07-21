@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { act } from "react";
-import { configPath } from "../src/core/config";
+import { configPath, flushConfigWrites } from "../src/core/config";
 import { VERSION } from "../src/version";
 import {
   claimTempConfigHome,
@@ -104,8 +104,16 @@ async function openAboutTab(h: AppHarness): Promise<void> {
   await h.waitForText("[ about ]");
 }
 
-const savedConfig = () =>
-  fs.existsSync(configPath()) ? JSON.parse(fs.readFileSync(configPath(), "utf8")) : {};
+// saveConfig() is fire-and-forget behind a module-global chain, so a settings
+// keypress paints its notice from React state BEFORE the write lands. Reading
+// the file straight after a waitForText therefore races the write — and
+// waitForText grants no time of its own when the text is already in the frame.
+// Draining the queue first makes the read deterministic instead of load-
+// dependent (this raced 3× under parallel shards, 2026-07-18/19).
+const savedConfig = async () => {
+  await flushConfigWrites();
+  return fs.existsSync(configPath()) ? JSON.parse(fs.readFileSync(configPath(), "utf8")) : {};
+};
 
 test("comma opens the theme tab; tab reaches options; cycling diff layout persists", async () => {
   const repo = createFixtureRepo();
@@ -129,7 +137,7 @@ test("comma opens the theme tab; tab reaches options; cycling diff layout persis
   await harness.waitForText("split");
 
   // Persisted immediately, without clobbering unknown config content.
-  expect(savedConfig().diffLayout).toBe("split");
+  expect((await savedConfig()).diffLayout).toBe("split");
 
   await harness.press("TAB"); // options → keys
   const keys = await harness.waitForText("[ keys ]");
@@ -152,20 +160,20 @@ test("theme tab: j previews without persisting, enter commits, esc reverts", asy
   // is persisted, and the checkmark stays on the still-committed theme.
   await harness.press("j");
   await harness.waitForText("▌   github-dark-dimmed");
-  expect(savedConfig().theme).toBeUndefined();
+  expect((await savedConfig()).theme).toBeUndefined();
   expect(harness.screen()).toContain("✓ github-dark-default");
 
   // Esc closes and drops the preview — still nothing persisted.
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
-  expect(savedConfig().theme).toBeUndefined();
+  expect((await savedConfig()).theme).toBeUndefined();
 
   // Reopen: the cursor is back on the saved theme. Commit the NEXT one.
   await harness.press(",");
   await harness.waitForText("✓ github-dark-default");
   await harness.press("j");
   await harness.press("RETURN");
-  const committed = (savedConfig() as { theme?: string }).theme;
+  const committed = ((await savedConfig()) as { theme?: string }).theme;
   // Commit must actually ADVANCE — persisting the launch default back would
   // mean the preview cursor stopped moving while this test stayed green.
   expect(committed).toBeDefined();
@@ -197,7 +205,7 @@ test("theme tab filter narrows the list; enter keeps it, enter again commits", a
   await harness.press("RETURN"); // keep the filter, back to list nav
   await harness.press("RETURN"); // commit the single match
   await harness.waitForText("✓ catppuccin-latte");
-  expect(savedConfig().theme).toBe("catppuccin-latte");
+  expect((await savedConfig()).theme).toBe("catppuccin-latte");
 
   // Esc clears the kept filter first; only the next esc closes.
   await harness.press("ESCAPE");
@@ -306,7 +314,7 @@ test("sidebar width cycles live and persists as a fraction", async () => {
   await harness.press("j"); // diff layout → wrap → sidebar width
   await harness.press("l"); // 30% → 35%
   await harness.waitForText("35%");
-  expect(savedConfig().sidebarWidth).toBe(0.35);
+  expect((await savedConfig()).sidebarWidth).toBe(0.35);
 
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
@@ -347,7 +355,7 @@ test("diff context applies live: 0 lines hides the context rows", async () => {
   // The content effect refetches with -U0: changed line stays, context goes.
   await harness.waitForGone("bravo");
   expect(harness.screen()).toContain("delta");
-  expect(savedConfig().diffContext).toBe(0);
+  expect((await savedConfig()).diffContext).toBe(0);
 });
 
 test("confirm-on-quit gates q behind a confirm modal", async () => {
@@ -367,7 +375,7 @@ test("confirm-on-quit gates q behind a confirm modal", async () => {
   await harness.waitForText("on");
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
-  expect(savedConfig().confirmOnQuit).toBe(true);
+  expect((await savedConfig()).confirmOnQuit).toBe(true);
 
   await harness.press("q");
   await harness.waitForText("Quit stage?");
@@ -405,7 +413,7 @@ test("scroll speed changes how far j scrolls the diff pane", async () => {
   await harness.waitForText("8 rows");
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
-  expect(savedConfig().scrollSpeed).toBe(8);
+  expect((await savedConfig()).scrollSpeed).toBe(8);
 
   // "l", not enter: in the files panel enter is files.editHunks (a no-op on
   // an untracked file), while l is list.open's unshadowed alias.
@@ -431,7 +439,7 @@ test("transparency toggles and persists", async () => {
   }
   await harness.press("l"); // off → on
   await harness.waitForText("on");
-  expect(savedConfig().transparentBackground).toBe(true);
+  expect((await savedConfig()).transparentBackground).toBe(true);
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
   // The app still renders (chrome now paints nothing behind panels); content
@@ -451,7 +459,7 @@ test("command log: the settings row persists, the @ menu toggle does not", async
   await harness.waitForText("show command log");
   await harness.press("RETURN");
   await harness.waitForText("commands stage runs appear here");
-  expect(savedConfig().commandLog).toBeUndefined();
+  expect((await savedConfig()).commandLog).toBeUndefined();
 
   // The settings row is the persistent path: toggling it saves the default.
   await harness.press(",");
@@ -463,7 +471,7 @@ test("command log: the settings row persists, the @ menu toggle does not", async
   }
   await harness.press("l"); // the session toggle above turned it on → off
   await harness.waitForText("off");
-  expect(savedConfig().commandLog).toBe(false);
+  expect((await savedConfig()).commandLog).toBe(false);
 
   // The row drives the LIVE strip too: hidden as soon as the modal closes.
   await harness.press("ESCAPE");
@@ -488,7 +496,7 @@ test("commit graph: the settings row toggles the lanes live and persists", async
   }
   await harness.press("l"); // on → off, applies live and persists
   await harness.waitForText("Commit graph");
-  expect(savedConfig().commitGraph).toBe(false);
+  expect((await savedConfig()).commitGraph).toBe(false);
 
   await harness.press("ESCAPE");
   await harness.waitForGone("○");
@@ -509,14 +517,14 @@ test("pull mode cycles and persists", async () => {
   }
   await harness.press("l"); // auto → merge
   await harness.waitForText("merge");
-  expect(savedConfig().pullMode).toBe("merge");
+  expect((await savedConfig()).pullMode).toBe("merge");
 
   await harness.press("l"); // merge → rebase
   await harness.waitForText("rebase");
-  expect(savedConfig().pullMode).toBe("rebase");
+  expect((await savedConfig()).pullMode).toBe("rebase");
 
   await harness.press("h"); // back: rebase → merge
-  expect(savedConfig().pullMode).toBe("merge");
+  expect((await savedConfig()).pullMode).toBe("merge");
 });
 
 // ── theme "auto" (follows the terminal's light/dark mode) ────────────────────
@@ -606,7 +614,7 @@ test("a mode flip WHILE previewing the auto row repaints the preview live", asyn
   // keeps the painted preview truthful.
   await announceThemeMode(harness, "light");
   expect(averageBgBrightness(harness)).toBeGreaterThan(0.6);
-  expect(savedConfig().theme).toBeUndefined(); // still just a preview
+  expect((await savedConfig()).theme).toBeUndefined(); // still just a preview
 
   await harness.press("ESCAPE"); // clear the kept filter
   await harness.waitForGone("/auto");
@@ -632,13 +640,13 @@ test("L/D set the auto targets from any theme row: persist, mark, and notice", a
   // the committed selection is concrete).
   const noticed = await harness.waitForText("themeLight = catppuccin-latte", 150);
   expect(noticed).toContain("(used when theme is auto)");
-  expect(savedConfig().themeLight).toBe("catppuccin-latte");
+  expect((await savedConfig()).themeLight).toBe("catppuccin-latte");
   expect(harness.screen()).toContain("catppuccin-latte ☀");
 
   // The same row can carry both markers.
   await harness.press("D", { shift: true });
   await harness.waitForText("catppuccin-latte ☀ ☾", 150);
-  expect(savedConfig().themeDark).toBe("catppuccin-latte");
+  expect((await savedConfig()).themeDark).toBe("catppuccin-latte");
 
   await harness.press("ESCAPE"); // clear the kept filter
   await harness.waitForGone("/catppuccin-lat");
@@ -647,7 +655,7 @@ test("L/D set the auto targets from any theme row: persist, mark, and notice", a
   // The committed CONCRETE theme never moved (the light frame while the
   // modal was open was the cursor previewing latte, not the targets).
   expect(averageBgBrightness(harness)).toBeLessThan(0.35);
-  expect(savedConfig().theme).toBeUndefined();
+  expect((await savedConfig()).theme).toBeUndefined();
 });
 
 test("L on the auto row is refused; under a committed auto, D applies live", async () => {
@@ -660,7 +668,7 @@ test("L on the auto row is refused; under a committed auto, D applies live", asy
   await harness.waitForText("✓ auto"); // cursor opens on the committed auto row
   await harness.press("L", { shift: true });
   await harness.waitForText("✗ pick a concrete theme as the auto target", 150);
-  expect(savedConfig().themeLight).toBeUndefined();
+  expect((await savedConfig()).themeLight).toBeUndefined();
 
   // Cursor to a light theme id and set it as the DARK target: the committed
   // selection is auto (mode unanswered → dark), so it applies live.
@@ -670,14 +678,14 @@ test("L on the auto row is refused; under a committed auto, D applies live", asy
   await harness.press("D", { shift: true });
   const noticed = await harness.waitForText("themeDark = catppuccin-latte", 150);
   expect(noticed).not.toContain("(used when"); // auto + matching mode — applied now
-  expect(savedConfig().themeDark).toBe("catppuccin-latte");
+  expect((await savedConfig()).themeDark).toBe("catppuccin-latte");
   expect(averageBgBrightness(harness)).toBeGreaterThan(0.6); // latte is light
 
   // The OPPOSITE-mode target under a committed auto repaints nothing (the
   // terminal is dark-resolved) — the notice must say when it will matter.
   await harness.press("L", { shift: true });
   await harness.waitForText("themeLight = catppuccin-latte (used when the terminal is light)", 150);
-  expect(savedConfig().themeLight).toBe("catppuccin-latte");
+  expect((await savedConfig()).themeLight).toBe("catppuccin-latte");
 });
 
 test("a typo'd startup theme normalizes the selection to its fallback", async () => {
@@ -709,7 +717,7 @@ test('committing auto persists theme "auto" and reopening lands on it', async ()
   await harness.press("RETURN"); // keep the filter
   await harness.press("RETURN"); // commit the single match
   await harness.waitForText("✓ auto");
-  expect(savedConfig().theme).toBe("auto");
+  expect((await savedConfig()).theme).toBe("auto");
 
   await harness.press("ESCAPE"); // clear the kept filter
   await harness.waitForGone("/terminal"); // settle: back-to-back escapes merge in the parser

@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
-import { configPath } from "../src/core/config";
+import { configPath, flushConfigWrites } from "../src/core/config";
 import {
   claimTempConfigHome,
   createFixtureRepo,
@@ -31,8 +31,13 @@ afterEach(async () => {
   restoreConfigHome();
 });
 
-const savedConfig = () =>
-  fs.existsSync(configPath()) ? JSON.parse(fs.readFileSync(configPath(), "utf8")) : {};
+// Drain the fire-and-forget save chain first: the UI paints its notice from
+// React state before the write lands, so a bare read races it under load
+// (see the settings.test.tsx copy of this helper).
+const savedConfig = async () => {
+  await flushConfigWrites();
+  return fs.existsSync(configPath()) ? JSON.parse(fs.readFileSync(configPath(), "utf8")) : {};
+};
 
 function seedTwoChangedFiles() {
   const repo = createFixtureRepo();
@@ -102,21 +107,21 @@ test("settings modal: tab click switches, row clicks select then activate, wheel
   // Row protocol: first click SELECTS (cursor moves, nothing changes)…
   await harness.clickText("Wrap lines");
   await harness.waitForText("▌ Wrap lines");
-  expect(savedConfig().wrap).toBeUndefined();
+  expect((await savedConfig()).wrap).toBeUndefined();
   // …a click on the already-selected row ACTIVATES (cycles + persists).
   await harness.clickText("Wrap lines");
   await harness.waitForText("off");
-  expect(savedConfig().wrap).toBe(false);
+  expect((await savedConfig()).wrap).toBe(false);
 
   // Theme tab: same protocol commits the clicked theme.
   await harness.clickText(" theme  ");
   await harness.waitForText("[ theme ]");
   await harness.clickText("everforest-light");
   await harness.waitForText("▌   everforest-light"); // selected + previewing, not committed
-  expect(savedConfig().theme).toBeUndefined();
+  expect((await savedConfig()).theme).toBeUndefined();
   await harness.clickText("everforest-light");
   await harness.waitForText("✓ everforest-light");
-  expect(savedConfig().theme).toBe("everforest-light");
+  expect((await savedConfig()).theme).toBe("everforest-light");
 
   // Wheel over the list moves the cursor (previews as it goes); up = -1 row,
   // which is everforest-dark (the id just before the committed one).
@@ -212,5 +217,5 @@ test("keys-tab recording ignores clicks and wheel — the capture row cannot be 
 
   await harness.press("ESCAPE"); // cancel recording — nothing was bound
   await harness.waitForGone("press a key…");
-  expect(savedConfig().keys).toBeUndefined();
+  expect((await savedConfig()).keys).toBeUndefined();
 });
