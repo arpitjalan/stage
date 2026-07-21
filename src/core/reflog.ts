@@ -21,6 +21,10 @@ export interface ReflogEntry {
    *  action confirms embed it, so a reflog row must show the commit's subject
    *  there or the confirm text lies. */
   subject: string;
+  /** Parent hashes (%P), oldest-branch-first; empty for a root commit. Carried
+   *  so a merge copied from the reflog panel cherry-picks with -m1 — without it
+   *  the adapted Commit reports no parents and git refuses the merge (128). */
+  parents: string[];
   message: string;
 }
 
@@ -56,16 +60,16 @@ const COMMIT_ISH = /^commit|^reset: moving to|^pull/;
  */
 export async function loadReflog(root: string, limit = 500): Promise<ReflogEntry[]> {
   // `git reflog` is `git log -g`, so the commit placeholders resolve per entry
-  // (zero extra spawns). Fields split at the FIRST THREE NULs: %H/%h are
-  // fixed-charset and %s CANNOT hold a NUL (git refuses NUL in commit objects)
-  // or a newline (%s IS the first line), so only %gs — free-form, a commit
-  // entry embeds the commit subject — can carry stray bytes, which is why it
-  // stays LAST. Records are newline-separated (reflog messages are single-line
-  // by construction).
-  const result = await runGit(["reflog", `--format=%H%x00%h%x00%s%x00%gs`, "-n", String(limit)], {
-    cwd: root,
-    acceptExitCodes: [0, 128],
-  });
+  // (zero extra spawns). Fields split at the FIRST FOUR NULs: %H/%h/%P are
+  // fixed-charset (hex, spaces) and %s CANNOT hold a NUL (git refuses NUL in
+  // commit objects) or a newline (%s IS the first line), so only %gs —
+  // free-form, a commit entry embeds the commit subject — can carry stray
+  // bytes, which is why it stays LAST. Records are newline-separated (reflog
+  // messages are single-line by construction).
+  const result = await runGit(
+    ["reflog", `--format=%H%x00%h%x00%s%x00%P%x00%gs`, "-n", String(limit)],
+    { cwd: root, acceptExitCodes: [0, 128] },
+  );
   if (result.exitCode !== 0) {
     return [];
   }
@@ -76,15 +80,18 @@ export async function loadReflog(root: string, limit = 500): Promise<ReflogEntry
       const nul1 = line.indexOf("\0");
       const nul2 = nul1 < 0 ? -1 : line.indexOf("\0", nul1 + 1);
       const nul3 = nul2 < 0 ? -1 : line.indexOf("\0", nul2 + 1);
-      if (nul3 < 0) {
+      const nul4 = nul3 < 0 ? -1 : line.indexOf("\0", nul3 + 1);
+      if (nul4 < 0) {
         return [];
       }
+      const parents = line.slice(nul3 + 1, nul4);
       return [
         {
           sha: line.slice(0, nul1),
           shortHash: line.slice(nul1 + 1, nul2),
           subject: line.slice(nul2 + 1, nul3),
-          message: line.slice(nul3 + 1),
+          parents: parents === "" ? [] : parents.split(" "),
+          message: line.slice(nul4 + 1),
         },
       ];
     });

@@ -15,11 +15,14 @@ const LogRow = memo(function LogRow({
   commit,
   contentWidth,
   selected,
+  copied,
   theme,
 }: {
   commit: Commit;
   contentWidth: number;
   selected: boolean;
+  /** In the cherry-pick copy buffer — the short hash renders tinted. */
+  copied: boolean;
   theme: StageTheme;
 }) {
   // Cell measurement, not .length — width math must not assume ASCII (the
@@ -44,7 +47,7 @@ const LogRow = memo(function LogRow({
         }}
       />
       <text>
-        <span fg={theme.modified}>{commit.shortHash}</span>
+        <span fg={copied ? theme.prMerged : theme.modified}>{commit.shortHash}</span>
         <span
           fg={theme.text}
         >{` ${padText(fitText(commit.subject, subjectWidth), subjectWidth)}`}</span>
@@ -67,6 +70,7 @@ function LogPaneComponent({
   theme,
   title,
   width,
+  copiedHashes,
   onFocus,
 }: {
   commits: Commit[];
@@ -77,6 +81,8 @@ function LogPaneComponent({
   theme: StageTheme;
   title: string;
   width: number;
+  /** Shas in the cherry-pick copy buffer — tinted in the log rows. */
+  copiedHashes?: ReadonlySet<string>;
   onFocus: () => void;
 }) {
   const contentWidth = Math.max(20, width - 2);
@@ -105,6 +111,7 @@ function LogPaneComponent({
             commit={commit}
             contentWidth={contentWidth}
             selected={focused && index === cursor}
+            copied={copiedHashes?.has(commit.hash) ?? false}
             theme={theme}
           />
         ))}

@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import type { ReflogEntry } from "../../core/reflog";
-import { buildReflogRows } from "./reflogRows";
+import { buildReflogRows, reflogRowAsCommit } from "./reflogRows";
 
 const entry = (
   sha: string,
   message: string,
   subject = "s",
   shortHash = sha.slice(0, 7),
-): ReflogEntry => ({ sha, shortHash, subject, message });
+  parents: string[] = [],
+): ReflogEntry => ({ sha, shortHash, subject, parents, message });
 
 test("distinct entries get distinct keys", () => {
   const rows = buildReflogRows([entry("aaaaaaa", "commit: two"), entry("bbbbbbb", "commit: one")]);
@@ -44,4 +45,13 @@ test("key encodes sha, message, and occurrence — oldest occurrence is 0", () =
   // Oldest end first: the last row is occurrence 0, the newer duplicate is 1.
   expect(rows[1]!.key).toBe("aaaaaaa\0m\0" + "0");
   expect(rows[0]!.key).toBe("aaaaaaa\0m\0" + "1");
+});
+
+test("reflogRowAsCommit forwards the real parents so a copied merge picks with -m1", () => {
+  // A merge entry has two parents; the adapted Commit must report both, or the
+  // cherry-pick omits -m1 and git refuses the merge (128).
+  const [row] = buildReflogRows([
+    entry("aaaaaaa", "commit (merge): m", "m", "aaaaaaa", ["p1", "p2"]),
+  ]);
+  expect(reflogRowAsCommit(row!).parents).toEqual(["p1", "p2"]);
 });

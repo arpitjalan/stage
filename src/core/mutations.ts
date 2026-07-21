@@ -848,6 +848,85 @@ export function cherryPick(root: string, sha: string) {
   return enqueue(() => runGit(["cherry-pick", sha], { cwd: root }));
 }
 
+/** The picks LANDED; the outcome distinguishes a clean finish from a dirty-tree
+ *  restore that conflicted (the stash is kept in that case, never popped). A
+ *  PICK conflict throws instead — CHERRY_PICK_HEAD is left for the interceptor. */
+export interface CherryPickResult {
+  outcome: "clean" | "popConflict";
+}
+
+/**
+ * Paste the cherry-pick copy buffer onto HEAD (lazygit's CherryPickCommits): one
+ * multi-sha cherry-pick, wrapped in an optional autostash dance for a dirty tree.
+ * The whole dance is ONE enqueue slot, so no other write interleaves between the
+ * stash push, the pick, and the pop.
+ *
+ * `shas` are OLDEST-FIRST (the caller reverses the newest-first buffer) — git
+ * replays them in argument order, so oldest-first reproduces the source history.
+ *
+ * `--allow-empty --keep-redundant-commits` keeps an already-applied commit as an
+ * empty commit instead of aborting the sequence; `--keep-redundant-commits` is
+ * the pre-2.45 spelling of `--empty=keep` and works on every supported git, so
+ * no version probe.
+ *
+ * `-m1` (the first-parent side) is passed when the buffer contains a merge. git
+ * then requires EVERY sha to be a merge, so a mixed merge/non-merge set fails —
+ * the same limitation lazygit ships.
+ *
+ * Stash dance (lazygit parity): a dirty tracked tree is stashed before the pick
+ * and popped after. On a PICK conflict the pick throws with the stash KEPT (not
+ * popped) — the entry stays visible so the user can abort and recover it. On a
+ * POP conflict the picks already landed, so the whole action does not fail; the
+ * outcome signals `popConflict` and the stash survives.
+ */
+export function cherryPickCommits(
+  root: string,
+  shas: readonly string[],
+  opts: { hasMerge: boolean },
+): Promise<CherryPickResult> {
+  return enqueue(async () => {
+    const args = ["cherry-pick", "--allow-empty", "--keep-redundant-commits"];
+    if (opts.hasMerge) {
+      args.push("-m1");
+    }
+    args.push(...shas);
+
+    let stashed = false;
+    if (await isDirtyIgnoringSubmodules(root)) {
+      const before = await refsStashTip(root);
+      try {
+        await runGit(["stash", "push", "-m", "stage: auto-stash before cherry-pick"], {
+          cwd: root,
+        });
+      } catch (error) {
+        // An intent-to-add entry makes `stash push` refuse ("Entry not
+        // uptodate. Cannot merge.") with the tree untouched — refuse the paste
+        // with guidance instead of git's cryptic line (the withAutostash rule).
+        const first =
+          error instanceof GitError ? (error.message.split("\n")[0] ?? "") : String(error);
+        throw new Error(`cannot auto-stash before cherry-pick (${first}) — stash or commit first`);
+      }
+      // Only pop what this push verifiably created (refs/stash before/after) —
+      // a push with nothing it can stash (e.g. only a dirty submodule pointer)
+      // exits 0 with NO stash, and popping then would destroy the user's
+      // unrelated top stash.
+      stashed = (await refsStashTip(root)) !== before;
+    }
+    // A pick conflict throws here (CHERRY_PICK_HEAD left for the interceptor);
+    // we deliberately do NOT pop — the stash stays visible for recovery.
+    await runGit(args, { cwd: root });
+    if (stashed) {
+      // Detect the pop conflict by exit code, never stderr prose: a conflicting
+      // pop exits non-zero and leaves the stash entry in place.
+      const pop = await runGit(["stash", "pop", "-q"], { cwd: root, acceptExitCodes: [0, 1] });
+      if (pop.exitCode !== 0) {
+        return { outcome: "popConflict" };
+      }
+    }
+    return { outcome: "clean" };
+  });
+}
+
 /** Whether pressing "continue" is meaningful for this activity. */
 export function canContinueOperation(activity: RepoActivity) {
   return activity !== "normal" && ACTIVITY_COMMANDS[activity].continue !== undefined;

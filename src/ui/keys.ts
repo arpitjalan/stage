@@ -299,6 +299,16 @@ const DIFFING_MENU_ROW: KeyBinding = {
   footer: false,
 };
 
+// The cherry-pick copy buffer's reset (ctrl+r): clear the buffer entirely.
+// Spread into the three copy-source contexts (commits, log, reflog) under one
+// id so a config override moves every copy — the TAB_ROWS/DIFFING_MENU_ROW shape.
+const RESET_PICK_ROW: KeyBinding = {
+  id: "commits.resetPick",
+  keys: [ctrl("r")],
+  label: "reset picks",
+  footer: false,
+};
+
 // ── the table ─────────────────────────────────────────────────────────────────
 
 function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
@@ -491,6 +501,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
 
     log: [
       { id: "log.pick", keys: [sp("space")], label: "cherry-pick" },
+      // Toggle the cursor commit into the cherry-pick copy buffer (lazygit's C).
+      { id: "log.copyPick", keys: [sh("c")], label: "copy pick" },
+      RESET_PICK_ROW,
       // `b` like the other lens contexts. No collision with main.pageUp's b:
       // the log context replaces `main` in the chain, and it has no page keys.
       { id: "log.tree", keys: [ch("b")], label: "browse tree" },
@@ -746,6 +759,12 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     commits: [
       // lazygit's space: check the commit out, detaching HEAD.
       { id: "commits.checkout", keys: [sp("space")], label: "checkout", footer: false },
+      // The cherry-pick copy buffer (lazygit's C/V): C toggles the range (or the
+      // cursor commit) into the buffer, V pastes the set onto HEAD. ctrl+r
+      // (RESET_PICK_ROW below) clears it. V is only meaningful with a non-empty
+      // buffer, so it stays out of the footer (the title count + help carry it).
+      { id: "commits.copyPick", keys: [sh("c")], label: "copy pick" },
+      { id: "commits.pastePick", keys: [sh("v")], label: "paste picks", footer: false },
       // Shadows global.amend (A) while this panel is focused — deliberate,
       // lazygit's binding: amend the STAGED changes into the selected commit.
       { id: "commits.amendInto", keys: [sh("a")], label: "amend into" },
@@ -782,6 +801,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Also bound in the files context (same id): find the staged changes'
       // base commit and jump to it.
       { id: "commits.findFixupBase", keys: [ctrl("f")], label: "find fixup base", footer: false },
+      RESET_PICK_ROW,
       DIFFING_MENU_ROW,
       WORKTREE_FROM_REF_ROW,
       // The commits slot gained a Reflog tab (PANEL_TABS): ]/[ cycle to it.
@@ -802,6 +822,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // shadows its commit key the same way, and commit stays reachable from
       // every other panel (the commits.createFixup F precedent).
       { id: "reflog.cherryPick", keys: [ch("c")], label: "cherry-pick" },
+      // Toggle the cursor entry into the cherry-pick copy buffer (lazygit's C).
+      // Distinct from the direct `c` pick above: C copies, c picks immediately.
+      { id: "reflog.copyPick", keys: [sh("c")], label: "copy pick" },
+      RESET_PICK_ROW,
       { id: "reflog.newBranch", keys: [ch("n")], label: "new branch" },
       // The revision lens (see branches.tree for why `b`).
       { id: "reflog.tree", keys: [ch("b")], label: "browse tree" },

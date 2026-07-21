@@ -126,6 +126,7 @@ import { useCustomCommands } from "./controllers/useCustomCommands";
 import { useExplorerController } from "./controllers/useExplorerController";
 import { useFileActions } from "./controllers/useFileActions";
 import { useHistoryActions } from "./controllers/useHistoryActions";
+import { useCherryPickBuffer } from "./controllers/useCherryPickBuffer";
 import { useIdentityController } from "./controllers/useIdentityController";
 import { filterThemeIds, IDENTITY_SCOPES, useSettings } from "./controllers/useSettings";
 import { useSettingsModal } from "./controllers/useSettingsModal";
@@ -208,6 +209,34 @@ function resolveLogCursor(cursor: LogCursor, content: MainContent): number {
     : -1;
   // The tagged commit can vanish (rebase, drop): fall back to the clamped row.
   return byHash >= 0 ? byHash : clampIndex(cursor.index, content.commits.length);
+}
+
+/**
+ * The commits-panel title override, composing the cherry-pick copy count with
+ * the custom-patch/diffing indicator (both transient signals that claim the
+ * title row from the Commits · Reflog tab strip). The patch/diff indicator
+ * leads — its sha/label tail must never be the part fitText truncates (the
+ * move-prompt principle) — and the copied count yields entirely while the
+ * range badge shares the row: at sidebar width both fit only as "Commits · 2.",
+ * which reads as noise, and the sha tint keeps showing membership until the
+ * range resolves. Undefined when nothing is active — the tab strip shows.
+ */
+function commitsPanelTitle(opts: {
+  copiedCount: number;
+  rangeBadgeVisible: boolean;
+  patchShort?: string;
+  diffLabel?: string;
+}): string | undefined {
+  const parts: string[] = [];
+  if (opts.patchShort !== undefined) {
+    parts.push(`patch @ ${opts.patchShort}`);
+  } else if (opts.diffLabel !== undefined) {
+    parts.push(`diff @ ${opts.diffLabel}`);
+  }
+  if (opts.copiedCount > 0 && !opts.rangeBadgeVisible) {
+    parts.push(`${opts.copiedCount} copied`);
+  }
+  return parts.length > 0 ? `Commits · ${parts.join(" · ")}` : undefined;
 }
 
 /**
@@ -1623,6 +1652,15 @@ export function App({
     runExternal,
   });
 
+  // The cherry-pick copy buffer (C copy · V paste · ctrl+r reset): buffer state
+  // lives in the hook; the shell wires the per-context copy keys (the log.pick
+  // idiom) and reads copiedHashes/count for the tint and title count.
+  const cherryBuffer = useCherryPickBuffer(ctx, {
+    activity: () => activity,
+    patchActive: patchCtl.isActive,
+    currentBranch: () => status?.branch.head ?? "HEAD",
+  });
+
   // A history rewrite (or branch switch) orphans the custom patch: its sha
   // is no longer an ancestor of HEAD. Plumbing check, never log scraping;
   // guarded actions make this rare, but external tools can always rewrite.
@@ -2531,6 +2569,44 @@ export function App({
       }
     },
 
+    // The cherry-pick copy buffer. Each copyPick gathers its context's
+    // selection + full list (for list-order re-filtering) and hands them to the
+    // buffer hook — the log.pick / reflog.cherryPick cross-domain idiom. The
+    // full list is the UNFILTERED panel list so the paste order stays git-log
+    // order even under a `/` filter.
+    "commits.copyPick": () => {
+      const range = rangeItems("commits");
+      cherryBuffer.copy(
+        "commits",
+        range ?? (selectedCommit ? [selectedCommit] : []),
+        panelItemsRef.current.commits,
+      );
+      // Copy CONSUMES the range like every other range verb (the activeRange
+      // idiom) — the anchor clears, so un-copying is cursor-toggle or ctrl+r.
+      if (range !== null) {
+        clearRange("commits");
+      }
+    },
+    "reflog.copyPick": () => {
+      if (selectedReflogEntry) {
+        cherryBuffer.copy(
+          "reflog",
+          [reflogRowAsCommit(selectedReflogEntry)],
+          panelItemsRef.current.reflog.map(reflogRowAsCommit),
+        );
+      }
+    },
+    "log.copyPick": () => {
+      if (mainContent.kind === "log") {
+        const target = mainContent.commits[resolveLogCursor(logCursorRef.current, mainContent)];
+        if (target) {
+          cherryBuffer.copy("log", [target], mainContent.commits);
+        }
+      }
+    },
+    "commits.pastePick": () => cherryBuffer.paste(),
+    "commits.resetPick": () => cherryBuffer.reset(),
+
     "op.continue": () => continueCurrentOperation(),
     "op.skip": () => skipCurrentOperation(),
     "op.abort": () => abortCurrentOperation(),
@@ -2656,6 +2732,11 @@ export function App({
       }
       if (focus !== "main" && focus !== "status" && panelFilters[focus].trim() !== "") {
         setPanelFilters((current) => ({ ...current, [focus]: "" }));
+        return;
+      }
+      // Then a VISIBLE cherry-pick copy buffer (the copy-source panels only): a
+      // hidden (didPaste) or empty buffer declines, so esc keeps peeling.
+      if ((focus === "commits" || focus === "reflog") && cherryBuffer.clearForEsc()) {
         return;
       }
       // With no filter to clear, esc peels the panel back one layer: files
@@ -3232,13 +3313,14 @@ export function App({
           filesSlotTabs={filesSlotTabs}
           branchSlotTabs={branchSlotTabs}
           commitsSlotTabs={commitsSlotTabs}
-          commitsTitle={
-            patchCtl.builder && patchCtl.isActive()
-              ? `Commits \u00b7 patch @ ${patchCtl.builder.shortHash}`
-              : diffCtl.diffing
-                ? `Commits \u00b7 diff @ ${diffCtl.diffing.label}`
-                : undefined
-          }
+          commitsTitle={commitsPanelTitle({
+            copiedCount: cherryBuffer.count,
+            rangeBadgeVisible: focus === "commits" && rangeOf("commits") !== null,
+            patchShort:
+              patchCtl.builder && patchCtl.isActive() ? patchCtl.builder.shortHash : undefined,
+            diffLabel: diffCtl.diffing ? diffCtl.diffing.label : undefined,
+          })}
+          commitsCopied={cherryBuffer.copiedHashes}
           graphEnabled={settings.commitGraph.value}
         />
 
@@ -3346,6 +3428,7 @@ export function App({
               theme={theme}
               title={mainContent.title}
               width={mainWidth}
+              copiedHashes={cherryBuffer.copiedHashes}
               onFocus={focusMain}
             />
           ) : (

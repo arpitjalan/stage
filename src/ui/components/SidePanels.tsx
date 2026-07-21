@@ -789,8 +789,13 @@ const MIN_SUBJECT_W = 10;
 /** [4] Commits — recent history for the checked-out branch. */
 function CommitsPanelComponent({
   graphEnabled,
+  copiedHashes,
   ...props
-}: ListPanelProps<Commit> & { graphEnabled: boolean }) {
+}: ListPanelProps<Commit> & {
+  graphEnabled: boolean;
+  /** Shas in the cherry-pick copy buffer — their short hash renders tinted. */
+  copiedHashes?: ReadonlySet<string>;
+}) {
   const { theme, width, items, selectedIndex, filterQuery, filterEditing } = props;
   const textWidth = Math.max(1, width - 2);
 
@@ -828,7 +833,9 @@ function CommitsPanelComponent({
       const subjectWidth = Math.max(1, budget - graphWidth);
       return (
         <text>
-          <span fg={theme.modified}>{commit.shortHash}</span>
+          <span fg={copiedHashes?.has(commit.hash) ? theme.prMerged : theme.modified}>
+            {commit.shortHash}
+          </span>
           <span> </span>
           {graphSpans.map((span, i) => (
             <span key={i} fg={span.highlight ? theme.text : graphLaneColor(span.author, theme)}>
@@ -841,7 +848,7 @@ function CommitsPanelComponent({
         </text>
       );
     },
-    [textWidth, theme, graphRows],
+    [textWidth, theme, graphRows, copiedHashes],
   );
 
   return <ListPanel id="commits" {...props} renderItem={renderCommitRow} />;
@@ -851,7 +858,13 @@ function CommitsPanelComponent({
  *  commits window). Short hash + reflog message; no graph, no date column.
  *  Our own [stage undo]/[stage redo] marks render muted so a glance tells
  *  them apart from real user actions. */
-function ReflogPanelComponent(props: ListPanelProps<ReflogRow>) {
+function ReflogPanelComponent({
+  copiedHashes,
+  ...props
+}: ListPanelProps<ReflogRow> & {
+  /** Shas in the cherry-pick copy buffer — their short hash renders tinted. */
+  copiedHashes?: ReadonlySet<string>;
+}) {
   const { theme, width } = props;
   const textWidth = Math.max(1, width - 2);
 
@@ -867,7 +880,9 @@ function ReflogPanelComponent(props: ListPanelProps<ReflogRow>) {
           : null;
       return (
         <text>
-          <span fg={theme.modified}>{row.shortHash}</span>
+          <span fg={copiedHashes?.has(row.sha) ? theme.prMerged : theme.modified}>
+            {row.shortHash}
+          </span>
           <span> </span>
           {tag ? (
             <>
@@ -882,7 +897,7 @@ function ReflogPanelComponent(props: ListPanelProps<ReflogRow>) {
         </text>
       );
     },
-    [textWidth, theme],
+    [textWidth, theme, copiedHashes],
   );
 
   return <ListPanel id="reflog" {...props} renderItem={renderReflogRow} />;

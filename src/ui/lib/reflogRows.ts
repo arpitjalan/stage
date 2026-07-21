@@ -9,6 +9,9 @@ export interface ReflogRow {
   subject: string;
   /** The reflog subject (%gs) — what the row displays. */
   message: string;
+  /** Parent hashes (%P) — carried so a merge copied from the reflog panel
+   *  cherry-picks with -m1 (the adapted Commit needs the real parent count). */
+  parents: string[];
   /** Identity for selection restore; see buildReflogRows for the shape. */
   key: string;
 }
@@ -42,21 +45,23 @@ export function buildReflogRows(entries: readonly ReflogEntry[]): ReflogRow[] {
     shortHash: entry.shortHash,
     subject: entry.subject,
     message: entry.message,
+    parents: entry.parents,
     key: keys[index]!,
   }));
 }
 
 /**
- * Adapt a reflog row to the Commit shape the history handlers take. parents,
- * author, and date are inert for the wired verbs (checkout, reset,
- * cherry-pick, new branch, browse tree — no graph lane, no amendAttribute).
+ * Adapt a reflog row to the Commit shape the history handlers take. author and
+ * date are inert for the wired verbs (checkout, reset, cherry-pick, new branch,
+ * browse tree — no graph lane, no amendAttribute); parents is carried because
+ * cherry-pick needs the real count to pass -m1 for a copied merge commit.
  */
 export function reflogRowAsCommit(row: ReflogRow): Commit {
   return {
     hash: row.sha,
     shortHash: row.shortHash,
     subject: row.subject,
-    parents: [],
+    parents: row.parents,
     author: "",
     date: "",
   };

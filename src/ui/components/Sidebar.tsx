@@ -67,6 +67,7 @@ export function Sidebar({
   branchSlotTabs,
   commitsSlotTabs,
   commitsTitle,
+  commitsCopied,
   graphEnabled,
 }: {
   group: "git" | "explorer" | "search";
@@ -104,6 +105,8 @@ export function Sidebar({
   branchSlotTabs: SlotTab[] | undefined;
   commitsSlotTabs: SlotTab[] | undefined;
   commitsTitle: string | undefined;
+  /** Shas in the cherry-pick copy buffer — tinted in the commits/reflog rows. */
+  commitsCopied: ReadonlySet<string>;
   graphEnabled: boolean;
 }) {
   return (
@@ -267,6 +270,7 @@ export function Sidebar({
                 filterQuery={filters.reflog}
                 filterEditing={filterEditing === "reflog"}
                 range={rangeOf("reflog")}
+                copiedHashes={commitsCopied}
                 onFilterInput={onFilterInput.reflog}
                 theme={theme}
                 width={width}
@@ -288,6 +292,7 @@ export function Sidebar({
                 filterQuery={filters.commits}
                 filterEditing={filterEditing === "commits"}
                 range={rangeOf("commits")}
+                copiedHashes={commitsCopied}
                 onFilterInput={onFilterInput.commits}
                 graphEnabled={graphEnabled}
                 theme={theme}

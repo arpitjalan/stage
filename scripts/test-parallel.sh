@@ -16,12 +16,19 @@ cd "$(dirname "$0")/.."
 WORKERS="${1:-5}"
 
 # Descending-cost order; `sort -u` inside each group keeps runs stable.
+# git-ls'd groups list BOTH tracked and untracked-but-not-ignored files
+# (`--others --exclude-standard`): a freshly added *.test.ts must be in the
+# gate before it is committed, and plain `git ls-files` silently drops it.
+# --exclude-standard still keeps node_modules (gitignored) out.
 files=$(
   {
     ls test/flows.*.test.tsx | sort
     ls test/*.test.tsx | grep -v '^test/flows\.' | sort
-    git ls-files 'src/core/*.test.ts' | sort
-    git ls-files '*.test.ts' '*.test.tsx' | grep -vE '^(test/|src/core/)' | sort
+    { git ls-files 'src/core/*.test.ts'
+      git ls-files --others --exclude-standard 'src/core/*.test.ts'; } | sort -u
+    { git ls-files '*.test.ts' '*.test.tsx'
+      git ls-files --others --exclude-standard '*.test.ts' '*.test.tsx'; } \
+      | grep -vE '^(test/|src/core/)' | sort -u
   }
 )
 

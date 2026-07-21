@@ -52,6 +52,30 @@ test("each entry carries the commit's short hash and subject (%h/%s), plus %gs l
   expect(entries[1]!.message).toContain("initial");
 });
 
+test("a merge entry carries BOTH parents (%P) so a copied merge cherry-picks with -m1", async () => {
+  commit("base");
+  git("checkout -qb topic");
+  // Distinct files on each side so the merge is conflict-free.
+  fs.writeFileSync(path.join(root, "topic.txt"), "topic\n");
+  git("add -A");
+  git('commit -qm "topic-work"');
+  git("checkout -q main");
+  fs.writeFileSync(path.join(root, "main.txt"), "main\n");
+  git("add -A");
+  git('commit -qm "main-work"');
+  git("merge -q --no-ff --no-edit topic");
+  const merge = git("rev-parse HEAD").trim();
+
+  const entries = await loadReflog(root);
+  const mergeEntry = entries.find((e) => e.sha === merge);
+  // Without the real parent count the adapted Commit reports parents: [] and
+  // git refuses the merge cherry-pick (128, "no -m option given").
+  expect(mergeEntry?.parents).toHaveLength(2);
+  // A plain commit has exactly one parent; a root commit has none.
+  const rootEntry = entries[entries.length - 1];
+  expect(rootEntry?.parents).toHaveLength(0);
+});
+
 test("a commit undoes as a soft reset to the previous tip", async () => {
   const first = commit("one");
   const second = commit("two");
