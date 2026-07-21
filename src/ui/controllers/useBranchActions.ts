@@ -15,6 +15,7 @@ import {
   createBranch,
   deleteBranch,
   fastForwardBranch,
+  forceCheckoutBranch,
   isBranchMerged,
   isPushRejection,
   mergeBranch,
@@ -35,6 +36,7 @@ import type {
   RepoActivity,
   StashEntry,
   StatusModel,
+  Tag,
   Worktree,
 } from "../../core/types";
 import type { MenuItem } from "../components/Modals";
@@ -64,8 +66,11 @@ export function useBranchActions(
     /** All local branches — the PR-options menu needs the checked-out row to
      *  offer "current → selected". */
     branches?: () => Branch[];
-    /** Remotes, for resolving origin's URL (the forge browser/PR verbs). */
+    /** Remotes, for resolving origin's URL (the forge browser/PR verbs) and the
+     *  checkout-by-name corpus (their tracking branches as "<remote>/<name>"). */
     remotes?: () => Remote[];
+    /** Tags, for the checkout-by-name corpus (`c`). */
+    tags?: () => Tag[];
     /** Custom forge-host config (config.json `services`). */
     services?: () => Record<string, string> | undefined;
     /** Live pull mode (settings ref) — read at keypress time. */
@@ -93,16 +98,14 @@ export function useBranchActions(
     }
     action();
   };
-  const checkoutSelected = (branch: Branch) => {
-    if (branch.isHead) {
-      ctx.showNotice(branch.detached ? "already on this detached HEAD" : "already on that branch");
-      return;
-    }
-    // lazygit's promptToCheckoutWorktree: the branch lives in another
-    // worktree, so offer to switch the session there instead of checking out
-    // (git's own error for a bare attempt is a raw "already used by
-    // worktree"). A missing dir keeps the plain refusal — nothing to enter.
-    const worktree = deps.otherWorktree?.(branch.name);
+  // The worktree-interception + checkout shared by space-checkout and the `c`
+  // by-name flow's local-branch match. lazygit's promptToCheckoutWorktree: the
+  // branch lives in another worktree, so offer to switch the session there
+  // instead of checking out (git's own error for a bare attempt is a raw
+  // "already used by worktree"). A missing dir keeps the plain refusal —
+  // nothing to enter.
+  const checkoutLocalBranch = (name: string) => {
+    const worktree = deps.otherWorktree?.(name);
     if (worktree) {
       if (worktree.pathMissing || !deps.switchToWorktree) {
         ctx.showNotice(`checked out in worktree ${worktree.name}`);
@@ -111,14 +114,92 @@ export function useBranchActions(
       const switchTo = deps.switchToWorktree;
       ctx.confirm(
         "Switch worktree?",
-        `${branch.name} is checked out in worktree ${worktree.name} — switch there?`,
+        `${name} is checked out in worktree ${worktree.name} — switch there?`,
         () => switchTo(worktree),
       );
       return;
     }
-    void ctx.runAction(`checking out ${branch.name}`, `checked out ${branch.name}`, () =>
-      checkoutBranch(ctx.repo.root, branch.name),
+    void ctx.runAction(`checking out ${name}`, `checked out ${name}`, () =>
+      checkoutBranch(ctx.repo.root, name),
     );
+  };
+
+  const checkoutSelected = (branch: Branch) => {
+    if (branch.isHead) {
+      ctx.showNotice(branch.detached ? "already on this detached HEAD" : "already on that branch");
+      return;
+    }
+    checkoutLocalBranch(branch.name);
+  };
+
+  // `c`: type a branch/tag/ref name. Corpus = local branches (real rows only)
+  // then remotes' tracking branches as "<remote>/<name>" then tags — each group
+  // already recency-sorted upstream, so the order is preserved. A value that
+  // exactly names a local branch reuses the space-checkout path (worktree
+  // interception intact); anything else goes to git's DWIM (remote → tracking
+  // branch, tag/sha → detached), whose errors surface as the usual ✗ line.
+  const openCheckoutByName = () => {
+    const locals = (deps.branches?.() ?? []).filter((branch) => !branch.detached && !branch.unborn);
+    const remoteRefs = (deps.remotes?.() ?? []).flatMap((remote) =>
+      remote.branches.map((remoteBranch) => `${remote.name}/${remoteBranch.name}`),
+    );
+    const suggestions = [
+      ...locals.map((branch) => branch.name),
+      ...remoteRefs,
+      ...(deps.tags?.() ?? []).map((tag) => tag.name),
+    ];
+    ctx.openModal({
+      kind: "typeahead",
+      title: "Checkout",
+      placeholder: "branch, tag, or ref",
+      suggestions,
+      onSubmit: (value) => {
+        ctx.closeModal();
+        const target = value.trim();
+        if (target === "") {
+          return;
+        }
+        const local = locals.find((branch) => branch.name === target);
+        if (local) {
+          if (local.isHead) {
+            ctx.showNotice(`already on ${target}`);
+            return;
+          }
+          checkoutLocalBranch(target);
+          return;
+        }
+        void ctx.runAction(`checking out ${target}`, `checked out ${target}`, () =>
+          checkoutBranch(ctx.repo.root, target),
+        );
+      },
+    });
+  };
+
+  // `F`: force-checkout the selected branch, DISCARDING local changes. The
+  // confirm is opened directly (not ctx.confirm) to set requireYes — a double
+  // Enter must not blow through a change-losing checkout (the discard-menu
+  // precedent). Synthetic rows and the current branch refuse up front.
+  const confirmForceCheckout = (branch: Branch) => {
+    if (branch.detached || branch.unborn) {
+      ctx.showNotice("not a branch — nothing to check out");
+      return;
+    }
+    if (branch.isHead) {
+      ctx.showNotice("already checked out — D discards changes");
+      return;
+    }
+    ctx.openModal({
+      kind: "confirm",
+      title: "Force checkout?",
+      // Fits ConfirmModal's single message line (56-wide frame) for typical
+      // branch names — the long form truncated mid-word.
+      message: `Check out ${branch.name}, discarding ALL local changes?`,
+      requireYes: true,
+      action: () =>
+        ctx.runAction(`force checking out ${branch.name}`, `checked out ${branch.name}`, () =>
+          forceCheckoutBranch(ctx.repo.root, branch.name),
+        ),
+    });
   };
 
   /** The modal half: prompt for a name, create the branch off `base` (any
@@ -538,6 +619,13 @@ export function useBranchActions(
       const branch = deps.selectedBranch();
       if (branch) {
         checkoutSelected(branch);
+      }
+    },
+    "branches.checkoutByName": () => openCheckoutByName(),
+    "branches.forceCheckout": () => {
+      const branch = deps.selectedBranch();
+      if (branch) {
+        confirmForceCheckout(branch);
       }
     },
     "branches.new": () => openNewBranchModal(deps.selectedBranch()),

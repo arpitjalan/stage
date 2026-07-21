@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
 import { isEscapeKey } from "../keys";
 import { selectionDragged } from "../lib/mouseDrag";
+import { filterTypeahead } from "../lib/typeaheadFilter";
 import type { StageTheme } from "../theme";
 
 function modalGeometry(
@@ -296,6 +297,163 @@ export function InputModal({
       <text>
         <span fg={theme.accent}>enter</span>
         <span fg={theme.muted}> confirm </span>
+        <span fg={theme.accent}>esc</span>
+        <span fg={theme.muted}> cancel</span>
+      </text>
+    </ModalFrame>
+  );
+}
+
+/** Up to this many suggestion rows render; the window slides to keep the
+ *  highlight visible when the hit list is longer. */
+const TYPEAHEAD_VISIBLE_MAX = 8;
+
+/**
+ * One-line prompt with a live-filtered suggestion list (checkout-by-name and,
+ * later, worktree/ref prompts). Generic: the corpus is passed in and ranked by
+ * `filterTypeahead` as the user types; the top hit is auto-selected fzf-style.
+ * Enter submits the highlighted hit, or — with no hits — the typed literal
+ * (git's own DWIM resolves a ref/sha the corpus didn't list).
+ */
+export function TypeaheadModal({
+  placeholder,
+  suggestions,
+  terminalHeight,
+  terminalWidth,
+  theme,
+  title,
+  onCancel,
+  onSubmit,
+}: ModalProps & {
+  placeholder: string;
+  suggestions: string[];
+  title: string;
+  onSubmit: (value: string) => void;
+}) {
+  const [value, setValue] = useState("");
+  const [highlight, setHighlight] = useState(0);
+  const textWidth = modalTextWidth(60, terminalWidth);
+  const hits = filterTypeahead(suggestions, value);
+
+  // Every value edit resets the auto-selection to the top hit (fzf-style).
+  const changeValue = (next: string) => {
+    setValue(next);
+    setHighlight(0);
+  };
+
+  const noHits = value.trim() !== "" && hits.length === 0;
+  const visibleCount = Math.min(TYPEAHEAD_VISIBLE_MAX, hits.length);
+  // Slide the window so the highlighted row stays on screen once hits overflow.
+  const start = Math.max(0, Math.min(highlight - visibleCount + 1, hits.length - visibleCount));
+  const shown = hits.slice(start, start + visibleCount);
+  const bodyLines = noHits ? 1 : Math.max(1, visibleCount);
+
+  const submit = () => {
+    // Empty input does nothing (allowEmpty=false idiom). filterTypeahead
+    // returns the WHOLE corpus for an empty/whitespace query, so without this
+    // guard a bare Enter would check out the top corpus row — the
+    // most-recently-committed branch, not necessarily the current one.
+    const trimmed = value.trim();
+    if (trimmed === "") {
+      return;
+    }
+    if (hits.length > 0) {
+      onSubmit(hits[highlight] ?? hits[0]!);
+      return;
+    }
+    // No hits: submit the typed literal (git DWIMs a ref/sha the corpus lacked).
+    onSubmit(trimmed);
+  };
+
+  return (
+    <ModalFrame
+      borderColor={theme.accent}
+      // title + input(marginTop 1 + 1) + blank + body rows + footer, plus border.
+      width={60}
+      height={7 + bodyLines}
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      onDismiss={onCancel}
+    >
+      <text fg={theme.accent}>{padText(title, textWidth)}</text>
+      <box style={{ width: "100%", height: 1, marginTop: 1 }}>
+        <input
+          width={textWidth}
+          value={value}
+          placeholder={placeholder}
+          focused={true}
+          backgroundColor={theme.panelAlt}
+          textColor={theme.text}
+          onInput={changeValue}
+          onSubmit={submit}
+          // All keys are component-local here (the blessed modal-local-keys
+          // pattern): esc cancels, arrows move the highlight, tab completes.
+          onKeyDown={(key) => {
+            if (isEscapeKey(key)) {
+              key.preventDefault();
+              key.stopPropagation();
+              onCancel();
+              return;
+            }
+            if (key.name === "up" || key.name === "down") {
+              // preventDefault/stopPropagation: the input must not treat these
+              // as caret moves, and the app's dispatch stays gated out.
+              key.preventDefault();
+              key.stopPropagation();
+              if (hits.length === 0) {
+                return;
+              }
+              setHighlight((current) =>
+                Math.max(0, Math.min(current + (key.name === "down" ? 1 : -1), hits.length - 1)),
+              );
+              return;
+            }
+            if (key.name === "tab") {
+              key.preventDefault();
+              key.stopPropagation();
+              const hit = hits[highlight];
+              if (hit !== undefined) {
+                changeValue(hit); // copy into the input without submitting
+              }
+            }
+          }}
+        />
+      </box>
+      <text> </text>
+      {noHits ? (
+        <text fg={theme.muted}>{fitText("no matches — enter uses the typed text", textWidth)}</text>
+      ) : (
+        shown.map((hit, index) => {
+          const absolute = start + index;
+          const selected = absolute === highlight;
+          return (
+            <box
+              key={absolute}
+              style={{
+                width: "100%",
+                height: 1,
+                flexDirection: "row",
+                backgroundColor: selected ? theme.panelAlt : theme.surface,
+              }}
+            >
+              <text>
+                <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
+                <span fg={selected ? theme.text : theme.muted}>
+                  {fitText(hit, Math.max(1, textWidth - 2))}
+                </span>
+              </text>
+            </box>
+          );
+        })
+      )}
+      <text>
+        <span fg={theme.accent}>enter</span>
+        <span fg={theme.muted}> confirm </span>
+        <span fg={theme.accent}>↑↓</span>
+        <span fg={theme.muted}> move </span>
+        <span fg={theme.accent}>tab</span>
+        <span fg={theme.muted}> complete </span>
         <span fg={theme.accent}>esc</span>
         <span fg={theme.muted}> cancel</span>
       </text>

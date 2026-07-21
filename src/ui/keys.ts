@@ -651,6 +651,14 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
 
     branches: [
       { id: "branches.checkout", keys: [sp("space")], label: "checkout" },
+      // Type a branch/tag/ref to check out (fuzzy typeahead). DELIBERATE SHADOW:
+      // c shadows global.commit while this panel is focused — commit stays
+      // reachable from every other panel (the reflog.cherryPick c precedent).
+      { id: "branches.checkoutByName", keys: [ch("c")], label: "checkout by name", footer: false },
+      // Force-checkout the SELECTED branch, discarding local changes. DELIBERATE
+      // SHADOW: F shadows global.grep while this panel is focused — grep stays
+      // reachable from every other panel (the commits.createFixup F precedent).
+      { id: "branches.forceCheckout", keys: [sh("f")], label: "force checkout", footer: false },
       // The revision lens: the explorer pinned to this branch's tree. `b` in
       // every lens context (commits, log too) — `t` went to commits.revert for
       // lazygit parity, and a lens key that moves per panel would be worse.

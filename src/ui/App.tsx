@@ -1527,6 +1527,7 @@ export function App({
     switchToWorktree: (worktree) => worktreeActions.switchToWorktree(worktree),
     branches: () => branches,
     remotes: () => remotes,
+    tags: () => tags,
     services: () => settings.services.ref.current,
     pullMode: () => settings.pullMode.ref.current,
     runExternal,
@@ -2858,6 +2859,7 @@ export function App({
         }
         case "commit":
         case "input":
+        case "typeahead":
         case "tag":
           // The focused textarea/input owns every key; esc/submit are inline.
           // Escape ALSO closes here: when healthy this doubles the component's

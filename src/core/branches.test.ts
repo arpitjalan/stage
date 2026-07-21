@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadBranches } from "./branches";
-import { renameBranch } from "./mutations";
+import { forceCheckoutBranch, renameBranch } from "./mutations";
 
 let root: string;
 const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
@@ -90,6 +90,21 @@ test("renaming an unborn branch works — git special-cases the checked-out one"
   await renameBranch(root, "draft", "renamed");
 
   expect((await loadBranches(root))[0]).toMatchObject({ name: "renamed", unborn: true });
+});
+
+test("forceCheckoutBranch switches branch AND discards local changes git would refuse", async () => {
+  commit("base");
+  git("branch other");
+  // Dirty a tracked file: a plain `git checkout other` would refuse ("your
+  // local changes would be overwritten"); --force is the whole point.
+  fs.writeFileSync(path.join(root, "f.txt"), "uncommitted edit\n");
+
+  await forceCheckoutBranch(root, "other");
+
+  expect(git("branch --show-current").trim()).toBe("other");
+  // The dirty change is gone — the worktree matches other's committed content.
+  expect(git("status --porcelain").trim()).toBe("");
+  expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toBe("base\n");
 });
 
 test("a paused rebase reports its detached HEAD", async () => {

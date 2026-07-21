@@ -57,6 +57,14 @@ export type ActiveModal =
       onSubmit: (value: string) => void | Promise<void>;
     }
   | {
+      kind: "typeahead";
+      title: string;
+      placeholder: string;
+      /** The full corpus; the component filters/ranks it as the user types. */
+      suggestions: string[];
+      onSubmit: (value: string) => void | Promise<void>;
+    }
+  | {
       kind: "tag";
       title: string;
       /** A message makes the tag annotated; empty leaves it lightweight. The

@@ -14,6 +14,7 @@ import {
   InputModal,
   MenuModal,
   TagModal,
+  TypeaheadModal,
 } from "./Modals";
 import { SettingsModal } from "./SettingsModal";
 
@@ -131,6 +132,22 @@ export function ModalHost({
           placeholder={modal.placeholder}
           initialValue={modal.initial}
           allowEmpty={modal.allowEmpty}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onCancel={onClose}
+          onSubmit={(value) => void modal.onSubmit(value)}
+        />
+      ) : null}
+
+      {modal?.kind === "typeahead" ? (
+        <TypeaheadModal
+          // Remount per OPEN (see modalSeq): chained typeaheads must not
+          // inherit the previous modal's text/highlight.
+          key={modalSeq}
+          title={modal.title}
+          placeholder={modal.placeholder}
+          suggestions={modal.suggestions}
           terminalHeight={terminalHeight}
           terminalWidth={terminalWidth}
           theme={theme}

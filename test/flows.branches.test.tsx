@@ -107,6 +107,274 @@ describe("branches panel", () => {
     await app.waitForText(title, 200);
   };
 
+  test("c checks out a branch matched by a fuzzy subsequence needle", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch feature/foo-bar");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    // "ffb" is a subsequence (f‥f‥b) but NOT a substring of feature/foo-bar —
+    // only the fuzzy tier surfaces it, the whole reason for typeahead.
+    await harness.type("ffb");
+    await harness.waitForText("feature/foo-bar");
+    await harness.press("RETURN");
+    await harness.waitForText("checked out feature/foo-bar");
+    expect(repo.git("branch --show-current").trim()).toBe("feature/foo-bar");
+  });
+
+  test("c with a sha (no corpus hit) submits the literal text — a detached checkout", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "later.txt", "l\n", "later work");
+    const first = repo.git("rev-parse HEAD~1").trim();
+    harness = await launchApp(repo);
+    await harness.waitForText("later work");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    await harness.type(first); // a sha is in no corpus → the no-hit literal path
+    await harness.waitForText("no matches");
+    await harness.press("RETURN");
+    // git's DWIM detaches HEAD at the sha; the synthetic detached row appears.
+    await harness.waitForText("HEAD detached");
+    expect(repo.git("rev-parse HEAD").trim()).toBe(first);
+    expect(repo.git("branch --show-current").trim()).toBe("");
+  });
+
+  test("c then esc closes the typeahead with no checkout", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch other");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    await harness.press("ESCAPE");
+    await harness.waitForGone("Checkout"); // await esc's effect before asserting
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+  });
+
+  test("c tab-completes the highlighted hit into the input before submit", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch feature/foo-bar");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    await harness.type("ffb");
+    await harness.waitForText("feature/foo-bar");
+    expect(harness.screen()).toContain("ffb"); // the typed needle is in the input
+    await harness.press("TAB");
+    await harness.waitForGone("ffb"); // tab replaced the needle with the full name
+    expect(harness.screen()).toContain("feature/foo-bar");
+    await harness.press("RETURN");
+    await harness.waitForText("checked out feature/foo-bar");
+    expect(repo.git("branch --show-current").trim()).toBe("feature/foo-bar");
+  });
+
+  test("c with empty input is inert on Enter — no accidental checkout of the top hit", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // `other` gets a NEWER commit so it sorts ABOVE main in the recency-ordered
+    // corpus: filterTypeahead returns the whole corpus for an empty query, so a
+    // bare Enter that submitted hits[0] would check out `other`, not stay put.
+    repo.git("checkout -qb other");
+    seedCommit(repo, "o.txt", "o\n", "other work");
+    repo.git("checkout -q main");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    await harness.press("RETURN"); // empty input — must do nothing
+    // The modal stays open (submit was inert) and no checkout ran.
+    expect(harness.screen()).toContain("Checkout");
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+  });
+
+  test("c: down-arrow moves the highlight and Enter submits the HIGHLIGHTED hit", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch release");
+    repo.git("branch prerelease");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    // "release" is a PREFIX hit for the needle, "prerelease" only a SUBSTRING —
+    // the tiers fix the order [release, prerelease] regardless of corpus recency
+    // (both branches share a commit date, so recency alone is nondeterministic).
+    await harness.type("release");
+    await harness.waitForText("prerelease");
+    // Down moves the highlight off index 0; Enter must submit the highlighted
+    // second hit, not the top one — the whole point of fzf-style navigation.
+    await harness.press("ARROW_DOWN");
+    await harness.press("RETURN");
+    await harness.waitForText("checked out prerelease");
+    expect(repo.git("branch --show-current").trim()).toBe("prerelease");
+  });
+
+  test("c re-typing after moving the highlight resets it to the top hit", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch release");
+    repo.git("branch prerelease");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    await harness.type("release"); // hits [release, prerelease], highlight 0
+    await harness.waitForText("prerelease");
+    await harness.press("ARROW_DOWN"); // highlight → prerelease
+    expect(harness.screen()).toContain("▌ prerelease");
+    // Editing the value re-filters AND resets the highlight to 0: the top hit is
+    // release again. Without the reset, the stale index would submit prerelease.
+    await harness.press("BACKSPACE"); // "releas" — still [release, prerelease]
+    await harness.waitForText("▌ release");
+    await harness.press("RETURN");
+    await harness.waitForText("checked out release");
+    expect(repo.git("branch --show-current").trim()).toBe("release");
+  });
+
+  test("c checks out a remote-qualified name from the corpus (detached HEAD)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q origin main:incoming");
+    repo.git("fetch -q origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    // "origin/incoming" is a corpus entry built from the remote's tracking
+    // branches — typing it surfaces the hit, and the qualified ref detaches.
+    await harness.type("origin/inc");
+    await harness.waitForText("origin/incoming");
+    await harness.press("RETURN");
+    await harness.waitForText("checked out origin/incoming");
+    expect(repo.git("branch --show-current").trim()).toBe(""); // detached
+    expect(repo.git("rev-parse HEAD").trim()).toBe(repo.git("rev-parse origin/incoming").trim());
+  });
+
+  test("c checks out a tag name from the corpus (detached HEAD)", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "later.txt", "l\n", "later work");
+    const first = repo.git("rev-parse HEAD~1").trim();
+    seedTag(repo, "v1.0", undefined, first); // tag the FIRST commit
+    harness = await launchApp(repo);
+    await harness.waitForText("later work");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    // A tag is a corpus entry, not a local branch — git DWIMs it to a detach.
+    await harness.type("v1.0");
+    await harness.waitForText("v1.0");
+    await harness.press("RETURN");
+    await harness.waitForText("checked out v1.0");
+    expect(repo.git("rev-parse HEAD").trim()).toBe(first); // moved to the tag's commit
+    expect(repo.git("branch --show-current").trim()).toBe(""); // detached
+  });
+
+  test("c typing a worktree-held branch offers the switch, not a raw git error", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch held");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-cwt-"));
+    const disposeRepo = repo.dispose;
+    repo.dispose = () => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      disposeRepo();
+    };
+    repo.git(`worktree add -q ${JSON.stringify(path.join(dir, "wt"))} held`);
+    harness = await launchApp(repo);
+    await harness.waitForText("(worktree wt)");
+
+    await harness.press("3");
+    await harness.press("c");
+    await harness.waitForText("Checkout");
+    await harness.type("held");
+    await harness.waitForText("held");
+    await harness.press("RETURN");
+    // A typed exact local match routes through the shared checkoutLocalBranch,
+    // so the worktree-switch offer applies to typed checkouts too (not git's
+    // raw "already used by worktree" fatal).
+    await harness.waitForText("switch there?");
+    expect(repo.git("branch --show-current").trim()).toBe("main"); // no checkout yet
+    await harness.press("n");
+    await harness.waitForGone("switch there?");
+  });
+
+  test("F force-checkout discards local changes after a requireYes confirm", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch other");
+    // A dirty TRACKED file: plain checkout refuses, force discards it.
+    repo.write("src/app.ts", "const dirty = 1;\n");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await selectBranch("other");
+    await harness.press("F", { shift: true });
+    await harness.waitForText("Force checkout?");
+    // requireYes: a bare RETURN must NOT confirm a change-losing checkout.
+    await harness.press("RETURN");
+    expect(harness.screen()).toContain("Force checkout?");
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+
+    await harness.press("y");
+    await harness.waitForText("checked out other");
+    expect(repo.git("branch --show-current").trim()).toBe("other");
+    expect(repo.git("status --porcelain").trim()).toBe(""); // the dirty edit is gone
+  });
+
+  test("F on the current branch refuses, no confirm opens", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3"); // main is the only (and head) row
+    await harness.press("F", { shift: true });
+    await harness.waitForText("already checked out — D discards changes");
+    expect(harness.screen()).not.toContain("Force checkout?");
+  });
+
+  test("F on a detached-HEAD stand-in refuses (not a branch), no confirm opens", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "second commit");
+    repo.git("checkout -q --detach HEAD~1"); // synthetic detached row
+    harness = await launchApp(repo);
+    await harness.waitForText("HEAD detached");
+
+    await harness.press("3");
+    await harness.press("<"); // the detached stand-in sorts first
+    await harness.press("F", { shift: true });
+    // The detached/unborn guard is separate from the isHead one: a synthetic
+    // row's display name is a sha/label, not a rev to force-check-out.
+    await harness.waitForText("not a branch — nothing to check out");
+    expect(harness.screen()).not.toContain("Force checkout?");
+  });
+
   test("r rebases the current branch onto the selected one, autostashing dirty files", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);

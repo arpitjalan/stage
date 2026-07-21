@@ -308,6 +308,13 @@ export function checkoutBranch(root: string, name: string) {
   return enqueue(() => runGit(["checkout", name], { cwd: root }));
 }
 
+/** Force-checkout: --force overwrites local changes (the `F` binding, gated by
+ *  a requireYes confirm), unlike the plain checkout that git refuses on a dirty
+ *  tree. */
+export function forceCheckoutBranch(root: string, name: string) {
+  return enqueue(() => runGit(["checkout", "--force", name], { cwd: root }));
+}
+
 /** Create a branch off `from` and check it out. */
 export function createBranch(root: string, name: string, from: string) {
   return enqueue(() => runGit(["checkout", "-b", name, from], { cwd: root }));
