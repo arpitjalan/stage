@@ -628,10 +628,13 @@ export function useBranchActions(
     ahead: number,
     base?: BaseBranch,
   ) => {
+    // Titles must fit the input modal's ~56-char inner width for typical branch
+    // names — the "resets to <upstream>" tail is the load-bearing information
+    // and must not be the part that truncates.
     const title =
       variant === "stacked"
-        ? `move ${plural(ahead)} to a new branch — ${current.name} resets to ${current.upstream}`
-        : `replay ${plural(ahead)} onto ${base!.shortName} as a new branch — ${current.name} resets to ${current.upstream}`;
+        ? `move ${plural(ahead)} — ${current.name} resets to ${current.upstream}`
+        : `${plural(ahead)} onto ${base!.shortName} — ${current.name} resets to ${current.upstream}`;
     ctx.openModal({
       kind: "input",
       title,

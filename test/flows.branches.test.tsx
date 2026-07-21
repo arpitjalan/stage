@@ -1333,7 +1333,7 @@ describe("move commits to new branch (N on branches)", () => {
     await harness.press("N", { shift: true });
     // On the base itself an off-base replay is meaningless, so no menu opens —
     // the stacked name prompt appears directly.
-    await harness.waitForText("move 2 commits to a new branch");
+    await harness.waitForText("move 2 commits — main resets to origin/main");
     expect(harness.screen()).not.toContain("Move commits to new branch"); // no menu
     await harness.type("rescue");
     await harness.press("RETURN");
@@ -1372,7 +1372,7 @@ describe("move commits to new branch (N on branches)", () => {
     await harness.waitForText("new branch from main");
     await harness.waitForText("new branch stacked on feature");
     await harness.press("RETURN"); // top item (off-base) is preselected
-    await harness.waitForText("replay 2 commits onto main");
+    await harness.waitForText("2 commits onto main — feature resets to origin/feature");
     await harness.type("moved-off");
     await harness.press("RETURN");
     await harness.waitForText("moved 2 commits to moved-off");
@@ -1401,7 +1401,7 @@ describe("move commits to new branch (N on branches)", () => {
     await harness.press("N", { shift: true });
     await harness.waitForText("no upstream — nothing is unpushed");
     expect(harness.screen()).not.toContain("Move commits to new branch"); // no menu
-    expect(harness.screen()).not.toContain("to a new branch"); // no name prompt either
+    expect(harness.screen()).not.toContain("resets to"); // no name prompt either
     expect(repo.git("branch --show-current").trim()).toBe("main");
   });
 
@@ -1431,9 +1431,9 @@ describe("move commits to new branch (N on branches)", () => {
     await harness.press("N", { shift: true });
     await harness.waitForText("Move commits to new branch");
     await harness.press("RETURN");
-    await harness.waitForText("replay 2 commits onto main");
+    await harness.waitForText("2 commits onto main — feature resets to origin/feature");
     await harness.press("ESCAPE");
-    await harness.waitForGone("replay 2 commits onto main");
+    await harness.waitForGone("2 commits onto main — feature resets to origin/feature");
     expect(repo.git("rev-parse HEAD").trim()).toBe(headBefore);
     expect(repo.git("branch --show-current").trim()).toBe("feature");
   });
