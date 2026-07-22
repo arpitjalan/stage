@@ -309,7 +309,37 @@ export function languageForPath(path: string | undefined) {
   return getFiletypeFromFileName(path) ?? undefined;
 }
 
-const DIFF_BASE_ARGS = ["diff", "--no-ext-diff", "--no-color", "--find-renames"];
+/**
+ * Session-only rename-detection similarity threshold (lazygit's )/( and
+ * gui.renameSimilarityThreshold; the settings row is the persistent path).
+ * Module state like ignoreWhitespace, read at spawn time. null = git's own
+ * default (`--find-renames` with no percent, i.e. 50%).
+ */
+let renameThreshold: number | null = null;
+
+export function setRenameThreshold(threshold: number | null) {
+  renameThreshold = threshold;
+}
+
+export function renameThresholdValue(): number | null {
+  return renameThreshold;
+}
+
+/** `--find-renames[=n%]` at the session threshold — the ONE rename-arg source
+ *  (the commit patch-builder in patchBuild.ts reuses it so its picker never
+ *  forks from the threshold-aware commit view). */
+export const renameArgs = () =>
+  renameThreshold === null ? ["--find-renames"] : [`--find-renames=${renameThreshold}%`];
+
+/**
+ * The flags every patch-producing diff shares, rename detection included. A
+ * function, not a const, because renameThreshold is read at spawn time. It
+ * feeds BOTH view diffs and staging-engine loads, and the threshold MUST apply
+ * to both: the view and the engine have to agree on whether a file is a rename
+ * (rename patches stage whole-file only), so the arg lists must not fork. Arg
+ * ORDER is unchanged from the old const so the parsers see identical shapes.
+ */
+const diffBaseArgs = () => ["diff", "--no-ext-diff", "--no-color", ...renameArgs()];
 
 /**
  * Session-only whitespace suppression (lazygit's ctrl+w; never persisted).
@@ -353,7 +383,7 @@ export function loadRawUnstagedPatch(
   signal?: AbortSignal,
 ) {
   return runGitText(
-    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--", path],
+    [...DIFF_PREFIX_ARGS, ...diffBaseArgs(), ...contextArgs(context), "--", path],
     viewReadOpts(root, signal),
   );
 }
@@ -368,7 +398,7 @@ export function loadRawStagedPatch(
 ) {
   const paths = origPath ? [path, origPath] : [path];
   return runGitText(
-    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), "--staged", "--", ...paths],
+    [...DIFF_PREFIX_ARGS, ...diffBaseArgs(), ...contextArgs(context), "--staged", "--", ...paths],
     viewReadOpts(root, signal),
   );
 }
@@ -407,7 +437,7 @@ export async function loadDiffBetween(
 ): Promise<HunkDiffFile[]> {
   const range = reverse ? [to, from] : [from, to];
   const patch = await runGitText(
-    [...DIFF_PREFIX_ARGS, ...DIFF_BASE_ARGS, ...contextArgs(context), ...range, "--"],
+    [...DIFF_PREFIX_ARGS, ...diffBaseArgs(), ...contextArgs(context), ...range, "--"],
     viewReadOpts(root, signal),
   );
   return patchToDiffFiles(patch, `diffing:${range.join(":")}`, budget);
@@ -525,7 +555,7 @@ export async function loadFullContextFileDiff(
     patch = await runGitText(
       [
         ...DIFF_PREFIX_ARGS,
-        ...DIFF_BASE_ARGS,
+        ...diffBaseArgs(),
         ...contextArgs(FULL_FILE_CONTEXT),
         "HEAD",
         "--",
@@ -698,7 +728,7 @@ export async function loadFullUnstagedDiff(
   const patch = await runGitText(
     [
       ...DIFF_PREFIX_ARGS,
-      ...DIFF_BASE_ARGS,
+      ...diffBaseArgs(),
       ...contextArgs(context),
       "--diff-filter=u",
       ...pathspecArgs(paths),
@@ -719,7 +749,7 @@ export async function loadFullStagedDiff(
   const patch = await runGitText(
     [
       ...DIFF_PREFIX_ARGS,
-      ...DIFF_BASE_ARGS,
+      ...diffBaseArgs(),
       ...contextArgs(context),
       "--staged",
       ...pathspecArgs(paths),
@@ -744,7 +774,7 @@ export async function loadCommitPatch(
       "--format=",
       "--no-ext-diff",
       "--no-color",
-      "--find-renames",
+      ...renameArgs(),
       ...contextArgs(context),
       hash,
     ],
@@ -771,7 +801,7 @@ export async function loadCommitPatchText(
       "--format=",
       "--no-ext-diff",
       "--no-color",
-      "--find-renames",
+      ...renameArgs(),
       hash,
     ],
     viewReadOpts(root, signal),

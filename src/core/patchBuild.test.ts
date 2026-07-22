@@ -3,6 +3,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setRenameThreshold } from "./diffs";
 import {
   applyCustomPatch,
   movePatchToCommit,
@@ -39,6 +40,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // setRenameThreshold is module-global; a test that raised it must not leak.
+  setRenameThreshold(null);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -107,6 +110,38 @@ describe("patch source", () => {
     const renameSha = git("rev-parse HEAD").trim();
     expect(await listCommitFiles(root, renameSha)).toEqual([
       { status: "R", origPath: "new.txt", path: "renamed.txt" },
+    ]);
+  });
+
+  test("the picker honors the session rename threshold (no fork from the view)", async () => {
+    // A commit that renames old.txt → new.txt while rewriting ~27% of its
+    // lines: git reports ~73% similar — a rename above the 50% default, an
+    // add+delete above 90%. The builder's picker MUST agree with the
+    // threshold-aware commit view, so listCommitFiles has to see the same
+    // split the view does when the threshold is raised.
+    const base = Array.from({ length: 20 }, (_, i) => `line${i}`).join("\n") + "\n";
+    commitFile("old.txt", base, "base");
+    git("mv old.txt new.txt");
+    const edited =
+      Array.from({ length: 20 }, (_, i) =>
+        [0, 7, 12, 16].includes(i) ? `CHANGED${i}` : `line${i}`,
+      ).join("\n") + "\n";
+    fs.writeFileSync(path.join(root, "new.txt"), edited);
+    git("add -A");
+    git('commit -qm "rename"');
+    const sha = git("rev-parse HEAD").trim();
+
+    // Default threshold: one rename entry (the picker treats it whole-file).
+    expect(await listCommitFiles(root, sha)).toEqual([
+      { status: "R", origPath: "old.txt", path: "new.txt" },
+    ]);
+
+    // Raised to 90%: the same pair now reads as delete + add — two
+    // hunk-selectable files, exactly what the view shows at 90%.
+    setRenameThreshold(90);
+    expect(await listCommitFiles(root, sha)).toEqual([
+      { status: "A", path: "new.txt" },
+      { status: "D", path: "old.txt" },
     ]);
   });
 

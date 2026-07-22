@@ -1041,3 +1041,38 @@ describe("revert -m and space checkout (commits panel)", () => {
     expect(repo.git("log --format=%s -1")).not.toContain("extra commit");
   });
 });
+
+describe("select branch commits (*)", () => {
+  test("* range-selects the commits on top of the base branch; a range verb sees both", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // "initial commit" on main
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "one.txt", "1\n", "feature one");
+    seedCommit(repo, "two.txt", "2\n", "feature two"); // HEAD → commits row 0
+    harness = await launchApp(repo);
+    await harness.waitForText("feature two");
+
+    await harness.press("4"); // commits panel
+    await harness.type("*");
+    // The two feature commits (above main) become the range — the header count
+    // reflects it, and the base commit is left out.
+    await harness.waitForText("2 selected");
+
+    // A range verb consumes the whole span: C copies both commits.
+    await harness.type("C");
+    await harness.waitForText("2 copied");
+  });
+
+  test("* on the base branch itself selects nothing and says so", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "second on main");
+    harness = await launchApp(repo);
+    await harness.waitForText("second on main");
+
+    await harness.press("4");
+    await harness.type("*");
+    await harness.waitForText("no commits on top of main");
+    expect(harness.screen()).not.toContain("selected");
+  });
+});

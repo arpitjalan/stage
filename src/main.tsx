@@ -5,6 +5,7 @@ import { createRoot } from "@opentui/react";
 import {
   DEFAULT_AUTO_FETCH_INTERVAL,
   DEFAULT_DIFF_CONTEXT,
+  DEFAULT_RENAME_THRESHOLD,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
   loadConfig,
@@ -182,6 +183,7 @@ async function main() {
       initialWrap={config.wrap ?? true}
       initialSidebarWidth={config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH}
       initialDiffContext={config.diffContext ?? DEFAULT_DIFF_CONTEXT}
+      initialRenameThreshold={config.renameThreshold ?? DEFAULT_RENAME_THRESHOLD}
       initialScrollSpeed={config.scrollSpeed ?? DEFAULT_SCROLL_SPEED}
       initialConfirmOnQuit={config.confirmOnQuit ?? false}
       initialTransparentBackground={config.transparentBackground ?? false}

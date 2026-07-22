@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   FULL_DIFF_VIEW_LINES,
   fileContentToDiffFiles,
+  loadCommitPatch,
   loadCommitPatchText,
   loadDiffBetween,
   loadFullUnstagedDiff,
@@ -17,6 +18,7 @@ import {
   patchRenderCost,
   patchToDiffFiles,
   setIgnoreWhitespace,
+  setRenameThreshold,
   synthesizeAddedFilePatch,
   viewTruncation,
 } from "./diffs";
@@ -464,5 +466,79 @@ describe("loadDiffBetween (diffing mode) against real git", () => {
       failure = error;
     }
     expect(failure).not.toBeNull();
+  });
+});
+
+describe("rename similarity threshold", () => {
+  const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
+  const write = (rel: string, content: string) => {
+    fs.writeFileSync(path.join(root, rel), content);
+  };
+
+  // Module state leaks across tests otherwise (setRenameThreshold is global).
+  afterEach(() => setRenameThreshold(null));
+
+  // A commit that renames old.txt → new.txt while rewriting ~27% of its lines
+  // (git reports 73% similar): a rename above the 50% default, an add+delete
+  // above 90%.
+  const seedRenameCommit = () => {
+    git("init -q -b main");
+    git("config user.email t@t");
+    git("config user.name t");
+    const base = Array.from({ length: 20 }, (_, i) => `line${i}`).join("\n") + "\n";
+    write("old.txt", base);
+    git("add -A");
+    git('commit -qm "base"');
+    git("mv old.txt new.txt");
+    const edited =
+      Array.from({ length: 20 }, (_, i) =>
+        [0, 7, 12, 16].includes(i) ? `CHANGED${i}` : `line${i}`,
+      ).join("\n") + "\n";
+    write("new.txt", edited);
+    git("add -A");
+    git('commit -qm "rename"');
+  };
+
+  test("default (null) reports one renamed file; 90% reports add + delete", async () => {
+    seedRenameCommit();
+
+    const renamed = await loadCommitPatch(root, "HEAD", newDiffViewBudget());
+    expect(renamed).toHaveLength(1);
+    expect(renamed[0]!.path).toBe("new.txt");
+    expect(renamed[0]!.previousPath).toBe("old.txt");
+
+    setRenameThreshold(90);
+    const split = await loadCommitPatch(root, "HEAD", newDiffViewBudget());
+    expect(split).toHaveLength(2);
+    expect(split.map((file) => file.path).sort((a, b) => (a! < b! ? -1 : 1))).toEqual([
+      "new.txt",
+      "old.txt",
+    ]);
+    // Neither side is a rename now: no file carries a previousPath.
+    expect(split.every((file) => file.previousPath === undefined)).toBe(true);
+  });
+
+  test("the diffBaseArgs path (working-tree/two-endpoint diffs) honors the threshold too", async () => {
+    // loadCommitPatch above rides `git show`'s own ...renameArgs(); the view
+    // and staging loaders instead go through diffBaseArgs(). The invariant is
+    // that BOTH paths respond to the threshold, so exercise the second one
+    // directly (loadDiffBetween → diffBaseArgs) — otherwise a regression that
+    // dropped renameArgs() from diffBaseArgs would leave the view/engine
+    // disagreeing while the suite stayed green.
+    seedRenameCommit();
+
+    const renamed = await loadDiffBetween(root, "HEAD~1", "HEAD", false, newDiffViewBudget());
+    expect(renamed).toHaveLength(1);
+    expect(renamed[0]!.path).toBe("new.txt");
+    expect(renamed[0]!.previousPath).toBe("old.txt");
+
+    setRenameThreshold(90);
+    const split = await loadDiffBetween(root, "HEAD~1", "HEAD", false, newDiffViewBudget());
+    expect(split).toHaveLength(2);
+    expect(split.map((file) => file.path).sort((a, b) => (a! < b! ? -1 : 1))).toEqual([
+      "new.txt",
+      "old.txt",
+    ]);
+    expect(split.every((file) => file.previousPath === undefined)).toBe(true);
   });
 });

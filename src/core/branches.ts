@@ -181,6 +181,37 @@ export async function detectBaseBranch(root: string): Promise<string | null> {
   return first ?? null;
 }
 
+/** Strip the ref namespace for display (refs/heads/main → main). */
+function shortBaseName(ref: string): string {
+  return ref.replace(/^refs\/heads\//, "").replace(/^refs\/remotes\//, "");
+}
+
+/**
+ * The full commit hashes on the current branch but NOT on its base branch —
+ * the range `*` selects in the commits panel (lazygit's
+ * selectCommitsOfCurrentBranch). null when no base branch resolves; an empty
+ * Set when HEAD is not ahead of the base (distinct from null: null = no base,
+ * empty = nothing ahead). `base` is the base branch's display name. Uncapped —
+ * ahead-counts are small and the visible list is already capped. A read
+ * (rev-list, no locale-dependent prose), so NOT enqueued.
+ */
+export async function branchCommitHashes(
+  root: string,
+): Promise<{ hashes: Set<string>; base: string } | null> {
+  const base = await detectBaseBranch(root);
+  if (base === null) {
+    return null;
+  }
+  const raw = await runGitText(["rev-list", "HEAD", `^${base}`], { cwd: root });
+  const hashes = new Set(
+    raw
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
+  return { hashes, base: shortBaseName(base) };
+}
+
 /**
  * Resolve one main-branch candidate to a real ref, first hit wins (lazygit's
  * per-candidate goroutine): the local branch's configured upstream, else the

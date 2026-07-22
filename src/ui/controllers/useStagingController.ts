@@ -387,6 +387,36 @@ export function useStagingController(
       setStaging((current) =>
         current ? { ...current, anchor: current.anchor === null ? current.cursor : null } : current,
       ),
+    // Select the whole hunk under the cursor (lazygit's a); a second press over
+    // the same span clears it. Read from `current` so batched keys anchor at
+    // the freshest cursor, the staging.select idiom.
+    "staging.selectHunk": () =>
+      setStaging((current) => {
+        if (!current) {
+          return current;
+        }
+        const { rows, cursor } = current;
+        // Walk back to this hunk's header (the cursor row itself if it is one).
+        // Rows always start with a header, so header < 0 is unreachable — guard.
+        let header = cursor;
+        while (header >= 0 && rows[header]?.type !== "hunk") {
+          header -= 1;
+        }
+        if (header < 0) {
+          return current;
+        }
+        // Walk forward to the last row before the next header (or the end).
+        let last = header;
+        while (rows[last + 1] && rows[last + 1]!.type !== "hunk") {
+          last += 1;
+        }
+        const spansHunk =
+          (current.anchor === header && current.cursor === last) ||
+          (current.anchor === last && current.cursor === header);
+        return spansHunk
+          ? { ...current, anchor: null }
+          : { ...current, anchor: header, cursor: last };
+      }),
     "staging.nextHunk": () => {
       if (!staging) {
         return;

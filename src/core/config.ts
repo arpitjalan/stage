@@ -74,6 +74,9 @@ export interface StageConfig {
   sidebarWidth?: number;
   /** Context lines around view-diff hunks (lazygit's diffContextSize). */
   diffContext?: number;
+  /** Rename-detection similarity threshold, percent (lazygit's
+   *  gui.renameSimilarityThreshold); )/( nudge it live. */
+  renameThreshold?: number;
   /** Rows one j/k scrolls the main diff pane (lazygit's scrollHeight). */
   scrollSpeed?: number;
   /** Ask before quitting on q (ctrl+c always quits immediately). */
@@ -241,6 +244,12 @@ const SIDEBAR_WIDTH_MAX = 0.5;
 
 export const DEFAULT_DIFF_CONTEXT = 3; // git's own -U default
 export const DIFF_CONTEXT_MAX = 12;
+
+// git's own default rename threshold is 50%; )/( step by 5, clamped 5–100.
+export const DEFAULT_RENAME_THRESHOLD = 50;
+export const RENAME_THRESHOLD_MIN = 5;
+export const RENAME_THRESHOLD_MAX = 100;
+export const RENAME_THRESHOLD_STEP = 5;
 export const DEFAULT_SCROLL_SPEED = 2;
 export const SCROLL_SPEED_MAX = 10;
 
@@ -276,6 +285,11 @@ export async function loadConfig(): Promise<StageConfig> {
         ? raw.sidebarWidth
         : undefined,
     diffContext: integerInRange(raw.diffContext, 0, DIFF_CONTEXT_MAX),
+    renameThreshold: integerInRange(
+      raw.renameThreshold,
+      RENAME_THRESHOLD_MIN,
+      RENAME_THRESHOLD_MAX,
+    ),
     scrollSpeed: integerInRange(raw.scrollSpeed, 1, SCROLL_SPEED_MAX),
     confirmOnQuit: typeof raw.confirmOnQuit === "boolean" ? raw.confirmOnQuit : undefined,
     transparentBackground:

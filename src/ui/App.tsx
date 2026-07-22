@@ -9,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { loadBranches } from "../core/branches";
+import { branchCommitHashes, loadBranches } from "../core/branches";
 import {
   getEntries as getCmdlogEntries,
   getVersion as getCmdlogVersion,
@@ -41,7 +41,7 @@ import { loadStashes } from "../core/stash";
 import { loadReflog, type ReflogEntry } from "../core/reflog";
 import { loadWorktrees, worktreeForBranch } from "../core/worktrees";
 import { loadSubmodules } from "../core/submodules";
-import { diffIgnoresWhitespace, setIgnoreWhitespace } from "../core/diffs";
+import { diffIgnoresWhitespace, setIgnoreWhitespace, setRenameThreshold } from "../core/diffs";
 import { findFixupBase } from "../core/fixup";
 import { loadStatus, sortStatusEntries, statusCounts } from "../core/status";
 import type {
@@ -59,9 +59,12 @@ import type {
 import {
   DEFAULT_AUTO_FETCH_INTERVAL,
   DEFAULT_DIFF_CONTEXT,
+  DEFAULT_RENAME_THRESHOLD,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
   DIFF_CONTEXT_MAX,
+  RENAME_THRESHOLD_MAX,
+  RENAME_THRESHOLD_MIN,
   type DiffLayoutMode,
   type PullMode,
 } from "../core/config";
@@ -264,6 +267,7 @@ export function App({
   initialWrap = true,
   initialSidebarWidth = DEFAULT_SIDEBAR_WIDTH,
   initialDiffContext = DEFAULT_DIFF_CONTEXT,
+  initialRenameThreshold = DEFAULT_RENAME_THRESHOLD,
   initialScrollSpeed = DEFAULT_SCROLL_SPEED,
   initialConfirmOnQuit = false,
   initialTransparentBackground = false,
@@ -298,6 +302,8 @@ export function App({
   initialSidebarWidth?: number;
   /** Context lines around view-diff hunks. */
   initialDiffContext?: number;
+  /** Rename-detection similarity threshold, percent (the )/( nudge, settings row). */
+  initialRenameThreshold?: number;
   /** Rows one j/k scrolls the main diff pane. */
   initialScrollSpeed?: number;
   /** Ask before quitting on q (ctrl+c always quits immediately). */
@@ -561,6 +567,7 @@ export function App({
       wrap: initialWrap,
       sidebarWidth: initialSidebarWidth,
       diffContext: initialDiffContext,
+      renameThreshold: initialRenameThreshold,
       scrollSpeed: initialScrollSpeed,
       confirmOnQuit: initialConfirmOnQuit,
       transparentBackground: initialTransparentBackground,
@@ -628,6 +635,21 @@ export function App({
   const diffContext = settings.diffContext.value;
   const scrollSpeed = settings.scrollSpeed.value;
   const confirmOnQuit = settings.confirmOnQuit.value;
+
+  // renameThreshold is MODULE state in core/diffs (read at spawn time, like
+  // whitespace — not a reactive loader arg the way diffContext is), so every
+  // value change must be pushed to the module AND force a reload: the )/( nudge,
+  // the settings-row cycle, and a config-editor reload all funnel through here.
+  // The mount pass only seeds the module — the first data load already carries
+  // the initial value, so it skips the redundant refresh.
+  const renameThresholdApplied = useRef(false);
+  useEffect(() => {
+    setRenameThreshold(settings.renameThreshold.value);
+    if (renameThresholdApplied.current) {
+      bumpRefresh();
+    }
+    renameThresholdApplied.current = true;
+  }, [settings.renameThreshold.value, bumpRefresh]);
 
   // ── highlighter memory reclaim after a theme-picker crawl ────────────────
   // Every previewed theme and scrolled-past language stays resident FOREVER in
@@ -1209,6 +1231,29 @@ export function App({
       ...current,
       [panel]: current[panel] === null ? selectionRef.current[panel] : null,
     }));
+  };
+  // `*` (commits panel): range-select the commits on top of the base branch
+  // (lazygit's selectCommitsOfCurrentBranch). Selection machinery on shell-owned
+  // state, not a git write — a read, so it bypasses the mutation queue. A
+  // hash-MEMBERSHIP prefix walk, not a count: it stays correct under a `/` path
+  // filter and merge-interleaved log order.
+  const selectBranchCommits = async () => {
+    const result = await branchCommitHashes(repo.root);
+    if (result === null) {
+      showNotice("no base branch detected");
+      return;
+    }
+    const commits = visibleItems.commits;
+    let n = 0;
+    while (n < commits.length && result.hashes.has(commits[n]!.hash)) {
+      n += 1;
+    }
+    if (n === 0) {
+      showNotice(`no commits on top of ${result.base}`);
+      return;
+    }
+    setRangeAnchors((current) => ({ ...current, commits: n - 1 }));
+    setSelection((current) => ({ ...current, commits: 0 }));
   };
 
   const selectedBranch = visibleItems.branches[selection.branches];
@@ -2254,6 +2299,21 @@ export function App({
     settings.diffContext.set(next);
     showNotice(`diff context: ${next} line${next === 1 ? "" : "s"}`);
   };
+  /** )/(: bounded live rename-similarity change (lazygit's toast). Clamped
+   *  5–100 (silent no-op at the bounds); session-only — the settings row is the
+   *  persistent path (same split as }/{  and the command log's @). The value
+   *  change flows to core/diffs and a reload through the effect above. */
+  const nudgeRenameThreshold = (delta: 5 | -5) => {
+    const next = Math.max(
+      RENAME_THRESHOLD_MIN,
+      Math.min(RENAME_THRESHOLD_MAX, settings.renameThreshold.ref.current + delta),
+    );
+    if (next === settings.renameThreshold.ref.current) {
+      return;
+    }
+    settings.renameThreshold.set(next);
+    showNotice(`rename similarity: ${next}%`);
+  };
   const mainPage = () => Math.max(1, (mainScrollRef.current?.viewport.height ?? 21) - 1);
 
   // The esc-fallback pop back to a superproject: fires ONLY when nothing else
@@ -2684,6 +2744,7 @@ export function App({
         );
       }
     },
+    "commits.selectBranch": () => void selectBranchCommits(),
 
     "op.continue": () => continueCurrentOperation(),
     "op.skip": () => skipCurrentOperation(),
@@ -2935,6 +2996,9 @@ export function App({
     // row is the persistent path, same split as the command log's @).
     "global.moreContext": () => nudgeDiffContext(1),
     "global.lessContext": () => nudgeDiffContext(-1),
+    // lazygit's )/(: session-only rename-similarity nudge (the settings row persists).
+    "global.moreRenames": () => nudgeRenameThreshold(5),
+    "global.lessRenames": () => nudgeRenameThreshold(-5),
     // lazygit's extrasMenu shape: a two-item menu, not a bare toggle, so
     // "focus" is discoverable. Session-only — set(), never saveConfig.
     "global.commandLog": () => {

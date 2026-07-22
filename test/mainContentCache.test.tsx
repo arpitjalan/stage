@@ -8,6 +8,8 @@
  */
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mainContentCacheKey } from "../src/ui/controllers/mainContent";
+import { setIgnoreWhitespace, setRenameThreshold } from "../src/core/diffs";
 import {
   claimTempConfigHome,
   createFixtureRepo,
@@ -55,4 +57,35 @@ test("re-editing a modified file + refresh shows the NEW diff (no stale cache)",
   // The new content must appear; the old addition must be gone.
   const fresh = await harness.waitForText("const alpha = 222;");
   expect(fresh).not.toContain("const alpha = 111;");
+});
+
+// Commit views are cached WITHOUT the refresh generation (a commit's patch is
+// immutable), so every spawn-time knob that changes the rendered patch must
+// live in the key itself — otherwise )/( or ctrl+w over a commit view serves
+// the stale pre-toggle patch forever (the bug this guards against).
+test("commit cache key folds in the rename threshold and whitespace toggle", () => {
+  const commit = {
+    hash: "abc123",
+    shortHash: "abc123",
+    date: "",
+    subject: "s",
+    parents: [],
+    author: "a",
+  };
+  const inputs = { files: [], statusLoaded: true, diffContext: 3, selectedCommit: commit };
+  try {
+    setRenameThreshold(null);
+    setIgnoreWhitespace(false);
+    const base = mainContentCacheKey("commits", inputs, "1");
+    // Refresh-immune by design: the generation must NOT change the key.
+    expect(mainContentCacheKey("commits", inputs, "2")).toBe(base);
+    setRenameThreshold(90);
+    const withThreshold = mainContentCacheKey("commits", inputs, "1");
+    expect(withThreshold).not.toBe(base);
+    setIgnoreWhitespace(true);
+    expect(mainContentCacheKey("commits", inputs, "1")).not.toBe(withThreshold);
+  } finally {
+    setRenameThreshold(null);
+    setIgnoreWhitespace(false);
+  }
 });

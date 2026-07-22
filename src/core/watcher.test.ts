@@ -95,7 +95,13 @@ describe("watchRepo behavior", () => {
   test("worktree writes trigger a (debounced) worktree-class refresh", async () => {
     const signals: RefreshSignal[] = [];
     dispose = watchRepo(root, gitDir(), gitDir(), (signal) => signals.push(signal));
-    await Bun.sleep(50);
+    // Let the watcher AND any late-delivered `git init` .git-creation events
+    // (beforeEach) drain first — under the parallel-shard runner they arrive
+    // slowly and would otherwise coalesce into this write's debounce window,
+    // flipping the class to "full". Same settle+reset guard the sibling tests
+    // use for exactly this coalescing.
+    await Bun.sleep(400);
+    signals.length = 0;
     fs.writeFileSync(path.join(root, "file.txt"), "hello\n");
     await waitFor(() => signals.length >= 1);
     expect(signals[0]).toEqual({ cause: "worktree", worktreeTouched: true });

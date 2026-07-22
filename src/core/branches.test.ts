@@ -3,7 +3,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { detectBaseBranch, loadBranches } from "./branches";
+import { branchCommitHashes, detectBaseBranch, loadBranches } from "./branches";
 import { forceCheckoutBranch, renameBranch } from "./mutations";
 
 let root: string;
@@ -169,4 +169,38 @@ test("a paused rebase reports its detached HEAD", async () => {
   }
 
   expect((await loadBranches(root))[0]?.detached).toBe(true);
+});
+
+describe("branchCommitHashes", () => {
+  const byString = (a: string, b: string) => (a < b ? -1 : 1);
+
+  test("feature branch ahead of main: the set is exactly its extra commits", async () => {
+    commit("base");
+    const baseSha = git("rev-parse HEAD").trim();
+    git("checkout -qb feature");
+    commit("one");
+    const oneSha = git("rev-parse HEAD").trim();
+    commit("two");
+    const twoSha = git("rev-parse HEAD").trim();
+
+    const result = await branchCommitHashes(root);
+    expect(result).not.toBeNull();
+    expect(result!.base).toBe("main");
+    expect([...result!.hashes].sort(byString)).toEqual([oneSha, twoSha].sort(byString));
+    expect(result!.hashes.has(baseSha)).toBe(false);
+  });
+
+  test("on main itself: a base resolves but nothing is ahead — an EMPTY set", async () => {
+    commit("base");
+    const result = await branchCommitHashes(root);
+    expect(result).not.toBeNull();
+    expect(result!.base).toBe("main");
+    expect(result!.hashes.size).toBe(0);
+  });
+
+  test("no main/master anywhere yields null (distinct from the empty set)", async () => {
+    commit("base");
+    git("branch -m trunk"); // no base candidate remains
+    expect(await branchCommitHashes(root)).toBeNull();
+  });
 });

@@ -233,4 +233,19 @@ describe("config", () => {
     expect(invalid.scrollSpeed).toBeUndefined();
     expect(invalid.confirmOnQuit).toBeUndefined();
   });
+
+  test("renameThreshold round-trips; out-of-range and non-integers are dropped", async () => {
+    await saveConfig({ renameThreshold: 75 });
+    expect((await loadConfig()).renameThreshold).toBe(75);
+    // The bounds are inclusive (5..100).
+    for (const ok of [5, 100]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ renameThreshold: ok }));
+      expect((await loadConfig()).renameThreshold).toBe(ok);
+    }
+    // Below the floor, above the ceiling, non-integer, and wrong type all drop.
+    for (const bad of [4, 101, 50.5, "half", null]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ renameThreshold: bad }));
+      expect((await loadConfig()).renameThreshold).toBeUndefined();
+    }
+  });
 });

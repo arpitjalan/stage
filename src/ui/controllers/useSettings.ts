@@ -3,11 +3,15 @@ import { useCallback, useRef, useState } from "react";
 import {
   DEFAULT_AUTO_FETCH_INTERVAL,
   DEFAULT_DIFF_CONTEXT,
+  DEFAULT_RENAME_THRESHOLD,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
   DIFF_CONTEXT_MAX,
   DIFF_LAYOUTS,
   PULL_MODES,
+  RENAME_THRESHOLD_MAX,
+  RENAME_THRESHOLD_MIN,
+  RENAME_THRESHOLD_STEP,
   SCROLL_SPEED_MAX,
   SIDEBAR_WIDTHS,
   saveConfig,
@@ -53,6 +57,7 @@ export type SettingsRowId =
   | "wrap"
   | "sidebarWidth"
   | "diffContext"
+  | "renameThreshold"
   | "scrollSpeed"
   | "confirmOnQuit"
   | "transparentBackground"
@@ -123,6 +128,7 @@ export interface InitialSettings {
   wrap: boolean;
   sidebarWidth: number;
   diffContext: number;
+  renameThreshold: number;
   scrollSpeed: number;
   confirmOnQuit: boolean;
   transparentBackground: boolean;
@@ -173,6 +179,7 @@ export function useSettings(
   const wrap = useSettingState(initial.wrap);
   const sidebarWidth = useSettingState(initial.sidebarWidth);
   const diffContext = useSettingState(initial.diffContext);
+  const renameThreshold = useSettingState(initial.renameThreshold);
   const scrollSpeed = useSettingState(initial.scrollSpeed);
   const confirmOnQuit = useSettingState(initial.confirmOnQuit);
   const transparentBackground = useSettingState(initial.transparentBackground);
@@ -256,6 +263,7 @@ export function useSettings(
     wrap.set(config.wrap ?? true);
     sidebarWidth.set(config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH);
     diffContext.set(config.diffContext ?? DEFAULT_DIFF_CONTEXT);
+    renameThreshold.set(config.renameThreshold ?? DEFAULT_RENAME_THRESHOLD);
     scrollSpeed.set(config.scrollSpeed ?? DEFAULT_SCROLL_SPEED);
     confirmOnQuit.set(config.confirmOnQuit ?? false);
     transparentBackground.set(config.transparentBackground ?? false);
@@ -285,6 +293,13 @@ export function useSettings(
       id: "diffContext",
       label: "Diff context",
       value: `${diffContext.value} line${diffContext.value === 1 ? "" : "s"}`,
+    },
+    // "Rename sim." not "Rename similarity": the modal's label column clamps
+    // past ~13 cells (the "Ignored files" precedent above).
+    {
+      id: "renameThreshold",
+      label: "Rename sim.",
+      value: `${renameThreshold.value}%`,
     },
     {
       id: "scrollSpeed",
@@ -358,6 +373,18 @@ export function useSettings(
       const next = (diffContext.ref.current + direction + steps) % steps;
       diffContext.set(next);
       void saveConfig({ diffContext: next }).catch(onSaveError);
+    } else if (row.id === "renameThreshold") {
+      // 5..100 in steps of 5, wrapping (the diffContext idiom); a hand-edited
+      // off-step value enters at the nearest step. The )/( nudge CLAMPS instead
+      // (App.tsx) — same split diffContext's }/{ nudge and this row already make.
+      const count = (RENAME_THRESHOLD_MAX - RENAME_THRESHOLD_MIN) / RENAME_THRESHOLD_STEP + 1;
+      const index = Math.round(
+        (renameThreshold.ref.current - RENAME_THRESHOLD_MIN) / RENAME_THRESHOLD_STEP,
+      );
+      const next =
+        ((index + direction + count) % count) * RENAME_THRESHOLD_STEP + RENAME_THRESHOLD_MIN;
+      renameThreshold.set(next);
+      void saveConfig({ renameThreshold: next }).catch(onSaveError);
     } else if (row.id === "scrollSpeed") {
       // 1..MAX inclusive, wrapping.
       const next =
@@ -413,6 +440,7 @@ export function useSettings(
     wrap,
     sidebarWidth,
     diffContext,
+    renameThreshold,
     scrollSpeed,
     confirmOnQuit,
     transparentBackground,

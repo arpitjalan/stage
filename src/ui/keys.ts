@@ -398,6 +398,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "staging.discard", keys: [ch("d")], label: "discard" },
       { id: "staging.side", keys: [sp("tab")], label: "other side" },
       { id: "staging.select", keys: [ch("v")], label: "select" },
+      { id: "staging.selectHunk", keys: [ch("a")], label: "select hunk", footer: false },
       { id: "staging.nextHunk", keys: [ch("]"), sh("j")], label: "hunk", display: "]/[" },
       {
         id: "staging.prevHunk",
@@ -774,6 +775,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // (the only route to `rebase --onto`). Toggles; the branches r menu reads
       // the mark. Out of the footer — meaningful only paired with the r menu.
       { id: "commits.markBase", keys: [sh("b")], label: "mark rebase base", footer: false },
+      // lazygit's *: range-select every commit on top of the base branch.
+      {
+        id: "commits.selectBranch",
+        keys: [ch("*")],
+        label: "select branch commits",
+        footer: false,
+      },
       // Shadows global.amend (A) while this panel is focused — deliberate,
       // lazygit's binding: amend the STAGED changes into the selected commit.
       { id: "commits.amendInto", keys: [sh("a")], label: "amend into" },
@@ -965,6 +973,15 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         id: "global.lessContext",
         keys: [ch("{")],
         label: "less diff context",
+        footer: false,
+        help: false,
+      },
+      // lazygit's )/(: session-only rename-similarity nudges (the settings row persists).
+      { id: "global.moreRenames", keys: [ch(")")], label: "rename similarity", footer: false },
+      {
+        id: "global.lessRenames",
+        keys: [ch("(")],
+        label: "rename similarity down",
         footer: false,
         help: false,
       },

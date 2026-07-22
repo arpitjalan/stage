@@ -21,6 +21,8 @@ import {
   loadUntrackedFileDiff,
   newDiffViewBudget,
   viewTruncation,
+  diffIgnoresWhitespace,
+  renameThresholdValue,
   type DiffViewTruncation,
 } from "../../core/diffs";
 import type {
@@ -913,8 +915,12 @@ function selectionKey(source: PanelId, inputs: MainContentInputs): string {
 }
 
 /**
- * Cache key for a built view. Commit views are keyed by hash+context ALONE —
- * a commit's patch is immutable, safe to serve across refreshes. EVERY other
+ * Cache key for a built view. Commit views are keyed by hash+diff-knobs ALONE —
+ * a commit's patch is immutable, safe to serve across refreshes — where the
+ * knobs are every spawn-time input that changes the rendered patch: context,
+ * the rename-similarity threshold, and the whitespace toggle (module state in
+ * core/diffs; without them in the key, )/( or ctrl+w over a commit view would
+ * serve the stale pre-toggle patch forever). EVERY other
  * view folds in `refreshToken` so ANY refresh invalidates: a StatusEntry's
  * path/index/worktree codes do NOT change when an already-modified file is
  * edited again, so a freshness-free key would serve a stale diff after a save
@@ -931,7 +937,9 @@ export function mainContentCacheKey(
   freshness: string,
 ): string {
   if (source === "commits" && inputs.selectedCommit && !inputs.diffing) {
-    return `commit:${inputs.selectedCommit.hash}:${inputs.diffContext ?? ""}`;
+    return `commit:${inputs.selectedCommit.hash}:${inputs.diffContext ?? ""}:${
+      renameThresholdValue() ?? ""
+    }:${diffIgnoresWhitespace() ? "w" : ""}`;
   }
   return `r${freshness}|${selectionKey(source, inputs)}`;
 }

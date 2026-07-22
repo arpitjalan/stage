@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { setIgnoreWhitespace } from "../src/core/diffs";
+import { setIgnoreWhitespace, setRenameThreshold } from "../src/core/diffs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +24,9 @@ afterEach(async () => {
   harness = null;
   // Tests that pin the no-engine path set this; never leak it forward.
   delete process.env["STAGE_NO_FFF"];
+  // The rename-threshold nudge writes core/diffs module state; reset it so a
+  // raised value can't bleed into a later test's diff loads.
+  setRenameThreshold(null);
 });
 
 describe("command log", () => {
@@ -195,6 +198,70 @@ describe("paper-cut batch (lazygit parity)", () => {
     await harness.type("{");
     await harness.type("}");
     await harness.waitForText("diff context: 1 line");
+  });
+
+  test(") and ( nudge the rename-similarity threshold, clamping at 5", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    // From git's 50% default: up one, then back down past it.
+    await harness.type(")");
+    await harness.waitForText("rename similarity: 55%");
+    await harness.type("(");
+    await harness.waitForText("rename similarity: 50%");
+    await harness.type("(");
+    await harness.waitForText("rename similarity: 45%");
+    // Down to the floor in steps of 5.
+    for (const expected of ["40", "35", "30", "25", "20", "15", "10", "5"]) {
+      await harness.type("(");
+      await harness.waitForText(`rename similarity: ${expected}%`);
+    }
+    // One more ( is swallowed by the clamp; a ) then reports 10%, proving it
+    // stopped at 5 rather than dropping below it.
+    await harness.type("(");
+    await harness.type(")");
+    await harness.waitForText("rename similarity: 10%");
+  });
+
+  test(") nudging the rename threshold re-renders the diff, not just the toast", async () => {
+    const repo = createFixtureRepo();
+    const rows = Array.from({ length: 20 }, (_, i) => `row${String(i).padStart(2, "0")}`);
+    repo.write("old.txt", rows.join("\n") + "\n");
+    repo.git("add -A");
+    repo.git('commit -qm "seed old.txt"');
+    // A commit that renames old.txt → new.txt while rewriting the bottom ~20%
+    // of its lines: git reports ~73% similar — a rename at the 50% default, an
+    // add+delete once the threshold climbs past it. The changes sit at the
+    // BOTTOM so the untouched top line (row00) falls outside the rename view's
+    // hunk, yet reappears the moment the pair splits into a full delete + add.
+    repo.git("mv old.txt new.txt");
+    const edited = rows.map((row, i) => (i >= 16 ? `CHANGED${i}` : row)).join("\n") + "\n";
+    repo.write("new.txt", edited);
+    repo.git("add -A");
+    repo.git('commit -qm "rename old.txt"');
+
+    harness = await launchApp(repo);
+    await harness.waitForText("rename old.txt");
+    // Jump to the Commits panel: the commit view folds the rename threshold
+    // into its cache key, so it re-renders live on a )/( nudge.
+    await harness.press("4");
+    // The rename renders: the modified tail is on screen…
+    await harness.waitForText("CHANGED16");
+    // …but the untouched first line is outside the rename hunk, so absent.
+    expect(harness.screen()).not.toContain("row00");
+
+    // Nudge from 50% up to 90%. If the )-nudge only emitted the toast (the
+    // core/diffs module-sync + reload effect broken), the diff would stay a
+    // rename and row00 would never appear — the toast alone still ticks to 90%.
+    for (const pct of [55, 60, 65, 70, 75, 80, 85, 90]) {
+      await harness.type(")");
+      await harness.waitForText(`rename similarity: ${pct}%`);
+    }
+    // Above 90% the pair is a full delete + add: the whole old file renders,
+    // row00 included — proof the nudge reached core/diffs and forced a reload.
+    await harness.waitForText("row00");
   });
 
   test("ctrl+w hides whitespace-only changes in the diff view", async () => {

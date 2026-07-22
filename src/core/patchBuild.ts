@@ -1,3 +1,4 @@
+import { renameArgs } from "./diffs";
 import { DIFF_PREFIX_ARGS, runGit, runGitText } from "./gitRunner";
 import { buildSelectionPatch, parsePatch } from "./patch";
 import type { HunkSelection, ParsedPatch, PatchTransform } from "./patch";
@@ -59,7 +60,7 @@ export async function listCommitFiles(root: string, sha: string): Promise<Commit
     return [];
   }
   const raw = await runGitText(
-    ["diff", "--no-ext-diff", "--name-status", "--find-renames", "-z", base.base, sha],
+    ["diff", "--no-ext-diff", "--name-status", ...renameArgs(), "-z", base.base, sha],
     { cwd: root },
   );
   const tokens = raw.split("\0").filter((token) => token !== "");
@@ -100,7 +101,7 @@ export async function loadCommitFilePatch(
       "diff",
       "--no-ext-diff",
       "--no-color",
-      "--find-renames",
+      ...renameArgs(),
       base.base,
       sha,
       "--",

@@ -476,6 +476,85 @@ describe("history edits that conflict", () => {
   });
 });
 
+describe("staging select whole hunk (a)", () => {
+  // A 30-line file, committed, then two well-separated edits: line 3 (hunk 1,
+  // one changed line) and the final two lines (hunk 2, two changed lines with
+  // NO trailing context, so the hunk's last row IS a changed line).
+  const seedTwoHunkFile = (repo: ReturnType<typeof createFixtureRepo>) => {
+    const base = Array.from({ length: 30 }, (_, i) => `const v${i} = ${i};`);
+    repo.write("src/app.ts", base.join("\n") + "\n");
+    repo.git("add -A");
+    repo.git('commit -qm "thirty lines"');
+    const edited = [...base];
+    edited[2] = "const v2 = 200;"; // hunk 1
+    edited[28] = "const v28 = 2800;"; // hunk 2, first change
+    edited[29] = "const v29 = 2900;"; // hunk 2, last change (final line)
+    repo.write("src/app.ts", edited.join("\n") + "\n");
+  };
+
+  test("a mid-hunk selects the whole hunk; space stages only that hunk", async () => {
+    const repo = createFixtureRepo();
+    seedTwoHunkFile(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    await harness.press("RETURN");
+    await harness.waitForText("Staging: src/app.ts");
+    await harness.press("]"); // jump to hunk 2's header
+    await harness.press("j"); // move mid-hunk (off the header)
+    await harness.press("a"); // select the whole hunk under the cursor
+    await harness.press(" "); // stage it
+
+    let staged = "";
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      try {
+        staged = repo.git("show :src/app.ts");
+        if (staged.includes("2900")) {
+          break;
+        }
+      } catch {
+        // not in index yet
+      }
+      await Bun.sleep(25);
+    }
+    // Both of hunk 2's changes staged; hunk 1's change left unstaged.
+    expect(staged).toContain("const v28 = 2800;");
+    expect(staged).toContain("const v29 = 2900;");
+    expect(staged).not.toContain("const v2 = 200;");
+  });
+
+  test("a twice clears the selection (toggle); space then stages one line", async () => {
+    const repo = createFixtureRepo();
+    seedTwoHunkFile(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    await harness.press("RETURN");
+    await harness.waitForText("Staging: src/app.ts");
+    await harness.press("]"); // hunk 2 header
+    await harness.press("a"); // select whole hunk (cursor → last changed line)
+    await harness.press("a"); // toggle OFF — selection cleared, cursor unchanged
+    await harness.press(" "); // stage only the cursor's single line
+
+    let staged = "";
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      try {
+        staged = repo.git("show :src/app.ts");
+        if (staged.includes("2900")) {
+          break;
+        }
+      } catch {
+        // not in index yet
+      }
+      await Bun.sleep(25);
+    }
+    // Only the final line staged — proof the second `a` dropped the hunk span.
+    expect(staged).toContain("const v29 = 2900;");
+    expect(staged).not.toContain("const v28 = 2800;");
+    expect(staged).not.toContain("const v2 = 200;");
+  });
+});
+
 describe("staging yank", () => {
   test("y copies the v-range and reports the line count", async () => {
     const repo = createFixtureRepo();

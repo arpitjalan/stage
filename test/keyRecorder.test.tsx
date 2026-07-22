@@ -98,8 +98,10 @@ test("recording a key that another binding uses warns but applies", async () => 
   await app.press("RETURN");
   await app.waitForText("press a key…");
 
-  await app.press("a"); // files.stageAll's key
-  await app.waitForText("also bound: files.stageAll");
+  await app.press("a"); // a key several other contexts already use
+  // The cross-table scan lists every other binding on `a`, in context order
+  // (staging precedes files): informational — the remap applies anyway.
+  await app.waitForText("also bound: staging.selectHunk, files.stageAll");
   await waitForSavedKey("files.stage", "a");
 });
 

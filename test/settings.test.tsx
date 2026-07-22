@@ -358,6 +358,30 @@ test("diff context applies live: 0 lines hides the context rows", async () => {
   expect((await savedConfig()).diffContext).toBe(0);
 });
 
+test("rename similarity row cycles by 5 and persists", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await harness.waitForText("Rename sim.");
+  for (let i = 0; i < 4; i += 1) {
+    await harness.press("j"); // layout → wrap → sidebar → diff context → rename sim.
+  }
+  await harness.press("l"); // 50% → 55%
+  await harness.waitForText("55%");
+  await harness.press("l"); // 55% → 60%
+  await harness.waitForText("60%");
+  await harness.press("h"); // 60% → 55%
+  await harness.waitForText("55%");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  expect((await savedConfig()).renameThreshold).toBe(55);
+});
+
 test("confirm-on-quit gates q behind a confirm modal", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
@@ -368,7 +392,7 @@ test("confirm-on-quit gates q behind a confirm modal", async () => {
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Confirm quit");
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 6; i += 1) {
     await harness.press("j"); // down to the Confirm quit row
   }
   await harness.press("l"); // off → on
@@ -404,7 +428,7 @@ test("scroll speed changes how far j scrolls the diff pane", async () => {
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Scroll speed");
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     await harness.press("j"); // down to the Scroll speed row
   }
   for (let i = 0; i < 6; i += 1) {
@@ -434,7 +458,7 @@ test("transparency toggles and persists", async () => {
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Transparency");
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < 7; i += 1) {
     await harness.press("j"); // down to the Transparency row
   }
   await harness.press("l"); // off → on
@@ -466,7 +490,7 @@ test("command log: the settings row persists, the @ menu toggle does not", async
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Command log");
-  for (let i = 0; i < 8; i += 1) {
+  for (let i = 0; i < 9; i += 1) {
     await harness.press("j"); // down to the Command log row
   }
   await harness.press("l"); // the session toggle above turned it on → off
@@ -491,7 +515,7 @@ test("commit graph: the settings row toggles the lanes live and persists", async
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Commit graph");
-  for (let i = 0; i < 9; i += 1) {
+  for (let i = 0; i < 10; i += 1) {
     await harness.press("j"); // down to the Commit graph row
   }
   await harness.press("l"); // on → off, applies live and persists
@@ -512,7 +536,7 @@ test("pull mode cycles and persists", async () => {
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Pull mode");
-  for (let i = 0; i < 12; i += 1) {
+  for (let i = 0; i < 13; i += 1) {
     await harness.press("j"); // down to the Pull mode row (last)
   }
   await harness.press("l"); // auto → merge
