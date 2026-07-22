@@ -632,6 +632,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // s/S stash pairing); every pick is a requireYes confirm with a dry-run
       // file preview.
       { id: "files.discardMenu", keys: [sh("d")], label: "discard options", footer: false },
+      // lazygit's <c-s> on a file: scope the commits log to this row's path
+      // directly (no prompt) and focus the commits panel. Same id family as
+      // commits.filterPath but a distinct cross-domain handler in the shell.
+      { id: "files.filterPath", keys: [ctrl("s")], label: "filter log by file", footer: false },
       ...TAB_ROWS,
     ],
 
@@ -775,6 +779,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.tag", keys: [sh("t")], label: "tag commit" },
       // Opens the rebase-plan editor spanning this commit..HEAD (lazygit's i).
       { id: "commits.rebasePlan", keys: [ch("i")], label: "rebase plan" },
+      // lazygit's <c-s>: scope the log to a pathspec (typeahead prompt). No
+      // collision — ctrl+s is bound nowhere else.
+      { id: "commits.filterPath", keys: [ctrl("s")], label: "filter by path", footer: false },
       { id: "commits.squash", keys: [ch("s")], label: "squash" },
       { id: "commits.fixup", keys: [ch("f")], label: "fixup" },
       // The other half of the fixup workflow (lazygit's F/S): F commits the

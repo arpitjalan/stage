@@ -132,3 +132,66 @@ describe("log cache", () => {
     expect(after[0]!.subject).toBe("second");
   });
 });
+
+describe("path filter", () => {
+  // Commit a named file with given content — the path filter's unit of work.
+  const commitFile = (file: string, subject: string) => {
+    fs.writeFileSync(path.join(root, file), `${subject}\n`);
+    git("add -A");
+    git(`commit -q -m ${JSON.stringify(subject)}`);
+  };
+
+  test("a file pathspec returns only the commits touching that file", async () => {
+    commitFile("a.txt", "a1");
+    commitFile("b.txt", "b1");
+    commitFile("a.txt", "a2");
+    commitFile("b.txt", "b2");
+
+    const aOnly = await loadCommits(root, undefined, 300, undefined, {
+      pathspec: "a.txt",
+      follow: false,
+    });
+    expect(aOnly.map((commit) => commit.subject)).toEqual(["a2", "a1"]);
+
+    const bOnly = await loadCommits(root, undefined, 300, undefined, {
+      pathspec: "b.txt",
+      follow: false,
+    });
+    expect(bOnly.map((commit) => commit.subject)).toEqual(["b2", "b1"]);
+  });
+
+  test("follow=true crosses a rename; follow=false stops at it", async () => {
+    commitFile("a.txt", "a1");
+    commitFile("a.txt", "a2");
+    git("mv a.txt c.txt");
+    git(`commit -q -m ${JSON.stringify("rename a to c")}`);
+    commitFile("c.txt", "c1");
+
+    const followed = await loadCommits(root, undefined, 300, undefined, {
+      pathspec: "c.txt",
+      follow: true,
+    });
+    // Crosses the rename back into a.txt's history.
+    expect(followed.map((commit) => commit.subject)).toEqual(["c1", "rename a to c", "a2", "a1"]);
+
+    const unfollowed = await loadCommits(root, undefined, 300, undefined, {
+      pathspec: "c.txt",
+      follow: false,
+    });
+    // Stops at the rename — nothing before c.txt existed under that path.
+    expect(unfollowed.map((commit) => commit.subject)).toEqual(["c1", "rename a to c"]);
+  });
+
+  test("a directory pathspec matches every commit under it (follow=false)", async () => {
+    fs.mkdirSync(path.join(root, "dir"));
+    commitFile("dir/x.txt", "x1");
+    commitFile("top.txt", "top1");
+    commitFile("dir/y.txt", "y1");
+
+    const under = await loadCommits(root, undefined, 300, undefined, {
+      pathspec: "dir/",
+      follow: false,
+    });
+    expect(under.map((commit) => commit.subject)).toEqual(["y1", "x1"]);
+  });
+});

@@ -112,6 +112,7 @@ import {
   type MainContent,
 } from "./controllers/mainContent";
 import { useDiffingMode } from "./controllers/useDiffingMode";
+import { usePathFilter } from "./controllers/usePathFilter";
 import { useAutoFetch } from "./controllers/useAutoFetch";
 import { usePrStatus } from "./controllers/usePrStatus";
 import { useAbout } from "./controllers/useAbout";
@@ -226,12 +227,15 @@ function commitsPanelTitle(opts: {
   rangeBadgeVisible: boolean;
   patchShort?: string;
   diffLabel?: string;
+  pathFilterLabel?: string;
 }): string | undefined {
   const parts: string[] = [];
   if (opts.patchShort !== undefined) {
     parts.push(`patch @ ${opts.patchShort}`);
   } else if (opts.diffLabel !== undefined) {
     parts.push(`diff @ ${opts.diffLabel}`);
+  } else if (opts.pathFilterLabel !== undefined) {
+    parts.push(`-- ${opts.pathFilterLabel}`);
   }
   if (opts.copiedCount > 0 && !opts.rangeBadgeVisible) {
     parts.push(`${opts.copiedCount} copied`);
@@ -765,7 +769,10 @@ export function App({
             loadBranches(repo.root),
             loadRemotes(repo.root),
             loadTags(repo.root),
-            loadCommits(repo.root),
+            // Only this batch call is path-scoped; the mainContent.ts ref
+            // previews stay unfiltered. enter/exit bump the refresh (cause
+            // "full"), so the filter change re-runs this branch.
+            loadCommits(repo.root, undefined, undefined, undefined, pathFilterCtl.asLogFilter()),
             loadStashes(repo.root),
             listRepoFiles(repo.root),
             loadWorktrees(repo.root),
@@ -1541,6 +1548,12 @@ export function App({
       }),
   });
 
+  // Path-filter mode (ctrl+s): scopes the commits log to a pathspec. State +
+  // the batch refresh (which reads asLogFilter) do the query; esc peels it.
+  const pathFilterCtl = usePathFilter(ctx, {
+    repoPaths: () => repoPaths,
+  });
+
   const branchActions = useBranchActions(ctx, {
     selectedBranch: () => selectedBranch,
     selectedRangeBranches: () => rangeItems("branches"),
@@ -1644,6 +1657,7 @@ export function App({
     stagedCount: () => stagedCount,
     openRewordModal: commitCtl.openRewordModal,
     patchActive: patchCtl.isActive,
+    pathFilterActive: pathFilterCtl.active,
     // Panel row 0 IS HEAD (the panel lists HEAD's log); the ref dodges a
     // stale closure after the modal's async waits.
     isHeadCommit: (sha) => panelItemsRef.current.commits[0]?.hash === sha,
@@ -2263,12 +2277,26 @@ export function App({
     ...historyActions.handlers,
     ...patchCtl.handlers,
     ...diffCtl.handlers,
+    ...pathFilterCtl.handlers,
     ...mainSelectCtl.handlers,
     ...mainSearchCtl.handlers,
 
     // Cross-domain wiring the shell owns. v opens select mode ON the current
     // search match when one is committed (else the top visible line).
     "main.select": () => mainSelectCtl.enter(mainSearchCtl.currentAnchorLine()),
+    // ctrl+s on a files row: scope the commits log to that row's path (a dir
+    // row filters by its directory) and jump to the commits panel — the prompt
+    // step is skipped because the path is already the selection. Cross-domain
+    // (focus belongs to the shell), so it lives here, not in usePathFilter.
+    "files.filterPath": () => {
+      const path = selectedFile?.path ?? (selectedDir ? `${selectedDir.path}/` : undefined);
+      if (path === undefined) {
+        showNotice("no file selected");
+        return;
+      }
+      pathFilterCtl.enter(path);
+      focusSlot("commits");
+    },
     "staging.commit": () => void commitCtl.openCommitModal(false),
     // lazygit's Universal.NewWorktree (w): one id in every ref-bearing
     // context; the ref comes from whichever panel is focused.
@@ -2446,6 +2474,12 @@ export function App({
     },
     "global.patchOptions": () => patchCtl.openOptionsMenu(),
     "commits.rebasePlan": () => {
+      // The plan editor spans cursor..HEAD — a path-filtered list is
+      // non-contiguous, so that span would include hidden commits.
+      if (pathFilterCtl.active()) {
+        showNotice("✗ not available while log is filtered — esc to clear");
+        return;
+      }
       // Same gate as the one-shot history edits (guardHistory): a plan
       // executes a rebase, which can't start while another op is paused.
       if (activity !== "normal") {
@@ -2604,7 +2638,15 @@ export function App({
         }
       }
     },
-    "commits.pastePick": () => cherryBuffer.paste(),
+    "commits.pastePick": () => {
+      // V pastes the copy buffer relative to the visible list's HEAD; a
+      // filtered list is non-contiguous, so refuse until it is cleared.
+      if (pathFilterCtl.active()) {
+        showNotice("✗ not available while log is filtered — esc to clear");
+        return;
+      }
+      cherryBuffer.paste();
+    },
     "commits.resetPick": () => cherryBuffer.reset(),
 
     "op.continue": () => continueCurrentOperation(),
@@ -2748,6 +2790,10 @@ export function App({
         setExplorerViewMode("hints");
       } else if (focus === "explorer" && explorerRev) {
         setExplorerRev(null);
+      } else if (focus === "commits" && pathFilterCtl.exit()) {
+        // On the commits panel, a path filter is the next layer under the copy
+        // buffer (handled above) — clear it before the global diffing mark.
+        // exit() returns false when inactive, so peeling continues to diffing.
       } else if (!diffCtl.exit()) {
         // The outermost layer: an armed diffing mode (the mark is global, so
         // esc releases it from any LIST panel; from the main pane the first esc
@@ -3319,9 +3365,12 @@ export function App({
             patchShort:
               patchCtl.builder && patchCtl.isActive() ? patchCtl.builder.shortHash : undefined,
             diffLabel: diffCtl.diffing ? diffCtl.diffing.label : undefined,
+            pathFilterLabel: pathFilterCtl.pathFilter?.pathspec,
           })}
           commitsCopied={cherryBuffer.copiedHashes}
-          graphEnabled={settings.commitGraph.value}
+          // A pathspec simplifies history: listed commits' parents are usually
+          // absent, so the graph would draw lanes to nowhere. Off while filtered.
+          graphEnabled={settings.commitGraph.value && pathFilterCtl.pathFilter === null}
         />
 
         <box style={{ width: 1, height: "100%", backgroundColor: theme.background }} />

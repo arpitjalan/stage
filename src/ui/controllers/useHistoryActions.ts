@@ -43,6 +43,10 @@ export function useHistoryActions(
     stagedCount: () => number;
     /** True while a custom patch is being built (blocks history rewrites). */
     patchActive?: () => boolean;
+    /** True while the log is path-filtered — the visible list is non-contiguous,
+     *  so parent-relative verbs (squash into previous, etc.) would target a
+     *  hidden commit. Such handlers refuse with a notice while this holds. */
+    pathFilterActive?: () => boolean;
     /** Whether this sha is the panel's HEAD row (the no-rebase shortcut). */
     isHeadCommit?: (sha: string) => boolean;
     openRewordModal: (target: Commit) => Promise<void>;
@@ -54,6 +58,16 @@ export function useHistoryActions(
     runExternal?: (command: string, options: { suspend: boolean }) => Promise<void>;
   },
 ) {
+  // Parent-relative / span-based verbs read the visible list as contiguous; a
+  // path filter breaks that, so they refuse rather than act on a hidden commit.
+  const filterGate = () => {
+    if (deps.pathFilterActive?.()) {
+      ctx.showNotice("✗ not available while log is filtered — esc to clear");
+      return true;
+    }
+    return false;
+  };
+
   const guardHistory = (action: () => void) => {
     if (deps.activity() !== "normal") {
       ctx.showNotice("finish the current operation first (C continue · x abort)");
@@ -513,9 +527,21 @@ export function useHistoryActions(
   };
 
   const handlers: BindingHandlers = {
-    "commits.amendAttribute": () => guardHistory(openAmendAttributeMenu),
+    "commits.amendAttribute": () =>
+      guardHistory(() => {
+        // Spans cursor..HEAD via isHeadCommit (panel row 0), and the reset-author
+        // path amends HEAD in place — a path-filtered list is non-contiguous, so
+        // both would target a hidden/wrong commit. Refuse, like the sibling verbs.
+        if (filterGate()) {
+          return;
+        }
+        openAmendAttributeMenu();
+      }),
     "commits.amendInto": () =>
       guardHistory(() => {
+        if (filterGate()) {
+          return;
+        }
         const target = deps.selectedCommit();
         if (target) {
           confirmAmendInto(target);
@@ -530,6 +556,9 @@ export function useHistoryActions(
       }),
     "commits.squash": () =>
       guardHistory(() => {
+        if (filterGate()) {
+          return;
+        }
         const range = activeRange();
         if (range) {
           confirmSquashRange(range, "squash");
@@ -542,6 +571,9 @@ export function useHistoryActions(
       }),
     "commits.fixup": () =>
       guardHistory(() => {
+        if (filterGate()) {
+          return;
+        }
         const range = activeRange();
         if (range) {
           confirmSquashRange(range, "fixup");
@@ -564,6 +596,9 @@ export function useHistoryActions(
       }),
     "commits.squashFixups": () =>
       guardHistory(() => {
+        if (filterGate()) {
+          return;
+        }
         deps.clearRange?.();
         const target = deps.selectedCommit();
         if (target) {

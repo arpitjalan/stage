@@ -1,6 +1,6 @@
 import type { KeyEvent, TextareaRenderable } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
 import { isEscapeKey } from "../keys";
 import { selectionDragged } from "../lib/mouseDrag";
@@ -333,7 +333,10 @@ export function TypeaheadModal({
   const [value, setValue] = useState("");
   const [highlight, setHighlight] = useState(0);
   const textWidth = modalTextWidth(60, terminalWidth);
-  const hits = filterTypeahead(suggestions, value);
+  // Ranking scans the whole corpus (O(N) per candidate); memoize so an
+  // arrow-key re-render — which changes `highlight` but not `value` — reuses
+  // the last result instead of re-scanning a large path corpus every frame.
+  const hits = useMemo(() => filterTypeahead(suggestions, value), [suggestions, value]);
 
   // Every value edit resets the auto-selection to the top hit (fzf-style).
   const changeValue = (next: string) => {

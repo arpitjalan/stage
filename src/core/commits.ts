@@ -12,9 +12,18 @@ const FIELD_SEP = "\n";
 
 // Refreshes fire on every save, but `git log` output only changes when the
 // queried ref moves — cache by resolved oid (covers both the commits panel and
-// per-keystroke branch previews). Small LRU-ish cap; keys are `root:ref:limit`.
+// per-keystroke branch previews). Small LRU-ish cap; keys are
+// `root:ref:limit:follow:pathspec` (the path filter fields last so an embedded
+// `:` in a path cannot collide with an earlier field).
 const logCache = new Map<string, { oid: string; commits: Commit[] }>();
 const LOG_CACHE_MAX = 24;
+
+/** Scope the commits panel to a pathspec (lazygit's <c-s> "filter by path"). */
+export interface LogPathFilter {
+  pathspec: string;
+  /** True only when pathspec is a single tracked file (rename following). */
+  follow: boolean;
+}
 
 async function resolveOid(root: string, ref: string, signal?: AbortSignal) {
   try {
@@ -32,8 +41,11 @@ export async function loadCommits(
   ref?: string,
   limit = 300,
   signal?: AbortSignal,
+  filter?: LogPathFilter,
 ): Promise<Commit[]> {
-  const cacheKey = `${root}:${ref ?? "HEAD"}:${limit}`;
+  const cacheKey = `${root}:${ref ?? "HEAD"}:${limit}:${
+    filter ? (filter.follow ? "F" : "p") : "-"
+  }:${filter?.pathspec ?? ""}`;
   const oid = await resolveOid(root, ref ?? "HEAD", signal);
   if (oid) {
     const cached = logCache.get(cacheKey);
@@ -57,7 +69,12 @@ export async function loadCommits(
         "-n",
         String(limit),
         ...(ref ? [ref] : []),
+        // --follow must precede the `--`; the pathspec follows it. --follow is
+        // only meaningful (and only correct) for a single tracked file, which
+        // the caller vouches for via filter.follow.
+        ...(filter?.follow ? ["--follow"] : []),
         "--",
+        ...(filter ? [filter.pathspec] : []),
       ],
       { cwd: root, dedupe: true, signal },
     );
