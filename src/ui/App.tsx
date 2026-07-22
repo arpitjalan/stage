@@ -128,6 +128,7 @@ import { useExplorerController } from "./controllers/useExplorerController";
 import { useFileActions } from "./controllers/useFileActions";
 import { useHistoryActions } from "./controllers/useHistoryActions";
 import { useCherryPickBuffer } from "./controllers/useCherryPickBuffer";
+import { useRebaseMark } from "./controllers/useRebaseMark";
 import { useIdentityController } from "./controllers/useIdentityController";
 import { filterThemeIds, IDENTITY_SCOPES, useSettings } from "./controllers/useSettings";
 import { useSettingsModal } from "./controllers/useSettingsModal";
@@ -228,6 +229,7 @@ function commitsPanelTitle(opts: {
   patchShort?: string;
   diffLabel?: string;
   pathFilterLabel?: string;
+  markedBaseShort?: string;
 }): string | undefined {
   const parts: string[] = [];
   if (opts.patchShort !== undefined) {
@@ -239,6 +241,11 @@ function commitsPanelTitle(opts: {
   }
   if (opts.copiedCount > 0 && !opts.rangeBadgeVisible) {
     parts.push(`${opts.copiedCount} copied`);
+  }
+  // The mark's ↑ echoes the row banner (rebase UP from here) so the mode reads
+  // the same whether the marked row is on screen or scrolled out.
+  if (opts.markedBaseShort !== undefined) {
+    parts.push(`↑ ${opts.markedBaseShort}`);
   }
   return parts.length > 0 ? `Commits · ${parts.join(" · ")}` : undefined;
 }
@@ -1574,6 +1581,18 @@ export function App({
     pullMode: () => settings.pullMode.ref.current,
     runExternal,
     prMap: () => prMap,
+    // Cross-domain: the rebase menu's interactive item hands its range to the
+    // plan editor (planCtl, declared above), same shell-wiring idiom as
+    // staging.commit / files.editHunks.
+    enterPlanWithRange: (range) => planCtl.enterPlanWithRange(range),
+    // The rebase-base mark (rebaseMark declared below; lazy like patchActive):
+    // getters read at keypress time so the r menu sees the current mark, and
+    // reset() clears it after a clean marked rebase.
+    rebaseMark: {
+      hash: () => rebaseMark.hash,
+      shortHash: () => rebaseMark.shortHash,
+      reset: () => rebaseMark.reset(),
+    },
   });
 
   const stashActions = useStashActions(ctx, {
@@ -1674,6 +1693,11 @@ export function App({
     patchActive: patchCtl.isActive,
     currentBranch: () => status?.branch.head ?? "HEAD",
   });
+
+  // The rebase-base mark (B): one commit marked as the exclusive base of a
+  // branch rebase. State lives in the hook; the shell wires B, feeds hash into
+  // the commits-row banner + title, and hands getters to the branches r menu.
+  const rebaseMark = useRebaseMark(ctx);
 
   // A history rewrite (or branch switch) orphans the custom patch: its sha
   // is no longer an ancestor of HEAD. Plumbing check, never log scraping;
@@ -2649,6 +2673,18 @@ export function App({
     },
     "commits.resetPick": () => cherryBuffer.reset(),
 
+    // B toggles the rebase-base mark on the selected (narrowed) commit. HEAD is
+    // detected against the UNFILTERED list's row 0 (isHeadCommit's idiom), so
+    // the refusal holds even when a `/` filter reorders the visible rows.
+    "commits.markBase": () => {
+      if (selectedCommit) {
+        rebaseMark.toggle(
+          selectedCommit,
+          panelItemsRef.current.commits[0]?.hash === selectedCommit.hash,
+        );
+      }
+    },
+
     "op.continue": () => continueCurrentOperation(),
     "op.skip": () => skipCurrentOperation(),
     "op.abort": () => abortCurrentOperation(),
@@ -2779,6 +2815,11 @@ export function App({
       // Then a VISIBLE cherry-pick copy buffer (the copy-source panels only): a
       // hidden (didPaste) or empty buffer declines, so esc keeps peeling.
       if ((focus === "commits" || focus === "reflog") && cherryBuffer.clearForEsc()) {
+        return;
+      }
+      // Then a VISIBLE rebase-base mark (commits panel only): one layer under
+      // the copy buffer, above the path filter (most-recently-armed first).
+      if (focus === "commits" && rebaseMark.clearForEsc()) {
         return;
       }
       // With no filter to clear, esc peels the panel back one layer: files
@@ -3366,8 +3407,10 @@ export function App({
               patchCtl.builder && patchCtl.isActive() ? patchCtl.builder.shortHash : undefined,
             diffLabel: diffCtl.diffing ? diffCtl.diffing.label : undefined,
             pathFilterLabel: pathFilterCtl.pathFilter?.pathspec,
+            markedBaseShort: rebaseMark.shortHash ?? undefined,
           })}
           commitsCopied={cherryBuffer.copiedHashes}
+          commitsMarkedBase={rebaseMark.hash ?? undefined}
           // A pathspec simplifies history: listed commits' parents are usually
           // absent, so the graph would draw lanes to nowhere. Off while filtered.
           graphEnabled={settings.commitGraph.value && pathFilterCtl.pathFilter === null}

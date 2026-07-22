@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  abortOperation,
   addToIgnoreFile,
   canSkipOperation,
   checkoutCommitDetached,
@@ -25,11 +26,13 @@ import {
   pull,
   push,
   pushTag,
+  rebaseBranch,
   revertCommit,
   setIdentity,
   skipOperation,
   stashPushMode,
 } from "./mutations";
+import { readRepoActivity } from "./repo";
 
 let dir: string;
 let root: string;
@@ -592,6 +595,154 @@ describe("merge variants, revert -m, detached checkout", () => {
     expect(git("rev-parse HEAD").trim()).toBe(first);
     // Detached: HEAD is not a symbolic ref anymore.
     expect(() => git("symbolic-ref -q HEAD")).toThrow();
+  });
+});
+
+describe("rebaseBranch (--rebase-merges, --onto exclusive range)", () => {
+  const revParse = (rev: string) => git(`rev-parse ${rev}`).trim();
+
+  test("a merge commit in the replayed range SURVIVES instead of being linearized", async () => {
+    // base A; main advances with an EMPTY commit so its tree still equals A's
+    // (the rebased tip's tree can then be compared exactly). feature carries a
+    // real merge above A.
+    commit("base");
+    const a = revParse("HEAD");
+    git('commit -q --allow-empty -m "main advance"');
+    git(`checkout -qb feature ${a}`);
+    fs.writeFileSync(path.join(root, "f.txt"), "f\n");
+    git("add -A");
+    git('commit -qm "F1"');
+    git(`checkout -qb side ${a}`);
+    fs.writeFileSync(path.join(root, "s.txt"), "s\n");
+    git("add -A");
+    git('commit -qm "S1"');
+    git("checkout -q feature");
+    git("merge --no-edit -q side");
+    const treeBefore = revParse("HEAD^{tree}");
+
+    await rebaseBranch(root, "main");
+
+    // --rebase-merges re-creates the merge: a 2-parent commit is still present
+    // (a rev-list --parents line with three tokens).
+    const parentLines = git("rev-list --parents HEAD")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.trim().split(" "));
+    expect(parentLines.some((tokens) => tokens.length === 3)).toBe(true);
+    // Content preserved: the empty main advance left the target tree equal to
+    // A's, so replaying feature yields the identical tip tree.
+    expect(revParse("HEAD^{tree}")).toBe(treeBefore);
+    // The rebase actually moved feature onto main's advance (not a no-op).
+    expect(git("merge-base --is-ancestor main HEAD && echo yes || echo no").trim()).toBe("yes");
+  });
+
+  test("fromBase replays EXACTLY fromBase..HEAD onto the target, exclusive of fromBase", async () => {
+    commit("base");
+    const a = revParse("HEAD");
+    git(`checkout -qb target ${a}`);
+    fs.writeFileSync(path.join(root, "t.txt"), "t\n");
+    git("add -A");
+    git('commit -qm "T1"');
+    const t1 = revParse("HEAD");
+    git(`checkout -qb feature ${a}`);
+    fs.writeFileSync(path.join(root, "c1.txt"), "c1\n");
+    git("add -A");
+    git('commit -qm "C1"');
+    const c1 = revParse("HEAD");
+    fs.writeFileSync(path.join(root, "c2.txt"), "c2\n");
+    git("add -A");
+    git('commit -qm "C2"');
+    fs.writeFileSync(path.join(root, "c3.txt"), "c3\n");
+    git("add -A");
+    git('commit -qm "C3"');
+
+    await rebaseBranch(root, "target", c1);
+
+    // C2, C3 moved; C1 is the boundary and is NOT replayed.
+    expect(git("log --format=%s").split("\n").filter(Boolean)).toEqual(["C3", "C2", "T1", "base"]);
+    // C1's content is gone (it was excluded), C2/C3/target content stayed.
+    expect(fs.existsSync(path.join(root, "c1.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "c2.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "c3.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "t.txt"))).toBe(true);
+    // The first moved commit (C2', now HEAD~1) parents onto the target tip.
+    expect(revParse("HEAD~2")).toBe(t1);
+    // C1 is no longer reachable from the rebased branch.
+    expect(git("rev-list HEAD").split("\n").filter(Boolean)).not.toContain(c1);
+  });
+
+  test("--onto preserves merge topology inside the moved range", async () => {
+    commit("base");
+    const a = revParse("HEAD");
+    git(`checkout -qb target ${a}`);
+    fs.writeFileSync(path.join(root, "t.txt"), "t\n");
+    git("add -A");
+    git('commit -qm "T1"');
+    // feature: A → C1, then a merge (F2 + S1) above C1.
+    git(`checkout -qb feature ${a}`);
+    fs.writeFileSync(path.join(root, "c1.txt"), "c1\n");
+    git("add -A");
+    git('commit -qm "C1"');
+    const c1 = revParse("HEAD");
+    fs.writeFileSync(path.join(root, "f2.txt"), "f2\n");
+    git("add -A");
+    git('commit -qm "F2"');
+    git(`checkout -qb side ${c1}`);
+    fs.writeFileSync(path.join(root, "s1.txt"), "s1\n");
+    git("add -A");
+    git('commit -qm "S1"');
+    git("checkout -q feature");
+    git("merge --no-edit -q side");
+
+    await rebaseBranch(root, "target", c1);
+
+    // The merge survived the transplant (2-parent commit present)…
+    const parentLines = git("rev-list --parents HEAD")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.trim().split(" "));
+    expect(parentLines.some((tokens) => tokens.length === 3)).toBe(true);
+    // …C1 excluded, its content gone; the merged sides' content present on target.
+    expect(fs.existsSync(path.join(root, "c1.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "f2.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "s1.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "t.txt"))).toBe(true);
+  });
+
+  test("a conflicting --onto rebase pauses as 'rebasing'; abort restores the original tip", async () => {
+    // f.txt drifts on every branch so replaying C2 onto target conflicts.
+    fs.writeFileSync(path.join(root, "f.txt"), "0\n");
+    git("add -A");
+    git('commit -qm "base"');
+    const a = revParse("HEAD");
+    git(`checkout -qb target ${a}`);
+    fs.writeFileSync(path.join(root, "f.txt"), "t1\n");
+    git("add -A");
+    git('commit -qm "T1"');
+    git(`checkout -qb feature ${a}`);
+    fs.writeFileSync(path.join(root, "f.txt"), "c1\n");
+    git("add -A");
+    git('commit -qm "C1"');
+    const c1 = revParse("HEAD");
+    fs.writeFileSync(path.join(root, "f.txt"), "c2\n");
+    git("add -A");
+    git('commit -qm "C2"');
+    const originalTip = revParse("HEAD");
+
+    let failure: unknown = null;
+    try {
+      await rebaseBranch(root, "target", c1);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(GitError);
+    // Detected from the marker file, never stderr prose.
+    expect(readRepoActivity(path.join(root, ".git"))).toBe("rebasing");
+
+    await abortOperation(root, "rebasing");
+    expect(readRepoActivity(path.join(root, ".git"))).toBe("normal");
+    expect(revParse("HEAD")).toBe(originalTip);
+    expect(git("symbolic-ref --short HEAD").trim()).toBe("feature");
   });
 });
 

@@ -129,6 +129,117 @@ export async function findBaseBranch(root: string): Promise<BaseBranch | null> {
   return null;
 }
 
+/**
+ * The base branch the current HEAD forks from — lazygit's rebase-menu base
+ * detection (main_branches.go `determineMainBranches` + `GetMergeBase`, plus
+ * branch_loader.go `GetBaseBranch`), returning the full refname or null.
+ *
+ * Distinct from findBaseBranch (a plain existence check of the conventional
+ * refs): this WALKS history. It resolves each candidate's real ref, finds the
+ * merge-base HEAD shares with them, then names the candidate ref that CONTAINS
+ * that base — so a HEAD that forked before an unrelated `master` also exists
+ * still resolves to the branch it actually descends from. All plumbing (no
+ * locale-dependent prose); a read, so NOT enqueued.
+ */
+export async function detectBaseBranch(root: string): Promise<string | null> {
+  // lazygit's default git.mainBranches, in its order. A config.json key can
+  // override this list later (the design's Phase 1 note); hardcoded for now.
+  const candidates = ["master", "main"];
+  const resolved: string[] = [];
+  for (const name of candidates) {
+    const ref = await resolveMainBranch(root, name);
+    if (ref) {
+      resolved.push(ref);
+    }
+  }
+  if (resolved.length === 0) {
+    return null;
+  }
+
+  // merge-base HEAD against EVERY resolved ref: git returns the base of the
+  // closest one. No common history (a freshly-orphaned HEAD) is a normal
+  // outcome, not an error — lazygit ignores this failure too. (1 = no merge
+  // base found, with no output.)
+  const mergeBase = (
+    await runGit(["merge-base", "HEAD", ...resolved], { cwd: root, acceptExitCodes: [0, 1] })
+  ).stdout.trim();
+  if (mergeBase === "") {
+    return null;
+  }
+
+  // The resolved ref that CONTAINS the merge base is the base branch. Passing
+  // the resolved refs as patterns limits the scan to them; %(refname) is the
+  // full ref. First line wins (lazygit's SplitN(..., 2)[0]).
+  const contained = await runGitText(
+    ["for-each-ref", "--contains", mergeBase, "--format=%(refname)", ...resolved],
+    { cwd: root },
+  );
+  const first = contained
+    .split("\n")
+    .map((line) => line.trim())
+    .find(Boolean);
+  return first ?? null;
+}
+
+/**
+ * Resolve one main-branch candidate to a real ref, first hit wins (lazygit's
+ * per-candidate goroutine): the local branch's configured upstream, else the
+ * remote-tracking `origin/<name>` a fresh clone carries, else a purely-local
+ * `<name>`. All three probed by exit code, never parsed output. null = none of
+ * the forms resolved, so the candidate is dropped.
+ */
+async function resolveMainBranch(root: string, name: string): Promise<string | null> {
+  // The local branch's upstream. --symbolic-full-name prints the REF (e.g.
+  // refs/remotes/origin/main), not a sha; no --quiet, matching lazygit — a
+  // missing branch or unset upstream exits 128, which just moves to the next
+  // form.
+  const upstream = await runGit(["rev-parse", "--symbolic-full-name", `${name}@{u}`], {
+    cwd: root,
+    acceptExitCodes: [0, 128],
+  });
+  if (upstream.exitCode === 0 && upstream.stdout.trim() !== "") {
+    return upstream.stdout.trim();
+  }
+  const originRef = `refs/remotes/origin/${name}`;
+  const origin = await runGit(["rev-parse", "--verify", "--quiet", originRef], {
+    cwd: root,
+    acceptExitCodes: [0, 1], // 1 = the ref does not exist
+  });
+  if (origin.exitCode === 0) {
+    return originRef;
+  }
+  const headsRef = `refs/heads/${name}`;
+  const heads = await runGit(["rev-parse", "--verify", "--quiet", headsRef], {
+    cwd: root,
+    acceptExitCodes: [0, 1],
+  });
+  return heads.exitCode === 0 ? headsRef : null;
+}
+
+/**
+ * Whether `rev` is an ancestor of HEAD (still contained in the current branch),
+ * via `merge-base --is-ancestor` exit codes — the mark-rebase-base validation.
+ * A rewritten-away mark exits 1; an unresolvable one exits 128 → treated as
+ * gone. Plumbing, never parsed prose; a read, so NOT enqueued.
+ */
+export async function isAncestorOfHead(root: string, rev: string): Promise<boolean> {
+  const result = await runGit(["merge-base", "--is-ancestor", rev, "HEAD"], {
+    cwd: root,
+    acceptExitCodes: [0, 1, 128],
+  });
+  return result.exitCode === 0;
+}
+
+/**
+ * How many commits sit strictly ABOVE `rev` on the current branch (`rev..HEAD`),
+ * via `rev-list --count` — the mark-rebase-base notice's count. A read, not
+ * enqueued.
+ */
+export async function countCommitsAbove(root: string, rev: string): Promise<number> {
+  const raw = (await runGitText(["rev-list", "--count", `${rev}..HEAD`], { cwd: root })).trim();
+  return Number(raw) || 0;
+}
+
 /** Parse `%(upstream:track)` text like "[ahead 1, behind 2]" or "[gone]". */
 function parseTrack(raw: string | undefined): Branch["track"] {
   if (!raw) {

@@ -787,17 +787,30 @@ function TagsPanelComponent(props: ListPanelProps<Tag>) {
 const MIN_SUBJECT_W = 10;
 
 /** [4] Commits — recent history for the checked-out branch. */
+/** The marked-base row's banner — the subject is replaced by it, fitted to the
+ *  subject column like any subject (the exact text is design-specified). */
+const REBASE_BASE_BANNER = "↑↑↑ rebase from here ↑↑↑";
+
 function CommitsPanelComponent({
   graphEnabled,
   copiedHashes,
+  markedBaseHash,
   ...props
 }: ListPanelProps<Commit> & {
   graphEnabled: boolean;
   /** Shas in the cherry-pick copy buffer — their short hash renders tinted. */
   copiedHashes?: ReadonlySet<string>;
+  /** The rebase-base mark's hash: its row shows the banner, and every row ABOVE
+   *  it (which the rebase will move) gets a ✓ prefix. Absent → no markers. */
+  markedBaseHash?: string;
 }) {
   const { theme, width, items, selectedIndex, filterQuery, filterEditing } = props;
   const textWidth = Math.max(1, width - 2);
+
+  // The mark's position in the VISIBLE list. -1 (absent, or scrolled/filtered
+  // out) paints NO markers — deliberately avoiding lazygit's quirk where a
+  // vanished mark ✓-marks every row (presentation/commits.go loop).
+  const markIndex = markedBaseHash ? items.findIndex((c) => c.hash === markedBaseHash) : -1;
 
   // A graph over a narrowed list would draw edges between non-adjacent rows,
   // so it hides while a filter is live (lazygit's "never render pipes for
@@ -831,6 +844,12 @@ function CommitsPanelComponent({
       }
       const graphWidth = graphSpans.reduce((total, span) => total + span.text.length, 0);
       const subjectWidth = Math.max(1, budget - graphWidth);
+      // theme.removed is the palette's warning/attention color (no yellow
+      // exists) and is distinct from the copy buffer's prMerged — the mark is a
+      // separate mode. The banner replaces the marked row's subject; a ✓ prefix
+      // flags each row above it (the commits the rebase will move).
+      const isMarked = markIndex !== -1 && index === markIndex;
+      const aboveMark = markIndex !== -1 && index < markIndex;
       return (
         <text>
           <span fg={copiedHashes?.has(commit.hash) ? theme.prMerged : theme.modified}>
@@ -842,13 +861,26 @@ function CommitsPanelComponent({
               {span.text}
             </span>
           ))}
-          <span fg={theme.text}>
-            {padText(fitText(commit.subject, subjectWidth), subjectWidth)}
-          </span>
+          {isMarked ? (
+            <span fg={theme.removed}>
+              {padText(fitText(REBASE_BASE_BANNER, subjectWidth), subjectWidth)}
+            </span>
+          ) : aboveMark ? (
+            <>
+              <span fg={theme.removed}>✓ </span>
+              <span fg={theme.text}>
+                {padText(fitText(commit.subject, subjectWidth - 2), Math.max(0, subjectWidth - 2))}
+              </span>
+            </>
+          ) : (
+            <span fg={theme.text}>
+              {padText(fitText(commit.subject, subjectWidth), subjectWidth)}
+            </span>
+          )}
         </text>
       );
     },
-    [textWidth, theme, graphRows, copiedHashes],
+    [textWidth, theme, graphRows, copiedHashes, markIndex],
   );
 
   return <ListPanel id="commits" {...props} renderItem={renderCommitRow} />;

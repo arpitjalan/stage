@@ -686,8 +686,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // collision lazygit ships (its branches R rename over its global R refresh).
       { id: "branches.rename", keys: [sh("r")], label: "rename" },
       { id: "branches.merge", keys: [ch("m")], label: "merge" },
-      // lazygit's binding: rebase the checked-out branch onto the selected one.
-      { id: "branches.rebase", keys: [ch("r")], label: "rebase onto" },
+      // lazygit's binding: open the rebase menu (simple / interactive / onto
+      // base branch) for the checked-out branch against the selected one.
+      { id: "branches.rebase", keys: [ch("r")], label: "rebase" },
       { id: "branches.pull", keys: [ch("p")], label: "pull/push", display: "p/P" },
       { id: "branches.push", keys: [sh("p")], label: "push", footer: false, help: false },
       // lazygit's N: rescue unpushed commits onto a new branch (the current
@@ -769,6 +770,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // buffer, so it stays out of the footer (the title count + help carry it).
       { id: "commits.copyPick", keys: [sh("c")], label: "copy pick" },
       { id: "commits.pastePick", keys: [sh("v")], label: "paste picks", footer: false },
+      // lazygit's B: mark this commit as the EXCLUSIVE base of a branch rebase
+      // (the only route to `rebase --onto`). Toggles; the branches r menu reads
+      // the mark. Out of the footer — meaningful only paired with the r menu.
+      { id: "commits.markBase", keys: [sh("b")], label: "mark rebase base", footer: false },
       // Shadows global.amend (A) while this panel is focused — deliberate,
       // lazygit's binding: amend the STAGED changes into the selected commit.
       { id: "commits.amendInto", keys: [sh("a")], label: "amend into" },

@@ -375,7 +375,7 @@ describe("branches panel", () => {
     expect(harness.screen()).not.toContain("Force checkout?");
   });
 
-  test("r rebases the current branch onto the selected one, autostashing dirty files", async () => {
+  test("r opens the rebase menu; the simple item rebases, autostashing dirty files", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     repo.git("checkout -qb feature");
@@ -390,9 +390,12 @@ describe("branches panel", () => {
 
     await selectBranch("main");
     await harness.press("r");
-    await harness.waitForText("Rebase branch?");
-    await harness.waitForText("Replay feature's commits on top of main.");
-    await harness.press("y");
+    // The menu replaces the old bare confirm — all three items show.
+    await harness.waitForText("Rebase feature onto main");
+    await harness.waitForText("replay feature's commits on top of main");
+    await harness.waitForText("interactive rebase");
+    await harness.waitForText("rebase onto base branch");
+    await harness.press("RETURN"); // item 0: simple rebase
     await harness.waitForText("rebased feature onto main");
 
     // Linear history: feature's commit now sits on top of main's.
@@ -427,8 +430,9 @@ describe("branches panel", () => {
 
     await selectBranch("other");
     await harness.press("r");
+    await harness.waitForText("Rebase main onto other"); // the menu
+    await harness.press("RETURN"); // item 0: the no-op check fires on pick
     await harness.waitForText("already up to date with other");
-    expect(harness.screen()).not.toContain("Rebase branch?");
   });
 
   test("r during a paused operation is blocked before the confirm modal", async () => {
@@ -459,8 +463,8 @@ describe("branches panel", () => {
 
     await selectBranch("main");
     await harness.press("r");
-    await harness.waitForText("Rebase branch?");
-    await harness.press("y");
+    await harness.waitForText("Rebase feature onto main"); // the menu, then pick simple
+    await harness.press("RETURN");
     // Both branches rewrote README.md: the replay conflicts and pauses.
     await harness.waitForText("conflict — resolve files");
     await harness.waitForText("REBASING");
@@ -482,6 +486,145 @@ describe("branches panel", () => {
     await harness.waitForGone("REBASING");
     // The branch tip is untouched after the abort.
     expect(repo.git("log -1 --format=%s").trim()).toBe("feature readme");
+  });
+
+  test("the interactive item opens the plan editor over branch..HEAD, then rebases", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "one.txt", "1\n", "feature one");
+    seedCommit(repo, "two.txt", "2\n", "feature two");
+    repo.git("checkout -q main");
+    seedCommit(repo, "main.txt", "m\n", "main advance");
+    repo.git("checkout -q feature");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature two");
+
+    await selectBranch("main");
+    await harness.press("r");
+    await harness.waitForText("Rebase feature onto main");
+    await harness.press("j"); // → interactive rebase
+    await harness.press("RETURN");
+    // The plan editor spans exactly main..HEAD: feature's two commits, nothing
+    // from main.
+    await harness.waitForText("Rebase plan:");
+    await harness.waitForText("feature two");
+    await harness.waitForText("feature one");
+    expect(harness.screen()).not.toContain("main advance");
+    await harness.press("RETURN");
+    await harness.waitForText("Execute rebase plan?");
+    await harness.press("y");
+    await harness.waitForText("rebased");
+
+    // feature's commits now sit linearly on top of main's advance.
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "feature two",
+      "feature one",
+      "main advance",
+      "initial commit",
+    ]);
+  });
+
+  test("the base-branch item rebases onto the detected base, not the selected row", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch decoy"); // a distinct row at the initial commit to select
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "feature.txt", "f\n", "feature work");
+    repo.git("checkout -q main");
+    seedCommit(repo, "main.txt", "m\n", "main advance");
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main"); // origin/main = initial + main advance
+    repo.git("checkout -q feature");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature work");
+
+    await selectBranch("decoy");
+    await harness.press("r");
+    await harness.waitForText("Rebase feature onto decoy");
+    await harness.waitForText("rebase onto base branch (origin/main)");
+    await harness.press("j"); // → interactive rebase
+    await harness.press("j"); // → rebase onto base branch
+    await harness.press("RETURN");
+    // Landed on origin/main (carries "main advance"), NOT the selected decoy
+    // (which is the bare initial commit).
+    await harness.waitForText("rebased feature onto origin/main");
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "feature work",
+      "main advance",
+      "initial commit",
+    ]);
+  });
+
+  test("the base-branch item is muted and inert when no base branch exists", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("branch -m main trunk"); // no main/master anywhere → no base
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "feature.txt", "f\n", "feature work");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature work");
+
+    await selectBranch("trunk");
+    await harness.press("r");
+    await harness.waitForText("Rebase feature onto trunk");
+    await harness.press("j"); // → interactive rebase
+    await harness.press("j"); // → rebase onto base branch (disabled)
+    await harness.press("RETURN");
+    // The reason surfaces as a notice and the menu stays open.
+    await harness.waitForText("could not determine base branch");
+    expect(harness.screen()).toContain("Rebase feature onto trunk");
+    // Nothing ran: HEAD is untouched, no rebase in progress.
+    expect(repo.git("log -1 --format=%s").trim()).toBe("feature work");
+  });
+
+  test("the base-branch item is inert when the SELECTED branch is the base itself", async () => {
+    // The base resolves to refs/heads/main (local-only), whose short name
+    // equals the selected row — the second disabled reason. Pins shortenRef:
+    // a full refname that stopped shortening would leave the item enabled.
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "feature.txt", "f\n", "feature work");
+    harness = await launchApp(repo);
+    await harness.waitForText("feature work");
+
+    await selectBranch("main");
+    await harness.press("r");
+    await harness.waitForText("Rebase feature onto main");
+    await harness.press("j"); // → interactive rebase
+    await harness.press("j"); // → rebase onto base branch (disabled: IS the base)
+    await harness.press("RETURN");
+    await harness.waitForText("main is the base branch");
+    expect(harness.screen()).toContain("Rebase feature onto main");
+    expect(repo.git("log -1 --format=%s").trim()).toBe("feature work");
+  });
+
+  test("the simple item preserves a merge commit in the rebased range", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("checkout -qb feature");
+    seedCommit(repo, "f1.txt", "1\n", "feature one");
+    repo.git("checkout -qb side");
+    seedCommit(repo, "s1.txt", "s\n", "side one");
+    repo.git("checkout -q feature");
+    repo.git('merge --no-ff --no-edit -m "merge side" side');
+    repo.git("checkout -q main");
+    seedCommit(repo, "main.txt", "m\n", "main advance");
+    repo.git("checkout -q feature");
+    harness = await launchApp(repo);
+    await harness.waitForText("merge side");
+
+    await selectBranch("main");
+    await harness.press("r");
+    await harness.waitForText("Rebase feature onto main");
+    await harness.press("RETURN"); // item 0: simple rebase (--rebase-merges)
+    await harness.waitForText("rebased feature onto main");
+
+    // The rebase landed on main's advance AND the merge survived (topology
+    // re-created rather than linearized).
+    expect(repo.git("log --format=%s").trim()).toContain("main advance");
+    expect(Number(repo.git("rev-list --merges --count HEAD").trim())).toBeGreaterThan(0);
   });
 
   test("P pushes to a real bare remote", async () => {
@@ -552,7 +695,7 @@ describe("tags panel", () => {
     // branch the user cannot see.
     await harness.waitForText("v1.0 — recent commits");
     expect(harness.screen()).toContain("g reset to");
-    expect(harness.screen()).not.toContain("rebase onto");
+    expect(harness.screen()).not.toContain("r rebase"); // the branches-slot footer hint
   });
 
   test("n creates a lightweight tag — enter on the name is the whole flow", async () => {

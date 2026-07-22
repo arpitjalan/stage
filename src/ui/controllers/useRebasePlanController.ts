@@ -1,6 +1,11 @@
 import { useRef, useState } from "react";
 import { commitMessage, executeInteractivePlan } from "../../core/mutations";
-import { planFromEntries, planRebaseRange, type PlanStep } from "../../core/rebase";
+import {
+  planFromEntries,
+  planRebaseRange,
+  type PlanCommit,
+  type PlanStep,
+} from "../../core/rebase";
 import { clampIndex } from "../../lib/list";
 import type { BindingHandlers, ControllerContext } from "./context";
 
@@ -108,6 +113,32 @@ export function useRebasePlanController(
     } finally {
       busyRef.current = false;
     }
+  };
+
+  /**
+   * Open the editor on a range the CALLER already resolved (the rebase menu's
+   * interactive item hands over planBranchRebase's result). Unlike enterPlan,
+   * a branch rebase of a single commit is legitimate, so the floor is >= 1 (not
+   * 2); the MAX_PLAN_COMMITS cap is kept. baseArgs carries `--onto` untouched.
+   */
+  const enterPlanWithRange = (range: { baseArgs: string[]; commits: PlanCommit[] }) => {
+    if (busyRef.current) {
+      return;
+    }
+    if (range.commits.length === 0) {
+      ctx.showNotice("nothing to rebase");
+      return;
+    }
+    if (range.commits.length > MAX_PLAN_COMMITS) {
+      ctx.showNotice(`range too large (${range.commits.length} commits) — select a closer commit`);
+      return;
+    }
+    applyPlan({
+      baseArgs: range.baseArgs,
+      entries: range.commits.map((commit) => ({ ...commit, action: "pick" as const })),
+      cursor: 0,
+    });
+    deps.onEnter();
   };
 
   /** Replace the entry at `index`, returning a new state. */
@@ -258,7 +289,7 @@ export function useRebasePlanController(
     },
   };
 
-  return { plan, enterPlan, exitPlan, handlers };
+  return { plan, enterPlan, enterPlanWithRange, exitPlan, handlers };
 }
 
 /** The plan's rows as todo steps (display order; planFromEntries reverses). */

@@ -168,6 +168,11 @@ export interface MenuItem {
   description?: string;
   /** Rendered in the removed color (destructive choices like hard reset). */
   danger?: boolean;
+  /** When set, the row is inert: rendered muted, and picking it (enter OR
+   *  mouse) surfaces this string as a notice instead of firing — the gate lives
+   *  in the menu's own onPick so both input paths behave identically. j/k still
+   *  land on it (lazygit lets you focus a disabled row to read why). */
+  disabled?: string;
 }
 
 /** Small option picker (reset modes, future action menus): j/k + enter, esc cancels. */
@@ -203,7 +208,7 @@ export function MenuModal({
       <text> </text>
       {items.map((item, index) => {
         const selected = index === selectedIndex;
-        const labelColor = item.danger ? theme.removed : theme.text;
+        const labelColor = item.disabled ? theme.muted : item.danger ? theme.removed : theme.text;
         const descriptionWidth = Math.max(1, textWidth - item.label.length - 3);
         return (
           <box

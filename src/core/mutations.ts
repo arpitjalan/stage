@@ -528,14 +528,43 @@ export async function runCustomShellCommand(
   return { exitCode, stdout, stderr };
 }
 
-/** Rebase the current branch onto the named one. Conflicts surface via repo activity. */
-export function rebaseBranch(root: string, onto: string) {
+/**
+ * Rebase the current branch onto the named one (the menu's SIMPLE item).
+ * Conflicts surface via repo activity. `fromBase` transplants an explicit range
+ * instead of rebasing the whole branch — the mark-rebase-base flow.
+ */
+export function rebaseBranch(root: string, onto: string, fromBase?: string) {
+  // --rebase-merges: a replayed range containing merge commits gets its
+  // topology re-created instead of silently linearized (lazygit passes it on
+  // every rebase). The interactive paths (rebase.ts) still REFUSE merge ranges
+  // instead — our GIT_SEQUENCE_EDITOR todos are flat pick lists and do not
+  // speak the label/reset/merge dialect --rebase-merges generates.
   // --autostash: a dirty tree must not block the rebase; runAction already
-  // detects git's exit-0 "autostash resulted in conflicts" outcome. No
-  // --empty flag: unlike --interactive (runTodoRebase, default stop → stall),
-  // a plain rebase defaults to --empty=drop and never halts — git's default
-  // matches lazygit's r here, and keep would strand empty commits.
-  return enqueue(() => runGit(["rebase", "--autostash", onto], { cwd: root }));
+  // detects git's exit-0 "autostash resulted in conflicts" outcome. No --empty
+  // flag: unlike --interactive (runTodoRebase, default stop → stall), a plain
+  // rebase defaults to --empty=drop and never halts — git's default matches
+  // lazygit's r here, and keep would strand empty commits.
+  // fromBase → `--onto <onto> <fromBase>`: EXCLUSIVE boundary — commits
+  // strictly ABOVE fromBase replay onto `onto` (lazygit passes the marked
+  // commit as <upstream>, same semantics), leaving fromBase and below behind.
+  //
+  // Deliberately NOT passed (divergences from lazygit, keep this trail):
+  //  · --keep-empty — a non-interactive rebase drops already-empty commits
+  //    (--empty=drop); lazygit keeps them only because its pipeline is always
+  //    --interactive. Accepted difference.
+  //  · --no-autosquash — a no-op for a non-interactive rebase.
+  //  · Pull mode (`git pull --rebase`) is a separate path, untouched.
+  return enqueue(() =>
+    runGit(
+      [
+        "rebase",
+        "--rebase-merges",
+        "--autostash",
+        ...(fromBase ? ["--onto", onto, fromBase] : [onto]),
+      ],
+      { cwd: root },
+    ),
+  );
 }
 
 /**

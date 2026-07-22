@@ -9,7 +9,14 @@ import {
   resolveOriginService,
 } from "../../core/hostingService";
 import { previousBranchName } from "../../core/worktrees";
-import { type BaseBranch, findBaseBranch } from "../../core/branches";
+import {
+  type BaseBranch,
+  countCommitsAbove,
+  detectBaseBranch,
+  findBaseBranch,
+  isAncestorOfHead,
+} from "../../core/branches";
+import { planBranchRebase, type PlanCommit } from "../../core/rebase";
 import {
   checkoutBranch,
   checkoutPreviousBranch,
@@ -83,6 +90,18 @@ export function useBranchActions(
     /** branch name → its GitHub PR (feature 2): powers G-open and lets copy
      *  prefer the real PR url over the compare url. */
     prMap?: () => Map<string, GithubPullRequest>;
+    /** Hand a prebuilt range to the rebase-plan editor — the menu's interactive
+     *  item. Cross-domain (planCtl lives in the shell), wired in App.tsx like
+     *  staging.commit. */
+    enterPlanWithRange?: (range: { baseArgs: string[]; commits: PlanCommit[] }) => void;
+    /** The rebase-base mark (B): getters read at keypress time so the r menu
+     *  sees the current mark, and reset() clears it after a clean marked rebase.
+     *  Absent = the mark feature is not wired (older call sites / tests). */
+    rebaseMark?: {
+      hash: () => string | null;
+      shortHash: () => string | null;
+      reset: () => void;
+    };
   },
 ) {
   // Same gate as the commits panel's guardHistory: starting a merge, rebase,
@@ -388,7 +407,68 @@ export function useBranchActions(
     });
   };
 
-  const confirmRebase = async (branch: Branch) => {
+  // A full refname to a display name: refs/heads/main → main,
+  // refs/remotes/origin/main → origin/main. The short form is what notices show
+  // and what the "already the base branch" guard compares against branch.name.
+  const shortenRef = (ref: string): string =>
+    ref.replace(/^refs\/heads\//, "").replace(/^refs\/remotes\//, "");
+
+  // Replay the current branch onto `ontoRef` (the menu's simple item, and item
+  // 3 with the detected base). `ontoLabel` is the short display name; `ontoRef`
+  // is the git argument (a full refname for the detected base). When `fromBase`
+  // is set (a rebase-base mark), only the range ABOVE it moves (`--onto`), the
+  // notices carry that count, and the mark clears on a clean landing. The no-op
+  // guard is plumbing (merge-base --is-ancestor), never sniffed "up to date"
+  // prose — and is SKIPPED when marked (moving a range onto an ancestor is the
+  // feature's headline use case).
+  const runSimpleRebase = (
+    current: string,
+    ontoRef: string,
+    ontoLabel: string,
+    fromBase?: { hash: string; shortHash: string },
+  ) => {
+    void (async () => {
+      if (!fromBase && (await isBranchMerged(ctx.repo.root, ontoRef))) {
+        ctx.showNotice(`already up to date with ${ontoLabel}`);
+        return;
+      }
+      const count = fromBase ? await countCommitsAbove(ctx.repo.root, fromBase.hash) : 0;
+      // A mark that has become HEAD (count 0 — e.g. the range above it was
+      // reset away after marking) transplants an EMPTY range: git turns a bare
+      // `--onto <target> <mark>` into a reset of the branch pointer onto the
+      // target, silently dropping the branch's tip. Refuse it, exactly as
+      // planBranchRebase refuses the empty range on the interactive path.
+      if (fromBase && count === 0) {
+        ctx.showNotice(`nothing above ${fromBase.shortHash} to rebase`);
+        return;
+      }
+      const label = fromBase
+        ? `${plural(count)} above ${fromBase.shortHash} onto ${ontoLabel}`
+        : `${current} onto ${ontoLabel}`;
+      // git exits 0 → the range moved (an autostash-reapply conflict still
+      // leaves it rebased); a REPLAY conflict throws, so `landed` stays false
+      // and the mark is kept for the retry (the cherry-buffer flag idiom).
+      let landed = false;
+      await ctx.runAction(
+        `rebasing ${label}`,
+        `rebased ${label}`,
+        async () => {
+          await rebaseBranch(ctx.repo.root, ontoRef, fromBase?.hash);
+          landed = true;
+        },
+        ctx.conflictInterceptor,
+      );
+      if (fromBase && landed) {
+        deps.rebaseMark?.reset();
+      }
+    })();
+  };
+
+  // lazygit's rebase menu (RebaseOntoRef): the pick EXECUTES directly, no second
+  // confirm — the menu IS the deliberate step (the merge-menu precedent). A
+  // rebase-base mark swaps the title to the `from <shortHash>` form and passes
+  // fromBase to each item, transplanting only the range above the mark.
+  const openRebaseMenu = async (branch: Branch) => {
     if (branch.isHead) {
       ctx.showNotice("cannot rebase onto the checked-out branch");
       return;
@@ -401,21 +481,75 @@ export function useBranchActions(
       return;
     }
     const current = status.branch.head;
-    // Plumbing-based no-op check (never sniff "up to date" prose): the target
-    // already contained in HEAD means git would do nothing — say so instead
-    // of confirming a rebase that "rewrites" nothing.
-    if (await isBranchMerged(ctx.repo.root, branch.name)) {
-      ctx.showNotice(`already up to date with ${branch.name}`);
-      return;
+    // The mark, validated BEFORE the menu opens: a commit rewritten off this
+    // branch (no longer an ancestor of HEAD) is stale — clear it and open
+    // unmarked so a `--onto <gone-sha>` can never run.
+    const markHash = deps.rebaseMark?.hash() ?? null;
+    const markShort = deps.rebaseMark?.shortHash() ?? null;
+    let mark: { hash: string; shortHash: string } | null = null;
+    if (markHash && markShort) {
+      if (await isAncestorOfHead(ctx.repo.root, markHash)) {
+        mark = { hash: markHash, shortHash: markShort };
+      } else {
+        ctx.showNotice("marked commit is gone from this branch — mark cleared");
+        deps.rebaseMark?.reset();
+      }
     }
-    ctx.confirm("Rebase branch?", `Replay ${current}'s commits on top of ${branch.name}.`, () =>
-      ctx.runAction(
-        `rebasing ${current} onto ${branch.name}`,
-        `rebased ${current} onto ${branch.name}`,
-        () => rebaseBranch(ctx.repo.root, branch.name),
-        ctx.conflictInterceptor,
-      ),
-    );
+    // Cheap local reads (rev-parse/merge-base/for-each-ref) — the full refname
+    // of the repo's base branch, or null when none of the conventional names
+    // resolve on this history.
+    const base = await detectBaseBranch(ctx.repo.root);
+    const baseShort = base ? shortenRef(base) : null;
+    // Disable item 3 when there is no base, or when the SELECTED branch already
+    // IS the base (rebasing onto itself is the no-op item 1 already guards).
+    const baseDisabled =
+      base === null
+        ? "could not determine base branch"
+        : baseShort === branch.name
+          ? `${branch.name} is the base branch`
+          : undefined;
+
+    ctx.openModal({
+      kind: "menu",
+      title: mark
+        ? `Rebase ${current} from ${mark.shortHash}`
+        : `Rebase ${current} onto ${branch.name}`,
+      selectedIndex: 0,
+      items: [
+        { label: "rebase", description: `replay ${current}'s commits on top of ${branch.name}` },
+        { label: "interactive rebase", description: "edit the todo before it runs" },
+        {
+          label: baseShort ? `rebase onto base branch (${baseShort})` : "rebase onto base branch",
+          description: "rebase onto the detected base branch",
+          disabled: baseDisabled,
+        },
+      ],
+      onPick: (index) => {
+        // The disabled gate lives here so a mouse pick is refused exactly like
+        // enter — both fire this closure. Keep the menu open on a disabled row.
+        if (index === 2 && baseDisabled) {
+          ctx.showNotice(baseDisabled);
+          return;
+        }
+        ctx.closeModal();
+        if (index === 0) {
+          runSimpleRebase(current, branch.name, branch.name, mark ?? undefined);
+        } else if (index === 1) {
+          // The no-op merged check does NOT apply: editing an already-contained
+          // range is legitimate. The plan editor lives in the shell.
+          void (async () => {
+            const range = await planBranchRebase(ctx.repo.root, branch.name, mark?.hash);
+            if ("error" in range) {
+              ctx.showNotice(range.error);
+              return;
+            }
+            deps.enterPlanWithRange?.(range);
+          })();
+        } else if (base && baseShort) {
+          runSimpleRebase(current, base, baseShort, mark ?? undefined);
+        }
+      },
+    });
   };
 
   const pushCurrent = (forceWithLease = false) => {
@@ -764,7 +898,7 @@ export function useBranchActions(
       guardOperation(() => {
         const branch = deps.selectedBranch();
         if (branch) {
-          void confirmRebase(branch);
+          void openRebaseMenu(branch);
         }
       }),
     "branches.pull": () =>

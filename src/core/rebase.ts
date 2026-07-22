@@ -404,6 +404,39 @@ export async function planRebaseRange(
 }
 
 /**
+ * Resolve the range the rebase menu's INTERACTIVE item edits: `base..HEAD`
+ * (base = fromBase ?? target), same editable-rows shape as planRebaseRange.
+ * Distinct from planRebaseRange in two ways the design turns on: `target` is a
+ * branch NAME, not a commit on the current branch, so the "target is on this
+ * branch" membership check does NOT apply; and when `fromBase` is set the
+ * range is EXCLUSIVE of it and `baseArgs` carries `--onto <target> <fromBase>`
+ * (which runTodoRebase already spreads), transplanting the range onto target
+ * rather than rebasing the whole branch. The merge-free rule DOES apply — a
+ * flat pick-list todo without --rebase-merges would silently linearize a
+ * merge, and the plan editor speaks only flat todos (the menu's SIMPLE item,
+ * which passes --rebase-merges, handles merge ranges instead). An empty range
+ * is refused here even though the UI guards it, so no caller runs a pointless
+ * rebase.
+ */
+export async function planBranchRebase(
+  root: string,
+  target: string,
+  fromBase?: string,
+): Promise<{ baseArgs: string[]; commits: PlanCommit[] } | { error: string }> {
+  const rows = await logRangeRows(root, fromBase ?? target);
+  if (rows.length === 0) {
+    return { error: "nothing to rebase — already up to date with the target" };
+  }
+  if (rows.some((row) => row.parentCount > 1)) {
+    return { error: "the range contains a merge commit — not supported yet" };
+  }
+  return {
+    baseArgs: fromBase ? ["--onto", target, fromBase] : [target],
+    commits: rows.map((row) => ({ sha: row.sha, subject: row.subject })),
+  };
+}
+
+/**
  * Assemble an executable plan from the editor's rows. Rows are in DISPLAY
  * order (newest first); git's todo is oldest first, so they reverse. A `drop`
  * stays an explicit todo line — git removes it, and keeping it visible in the

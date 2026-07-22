@@ -68,6 +68,7 @@ export function Sidebar({
   commitsSlotTabs,
   commitsTitle,
   commitsCopied,
+  commitsMarkedBase,
   graphEnabled,
 }: {
   group: "git" | "explorer" | "search";
@@ -107,6 +108,8 @@ export function Sidebar({
   commitsTitle: string | undefined;
   /** Shas in the cherry-pick copy buffer — tinted in the commits/reflog rows. */
   commitsCopied: ReadonlySet<string>;
+  /** The rebase-base mark's hash — its row shows the banner, rows above get ✓. */
+  commitsMarkedBase: string | undefined;
   graphEnabled: boolean;
 }) {
   return (
@@ -293,6 +296,7 @@ export function Sidebar({
                 filterEditing={filterEditing === "commits"}
                 range={rangeOf("commits")}
                 copiedHashes={commitsCopied}
+                markedBaseHash={commitsMarkedBase}
                 onFilterInput={onFilterInput.commits}
                 graphEnabled={graphEnabled}
                 theme={theme}

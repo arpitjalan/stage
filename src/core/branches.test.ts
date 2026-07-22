@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadBranches } from "./branches";
+import { detectBaseBranch, loadBranches } from "./branches";
 import { forceCheckoutBranch, renameBranch } from "./mutations";
 
 let root: string;
@@ -105,6 +105,53 @@ test("forceCheckoutBranch switches branch AND discards local changes git would r
   // The dirty change is gone — the worktree matches other's committed content.
   expect(git("status --porcelain").trim()).toBe("");
   expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toBe("base\n");
+});
+
+describe("detectBaseBranch (lazygit's main-branch heuristic)", () => {
+  test("a remote-tracking origin/main with no local main resolves to the remote ref", async () => {
+    const remote = fs.mkdtempSync(path.join(os.tmpdir(), "stage-base-remote-"));
+    execSync("git init -q -b main --bare", { cwd: remote });
+    commit("base");
+    git(`remote add origin ${JSON.stringify(remote)}`);
+    git("push -q -u origin main");
+    git("checkout -qb feature");
+    git("branch -D main"); // only refs/remotes/origin/main remains for "main"
+
+    // "master" resolves to nothing; "main" falls to the origin-verify form.
+    expect(await detectBaseBranch(root)).toBe("refs/remotes/origin/main");
+    fs.rmSync(remote, { recursive: true, force: true });
+  });
+
+  test("a purely-local master (no main anywhere) resolves to refs/heads/master", async () => {
+    // Rename the unborn main to master so no refs/heads/main exists — otherwise
+    // for-each-ref, which sorts refs/heads/main before refs/heads/master, would
+    // return main instead.
+    git("branch -m main master");
+    commit("base");
+    expect(await detectBaseBranch(root)).toBe("refs/heads/master");
+  });
+
+  test("no main/master anywhere → null", async () => {
+    git("branch -m main trunk");
+    commit("base");
+    expect(await detectBaseBranch(root)).toBeNull();
+  });
+
+  test("resolves a candidate through its upstream when the local branch tracks a remote", async () => {
+    const remote = fs.mkdtempSync(path.join(os.tmpdir(), "stage-base-remote-"));
+    execSync("git init -q -b trunk --bare", { cwd: remote });
+    commit("base");
+    git(`remote add origin ${JSON.stringify(remote)}`);
+    git("push -q origin main:trunk"); // remote branch is 'trunk', not 'main'
+    git("fetch -q origin");
+    git("branch --set-upstream-to=origin/trunk main");
+    git("checkout -qb feature");
+
+    // origin/main does NOT exist, so this ref can only come from main@{u} —
+    // pinning the upstream-resolution form specifically.
+    expect(await detectBaseBranch(root)).toBe("refs/remotes/origin/trunk");
+    fs.rmSync(remote, { recursive: true, force: true });
+  });
 });
 
 test("a paused rebase reports its detached HEAD", async () => {

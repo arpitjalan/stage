@@ -13,6 +13,7 @@ import { readRebaseStop, readRepoActivity } from "./repo";
 import {
   PlanError,
   planAutosquash,
+  planBranchRebase,
   planCommitRebase,
   planFromEntries,
   planRangeRebase,
@@ -937,5 +938,62 @@ describe("create-fixup + autosquash (F/S)", () => {
     await git(["checkout", "-q", "side"]);
     const offBranch = await planAutosquash(root, clean);
     expect(offBranch).toEqual({ error: "commit is not on the current branch" });
+  });
+});
+
+describe("planBranchRebase (the rebase menu's interactive planner)", () => {
+  test("plans target..HEAD as a flat pick list with baseArgs [target]", async () => {
+    const base = await commitFile("base.txt", "base\n", "base");
+    await git(["branch", "target"]); // target stays at the base
+    await git(["checkout", "-qb", "feature"]);
+    const c1 = await commitFile("c1.txt", "c1\n", "C1");
+    const c2 = await commitFile("c2.txt", "c2\n", "C2");
+
+    const plan = await planBranchRebase(root, "target");
+    if ("error" in plan) throw new Error(plan.error);
+    // The target is a branch NAME, spread verbatim into baseArgs; commits are
+    // newest first (the editor's display order), everything above the target.
+    expect(plan.baseArgs).toEqual(["target"]);
+    expect(plan.commits).toEqual([
+      { sha: c2, subject: "C2" },
+      { sha: c1, subject: "C1" },
+    ]);
+    expect(base).toBeTruthy();
+  });
+
+  test("fromBase makes an EXCLUSIVE --onto range (fromBase itself is not replayed)", async () => {
+    await commitFile("base.txt", "base\n", "base");
+    await git(["branch", "target"]);
+    await git(["checkout", "-qb", "feature"]);
+    const c1 = await commitFile("c1.txt", "c1\n", "C1");
+    const c2 = await commitFile("c2.txt", "c2\n", "C2");
+
+    const plan = await planBranchRebase(root, "target", c1);
+    if ("error" in plan) throw new Error(plan.error);
+    // C1 is the boundary, so only C2 replays; baseArgs carry --onto so
+    // runTodoRebase transplants onto target.
+    expect(plan.baseArgs).toEqual(["--onto", "target", c1]);
+    expect(plan.commits).toEqual([{ sha: c2, subject: "C2" }]);
+  });
+
+  test("refuses a merge commit anywhere in the range (a flat todo would linearize it)", async () => {
+    await commitFile("base.txt", "base\n", "base");
+    await git(["branch", "target"]);
+    await git(["checkout", "-qb", "feature"]);
+    await commitFile("f.txt", "f\n", "F1");
+    await git(["checkout", "-qb", "side", "feature~1"]); // fork from the base
+    await commitFile("s.txt", "s\n", "S1");
+    await git(["checkout", "-q", "feature"]);
+    await git(["merge", "--no-edit", "-q", "side"]); // real merge (diverged)
+
+    const plan = await planBranchRebase(root, "target");
+    expect(plan).toEqual({ error: "the range contains a merge commit — not supported yet" });
+  });
+
+  test("an empty range is refused so no caller runs a pointless rebase", async () => {
+    await commitFile("base.txt", "base\n", "base");
+    await git(["branch", "target"]); // HEAD (main) already sits at target
+    const plan = await planBranchRebase(root, "target");
+    expect("error" in plan && plan.error).toContain("nothing to rebase");
   });
 });

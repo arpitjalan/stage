@@ -59,7 +59,16 @@ export function RebasePlanPane({
   theme: StageTheme;
   width: number;
 }) {
-  const base = baseArgs[0] === "--root" ? "the root" : (baseArgs[0]?.slice(0, 7) ?? "");
+  // baseArgs comes in three shapes: ["<sha>"|"--root"] (commits-panel plans),
+  // ["<branch>"] (the rebase menu's interactive item), and
+  // ["--onto", <target>, <mark-sha>] (the marked form). Only full shas
+  // abbreviate — a branch NAME must never be cut to 7 chars.
+  const isOnto = baseArgs[0] === "--onto";
+  const rawBase = isOnto ? baseArgs[1] : baseArgs[0];
+  const shortRef = (ref: string | undefined) =>
+    ref === undefined ? "" : /^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 7) : ref;
+  const base = rawBase === "--root" ? "the root" : shortRef(rawBase);
+  const fromTail = isOnto && baseArgs[2] ? ` from ${shortRef(baseArgs[2])}` : "";
   const counts = entries.reduce<Record<string, number>>((acc, entry) => {
     acc[entry.action] = (acc[entry.action] ?? 0) + 1;
     return acc;
@@ -68,7 +77,7 @@ export function RebasePlanPane({
     .filter((action) => counts[action])
     .map((action) => `${counts[action]} ${action}`)
     .join(" · ");
-  const title = `Rebase plan: ${entries.length} commits onto ${base}`;
+  const title = `Rebase plan: ${entries.length} commit${entries.length === 1 ? "" : "s"} onto ${base}${fromTail}`;
   const titleWidth = Math.max(1, width - 2 - summary.length - 3);
 
   useScrollRowIntoView(scrollRef, cursor, { height: 1 });
