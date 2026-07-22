@@ -35,12 +35,19 @@ beforeAll(async () => {
     // grepWorker.js only when listed here, and its absence is a silent
     // degrade (grep dead, everything else green) — exactly what this suite
     // exists to catch.
+    // FFF_LIBC is required on Linux: fff-bun's type:"file" embed of libfff_c.so
+    // only resolves when the libc is a compile-time constant (see embedded.ts).
+    // Without it the Linux binary ships with NO search engine — palette/grep
+    // degrade silently and this suite is the only guard. Harmless on macOS
+    // (darwin branch ignores the define). All release runners are glibc.
     [
       BUN,
       "build",
       "--compile",
       "--minify",
       "--sourcemap",
+      "--define",
+      'FFF_LIBC="gnu"',
       ENTRYPOINT,
       // Absolute like ENTRYPOINT — mixing forms shifts bun's common-base and
       // the embedded worker path silently misses (grep dead, tests green).

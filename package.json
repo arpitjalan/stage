@@ -10,7 +10,7 @@
   "scripts": {
     "start": "bun run src/main.tsx",
     "dev": "bun --watch src/main.tsx",
-    "build": "bun build --compile --minify --sourcemap src/main.tsx src/search/grepWorker.ts --outfile dist/stage",
+    "build": "bun build --compile --minify --sourcemap --define FFF_LIBC='\"gnu\"' src/main.tsx src/search/grepWorker.ts --outfile dist/stage",
     "lint": "oxlint --type-aware --type-check --report-unused-disable-directives",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",

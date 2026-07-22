@@ -117,8 +117,11 @@ describe("loadSubmodules", () => {
   test("an advanced pointer reads modified", async () => {
     addAt("vendor/lib");
     // Commit inside the checked-out submodule: its HEAD now differs from the
-    // sha the superproject records.
+    // sha the superproject records. The submodule clone has no local identity
+    // (and CI runners have none globally), so set one before committing.
     const sub = path.join(root, "vendor/lib");
+    git("config user.email t@t", sub);
+    git("config user.name t", sub);
     fs.writeFileSync(path.join(sub, "s.txt"), "two\n");
     git("commit -q -am advance", sub);
     const subs = await loadSubmodules(root);

@@ -36,10 +36,12 @@ jobs:
       - run: bun run lint
       - run: bun test --timeout 30000
       - run: bun run build
-      # The fff dylib must be EMBEDDED (search ships inside the binary): a
-      # silent embed failure — a renamed bin package, a broken type:"file"
-      # import — would degrade the palette/grep with no other build signal.
-      - run: grep -qa "fff_create_instance" dist/stage
+      # The fff native lib must be EMBEDDED (search ships inside the binary): a
+      # silent embed failure — missing FFF_LIBC define on Linux, a renamed bin
+      # package, a broken type:"file" import — would degrade palette/grep with
+      # no other build signal. Match the filename stem (libfff_c-*.{so,dylib}),
+      # not just the JS FFI symbol string (that ships even when the .so does not).
+      - run: grep -qa "libfff_c" dist/stage
       - run: mv dist/stage "dist/stage-${{ matrix.target }}"
       - uses: actions/upload-artifact@v7
         with:
