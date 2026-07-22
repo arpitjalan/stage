@@ -75,14 +75,16 @@ describe("custom patch building", () => {
     await harness.press("4");
     await harness.press("j");
     await harness.press("p", { ctrl: true });
+    // enterPicker is async (listCommitFiles). Wait for the MODE, not just
+    // a.txt: the commit's main-pane file list already paints a.txt before
+    // pbfiles is active, and space on the commits panel is checkout (Detach
+    // HEAD confirm) — the CI flake was that race, not a slow ●.
+    await harness.waitForText("Custom patch @");
+    await harness.waitForText("toggle file"); // footer = pbfiles context live
     await harness.waitForText("a.txt");
     await harness.press(" "); // whole file into the patch
-    // A real `git diff` spawn sits on this toggle's critical path (the file's
-    // patch is lazy-loaded on first touch). CI's starved shared runner can
-    // leave it unresolved past the default 60-pass poll window — hence the
-    // generous budget, paired with CI's raised --timeout so the poll has room
-    // to actually be spent before the per-test ceiling. Flaked once in CI at
-    // 200 (passed on rerun); never locally.
+    // ensureLoaded still does a real git spawn before the glyph flips; keep
+    // a generous poll so a starved runner can finish the load.
     await harness.waitForText("●", 300); // the async toggle landed (glyph = whole)
     await harness.press("ESCAPE");
     // Await the EXIT observable (the picker footer leaving) before the next
@@ -106,9 +108,6 @@ describe("custom patch building", () => {
     await harness.press("RETURN");
     await harness.waitForText("custom patch reset");
     await harness.waitForGone("patch @");
-    // 60s: the recorded slow-recovery canary (lazy real `git diff` behind the
-    // space-toggle) — it can legitimately spend >30s of summed waits in a
-    // full sequential run, and its timeout used to seed the act cascade.
   }, 60000);
 });
 
