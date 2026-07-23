@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "A lazygit-style git TUI with hunk's review-grade diff rendering.",
+  "license": "MIT",
   "bin": {
     "stage": "./src/main.tsx"
   },
