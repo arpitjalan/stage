@@ -1722,12 +1722,22 @@ export function App({
     openRewordModal: commitCtl.openRewordModal,
     patchActive: patchCtl.isActive,
     pathFilterActive: pathFilterCtl.active,
+    commitsFilterActive: () => panelFilters.commits.trim() !== "",
     // Panel row 0 IS HEAD (the panel lists HEAD's log); the ref dodges a
     // stale closure after the modal's async waits.
     isHeadCommit: (sha) => panelItemsRef.current.commits[0]?.hash === sha,
     remotes: () => remotes,
     services: () => settings.services.ref.current,
     runExternal,
+    // Move gives both swapped commits new shas, so identity restore can't
+    // follow; clamp current.commits + delta against the live list length (a
+    // move is gated on BOTH the path filter and the `/`-substring filter, so
+    // panelItems.commits == visibleItems.commits here — the clamp is valid).
+    nudgeCommitCursor: (delta) =>
+      setSelection((current) => ({
+        ...current,
+        commits: clampIndex(current.commits + delta, panelItemsRef.current.commits.length),
+      })),
   });
 
   // The cherry-pick copy buffer (C copy · V paste · ctrl+r reset): buffer state

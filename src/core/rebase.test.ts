@@ -8,6 +8,7 @@ import {
   autosquashFixups,
   continueOperation,
   createFixupCommit,
+  moveCommit,
 } from "./mutations";
 import { readRebaseStop, readRepoActivity } from "./repo";
 import {
@@ -16,6 +17,7 @@ import {
   planBranchRebase,
   planCommitRebase,
   planFromEntries,
+  planMoveCommit,
   planRangeRebase,
   planRebaseRange,
   renderInteractiveTodo,
@@ -995,5 +997,107 @@ describe("planBranchRebase (the rebase menu's interactive planner)", () => {
     await git(["branch", "target"]); // HEAD (main) already sits at target
     const plan = await planBranchRebase(root, "target");
     expect("error" in plan && plan.error).toContain("nothing to rebase");
+  });
+});
+
+describe("move a commit up/down (moveUp/moveDown)", () => {
+  /** Build A-B-C-D (A oldest/root, D newest/HEAD), each touching its own file
+   *  so a reorder is conflict-free; returns the four shas by name. */
+  async function seedABCD() {
+    const a = await commitFile("a.txt", "a\n", "add a");
+    const b = await commitFile("b.txt", "b\n", "add b");
+    const c = await commitFile("c.txt", "c\n", "add c");
+    const d = await commitFile("d.txt", "d\n", "add d");
+    return { a, b, c, d };
+  }
+
+  test("up swaps the target toward HEAD (C up → C D B A)", async () => {
+    const { c } = await seedABCD();
+    const plan = await planMoveCommit(root, c, "up");
+    if ("error" in plan) throw new Error(plan.error);
+    await runTodoRebase(root, plan);
+    // subjects() is oldest-first, so newest-first C D B A reads A B D C here.
+    expect(await subjects()).toEqual(["add a", "add b", "add d", "add c"]);
+    // Every commit's file survives the reorder.
+    for (const file of ["a.txt", "b.txt", "c.txt", "d.txt"]) {
+      expect(fs.existsSync(path.join(root, file))).toBe(true);
+    }
+  });
+
+  test("down swaps the target away from HEAD (C down → D B C A)", async () => {
+    const { c } = await seedABCD();
+    const plan = await planMoveCommit(root, c, "down");
+    if ("error" in plan) throw new Error(plan.error);
+    await runTodoRebase(root, plan);
+    // newest-first D B C A → oldest-first A C B D.
+    expect(await subjects()).toEqual(["add a", "add c", "add b", "add d"]);
+  });
+
+  test("the two ends of history refuse", async () => {
+    const { a, d } = await seedABCD();
+    expect(await planMoveCommit(root, d, "up")).toEqual({ error: "already the newest commit" });
+    expect(await planMoveCommit(root, a, "down")).toEqual({ error: "already the oldest commit" });
+    expect(await subjects()).toEqual(["add a", "add b", "add c", "add d"]); // untouched
+  });
+
+  test("moving the root commit UP is legal (rebases --root)", async () => {
+    const { a } = await seedABCD();
+    const plan = await planMoveCommit(root, a, "up");
+    if ("error" in plan) throw new Error(plan.error);
+    expect(plan.baseArgs).toEqual(["--root"]);
+    await runTodoRebase(root, plan);
+    // newest-first D C A B → oldest-first B A C D.
+    expect(await subjects()).toEqual(["add b", "add a", "add c", "add d"]);
+  });
+
+  test("refuses a merge target and a merge above the target", async () => {
+    await commitFile("a.txt", "a\n", "add a");
+    const belowMerge = await commitFile("b.txt", "b\n", "add b");
+    await git(["checkout", "-qb", "side", "HEAD~1"]);
+    await commitFile("s.txt", "s\n", "side work");
+    await git(["checkout", "-q", "main"]);
+    await git(["merge", "--no-edit", "-q", "side"]);
+    const mergeSha = (await runGitText(["rev-parse", "HEAD"], { cwd: root })).trim();
+
+    expect("error" in (await planMoveCommit(root, mergeSha, "down"))).toBe(true); // target is a merge
+    expect("error" in (await planMoveCommit(root, belowMerge, "up"))).toBe(true); // merge above
+  });
+
+  test("a sha off the current branch refuses", async () => {
+    await commitFile("a.txt", "a\n", "add a");
+    await git(["checkout", "-qb", "side"]);
+    const offBranch = await commitFile("s.txt", "s\n", "side only");
+    await git(["checkout", "-q", "main"]);
+
+    const plan = await planMoveCommit(root, offBranch, "up");
+    expect(plan).toEqual({ error: "commit is not on the current branch" });
+  });
+
+  test("a conflicting reorder pauses the rebase; abort restores the original order", async () => {
+    await commitFile("f.txt", "0\n", "base");
+    // Two adjacent commits editing the SAME line — swapping them conflicts.
+    const first = await commitFile("f.txt", "a\n", "edit to a");
+    await commitFile("f.txt", "b\n", "edit to b");
+
+    const error = await moveCommit(root, first, "up").then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(PlanError); // a real replay conflict, not a refusal
+    expect(fs.existsSync(path.join(root, ".git", "rebase-merge"))).toBe(true);
+
+    await git(["rebase", "--abort"]);
+    expect(await subjects()).toEqual(["base", "edit to a", "edit to b"]);
+  });
+
+  test("a dirty worktree survives the move (autostash round-trip)", async () => {
+    const { c } = await seedABCD();
+    fs.writeFileSync(path.join(root, "a.txt"), "a dirty\n"); // unstaged edit, untouched file
+
+    await moveCommit(root, c, "up");
+
+    expect(await subjects()).toEqual(["add a", "add b", "add d", "add c"]);
+    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a dirty\n"); // restored
   });
 });

@@ -93,6 +93,66 @@ export async function planCommitRebase(
 }
 
 /**
+ * Plan the one-step move of `sha` toward HEAD ("up") or away from it ("down")
+ * — lazygit's moveUp/moveDownCommit as a single planned rebase. "down" swaps
+ * the target with its parent (the base becomes the grandparent); "up" swaps it
+ * with its child (base = the target's parent). Refuses merges and the two ends
+ * of history, and reuses validatedReplayRange's on-branch + merge-free
+ * guarantees, so a refused plan touches nothing.
+ */
+export async function planMoveCommit(
+  root: string,
+  sha: string,
+  direction: "up" | "down",
+): Promise<RebasePlan | { error: string }> {
+  const target = await resolveRebaseTarget(root, sha, "cannot move a merge commit");
+  if ("error" in target) {
+    return target;
+  }
+
+  let baseSha: string | undefined;
+  if (direction === "down") {
+    // Swapping with the parent replays the parent too, so the base is the
+    // grandparent (undefined → --root). A merge parent needs no special check:
+    // it sits inside the replay range, which validatedReplayRange refuses when
+    // the range bears a merge.
+    const parentSha = target.parents[0];
+    if (!parentSha) {
+      return { error: "already the oldest commit" };
+    }
+    const [parent] = await revListParents(root, ["--no-walk", parentSha]);
+    baseSha = parent?.parents[0];
+  } else {
+    // Swapping with the child replays from the target's parent up (undefined →
+    // --root, so moving the root commit up is legal).
+    baseSha = target.parents[0];
+  }
+
+  const validated = await validatedReplayRange(root, sha, baseSha);
+  if ("error" in validated) {
+    return validated;
+  }
+
+  // The range is oldest-first, so up = toward the tail (higher index), down =
+  // toward the head. Out-of-range partner means the target is already at that
+  // end of history.
+  const index = validated.range.findIndex((entry) => entry.sha === sha);
+  const partner = direction === "up" ? index + 1 : index - 1;
+  if (partner >= validated.range.length) {
+    return { error: "already the newest commit" };
+  }
+  if (partner < 0) {
+    return { error: "already the oldest commit" };
+  }
+
+  const order = validated.range.map((entry) => entry.sha);
+  [order[index], order[partner]] = [order[partner]!, order[index]!];
+  const todo = `${order.map((entrySha) => `pick ${entrySha}`).join("\n")}\n`;
+
+  return { baseArgs: validated.baseArgs, todo };
+}
+
+/**
  * Resolve one commit and refuse merges — the shared prologue of every
  * planner, so target-resolution rules can never drift between actions.
  * `mergeError` names the refused action for the notice.

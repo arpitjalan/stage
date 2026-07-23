@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import {
   amendIntoCommit,
   autosquashFixups,
@@ -6,6 +7,7 @@ import {
   dropCommit,
   editCommitRange,
   fixupCommit,
+  moveCommit,
   resetToCommit,
   checkoutCommitDetached,
   revertCommit,
@@ -47,6 +49,12 @@ export function useHistoryActions(
      *  so parent-relative verbs (squash into previous, etc.) would target a
      *  hidden commit. Such handlers refuse with a notice while this holds. */
     pathFilterActive?: () => boolean;
+    /** True while the commits panel's `/`-substring filter is active — like a
+     *  path filter, it hides neighbors, so the visible list is non-contiguous.
+     *  moveSelected refuses under it: a move would swap with a HIDDEN neighbor
+     *  and the cursor nudge (which clamps against the FULL, unfiltered list)
+     *  would misland onto the wrong visible row. */
+    commitsFilterActive?: () => boolean;
     /** Whether this sha is the panel's HEAD row (the no-rebase shortcut). */
     isHeadCommit?: (sha: string) => boolean;
     openRewordModal: (target: Commit) => Promise<void>;
@@ -56,8 +64,15 @@ export function useHistoryActions(
     services?: () => Record<string, string> | undefined;
     /** Fire-and-forget OS command runner (opening a URL in the browser). */
     runExternal?: (command: string, options: { suspend: boolean }) => Promise<void>;
+    /** Advance the commits cursor by delta rows (clamped) — a move gives both
+     *  swapped commits new shas, so identity restore can't follow; the cursor
+     *  is nudged to the moved commit's new position instead (see moveSelected). */
+    nudgeCommitCursor?: (delta: number) => void;
   },
 ) {
+  // A move is in flight: a second press would plan against a sha the rebase
+  // already replaced, so it is swallowed until runAction settles (see below).
+  const moveBusyRef = useRef(false);
   // Parent-relative / span-based verbs read the visible list as contiguous; a
   // path filter breaks that, so they refuse rather than act on a hidden commit.
   const filterGate = () => {
@@ -165,6 +180,57 @@ export function useHistoryActions(
       ctx.conflictInterceptor,
     );
   };
+
+  // lazygit's moveUp/moveDownCommit: swap the selected commit one step through
+  // history via a one-shot planned rebase. No confirm — a move is the most
+  // reversible rewrite there is (the single-squash/fixup precedent; only RANGE
+  // rewrites confirm).
+  const moveSelected = (direction: "up" | "down") =>
+    guardHistory(() => {
+      // Adjacency verb: a filtered list hides the neighbor it would swap with.
+      // Both the path filter (filterGate) AND the `/`-substring filter narrow
+      // the list — the nudge clamps against the unfiltered length, so a move
+      // under either filter would misland the cursor. Refuse under both.
+      if (filterGate()) {
+        return;
+      }
+      if (deps.commitsFilterActive?.()) {
+        ctx.showNotice("✗ not available while log is filtered — esc to clear");
+        return;
+      }
+      if (activeRange()) {
+        ctx.showNotice("select a single commit to move");
+        return;
+      }
+      const target = deps.selectedCommit();
+      if (!target) {
+        return;
+      }
+      if (moveBusyRef.current) {
+        return;
+      }
+      moveBusyRef.current = true;
+      void ctx
+        .runAction(
+          `moving ${target.shortHash} ${direction}`,
+          `moved ${target.shortHash} ${direction}`,
+          async () => {
+            const result = await moveCommit(ctx.repo.root, target.hash, direction);
+            // Both swapped commits got new shas, so restoreSelection (keyed by
+            // hash) can't follow — it would clamp to the OTHER commit's row and
+            // a second press would ping-pong. Nudge to the moved commit's new
+            // position, after the mutation and before the refresh. Skipped on a
+            // throw (incl. conflicts); an autostash-conflict result (exit 0)
+            // still moved, so nudging it is correct.
+            deps.nudgeCommitCursor?.(direction === "up" ? -1 : 1);
+            return result;
+          },
+          ctx.conflictInterceptor,
+        )
+        .finally(() => {
+          moveBusyRef.current = false;
+        });
+    });
 
   const confirmAmendInto = (target: Commit) => {
     if (deps.stagedCount() === 0) {
@@ -554,6 +620,8 @@ export function useHistoryActions(
           void deps.openRewordModal(target);
         }
       }),
+    "commits.moveUp": () => moveSelected("up"),
+    "commits.moveDown": () => moveSelected("down"),
     "commits.squash": () =>
       guardHistory(() => {
         if (filterGate()) {

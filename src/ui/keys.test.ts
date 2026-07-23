@@ -137,6 +137,30 @@ describe("matchers", () => {
     // tab stays exact — its shifted twin is a distinct binding.
     expect(matchesKey(binding("global.nextPanel"), key({ name: "tab", ctrl: true }))).toBe(false);
   });
+
+  test("an alt special matches option/meta arrows, not plain or ctrl+option", () => {
+    // commits.moveUp carries alt+↑; the alt spec demands the alt bit and no ctrl.
+    const moveUp = allBindings().find((entry) => entry.id === "commits.moveUp")!;
+    expect(matchesKey(moveUp, key({ name: "up", option: true }))).toBe(true);
+    expect(matchesKey(moveUp, key({ name: "up", meta: true }))).toBe(true);
+    // Plain ↑ must not fire it (that stays list navigation), nor ctrl+option.
+    expect(matchesKey(moveUp, key({ name: "up" }))).toBe(false);
+    expect(matchesKey(moveUp, key({ name: "up", option: true, ctrl: true }))).toBe(false);
+    // ctrl+k is the other spec on the same binding (kitty-protocol path).
+    expect(matchesKey(moveUp, key({ name: "k", ctrl: true }))).toBe(true);
+    // A plain sp("up") binding still TOLERATES the option bit (existing rule) —
+    // dispatch precedence, not the matcher, keeps alt+↑ off list nav.
+    const listUp = KEY_BINDINGS.list.find((entry) => entry.id === "list.up")!;
+    expect(matchesKey(listUp, key({ name: "up", option: true }))).toBe(true);
+  });
+
+  test("alt spec displays as alt+↑ once the curated string is cleared", () => {
+    // An override clears display, so bindingDisplay derives from the primary
+    // spec — exercising displayKeySpec's alt branch.
+    expect(setKeyOverrides({ "commits.moveUp": "<a-up>" })).toEqual([]);
+    const moveUp = KEY_BINDINGS.commits.find((entry) => entry.id === "commits.moveUp")!;
+    expect(bindingDisplay(moveUp)).toBe("alt+↑");
+  });
 });
 
 describe("parseKeyNotation", () => {
@@ -153,6 +177,8 @@ describe("parseKeyNotation", () => {
     // The footer displays "pgdn"; the notation must accept what the app shows.
     expect(parseKeyNotation("<pgdn>")).toEqual([{ special: "pagedown" }]);
     expect(parseKeyNotation("<pgdown>")).toEqual([{ special: "pagedown" }]);
+    expect(parseKeyNotation("<a-up>")).toEqual([{ special: "up", alt: true }]);
+    expect(parseKeyNotation("<a-down>")).toEqual([{ special: "down", alt: true }]);
     expect(parseKeyNotation("<disabled>")).toBe("disabled");
   });
 
@@ -165,6 +191,8 @@ describe("parseKeyNotation", () => {
     for (const dead of ["<c-i>", "<c-m>", "<c-h>", "<c-j>"]) {
       expect(parseKeyNotation(dead)).toBeNull();
     }
+    // alt is specials-only: option+letter types unicode, so <a-x> is refused.
+    expect(parseKeyNotation("<a-x>")).toBeNull();
   });
 });
 

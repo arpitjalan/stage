@@ -127,13 +127,19 @@ export type SpecialKeyName =
  */
 export type KeySpec =
   | { char: string; ctrl?: boolean; shift?: boolean }
-  | { special: SpecialKeyName; shift?: boolean };
+  | { special: SpecialKeyName; shift?: boolean; alt?: boolean };
 
 const LOWER_LETTER = /^[a-z]$/;
 
 /** Match one spec against a parsed terminal key event. */
 export function matchKeySpec(spec: KeySpec, key: KeyEvent): boolean {
   if ("special" in spec) {
+    // An alt-modified special (alt+↑/↓) demands the alt bit and rejects ctrl —
+    // the alt fallback for ctrl+j/k on legacy terminals. Checked before the
+    // exact/tolerant logic below, which never accounts for alt.
+    if (spec.alt) {
+      return (key.option === true || key.meta === true) && !key.ctrl && key.name === spec.special;
+    }
     // tab and space pair with shifted twins as distinct bindings (tab/s-tab,
     // space/shift+space), so they — and any explicitly shifted spec — demand
     // exact modifiers. The rest match by name alone, tolerating stray modifier
@@ -203,6 +209,9 @@ const SPECIAL_LABELS: Record<SpecialKeyName, string> = {
 /** Human-readable form of one spec ("s", "S", "ctrl+s", "esc", "shift+tab"). */
 function displayKeySpec(spec: KeySpec): string {
   if ("special" in spec) {
+    if (spec.alt) {
+      return `alt+${SPECIAL_LABELS[spec.special]}`;
+    }
     return spec.shift ? `shift+${SPECIAL_LABELS[spec.special]}` : SPECIAL_LABELS[spec.special];
   }
   if (spec.ctrl) {
@@ -250,6 +259,9 @@ const sh = (char: string): KeySpec => ({ char, shift: true });
 const ctrl = (char: string): KeySpec => ({ char, ctrl: true });
 const sp = (special: SpecialKeyName, shift?: boolean): KeySpec =>
   shift ? { special, shift } : { special };
+// alt+special only (no alt+letter: option+letter types unicode on macOS
+// without option-as-meta — a dead or dangerous binding, mirroring CTRL_ALIASED).
+const alt = (special: SpecialKeyName): KeySpec => ({ special, alt: true });
 
 const DOWN = [ch("j"), sp("down")];
 const UP = [ch("k"), sp("up")];
@@ -792,6 +804,25 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.tag", keys: [sh("t")], label: "tag commit" },
       // Opens the rebase-plan editor spanning this commit..HEAD (lazygit's i).
       { id: "commits.rebasePlan", keys: [ch("i")], label: "rebase plan" },
+      // lazygit's <c-k>/<a-up> and <c-j>/<a-down>: move the commit one step in
+      // history via a one-shot planned rebase. ctrl+j only arrives on
+      // kitty-protocol terminals (legacy encodes it as linefeed); alt+↓ is the
+      // fallback, same pairing lazygit ships.
+      {
+        id: "commits.moveUp",
+        keys: [ctrl("k"), alt("up")],
+        label: "move commit up",
+        display: "ctrl+k / alt+↑",
+        footer: false,
+      },
+      {
+        id: "commits.moveDown",
+        keys: [ctrl("j"), alt("down")],
+        label: "move commit down",
+        display: "ctrl+j / alt+↓",
+        footer: false,
+        help: true,
+      },
       // lazygit's <c-s>: scope the log to a pathspec (typeahead prompt). No
       // collision — ctrl+s is bound nowhere else.
       { id: "commits.filterPath", keys: [ctrl("s")], label: "filter by path", footer: false },
@@ -1025,12 +1056,14 @@ const NOTATION_CHARS: Record<string, string> = { comma: "," };
 // Legacy terminals deliver these ctrl combos as other keys (ctrl+i = tab,
 // ctrl+m = return, ctrl+h = backspace, ctrl+j = linefeed), so a binding on
 // them would validate but never fire — reject rather than accept a dead key.
+// This guards USER overrides; a curated default (commits.moveDown) may still
+// carry ctrl+j because it ships the alt+↓ fallback in the same row.
 const CTRL_ALIASED = new Set(["i", "m", "h", "j"]);
 
 function parseKeyAtom(atom: string): KeySpec | null {
   const angled = /^<(.+)>$/.exec(atom)?.[1]?.toLowerCase();
   if (angled !== undefined) {
-    const modified = /^([cs])-(.+)$/.exec(angled);
+    const modified = /^([acs])-(.+)$/.exec(angled);
     if (modified) {
       const modifier = modified[1]!;
       const rest = modified[2]!;
@@ -1038,6 +1071,12 @@ function parseKeyAtom(atom: string): KeySpec | null {
         return LOWER_LETTER.test(rest) && !CTRL_ALIASED.has(rest)
           ? { char: rest, ctrl: true }
           : null;
+      }
+      if (modifier === "a") {
+        // alt on specials only (<a-up>); <a-x> for a letter is rejected — the
+        // same conservatism as the `alt` helper (option+letter is unicode).
+        const special = NOTATION_SPECIALS[rest];
+        return special ? { special, alt: true } : null;
       }
       const special = NOTATION_SPECIALS[rest];
       if (special) {

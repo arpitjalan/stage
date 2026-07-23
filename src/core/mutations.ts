@@ -17,6 +17,7 @@ import {
   planAmendRebase,
   planAutosquash,
   planCommitRebase,
+  planMoveCommit,
   planRangeRebase,
   PlanError,
   runAutosquashRebase,
@@ -766,6 +767,17 @@ export function fixupCommit(root: string, sha: string) {
 /** Remove one commit from history. */
 export function dropCommit(root: string, sha: string) {
   return historyEdit(root, sha, "drop");
+}
+
+/** Move one commit a single step through history via a planned rebase. */
+export function moveCommit(root: string, sha: string, direction: "up" | "down") {
+  return enqueue(async () => {
+    const plan = await planMoveCommit(root, sha, direction);
+    if ("error" in plan) {
+      throw new PlanError(plan.error);
+    }
+    return runTodoRebase(root, plan);
+  });
 }
 
 /** Apply one action to a RANGE selection in a single rebase (lazygit's range

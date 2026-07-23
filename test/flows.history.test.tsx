@@ -418,6 +418,120 @@ describe("history editing", () => {
   });
 });
 
+describe("move commit up/down (ctrl+k/ctrl+j, alt arrows)", () => {
+  /** a → b → c (c is HEAD), each touching its own file so reorders are clean. */
+  const seedThree = (repo: ReturnType<typeof createFixtureRepo>) => {
+    seedCommit(repo, "a.txt", "a\n", "commit a");
+    seedCommit(repo, "b.txt", "b\n", "commit b");
+    seedCommit(repo, "c.txt", "c\n", "commit c");
+  };
+
+  test("ctrl+k moves the middle commit up and the cursor follows it", async () => {
+    const repo = createFixtureRepo();
+    seedThree(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("commit c");
+
+    await harness.press("4");
+    await harness.press("j"); // middle row (2/3) = commit b
+    const short = repo.git("rev-parse --short HEAD~1").trim(); // b's sha, pre-move
+    await harness.press("\x0b"); // legacy ctrl+k through the real parser
+    await harness.waitForText(`moved ${short} up`);
+    // b swapped ahead of c: newest-first is now b, c, a.
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "commit b",
+      "commit c",
+      "commit a",
+    ]);
+    // The cursor tracked the moved commit to row 0 (not a ping-pong onto c).
+    expect(harness.screen()).toContain("1/3");
+  });
+
+  test("alt+down moves the HEAD commit down (the alt fallback path)", async () => {
+    const repo = createFixtureRepo();
+    seedThree(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("commit c");
+
+    await harness.press("4"); // cursor on commit c (HEAD, row 0)
+    const short = repo.git("rev-parse --short HEAD").trim(); // c's sha, pre-move
+    await harness.press("\x1b[1;3B"); // alt+down (CSI, exercises the alt spec)
+    await harness.waitForText(`moved ${short} down`);
+    // c swapped below b: newest-first is now b, c, a.
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "commit b",
+      "commit c",
+      "commit a",
+    ]);
+    // The cursor followed c down to row 1.
+    expect(harness.screen()).toContain("2/3");
+  });
+
+  test("moving the HEAD commit up refuses; history is untouched", async () => {
+    const repo = createFixtureRepo();
+    seedThree(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("commit c");
+
+    await harness.press("4"); // cursor on HEAD (commit c)
+    await harness.press("\x0b"); // ctrl+k
+    await harness.waitForText("already the newest commit");
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "commit c",
+      "commit b",
+      "commit a",
+    ]);
+  });
+
+  test("ctrl+k while the /-substring filter narrows the log refuses; history is untouched", async () => {
+    const repo = createFixtureRepo();
+    // "keep" rows are non-contiguous once filtered — a move would swap the
+    // cursor commit with a HIDDEN neighbor and the nudge would misland.
+    seedCommit(repo, "a.txt", "a\n", "keep a");
+    seedCommit(repo, "b.txt", "b\n", "skip b");
+    seedCommit(repo, "c.txt", "c\n", "keep c");
+    seedCommit(repo, "d.txt", "d\n", "skip d");
+    seedCommit(repo, "e.txt", "e\n", "keep e");
+    harness = await launchApp(repo);
+    await harness.waitForText("keep e");
+
+    await harness.press("4");
+    await harness.press("/");
+    await harness.type("keep");
+    await harness.press("RETURN");
+    await harness.waitForText("keep c"); // visible now: keep e, keep c, keep a
+    await harness.press("j"); // cursor on keep c — skip d hides just below it
+    await harness.press("\x0b"); // ctrl+k
+    await harness.waitForText("not available while log is filtered");
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "keep e",
+      "skip d",
+      "keep c",
+      "skip b",
+      "keep a",
+    ]);
+  });
+
+  test("ctrl+k with a range selected refuses (move is single-commit); history is untouched", async () => {
+    const repo = createFixtureRepo();
+    seedThree(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("commit c");
+
+    await harness.press("4"); // cursor on HEAD (commit c)
+    await harness.press("v"); // start a range at c
+    await harness.press("j"); // extend down to commit b — a 2-commit span
+    await harness.waitForText("2 selected");
+    await harness.press("\x0b"); // ctrl+k — the range guard fires before any rebase
+    await harness.waitForText("select a single commit to move");
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "commit c",
+      "commit b",
+      "commit a",
+    ]);
+  });
+});
+
 describe("create fixup + squash fixups (F/S)", () => {
   test("F commits the staged changes as a fixup! targeting the selection", async () => {
     const repo = createFixtureRepo();

@@ -8,7 +8,7 @@ import {
   type KeyHint,
 } from "../keys";
 import type { CompiledCommand } from "../customCommands";
-import { fitText, padText } from "../../lib/text";
+import { fitText, measureTextWidth, padText } from "../../lib/text";
 import { scrollboxChrome } from "../lib/scroll";
 import type { StageTheme } from "../theme";
 import { ModalFrame } from "./Modals";
@@ -58,6 +58,16 @@ export function HelpModal({
   onClose: () => void;
 }) {
   const groups = helpGroups(customCommands);
+  // Per-GROUP key column: grows to the section's longest live display
+  // ("ctrl+k / alt+↑" — config overrides can lengthen any of them), capped so
+  // a pathological override cannot squeeze the labels out of the fixed-width
+  // modal. Per group, not global, so one wide section cannot narrow every
+  // other section's labels on small terminals.
+  const keyColumnOf = (hints: Array<KeyHint & { id: string }>) =>
+    Math.min(
+      16,
+      hints.reduce((max, hint) => Math.max(max, measureTextWidth(hint.keys)), 10),
+    );
   const contentRows = groups.reduce((sum, group) => sum + group.hints.length + 2, 0);
   const maxHeight = Math.max(6, terminalHeight - 2);
   const height = Math.min(contentRows + 3, maxHeight);
@@ -96,18 +106,23 @@ export function HelpModal({
         verticalScrollbarOptions={{ visible: clipped }}
       >
         <box style={{ width: "100%", flexDirection: "column" }}>
-          {groups.map((group) => (
-            <box key={group.title} style={{ width: "100%", flexDirection: "column" }}>
-              <text> </text>
-              <text fg={theme.accent}>{fitText(group.title, textWidth)}</text>
-              {group.hints.map((hint) => (
-                <text key={hint.id}>
-                  <span fg={theme.modified}>{`  ${padText(hint.keys, 10)}`}</span>
-                  <span fg={theme.text}>{fitText(hint.label, Math.max(1, textWidth - 12))}</span>
-                </text>
-              ))}
-            </box>
-          ))}
+          {groups.map((group) => {
+            const keyColumn = keyColumnOf(group.hints);
+            return (
+              <box key={group.title} style={{ width: "100%", flexDirection: "column" }}>
+                <text> </text>
+                <text fg={theme.accent}>{fitText(group.title, textWidth)}</text>
+                {group.hints.map((hint) => (
+                  <text key={hint.id}>
+                    <span fg={theme.modified}>{`  ${padText(hint.keys, keyColumn)} `}</span>
+                    <span fg={theme.text}>
+                      {fitText(hint.label, Math.max(1, textWidth - keyColumn - 3))}
+                    </span>
+                  </text>
+                ))}
+              </box>
+            );
+          })}
         </box>
       </scrollbox>
       {clipped ? (

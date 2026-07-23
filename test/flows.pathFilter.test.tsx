@@ -99,6 +99,23 @@ describe("commits path filter", () => {
     ]);
   });
 
+  test("move commit (ctrl+k) is refused while the log is filtered", async () => {
+    const repo = seedPathRepo();
+    harness = await launchApp(repo);
+    await harness.waitForText("beta one");
+
+    await filterBy(harness, "a.txt");
+
+    await harness.press("\x0b"); // ctrl+k = commits.moveUp (an adjacency verb)
+    await harness.waitForText("not available while log is filtered");
+    // History is untouched — no rebase ran under the narrowed list.
+    expect(repo.git("log --format=%s").trim().split("\n")).toEqual([
+      "alpha two",
+      "beta one",
+      "alpha one",
+    ]);
+  });
+
   test("author menu (a) is refused while the log is filtered", async () => {
     const repo = seedPathRepo();
     harness = await launchApp(repo);
