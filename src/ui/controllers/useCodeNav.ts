@@ -16,7 +16,12 @@ import {
 import { grantTrust, isTrusted } from "../../lsp/trust";
 import { readWorktreeFile } from "../../core/blob";
 import { hoverLines } from "../lib/hoverText";
-import { mainSelectContentWidth, navTargetOf, selectGeometry } from "../lib/mainSelectView";
+import {
+  mainSelectContentWidth,
+  navTargetOf,
+  selectableRowForLine,
+  selectGeometry,
+} from "../lib/mainSelectView";
 import {
   fileTokens,
   newSideLines,
@@ -24,7 +29,7 @@ import {
   type CodeNavCursor,
   type NewSideLine,
 } from "../lib/codeNavView";
-import { tokenizeIdentifiers } from "../lib/identifiers";
+import { rawOffsetToRendered, tokenizeIdentifiers } from "../lib/identifiers";
 import { symbolKindLabel } from "../lib/symbolKind";
 import type { MainContent, RefHit } from "./mainContent";
 import type { BindingHandlers, ControllerContext } from "./context";
@@ -64,6 +69,10 @@ export function useCodeNav(
   deps: {
     content: MainContent;
     scrollTop: () => number;
+    /** The main scrollbox's visible height in rows — used to tell whether the
+     *  cursor has scrolled off-screen (w then re-anchors to the viewport rather
+     *  than hopping an invisible cursor). */
+    viewportHeight: () => number;
     paneWidth: () => number;
     wrap: () => boolean;
     diffTheme: () => AppTheme;
@@ -290,14 +299,35 @@ export function useCodeNav(
     return true;
   };
 
+  /** Is `line` inside the visible viewport? Used so w re-anchors instead of
+   *  stepping a cursor the user scrolled out of sight. A null geometry (not yet
+   *  measured) counts as on-screen so movement falls back to a plain hop. */
+  const cursorOnScreen = (line: number): boolean => {
+    if (!target) {
+      return true;
+    }
+    const measured = geometry();
+    if (!measured) {
+      return true;
+    }
+    const row = selectableRowForLine(measured, line);
+    const bounds = row >= 0 ? measured.rowBounds[row] : undefined;
+    if (!bounds) {
+      return false;
+    }
+    const bodyTop = deps.scrollTop() - target.offsetRows;
+    return bounds.top + bounds.height > bodyTop && bounds.top < bodyTop + deps.viewportHeight();
+  };
+
   /** Hop to the next (or previous) identifier in reading order; activates when
-   *  the cursor is inactive. */
+   *  the cursor is inactive OR has been scrolled off-screen (re-anchoring to the
+   *  top visible line rather than stepping a cursor the user can't see). */
   const hop = (direction: 1 | -1) => {
     if (!target || !deps.eligible()) {
       ctx.showNotice("code navigation needs a worktree file view (v)");
       return;
     }
-    if (!cursorRef.current) {
+    if (!cursorRef.current || !cursorOnScreen(cursorRef.current.line)) {
       activate();
       return;
     }
@@ -811,5 +841,34 @@ export function useCodeNav(
     },
     /** Drop the cursor (the shell's invalidation on navigating away). */
     dismiss: () => apply(null),
+    /** Place the cursor from a CLICK: MainPane resolves the click to a new-side
+     *  file `line` and a RENDERED-text column; this maps that column back to a
+     *  raw identifier by tokenizing the raw line and testing each identifier's
+     *  rendered span for containment (there is no inverse offset fn, and the
+     *  forward map is exact through tab expansion). A click off any identifier
+     *  is a silent no-op — a stray click must not move the cursor. Ineligible
+     *  views and open modals are refused (a click must not act where w can't). */
+    placeCursorAtRendered: (line: number, renderedColumn: number) => {
+      if (!target || !deps.eligible() || deps.modalOpen()) {
+        return;
+      }
+      const entry = newSideLines(target.file).find((candidate) => candidate.line === line);
+      if (!entry) {
+        return;
+      }
+      const idents = tokenizeIdentifiers(entry.text);
+      const containing = idents.find(
+        (ident) =>
+          renderedColumn >= rawOffsetToRendered(entry.text, ident.start) &&
+          renderedColumn < rawOffsetToRendered(entry.text, ident.end),
+      );
+      const hit =
+        containing ??
+        idents.find((ident) => rawOffsetToRendered(entry.text, ident.start) >= renderedColumn);
+      if (!hit) {
+        return;
+      }
+      apply({ line, start: hit.start, end: hit.end });
+    },
   };
 }

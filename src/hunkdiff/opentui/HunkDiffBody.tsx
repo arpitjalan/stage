@@ -36,6 +36,7 @@ export function HunkDiffBody({
   searchOverlay,
   identCursor,
   diagnostics,
+  onCodeClick,
 }: HunkDiffBodyProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
@@ -188,7 +189,9 @@ export function HunkDiffBody({
   const trailingGap = windows ? Math.max(0, windows.bodyHeight - previousEnd) : 0;
 
   return (
-    <box style={{ width: "100%", flexDirection: "column" }}>
+    // STAGE: onMouseUp forwards a click to the stage layer (MainPane) to place
+    // the code-nav cursor; the renderer only delivers the event.
+    <box style={{ width: "100%", flexDirection: "column" }} onMouseUp={onCodeClick}>
       {segments.flatMap(({ slice, gapBefore }) => [
         ...(gapBefore > 0
           ? [<box key={`gap:${slice.startIndex}`} style={{ width: "100%", height: gapBefore }} />]

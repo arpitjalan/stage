@@ -1,4 +1,5 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
+import type { MouseEvent } from "@opentui/core"; // STAGE: onCodeClick event type
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { FileViewStyle } from "../ui/diff/pierre";
 import type { HunkDiffThemeName } from "./themes";
@@ -86,6 +87,11 @@ export interface HunkDiffBodyProps {
   // and identCursor so a cursor/match bg still wins on a collision. Stack rows
   // only; errors must come first in the list (first covering mark wins).
   diagnostics?: DiagnosticSpan[];
+  // STAGE: a click on the diff body — forwarded raw (global x/y + isDragging)
+  // so the stage layer (MainPane) resolves it to a file line + column and
+  // places the code-nav cursor. The renderer only delivers the event; it never
+  // resolves or drives focus.
+  onCodeClick?: (event: MouseEvent) => void;
 }
 
 // STAGE: one underlined diagnostic run on one new-side line.
@@ -170,6 +176,9 @@ export interface HunkReviewStreamProps {
   // STAGE: LSP diagnostic underlines (single-file streams only — the marks
   // address ONE file's new-side line space).
   diagnostics?: DiagnosticSpan[];
+  // STAGE: a diff-body click (single-file streams only — the resolver needs one
+  // navTarget). Forwarded raw to the stage layer; see HunkDiffBodyProps.
+  onCodeClick?: (event: MouseEvent) => void;
   // STAGE: in-view content search. The highlight query paints on every file's
   // rows; the current match's strong tier is scoped by fileIndex to that one
   // file's body.

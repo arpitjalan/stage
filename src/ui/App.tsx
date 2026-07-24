@@ -1738,6 +1738,7 @@ export function App({
   const codeNav = useCodeNav(ctx, {
     content: mainContent,
     scrollTop: () => mainScrollRef.current?.scrollTop ?? 0,
+    viewportHeight: () => Math.max(1, mainScrollRef.current?.viewport.height ?? 20),
     paneWidth: () => mainWidth,
     wrap: () => settings.wrap.ref.current,
     diffTheme: () =>
@@ -4083,6 +4084,7 @@ export function App({
               scrollRef={mainScrollRef}
               select={mainSelectCtl.select}
               codeNav={codeNav.cursor}
+              onPlaceCursorFromClick={codeNav.placeCursorAtRendered}
               codeNavDiagnostics={codeNav.diagnostics}
               info={codeNav.info}
               mainSearch={mainSearchCtl.view}

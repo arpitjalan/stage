@@ -1,8 +1,10 @@
-import type { ScrollBoxRenderable } from "@opentui/core";
+import type { MouseEvent, ScrollBoxRenderable } from "@opentui/core";
+import { useRenderer } from "@opentui/react";
 import {
   HunkReviewStream,
   measureFocusLineTop,
   measureReviewStreamGeometry,
+  stackRowCodeOffsetAt,
   type AppTheme,
 } from "../../hunkdiff/opentui";
 import { memo, useEffect, useMemo, type RefObject } from "react";
@@ -12,10 +14,12 @@ import { useScrollRowIntoView } from "../lib/scroll";
 import {
   commitBodyLines,
   navTargetOf,
+  rowAtBodyOffset,
   selectGeometry,
   selectTargetOf,
   selectableRowForLine,
 } from "../lib/mainSelectView";
+import { selectionDragged } from "../lib/mouseDrag";
 import { renderedDiagnosticSpans, renderedIdentSpan } from "../lib/codeNavView";
 import { matchScrollRow } from "../lib/mainSearch";
 import { fitText, padText, wrapText } from "../../lib/text";
@@ -230,6 +234,7 @@ function MainPaneComponent({
   scrollRef,
   select,
   codeNav,
+  onPlaceCursorFromClick,
   codeNavDiagnostics,
   info,
   theme,
@@ -253,6 +258,10 @@ function MainPaneComponent({
    *  offsets. MainPane maps those to rendered offsets and follows the cursor;
    *  null = inactive. Only meaningful for file-view content. */
   codeNav?: { line: number; start: number; end: number } | null;
+  /** Place the code-nav cursor from a diff-body click: MainPane resolves the
+   *  click to a new-side line + RENDERED column and hands them off (useCodeNav
+   *  maps the column back to a raw identifier). */
+  onPlaceCursorFromClick?: (line: number, renderedColumn: number) => void;
   /** The viewed file's paintable LSP diagnostics (RAW UTF-16 characters, like
    *  the cursor) — mapped to rendered offsets here and painted as underlines. */
   codeNavDiagnostics?: readonly {
@@ -475,10 +484,15 @@ function MainPaneComponent({
   // paint on a single-section, single-file COMPACT diff. selectGeometry keys its
   // showHunkHeaders off navTarget.fileViewStyle (undefined → true for compact),
   // so the geometry matches the header-bearing render below.
-  const navTarget = useMemo(() => (codeNav ? navTargetOf(content) : null), [codeNav, content]);
+  // Not cursor-gated: click-to-place needs the target BEFORE any cursor exists
+  // (the click is what creates the cursor). navTargetOf is a cheap shape check.
+  const navTarget = useMemo(() => navTargetOf(content), [content]);
+  // The RENDER geometry stays cursor-gated (identCursor paint + scroll-follow
+  // only run when a cursor is active) so idle file views pay no measurement; the
+  // click handler measures on-demand when this is null.
   const navGeo = useMemo(
     () =>
-      navTarget
+      codeNav && navTarget
         ? selectGeometry(
             navTarget.file,
             diffTheme,
@@ -487,7 +501,7 @@ function MainPaneComponent({
             navTarget.fileViewStyle,
           )
         : null,
-    [navTarget, diffTheme, contentWidth, wrap],
+    [codeNav, navTarget, diffTheme, contentWidth, wrap],
   );
   const identSpan = useMemo(
     () => (codeNav && navTarget ? renderedIdentSpan(navTarget.file, codeNav) : null),
@@ -501,6 +515,62 @@ function MainPaneComponent({
     [navGeo, codeNav],
   );
   const navBounds = navRow >= 0 ? navGeo?.rowBounds[navRow] : undefined;
+  // Click-to-place: resolve a diff-body click (global cell x/y) to a new-side
+  // file line + RENDERED column via the mouse-copy geometry chain, then hand it
+  // to useCodeNav (which maps the column back to a raw identifier). The drag
+  // guard runs FIRST — a drag-select-copy that ends on a row is not a click.
+  const renderer = useRenderer();
+  const handleCodeClick = (event: MouseEvent) => {
+    if (!onPlaceCursorFromClick || !navTarget) {
+      return;
+    }
+    if (event.isDragging && selectionDragged(renderer)) {
+      return; // a drag-select-copy that ended on a row, not a click
+    }
+    const box = scrollRef.current;
+    if (!box) {
+      return;
+    }
+    // Reuse the cursor-active render geometry when present; else measure on the
+    // rare click (idle views pay nothing).
+    const geo =
+      navGeo ??
+      selectGeometry(
+        navTarget.file,
+        diffTheme,
+        contentWidth,
+        wrap === true,
+        navTarget.fileViewStyle,
+      );
+    const bodyRow = event.y - box.y + box.scrollTop - navTarget.offsetRows;
+    const hit = rowAtBodyOffset(geo, bodyRow);
+    const planned = hit ? geo.plannedRows[hit.index] : undefined;
+    if (!hit || !planned || planned.row.type !== "stack-line") {
+      return;
+    }
+    const line = planned.row.cell.newLineNumber;
+    if (line === undefined) {
+      return; // a deletion row carries no new-side line
+    }
+    const renderedColumn = stackRowCodeOffsetAt(
+      planned,
+      {
+        width: contentWidth,
+        lineNumberDigits: geo.lineNumberDigits,
+        showLineNumbers: true,
+        showHunkHeaders: navTarget.fileViewStyle === undefined,
+        wrapLines: wrap === true,
+        codeHorizontalOffset: 0,
+        theme: diffTheme,
+      },
+      hit.subRow,
+      event.x - box.x,
+    );
+    if (renderedColumn === null) {
+      return;
+    }
+    onPlaceCursorFromClick(line, renderedColumn);
+  };
   // Diagnostic underlines: RAW LSP characters mapped through the SAME
   // tab/control transform the cursor uses (raw offsets must never reach the
   // renderer). Memoized like navGeo — MainPane re-renders every coalesced
@@ -657,6 +727,7 @@ function MainPaneComponent({
                   lineCursor={index === 0 ? lineCursor : undefined}
                   identCursor={index === 0 ? identCursorProp : undefined}
                   diagnostics={index === 0 ? diagnosticSpans : undefined}
+                  onCodeClick={index === 0 ? handleCodeClick : undefined}
                   searchOverlay={
                     searchQuery !== ""
                       ? {

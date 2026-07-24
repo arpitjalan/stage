@@ -331,7 +331,7 @@ export interface PaneSelectionViewport {
 
 /** The visible row containing a body-local visual offset, plus which wrapped
  *  sub-row the offset falls on. Exact containment — null off the content. */
-function rowAtBodyOffset(geometry: DiffSectionGeometry, bodyRow: number) {
+export function rowAtBodyOffset(geometry: DiffSectionGeometry, bodyRow: number) {
   const bounds = geometry.rowBounds;
   let low = 0;
   let high = bounds.length - 1;

@@ -37,6 +37,7 @@ export function HunkReviewStream({
   horizontalOffset = 0,
   highlight = true,
   onSelectionChange,
+  onCodeClick,
   viewport,
   contentOffset = 0,
   fileViewStyle,
@@ -172,6 +173,9 @@ export function HunkReviewStream({
               // STAGE: diagnostic underlines — single-file streams only (the
               // marks address one file's new-side lines).
               diagnostics={files.length === 1 ? diagnostics : undefined}
+              // STAGE: click-to-place — single-file streams only (the resolver
+              // needs one navTarget).
+              onCodeClick={files.length === 1 ? onCodeClick : undefined}
               // STAGE: the highlight query paints on every file; the current
               // match's band is scoped to the file it sits in (index).
               searchOverlay={

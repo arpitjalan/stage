@@ -148,6 +148,127 @@ async function openMainFileView(app: AppHarness) {
   await app.press("RETURN"); // focus the main pane
 }
 
+test("clicking an identifier places the cursor on it", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  expect(cursorToken(harness)).toBe(""); // no cursor yet
+
+  // Click `extra` (unique, on the added last line) — the cursor lands on it
+  // with no w-hopping. Exercises the full click → (line, rendered column) →
+  // raw-identifier resolution + the drag guard (a mock click is zero-width).
+  await harness.clickText("extra");
+  expect(cursorToken(harness)).toBe("extra");
+
+  // Clicking a different identifier moves the cursor there.
+  await harness.clickText("name");
+  expect(cursorToken(harness)).toBe("name");
+});
+
+test("clicking a tab-indented identifier maps the rendered column back through tab expansion", async () => {
+  writeLspConfig(["bun", SERVER]);
+  // A tab-indented line is the whole point: the click lands at a RENDERED column
+  // (each tab expanded to two spaces) that placeCursorAtRendered must map BACK
+  // through the SAME expansion (rawOffsetToRendered) to reach the raw
+  // identifier. `qq` is two chars behind two tabs, so its rendered start (col 4)
+  // sits PAST its raw span [2,4): with the mapping reduced to identity the click
+  // resolves off `qq` entirely (no containing token, no later token) and the
+  // cursor never activates. Tab-free fixtures can't see this — raw == rendered.
+  const repo = createFixtureRepo();
+  repo.write("tsconfig.json", "{}\n");
+  repo.write("indent.ts", "const top = 1;\n\t\tqq = 2;\n");
+  repo.git("add -A");
+  repo.git('commit -qm "seed"');
+  // Modify so it lands in the files panel; the tab line stays as context.
+  repo.write("indent.ts", "const top = 1;\n\t\tqq = 2;\nconst tail = 3;\n");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("6"); // explorer
+  await harness.waitForText("indent.ts (file)");
+  await harness.press("RETURN"); // focus the main pane on the file view
+
+  await harness.clickText("qq");
+  expect(cursorToken(harness)).toBe("qq");
+});
+
+test("clicking a non-identifier target (hunk header, off-token column) is a silent no-op", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  // A narrow terminal renders the COMPACT diff, which — unlike a file view —
+  // shows the `@@ …` hunk-header rows the no-op guard protects.
+  harness = await launchApp(repo, { width: 120 });
+  await harness.waitForText("[2] Files");
+  await harness.press("2"); // files panel
+  await harness.waitForText("main.ts");
+  await harness.press("l"); // list.open → focus the main pane on the compact diff
+  await harness.waitForText("UNSTAGED CHANGES");
+
+  await harness.press("w");
+  const anchored = cursorToken(harness);
+  expect(anchored).toBe("greet"); // a cursor is established on the first token
+
+  // A click on the hunk-header row is not a click on code: the row type is
+  // "hunk-header", not "stack-line", so handleCodeClick returns WITHOUT resolving
+  // a new-side line and the cursor stays put. (Dropping that guard reads
+  // `.cell.newLineNumber` off a header row that has no cell.)
+  await harness.clickText("@@");
+  expect(cursorToken(harness)).toBe(anchored);
+
+  // A click that DOES land on a code row but OFF every identifier — the trailing
+  // `= 1;` region of the added line, well right of `extra` — must also leave the
+  // cursor untouched: placeCursorAtRendered finds no containing token and no
+  // token starting at/after the click column, so it returns rather than snapping
+  // the cursor onto that line's first identifier. (A fallback that snapped to
+  // idents[0] would move the cursor to `extra` here.)
+  await harness.clickText("extra", { dx: 8 });
+  expect(cursorToken(harness)).toBe(anchored);
+});
+
+test("w re-anchors to the viewport when the cursor scrolled off-screen", async () => {
+  writeLspConfig(["bun", SERVER]);
+  // A tall file so it scrolls: `alpha` on line 1, ~40 filler lines, `omega`
+  // last. tsconfig makes it a workspace; commit clean, then modify so it lands
+  // in the explorer as a file view.
+  const repo = createFixtureRepo();
+  repo.write("tsconfig.json", "{}\n");
+  const body =
+    "const alpha = 1;\n" +
+    Array.from({ length: 40 }, (_, i) => `const filler${i} = ${i};`).join("\n") +
+    "\nconst omega = 99;\n";
+  repo.write("tall.ts", body);
+  repo.git("add -A");
+  repo.git('commit -qm "seed"');
+  repo.write("tall.ts", body + "const extra = 1;\n");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("6"); // explorer
+  await harness.waitForText("tall.ts (file)");
+  await harness.press("RETURN"); // focus main
+
+  await harness.press("w"); // cursor on `alpha`, line 1, visible
+  expect(cursorToken(harness)).toBe("alpha");
+
+  await harness.press(">"); // jump to bottom — alpha scrolls off-screen
+  expect(cursorToken(harness)).toBe(""); // the cursor is no longer painted
+
+  // Pressing w now RE-ANCHORS to the first identifier of the NEW top visible
+  // line rather than hopping the off-screen line-1 cursor. The proof of a real
+  // re-anchor (not a plain step) is WHERE it lands: on the topmost filler now on
+  // screen — a high-numbered one deep in the file — NOT filler0, which is where
+  // a reverted re-anchor would land (single-stepping alpha→filler0 and then
+  // scrolling that into view). Reading the first filler off the frame keeps the
+  // assertion robust to the exact viewport height while still pinning "near the
+  // new top, not still hopping from line 1".
+  await harness.press("w");
+  const token = cursorToken(harness);
+  const topVisibleFiller = harness.screen().match(/filler\d+/)?.[0] ?? "";
+  expect(topVisibleFiller).not.toBe("filler0"); // scrolled deep, not at the top
+  expect(token).toBe(topVisibleFiller); // landed on the top visible line's token
+  expect(token).not.toBe("alpha");
+});
+
 test("w activates the cursor; w/W hop tokens; esc dismisses", async () => {
   writeLspConfig(["bun", SERVER]);
   const repo = seedCodeRepo();
