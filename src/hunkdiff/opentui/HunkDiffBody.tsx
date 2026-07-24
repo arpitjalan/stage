@@ -9,7 +9,7 @@ import { resolveVisiblePlannedRowWindow } from "../ui/diff/rowWindowing";
 import { fileWithinHighlightBudget, useHighlightedDiff } from "../ui/diff/useHighlightedDiff";
 import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
-import { overlayMatchSpans, overlayOffsetSpan } from "./matchOverlay";
+import { overlayDiagnosticSpans, overlayMatchSpans, overlayOffsetSpan } from "./matchOverlay";
 import { resolveHighlightSides } from "./highlightSides";
 import type { HunkDiffBodyProps } from "./types";
 
@@ -35,6 +35,7 @@ export function HunkDiffBody({
   lineCursor,
   searchOverlay,
   identCursor,
+  diagnostics,
 }: HunkDiffBodyProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
@@ -215,6 +216,16 @@ export function HunkDiffBody({
               ? row.cell.newLineNumber === searchOverlay.current.line
               : row.cell.oldLineNumber === searchOverlay.current.line);
           let renderedSpans = row.type === "stack-line" ? row.cell.spans : undefined;
+          // STAGE: LSP diagnostics underline their range in the severity color
+          // FIRST, so the search/cursor backgrounds painted below still win on
+          // a collision (they restamp bg; this one only touches fg/attributes).
+          if (diagnostics !== undefined && row.type === "stack-line" && renderedSpans) {
+            const lineNumber = row.cell.newLineNumber;
+            const marks = diagnostics.filter((mark) => mark.line === lineNumber);
+            if (marks.length > 0) {
+              renderedSpans = overlayDiagnosticSpans(renderedSpans, marks);
+            }
+          }
           if (focused && renderedSpans) {
             renderedSpans = overlayMatchSpans(renderedSpans, focusLine!.query, focusLine!.bg);
           }

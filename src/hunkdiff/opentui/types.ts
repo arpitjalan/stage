@@ -80,6 +80,20 @@ export interface HunkDiffBodyProps {
   // like focusLine); start/end are RENDERED-text offsets (the host mapped raw→
   // rendered). Applied after search overlays so the cursor wins. Stack rows only.
   identCursor?: IdentCursor;
+  // STAGE: LSP diagnostics — underline runs painted in the severity color,
+  // matched in the mount loop by row.cell.newLineNumber === line (like
+  // identCursor). start/end are RENDERED-text offsets. Applied BEFORE search
+  // and identCursor so a cursor/match bg still wins on a collision. Stack rows
+  // only; errors must come first in the list (first covering mark wins).
+  diagnostics?: DiagnosticSpan[];
+}
+
+// STAGE: one underlined diagnostic run on one new-side line.
+export interface DiagnosticSpan {
+  line: number;
+  start: number;
+  end: number;
+  fg: string;
 }
 
 // STAGE: shared code-nav cursor span (see HunkDiffBodyProps.identCursor).
@@ -153,6 +167,9 @@ export interface HunkReviewStreamProps {
   lineCursor?: LineCursor;
   // STAGE: the code-nav cursor's identifier span (single-file streams only).
   identCursor?: IdentCursor;
+  // STAGE: LSP diagnostic underlines (single-file streams only — the marks
+  // address ONE file's new-side line space).
+  diagnostics?: DiagnosticSpan[];
   // STAGE: in-view content search. The highlight query paints on every file's
   // rows; the current match's strong tier is scoped by fileIndex to that one
   // file's body.

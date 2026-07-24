@@ -15,9 +15,9 @@ import {
   selectTargetOf,
   selectableRowForLine,
 } from "../lib/mainSelectView";
-import { renderedIdentSpan } from "../lib/codeNavView";
+import { renderedDiagnosticSpans, renderedIdentSpan } from "../lib/codeNavView";
 import { matchScrollRow } from "../lib/mainSearch";
-import { fitText, padText } from "../../lib/text";
+import { fitText, padText, wrapText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
 import type { MainSearchView } from "../controllers/useMainSearch";
 import { PaneShell } from "./PaneShell";
@@ -164,6 +164,57 @@ function SearchStrip({
   );
 }
 
+/** What the info strip renders: hover output, or a diagnostic message. */
+export interface MainInfo {
+  lines: string[];
+  tone: "hover" | "error" | "warning";
+}
+
+/** Rows the info strip may take. Six is the ceiling by design (the strip must
+ *  never dominate the pane); the pane-height clamp below can only lower it. */
+const MAX_INFO_STRIP_ROWS = 6;
+
+/**
+ * Lay out the info strip's text: the FIRST line is the type signature, so it
+ * hard-wraps by character (word wrapping would break a declaration at its
+ * spaces); the prose lines after it word-wrap. The result is clamped to
+ * `maxRows`, with the last visible row marked "…".
+ */
+function infoStripLines(lines: string[], width: number, maxRows: number): string[] {
+  const wrapped: string[] = [];
+  lines.forEach((line, index) => {
+    wrapped.push(...wrapText(line, width, index === 0 ? {} : { words: true }));
+  });
+  if (wrapped.length <= maxRows) {
+    return wrapped;
+  }
+  const clamped = wrapped.slice(0, maxRows);
+  clamped[maxRows - 1] = fitText(`${clamped[maxRows - 1] ?? ""} …`, width);
+  return clamped;
+}
+
+/**
+ * The bottom info strip: an LSP hover result, or the diagnostic under the
+ * code-nav cursor. Variable height — PaneShell's scrollbox is flexGrow/flexBasis
+ * 0, so it absorbs whatever this takes with no geometry math on our side.
+ */
+function InfoStrip({ info, theme, width }: { info: MainInfo; theme: StageTheme; width: number }) {
+  const contentWidth = Math.max(1, width - 2);
+  const color =
+    info.tone === "error" ? theme.removed : info.tone === "warning" ? theme.modified : theme.text;
+  return (
+    <box style={{ width: "100%", flexDirection: "column", paddingLeft: 1 }}>
+      {info.lines.map((line, index) => (
+        // Hover's first line is the signature: accent it so the eye lands
+        // there before the prose.
+        <text key={index} fg={info.tone === "hover" && index === 0 ? theme.accent : color}>
+          {fitText(line, contentWidth)}
+        </text>
+      ))}
+    </box>
+  );
+}
+
 /**
  * The right-hand review pane: a hunk-style header line plus a scrollbox that hosts
  * hunkdiff's review stream (or commit text views). Scrolling is imperative via
@@ -177,8 +228,11 @@ function MainPaneComponent({
   scrollRef,
   select,
   codeNav,
+  codeNavDiagnostics,
+  info,
   theme,
   width,
+  paneHeight,
   wrap = false,
   onFocus,
   fullDiffHint,
@@ -197,8 +251,22 @@ function MainPaneComponent({
    *  offsets. MainPane maps those to rendered offsets and follows the cursor;
    *  null = inactive. Only meaningful for file-view content. */
   codeNav?: { line: number; start: number; end: number } | null;
+  /** The viewed file's paintable LSP diagnostics (RAW UTF-16 characters, like
+   *  the cursor) — mapped to rendered offsets here and painted as underlines. */
+  codeNavDiagnostics?: readonly {
+    line: number;
+    startChar: number;
+    endChar: number;
+    severity: number;
+  }[];
+  /** The bottom info strip's content (hover result / diagnostic message). */
+  info?: MainInfo | null;
   theme: StageTheme;
   width: number;
+  /** Rows the whole pane occupies — the info strip is clamped against it so a
+   *  short terminal can never starve the scrollbox to zero height (at which
+   *  point the viewport mirror reports 0 and windowing mounts everything). */
+  paneHeight: number;
   /** Wrap long lines (diff rows via the renderer, commit bodies here). */
   wrap?: boolean;
   onFocus: () => void;
@@ -302,7 +370,26 @@ function MainPaneComponent({
   // slice to visible rows. Before the first real viewport read (height 0),
   // assume a generous viewport instead of mounting EVERYTHING — the whole
   // point is that a giant first paint is fatal.
-  const scrollViewport = useScrollViewport(scrollRef, content.title);
+  // The info strip's own rows, computed before the viewport hook: its height
+  // changes the scrollbox's, and the hook must re-read when it does.
+  const infoRows = useMemo(() => {
+    if (!info || info.lines.length === 0) {
+      return [] as string[];
+    }
+    return infoStripLines(
+      info.lines,
+      Math.max(1, width - 2),
+      Math.min(MAX_INFO_STRIP_ROWS, Math.max(1, Math.floor(paneHeight / 3))),
+    );
+  }, [info, width, paneHeight]);
+  const scrollViewport = useScrollViewport(
+    scrollRef,
+    content.title,
+    // The strip's row count is a SIZE key, not a content key: it must re-read
+    // the viewport without zeroing the mirrored scroll top (the reader has not
+    // moved, and a reset would window one blank frame).
+    `${infoRows.length}:${mainSearch ? 1 : 0}`,
+  );
   const viewport =
     scrollViewport.height > 0 ? scrollViewport : { top: 0, height: ASSUMED_FIRST_VIEWPORT_ROWS };
   const streamOffsets = useMemo(() => {
@@ -408,6 +495,23 @@ function MainPaneComponent({
     [navGeo, codeNav],
   );
   const navBounds = navRow >= 0 ? navGeo?.rowBounds[navRow] : undefined;
+  // Diagnostic underlines: RAW LSP characters mapped through the SAME
+  // tab/control transform the cursor uses (raw offsets must never reach the
+  // renderer). Memoized like navGeo — MainPane re-renders every coalesced
+  // scroll frame and this walks the file's new-side lines.
+  const diagnosticTarget = useMemo(
+    () => (codeNavDiagnostics && codeNavDiagnostics.length > 0 ? selectTargetOf(content) : null),
+    [codeNavDiagnostics, content],
+  );
+  const diagnosticSpans = useMemo(
+    () =>
+      diagnosticTarget && codeNavDiagnostics
+        ? renderedDiagnosticSpans(diagnosticTarget.file, codeNavDiagnostics, (severity) =>
+            severity === 1 ? theme.removed : theme.modified,
+          )
+        : undefined,
+    [diagnosticTarget, codeNavDiagnostics, theme.removed, theme.modified],
+  );
   useScrollRowIntoView(scrollRef, (navTarget?.offsetRows ?? 0) + (navBounds?.top ?? 0), {
     enabled: identCursorProp !== undefined && navRow >= 0,
     height: navBounds?.height ?? 1,
@@ -466,7 +570,18 @@ function MainPaneComponent({
       scrollRef={scrollRef}
       onMouseDown={onFocus}
       footer={
-        mainSearch ? <SearchStrip strip={mainSearch.strip} theme={theme} width={width} /> : null
+        // Both strips stack when both are live; PaneShell's scrollbox absorbs
+        // whatever height they take.
+        infoRows.length > 0 || mainSearch ? (
+          <>
+            {infoRows.length > 0 && info ? (
+              <InfoStrip info={{ ...info, lines: infoRows }} theme={theme} width={width} />
+            ) : null}
+            {mainSearch ? (
+              <SearchStrip strip={mainSearch.strip} theme={theme} width={width} />
+            ) : null}
+          </>
+        ) : null
       }
       header={
         <>
@@ -535,6 +650,7 @@ function MainPaneComponent({
                   fileViewStyle={fileViewStyle}
                   lineCursor={index === 0 ? lineCursor : undefined}
                   identCursor={index === 0 ? identCursorProp : undefined}
+                  diagnostics={index === 0 ? diagnosticSpans : undefined}
                   searchOverlay={
                     searchQuery !== ""
                       ? {

@@ -476,6 +476,14 @@ export function App({
   >([]);
   const jumpStackRef = useRef(jumpStack);
   jumpStackRef.current = jumpStack;
+  // Vim's forward half of the jump list (tab / ctrl+i). The invariant, with
+  // `current` = where the cursor is right now:
+  //   ctrl+o : forward.push(current); goto jumpStack.pop()
+  //   tab    : jumpStack.push(current); goto forward.pop()
+  // so A→B→C→D then ctrl+o then tab returns to D with [A,B,C] intact. Any NEW
+  // jump (a g/s landing) clears it, and it is cleared everywhere the back stack
+  // is — a stale forward entry that tab could resurrect is worse than none.
+  const forwardStackRef = useRef<Array<{ path: string; line: number; character: number }>>([]);
   // One-shot focus override: when ctrl+o pops back to the origin, the panel
   // content re-derives WITHOUT the FROM line baked in — the content effect
   // spreads this focusLine onto the served/rebuilt content (never caching the
@@ -1530,10 +1538,10 @@ export function App({
   const codeNavRef = useRef<ReturnType<typeof useCodeNav> | null>(null);
   // The repo-relative path of the file the code-nav cursor operates on: the
   // jump view's path while a chain is active, else the focused panel's file.
-  const codeNavPath = (): string | null => {
-    if (lspJumpRef.current) {
-      return lspJumpRef.current.path;
-    }
+  // The panel-derived (unmasked) file path — the ORIGIN of any jump chain. A
+  // stack entry landing back on it clears lspJump so the content re-derives
+  // from the unchanged selection instead of being masked by a jump view.
+  const panelFilePath = (): string | null => {
     if (contentSource === "files") {
       return selectedFile?.path ?? null;
     }
@@ -1545,6 +1553,7 @@ export function App({
     }
     return null;
   };
+  const codeNavPath = (): string | null => lspJumpRef.current?.path ?? panelFilePath();
   // Ineligible under a rev lens (the server reads disk, not the pinned rev) or
   // on a conflicted file (the conflict lens synthesizes marker-laden content);
   // selectTargetOf handles the "must be a file view" half.
@@ -1580,6 +1589,8 @@ export function App({
     const nextStack = [...jumpStackRef.current, from];
     jumpStackRef.current = nextStack;
     setJumpStack(nextStack);
+    // The vim rule: a NEW jump invalidates everything ahead of you.
+    forwardStackRef.current = [];
     if (relPath === from.path) {
       // Same file: do NOT set lspJump (it would flip a hints origin to inplace
       // and rebuild for nothing) — move the cursor; scroll-follow does the rest.
@@ -1593,6 +1604,30 @@ export function App({
       showNotice(`jumped to ${relPath}:${to.line}`);
     }
   };
+  // Where the reader is RIGHT NOW, for the stack the other direction pushes
+  // onto. The position comes from the controller's live ref, never render state
+  // (keys batch into one tick).
+  const currentJumpPosition = (): { path: string; line: number; character: number } | null => {
+    const here = codeNavPath();
+    return here === null ? null : (codeNavRef.current?.currentPosition(here) ?? null);
+  };
+  // Land on a jump-list entry: mask the pane with its file view when it is
+  // somewhere other than the panel-derived origin, else drop the mask and let
+  // the origin content re-derive, restoring the line through the one-shot focus
+  // override. Shared by ctrl+o and tab so the two cannot drift.
+  const gotoJumpEntry = (entry: { path: string; line: number; character: number }) => {
+    if (entry.path === panelFilePath()) {
+      pendingFocusRef.current = { line: entry.line, character: entry.character };
+      lspJumpRef.current = null;
+      setLspJump(null);
+    } else {
+      const jump = { path: entry.path, line: entry.line };
+      lspJumpRef.current = jump;
+      setLspJump(jump);
+    }
+    codeNavRef.current?.placeCursor(entry.path, entry.line, entry.character);
+  };
+
   const codeNav = useCodeNav(ctx, {
     content: mainContent,
     scrollTop: () => mainScrollRef.current?.scrollTop ?? 0,
@@ -1604,6 +1639,7 @@ export function App({
     viewedPath: codeNavPath,
     codeNavEnabled: () => settings.codeNav.ref.current,
     modalOpen: () => activeModalRef.current !== null,
+    refreshSignal: () => refreshToken,
     onDefinition: applyDefinition,
   });
   codeNavRef.current = codeNav;
@@ -2163,11 +2199,19 @@ export function App({
   // a formatter) is a refresh, not a navigation, and must not yank the user out
   // of an active chain; the cache key rebuilds the masked view correctly.
   useEffect(() => {
-    if (lspJumpRef.current !== null || jumpStackRef.current.length > 0) {
+    if (
+      lspJumpRef.current !== null ||
+      jumpStackRef.current.length > 0 ||
+      // A full unwind leaves both of those empty while the FORWARD stack still
+      // holds entries; without this a later tab would resurrect a jump into a
+      // view the user has already navigated away from.
+      forwardStackRef.current.length > 0
+    ) {
       lspJumpRef.current = null;
       setLspJump(null);
       jumpStackRef.current = [];
       setJumpStack([]);
+      forwardStackRef.current = [];
     }
   }, [
     contentSource,
@@ -2961,10 +3005,10 @@ export function App({
     // Through focusPanel, not a bare setFocus: leaving must forget the cursor.
     "log.back": () => focusPanel(contentSource),
 
-    // esc peels the chain one layer at a time: an active code-nav cursor, then
-    // a committed search, then an active jump view (leaving the chain), then
-    // focus back to the source panel. ctrl+o is the only walk-back through the
-    // jump chain hop by hop.
+    // esc peels the chain one layer at a time: the hover strip, then an active
+    // code-nav cursor (both inside codeNav.peel), then a committed search, then
+    // an active jump view (leaving the chain), then focus back to the source
+    // panel. ctrl+o/tab are the only walks through the jump chain hop by hop.
     "main.back": () => {
       if (codeNav.peel()) {
         return;
@@ -2977,14 +3021,20 @@ export function App({
         setLspJump(null);
         jumpStackRef.current = [];
         setJumpStack([]);
+        forwardStackRef.current = [];
         return;
       }
+      // No visible jump layer left. A full unwind (g then ctrl+o) empties both
+      // back-stacks while leaving the forward stack non-empty; clear it as we
+      // leave so a later tab can't resurrect a jump into a view already left —
+      // but in the SAME keypress that exits, never as its own invisible layer
+      // (an esc that appears to do nothing).
+      forwardStackRef.current = [];
       setFocus(contentSource);
     },
-    // ctrl+o: walk back one hop through the jump chain (vim's jump list). The
-    // pop that empties the stack drops the jump view — the origin re-derives
-    // from the unchanged panel selection — and restores the FROM line via the
-    // one-shot focus override.
+    // ctrl+o / tab: walk the jump list back and forward (vim's ctrl+o /
+    // ctrl+i). Both push where you ARE onto the other stack before landing, so
+    // the two directions are exact inverses.
     "main.jumpBack": () => {
       const stack = jumpStackRef.current;
       const from = stack[stack.length - 1];
@@ -2992,19 +3042,30 @@ export function App({
         showNotice("no jump to go back to");
         return;
       }
+      const here = currentJumpPosition();
+      if (here) {
+        forwardStackRef.current = [...forwardStackRef.current, here];
+      }
       const nextStack = stack.slice(0, -1);
       jumpStackRef.current = nextStack;
       setJumpStack(nextStack);
-      if (nextStack.length === 0) {
-        pendingFocusRef.current = { line: from.line, character: from.character };
-        lspJumpRef.current = null;
-        setLspJump(null);
-      } else {
-        const jump = { path: from.path, line: from.line };
-        lspJumpRef.current = jump;
-        setLspJump(jump);
+      gotoJumpEntry(from);
+    },
+    "main.jumpForward": () => {
+      const forward = forwardStackRef.current;
+      const to = forward[forward.length - 1];
+      if (!to) {
+        showNotice("no jump to go forward to");
+        return;
       }
-      codeNavRef.current?.placeCursor(from.path, from.line, from.character);
+      const here = currentJumpPosition();
+      if (here) {
+        const nextStack = [...jumpStackRef.current, here];
+        jumpStackRef.current = nextStack;
+        setJumpStack(nextStack);
+      }
+      forwardStackRef.current = forward.slice(0, -1);
+      gotoJumpEntry(to);
     },
     "main.down": () => mainScrollBy(scrollSpeed),
     "main.up": () => mainScrollBy(-scrollSpeed),
@@ -3609,6 +3670,10 @@ export function App({
     : terminal.height < 32
       ? 5
       : 10;
+  // Rows the main slot occupies (everything but the footer row and the command
+  // log). MainPane clamps its variable-height info strip against this so a
+  // short terminal can't leave the scrollbox with no rows at all.
+  const mainPaneHeight = Math.max(3, terminal.height - 1 - (commandLogVisible ? cmdlogHeight : 0));
 
   // Which sidebar renders: the explorer swaps in WHOLESALE (VS Code's
   // activity-bar model). Focusing the main pane keeps whichever sidebar the
@@ -3838,9 +3903,12 @@ export function App({
               scrollRef={mainScrollRef}
               select={mainSelectCtl.select}
               codeNav={codeNav.cursor}
+              codeNavDiagnostics={codeNav.diagnostics}
+              info={codeNav.info}
               mainSearch={mainSearchCtl.view}
               theme={theme}
               width={mainWidth}
+              paneHeight={mainPaneHeight}
               onFocus={focusMain}
               // Named only while the hatch can still expand THIS view — once
               // it's already at the full budget, pressing again does nothing,

@@ -2,13 +2,18 @@ import path from "node:path";
 import { useEffect, useRef, useState } from "react";
 import type { AppTheme } from "../../hunkdiff/opentui";
 import {
+  activeClientForFile,
+  diagnosticsFor,
   effectiveServerDef,
   getLspClient,
   lspAvailability,
+  onDiagnostics,
   resolveServerForFile,
   resolveWorkspaceRoot,
+  type LspDiagnostic,
   type LspServerDef,
 } from "../../lsp/lspClient";
+import { hoverLines } from "../lib/hoverText";
 import { mainSelectContentWidth, selectGeometry, selectTargetOf } from "../lib/mainSelectView";
 import {
   fileTokens,
@@ -22,15 +27,35 @@ import { symbolKindLabel } from "../lib/symbolKind";
 import type { MainContent } from "./mainContent";
 import type { BindingHandlers, ControllerContext } from "./context";
 
+/** What the main pane's info strip shows: an explicit hover result, or the
+ *  diagnostic sitting under the identifier cursor. */
+export interface CodeNavInfo {
+  lines: string[];
+  tone: "hover" | "error" | "warning";
+}
+
+/** Severity 3 (information) and 4 (hint) are deliberately dropped: the probe
+ *  showed "declared but never read" arriving as a hint, and underlining every
+ *  unused variable is noise. A future config flag can open this. */
+function paintableDiagnostics(list: readonly LspDiagnostic[]): LspDiagnostic[] {
+  return list.filter((diagnostic) => diagnostic.severity === 1 || diagnostic.severity === 2);
+}
+
+/** One shared identity for "no diagnostics" so a file-switch that lands on an
+ *  undiagnosed file (the common no-LSP case) keeps the same array reference and
+ *  React's Object.is bail skips the extra render pass. */
+const NO_DIAGNOSTICS: LspDiagnostic[] = [];
+
 /**
  * The main pane's CODE NAVIGATION: an identifier cursor over a worktree file
- * view (w/W to hop, g to go to definition, s to jump to a symbol), no new mode
- * — the file view IS the nav surface (Niko's constraint), so its keys live in
- * the `main` context. The
+ * view (w/W to hop, g to go to definition, s to jump to a symbol, K to hover),
+ * no new mode — the file view IS the nav surface (Niko's constraint), so its
+ * keys live in the `main` context. The
  * cursor is content-anchored (a new-side file line + RAW UTF-16 offsets), so it
  * survives offscreen scrolling and refreshes; it dismisses silently when its
- * line vanishes. The LSP boundary (src/lsp) resolves definitions; the shell
- * owns the jump stack and the landing view (onDefinition).
+ * line vanishes. The LSP boundary (src/lsp) resolves definitions, hovers, and
+ * pushes diagnostics; the shell owns the jump stacks and the landing view
+ * (onDefinition).
  */
 export function useCodeNav(
   ctx: ControllerContext,
@@ -51,6 +76,12 @@ export function useCodeNav(
     /** True when a modal owns the keyboard: an async symbol result arriving
      *  while a modal is open is dropped rather than clobbering it (A4). */
     modalOpen: () => boolean;
+    /** The repo's debounced refresh counter. A watcher-driven refresh rebuilds
+     *  the viewed file's content without changing its content key (the title is
+     *  the same), so this is what re-triggers the didChange resync below —
+     *  otherwise a file edited on disk keeps the server pinned to its
+     *  didOpen-time text and the squiggles drift. */
+    refreshSignal: () => number;
     /** A resolved definition (or same-file symbol jump): the shell manages the
      *  jump stack + landing. */
     onDefinition: (
@@ -64,9 +95,20 @@ export function useCodeNav(
   // writes it back before setState, so keys coalescing into one tick each see
   // the previous key's result.
   const cursorRef = useRef<CodeNavCursor | null>(null);
+  // The hover strip's lines. Ref-mirrored for the same reason (esc peels it
+  // before the cursor, and both can be pressed within one tick).
+  const [hover, setHover] = useState<string[] | null>(null);
+  const hoverRef = useRef<string[] | null>(null);
+  const applyHover = (next: string[] | null) => {
+    hoverRef.current = next;
+    setHover(next);
+  };
   const apply = (next: CodeNavCursor | null) => {
     cursorRef.current = next;
     setCursor(next);
+    // A signature under a MOVED cursor is a lie: any cursor transition (w/W, a
+    // landing, a dismissal) drops the hover strip.
+    applyHover(null);
   };
   // A pending landing: placeCursor is called the instant a jump is applied, but
   // a cross-file target's content arrives a render LATER — resolving against
@@ -91,6 +133,58 @@ export function useCodeNav(
     apply(null);
     // apply is render-stable (setState + ref write).
   }, [contentKey]);
+
+  // ── diagnostics ─────────────────────────────────────────────────────────────
+  //
+  // Servers push publishDiagnostics UNSOLICITED, roughly half a second after a
+  // didOpen, from a client that did not exist when this controller mounted. So
+  // the subscription is to the module-level bus (which fans in from every
+  // client and replays the stored last push on subscribe), and the handler
+  // reads the viewed path through a REF — a long-lived subscription must never
+  // close over a render value (the ignoredGateRef idiom).
+  const relViewed = deps.viewedPath();
+  const absViewed = relViewed === null ? null : path.resolve(ctx.repo.root, relViewed);
+  const absViewedRef = useRef<string | null>(absViewed);
+  absViewedRef.current = absViewed;
+  const [diagnostics, setDiagnostics] = useState<LspDiagnostic[]>([]);
+  useEffect(() => {
+    let disposed = false;
+    const unsubscribe = onDiagnostics((absPath, list) => {
+      // Drop a push for any other file BEFORE touching state; the disposed
+      // re-check covers a push landing between unsubscribe and teardown.
+      if (disposed || absPath !== absViewedRef.current) {
+        return;
+      }
+      setDiagnostics(paintableDiagnostics(list));
+    });
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
+    // One subscription for the controller's life: the bus is client-agnostic.
+  }, []);
+  // Switching files reads what the bus already stored for the new one (the
+  // subscription above only delivers FUTURE pushes). paintableDiagnostics and
+  // diagnosticsFor both allocate a fresh array, so an empty→empty switch (the
+  // no-LSP norm) would otherwise force a second render pass whose new array
+  // identity defeats MainPane's memo; keep the reference stable in that case.
+  useEffect(() => {
+    const next = absViewed ? paintableDiagnostics(diagnosticsFor(absViewed)) : NO_DIAGNOSTICS;
+    setDiagnostics((prev) => (prev.length === 0 && next.length === 0 ? prev : next));
+  }, [absViewed, contentKey]);
+  // The opt-in's middle path: opening (or, on a refresh, RE-syncing) an eligible
+  // file view on an ALREADY RUNNING server starts its diagnostics for that file.
+  // Never spawns and never reads config, so a cold repo stays silent until the
+  // first g/s/K — merely viewing a file must not start a language server. Gated
+  // on the code-nav toggle so a disabled session opens nothing (and a cold repo
+  // pays no resolution walk — activeClientForFile short-circuits on zero
+  // clients). refreshSignal re-runs it so a disk edit resyncs the open document.
+  useEffect(() => {
+    if (absViewed === null || !target || !deps.eligible() || !deps.codeNavEnabled()) {
+      return;
+    }
+    void activeClientForFile(absViewed, ctx.repo.root)?.openIfActive(absViewed);
+  }, [absViewed, contentKey, deps.refreshSignal()]);
 
   /** True when the mounted content is `path`'s worktree file view — the only
    *  content a landing may resolve against. */
@@ -316,6 +410,66 @@ export function useCodeNav(
     });
   };
 
+  /** Hover the identifier under the cursor. Like g it needs an active cursor
+   *  (the position IS the question); the answer lands in the info strip. */
+  const hoverAt = () => {
+    if (!target || !deps.eligible()) {
+      ctx.showNotice("code navigation needs a worktree file view (v)");
+      return;
+    }
+    const current = cursorRef.current;
+    if (!current) {
+      ctx.showNotice("press w to pick an identifier first");
+      return;
+    }
+    const relPath = deps.viewedPath();
+    if (relPath === null) {
+      ctx.showNotice("code navigation needs a worktree file view (v)");
+      return;
+    }
+    withServer(relPath, (effective, root, absPath) => {
+      void resolveHover(effective, root, absPath, relPath, current);
+    });
+  };
+
+  const resolveHover = async (
+    effective: LspServerDef,
+    root: string,
+    absPath: string,
+    relPath: string,
+    fromCursor: CodeNavCursor,
+  ) => {
+    // A read, not a mutation: a plain notice, never runAction.
+    ctx.showNotice("resolving hover…");
+    const workspaceRoot = resolveWorkspaceRoot(effective, absPath, root);
+    const client = await getLspClient(root, effective, workspaceRoot);
+    if (!client) {
+      ctx.showNotice(`✗ ${effective.command[0]} unavailable`);
+      return;
+    }
+    const result = await client.hover(absPath, fromCursor.line - 1, fromCursor.start);
+    // Stale-guard (the resolveDefinition precedent): the viewed file or the
+    // cursor moved while the request was in flight — a signature under a
+    // different token is worse than none.
+    if (
+      deps.viewedPath() !== relPath ||
+      cursorRef.current?.line !== fromCursor.line ||
+      cursorRef.current?.start !== fromCursor.start
+    ) {
+      return;
+    }
+    if (!result.ok) {
+      ctx.showNotice(result.error === "timed out" ? "hover timed out" : "no hover info");
+      return;
+    }
+    const lines = hoverLines(result.contents);
+    if (lines.length === 0) {
+      ctx.showNotice("no hover info");
+      return;
+    }
+    applyHover(lines);
+  };
+
   /** The jump FROM for a symbol landing: the active cursor, else the first
    *  TOKEN-BEARING new-side line at/after the top visible line (A6a — a bare
    *  top line may have no identifier to restore onto), else the first line. */
@@ -457,15 +611,50 @@ export function useCodeNav(
     "main.identPrev": () => hop(-1),
     "main.gotoDef": () => gotoDef(),
     "main.symbols": () => symbols(),
+    "main.hover": () => hoverAt(),
   };
+
+  // The info strip's content: an explicit hover WINS while it is showing (the
+  // user asked for it), else the worst diagnostic on the cursor's own line —
+  // the squiggle marks it, the strip reads it, and no key is needed.
+  const cursorDiagnostic = cursor
+    ? diagnostics
+        .filter((entry) => entry.line + 1 === cursor.line)
+        .sort((a, b) => a.severity - b.severity)[0]
+    : undefined;
+  const info: CodeNavInfo | null = hover
+    ? { lines: hover, tone: "hover" }
+    : cursorDiagnostic
+      ? {
+          lines: [`${cursorDiagnostic.severity === 1 ? "✗ " : "! "}${cursorDiagnostic.message}`],
+          tone: cursorDiagnostic.severity === 1 ? "error" : "warning",
+        }
+      : null;
 
   return {
     cursor,
     handlers,
+    /** The info strip's content (hover result or cursor-line diagnostic). */
+    info,
+    /** The viewed file's paintable diagnostics (severity 1–2), for MainPane's
+     *  underline marks. */
+    diagnostics,
     /** True while the cursor is active (MainPane gates its highlight on this). */
     isActive: () => cursor !== null,
-    /** esc peel step (main.back): dismiss an active cursor, swallowing the key. */
+    /** The LIVE cursor (never the render value): keys batch into one tick, so
+     *  the shell's jump-stack entries must read the ref (A7). */
+    currentCursor: () => cursorRef.current,
+    /** Where a jump stack should record "here": the live cursor, else the
+     *  first token-bearing visible line — never null, so tab/ctrl+o always
+     *  have somewhere to come back to. */
+    currentPosition: (relPath: string) => symbolFrom(relPath),
+    /** esc peel step (main.back): the hover strip first, then an active cursor.
+     *  A diagnostic-derived strip is NOT peeled — it belongs to the cursor. */
     peel: (): boolean => {
+      if (hoverRef.current) {
+        applyHover(null);
+        return true;
+      }
       if (cursorRef.current) {
         apply(null);
         return true;

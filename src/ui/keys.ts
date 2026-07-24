@@ -589,7 +589,26 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       },
       { id: "main.gotoDef", keys: [ch("g")], label: "go to definition", footer: false },
       { id: "main.symbols", keys: [ch("s")], label: "jump to symbol", footer: false },
+      // K is vim's hover key and is free in the main+global chain (the other
+      // sh("k") rows live in plan/list, neither of which precedes main).
+      { id: "main.hover", keys: [sh("k")], label: "hover", footer: false },
       { id: "main.jumpBack", keys: [ctrl("o")], label: "jump back", footer: false },
+      // Vim's jump-forward. BOTH specs are required: a legacy terminal sends
+      // byte 0x09 for ctrl+i (indistinguishable from tab, caught by sp("tab")),
+      // while a kitty-protocol terminal reports ctrl+i DISTINCTLY (caught by
+      // ctrl("i")) — the commits.moveUp ctrl+k / alt+↑ pairing precedent. This
+      // deliberately SHADOWS global.nextPanel while the main pane is focused
+      // (main precedes global in contextChain); esc/h and the 1-6 digit jumps
+      // still leave the pane, and every other context keeps tab = next panel.
+      // CTRL_ALIASED gates only the CONFIG notation parser, so a user cannot
+      // rebind to <c-i> — the table may still carry it.
+      {
+        id: "main.jumpForward",
+        keys: [sp("tab"), ctrl("i")],
+        label: "jump forward",
+        display: "tab",
+        footer: false,
+      },
     ],
 
     // The main pane's select mode (v in a file view): a line cursor over the

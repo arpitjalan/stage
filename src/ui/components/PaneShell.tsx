@@ -23,7 +23,9 @@ export function PaneShell({
   theme: StageTheme;
   children: ReactNode;
   onMouseDown?: () => void;
-  /** A fixed one-row strip below the scrollbox (the main-search strip). */
+  /** Strips below the scrollbox (main-search, LSP info). Any height is fine:
+   *  the scrollbox is flexGrow/flexBasis 0, so it absorbs whatever the footer
+   *  takes and the caller needs no geometry math. */
   footer?: ReactNode;
 }) {
   return (

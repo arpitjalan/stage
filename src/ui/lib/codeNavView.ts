@@ -133,6 +133,50 @@ export function renderedIdentSpan(
 }
 
 /**
+ * The diagnostics for one file mapped into the RENDERED-text offsets the rows
+ * paint: raw LSP characters go through the same tab/control transform the
+ * identifier cursor uses (raw offsets must never reach the renderer). Lines
+ * absent from the view are dropped; a diagnostic clamped to end-of-line
+ * (DIAGNOSTIC_END_OF_LINE) takes the whole rendered line. `fgFor` supplies the
+ * severity color, and the result is ordered ERROR FIRST — the overlay resolves
+ * overlapping marks by taking the first covering one.
+ */
+export function renderedDiagnosticSpans(
+  file: HunkDiffFile,
+  diagnostics: readonly { line: number; startChar: number; endChar: number; severity: number }[],
+  fgFor: (severity: number) => string,
+): Array<{ line: number; start: number; end: number; fg: string }> {
+  if (diagnostics.length === 0) {
+    return [];
+  }
+  const lines = newSideLines(file);
+  const spans: Array<{ line: number; start: number; end: number; fg: string; severity: number }> =
+    [];
+  for (const diagnostic of diagnostics) {
+    // LSP lines are 0-based; the new-side line space is 1-based.
+    const fileLine = diagnostic.line + 1;
+    const entry = lines.find((candidate) => candidate.line === fileLine);
+    if (!entry) {
+      continue;
+    }
+    const start = rawOffsetToRendered(entry.text, diagnostic.startChar);
+    const end = rawOffsetToRendered(entry.text, diagnostic.endChar);
+    if (end <= start) {
+      continue;
+    }
+    spans.push({
+      line: fileLine,
+      start,
+      end,
+      fg: fgFor(diagnostic.severity),
+      severity: diagnostic.severity,
+    });
+  }
+  spans.sort((a, b) => a.severity - b.severity);
+  return spans.map(({ line, start, end, fg }) => ({ line, start, end, fg }));
+}
+
+/**
  * The topmost visible new-side line number at a body-local visual offset —
  * where the cursor materializes on activation (the top VISIBLE line, not line
  * 1). Scans planned rows forward from the first row at/after `bodyRow` for one

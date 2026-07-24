@@ -1,8 +1,10 @@
 // STAGE: stage-authored tests for the search preview's keyword overlay.
+import { TextAttributes } from "@opentui/core";
 import { describe, expect, test } from "bun:test";
-import { overlayMatchSpans } from "./matchOverlay";
+import { overlayDiagnosticSpans, overlayMatchSpans } from "./matchOverlay";
 
 const BG = "#ff8800";
+const UL = TextAttributes.UNDERLINE;
 
 describe("overlayMatchSpans", () => {
   test("splits a single span around the match, syntax color preserved", () => {
@@ -50,6 +52,51 @@ describe("overlayMatchSpans", () => {
       { text: "x ", fg: "#abc", bg: "#000" },
       { text: "useState", fg: "#abc", bg: BG },
       { text: " x", fg: "#abc", bg: "#000" },
+    ]);
+  });
+});
+
+describe("overlayDiagnosticSpans", () => {
+  const RED = "#f00"; // error color
+  const YEL = "#ff0"; // warning color
+
+  test("two ADJACENT marks of different colors each keep their own color", () => {
+    // The whole point of splitting on the RESOLVED STAMP rather than boolean
+    // range membership: an error [0,5) touching a warning [5,10) shares a
+    // boundary a membership walk never flips across, so a membership walk would
+    // paint the whole [0,10) run in the first (error) color and the warning
+    // underline would show red instead of yellow.
+    const spans = [{ text: "abcdefghij", fg: "#fff" }];
+    const marks = [
+      { start: 0, end: 5, fg: RED },
+      { start: 5, end: 10, fg: YEL },
+    ];
+    expect(overlayDiagnosticSpans(spans, marks)).toEqual([
+      { text: "abcde", fg: RED, attributes: UL },
+      { text: "fghij", fg: YEL, attributes: UL },
+    ]);
+  });
+
+  test("only the marked range is underlined; surrounding text is untouched", () => {
+    const spans = [{ text: "ab cd ef", fg: "#fff" }];
+    expect(overlayDiagnosticSpans(spans, [{ start: 3, end: 5, fg: RED }])).toEqual([
+      { text: "ab ", fg: "#fff" },
+      { text: "cd", fg: RED, attributes: UL },
+      { text: " ef", fg: "#fff" },
+    ]);
+  });
+
+  test("overlapping marks resolve to the FIRST covering mark (error over warning)", () => {
+    // The host orders errors before warnings so the first-covering-mark rule
+    // gives error-over-warning at an overlap.
+    const spans = [{ text: "abcdef", fg: "#fff" }];
+    const marks = [
+      { start: 0, end: 4, fg: RED },
+      { start: 2, end: 6, fg: YEL },
+    ];
+    expect(overlayDiagnosticSpans(spans, marks)).toEqual([
+      { text: "abcd", fg: RED, attributes: UL },
+      { text: "ef", fg: YEL, attributes: UL },
     ]);
   });
 });

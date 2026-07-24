@@ -9,9 +9,12 @@ import os from "node:os";
 import path from "node:path";
 import {
   destroyLspClients,
+  diagnosticsFor,
   getLspClient,
   lspAvailability,
+  onDiagnostics,
   resolveServerForFile,
+  type LspDiagnostic,
   type LspServerDef,
 } from "./lspClient";
 
@@ -215,6 +218,208 @@ test("documentSymbol: an empty result is an ok, empty list", async () => {
   expect(result.ok).toBe(true);
   if (result.ok) {
     expect(result.symbols).toEqual([]);
+  }
+});
+
+// ── hover ─────────────────────────────────────────────────────────────────────
+
+test("hover: the canned MarkupContent round-trips through the boundary untouched", async () => {
+  const root = tempRoot();
+  roots.push(root);
+  const client = await getLspClient(root, tsDef(), root);
+  const result = await client!.hover(path.join(root, "main.ts"), 0, 13);
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    // The boundary does NOT interpret markdown (src/ui/lib/hoverText does):
+    // it hands the wire shape through so the layering holds.
+    const contents = result.contents as { kind?: string; value?: string };
+    expect(contents.kind).toBe("markdown");
+    expect(contents.value).toContain("function greet(name: string): string");
+  }
+});
+
+test("hover: a null response is an ok result with null contents", async () => {
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_HOVER_MODE", "null");
+  const client = await getLspClient(root, tsDef(), root);
+  const result = await client!.hover(path.join(root, "main.ts"), 0, 13);
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    expect(result.contents).toBeNull();
+  }
+});
+
+test("hover: a hanging server times out to a value, never a hang", async () => {
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_HANG", "hover");
+  setEnv("STAGE_LSP_TIMEOUT_MS", "200");
+  const client = await getLspClient(root, tsDef(), root);
+  const result = await client!.hover(path.join(root, "main.ts"), 0, 13);
+  expect(result.ok).toBe(false);
+  if (!result.ok) {
+    expect(result.error).toBe("timed out");
+  }
+});
+
+// ── diagnostics ───────────────────────────────────────────────────────────────
+
+/** Poll until `check` is true (the pushes are unsolicited AND debounced, so
+ *  there is nothing to await on). */
+async function until(check: () => boolean, budgetMs = 4000): Promise<void> {
+  const deadline = Date.now() + budgetMs;
+  while (!check() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+test("diagnostics: an unsolicited push reaches onDiagnostics, normalized", async () => {
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_DIAGNOSTICS", "1");
+  const received: Array<{ path: string; diagnostics: LspDiagnostic[] }> = [];
+  const unsubscribe = onDiagnostics((absPath, diagnostics) =>
+    received.push({ path: absPath, diagnostics }),
+  );
+  try {
+    const client = await getLspClient(root, tsDef(), root);
+    // didOpen is what triggers the server's push; openIfActive is the
+    // no-spawn door onto an already-running client.
+    await client!.openIfActive(path.join(root, "main.ts"));
+    await until(() => received.length > 0);
+    expect(received.length).toBe(1);
+    expect(received[0]!.path).toBe(path.join(root, "main.ts"));
+    // Both severities survive the boundary (dropping hints is a UI policy);
+    // 0-based line/character are passed through.
+    expect(
+      received[0]!.diagnostics.map((d) => [d.line, d.startChar, d.endChar, d.severity]),
+    ).toEqual([
+      [1, 6, 10, 1],
+      [3, 6, 11, 4],
+    ]);
+    expect(received[0]!.diagnostics[0]!.message).toBe("test error: first");
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("diagnostics: the LAST push wins and the debounce delivers once", async () => {
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_DIAGNOSTICS", "double");
+  const received: LspDiagnostic[][] = [];
+  const unsubscribe = onDiagnostics((_absPath, diagnostics) => received.push(diagnostics));
+  try {
+    const client = await getLspClient(root, tsDef(), root);
+    await client!.openIfActive(path.join(root, "main.ts"));
+    await until(() => received.length > 0);
+    // Two whole-file pushes 20ms apart collapse into ONE delivery carrying the
+    // newer message (servers re-push whole files: last wins, no merging).
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(received.length).toBe(1);
+    expect(received[0]![0]!.message).toBe("test error: second");
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("diagnostics: unsubscribe stops delivery; a late subscriber gets a replay", async () => {
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_DIAGNOSTICS", "1");
+  const kept: string[] = [];
+  const dropped: string[] = [];
+  const unsubscribeKept = onDiagnostics((absPath) => kept.push(absPath));
+  const unsubscribeDropped = onDiagnostics((absPath) => dropped.push(absPath));
+  unsubscribeDropped();
+  // Idempotent (the watchRepo contract): a second call must not throw or
+  // resurrect delivery.
+  unsubscribeDropped();
+  try {
+    const client = await getLspClient(root, tsDef(), root);
+    await client!.openIfActive(path.join(root, "main.ts"));
+    await until(() => kept.length > 0);
+    expect(kept.length).toBe(1);
+    expect(dropped.length).toBe(0);
+
+    // The push already happened: a subscriber arriving now must still see it
+    // (the UI subscribes long after the server has spoken).
+    const replayed: Array<{ path: string; count: number }> = [];
+    const unsubscribeLate = onDiagnostics((absPath, diagnostics) =>
+      replayed.push({ path: absPath, count: diagnostics.length }),
+    );
+    unsubscribeLate();
+    expect(replayed).toEqual([{ path: path.join(root, "main.ts"), count: 2 }]);
+  } finally {
+    unsubscribeKept();
+  }
+});
+
+test("diagnostics: an edited file resyncs via didChange, replacing the stale push", async () => {
+  // Without didChange the server stays pinned to the version-1 didOpen text, so
+  // its diagnostics drift onto content that moved. Editing the file on disk and
+  // re-touching it (openIfActive, as the refresh-driven effect does) must push
+  // a didChange carrying the new text, and the server re-pushes fresh marks.
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_DIAGNOSTICS", "1");
+  const main = path.join(root, "main.ts");
+  const messages: string[] = [];
+  const unsubscribe = onDiagnostics((_absPath, diagnostics) => {
+    const first = diagnostics[0]?.message;
+    if (first) {
+      messages.push(first);
+    }
+  });
+  try {
+    const client = await getLspClient(root, tsDef(), root);
+    await client!.openIfActive(main); // didOpen → "test error: first"
+    await until(() => messages.includes("test error: first"));
+
+    // Edit on disk, then re-touch: unchanged text is a no-op, changed text
+    // emits didChange and the server re-pushes.
+    fs.writeFileSync(main, "export const x = 1;\nexport const z = 3;\n");
+    await client!.openIfActive(main);
+    await until(() => messages.includes("test error: changed"));
+    expect(messages).toContain("test error: changed");
+
+    // A re-touch with no on-disk change sends no didChange (no new push): the
+    // stored last message stays "test error: changed".
+    await client!.openIfActive(main);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(diagnosticsFor(main)[0]?.message).toBe("test error: changed");
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("diagnostics: a push received inside the debounce window delivers nothing after destroy()", async () => {
+  // The debounce-window-then-teardown path (cancelDiagnostics in destroy/die):
+  // a publishDiagnostics stored moments before destroy() must never fan out
+  // onto a torn-down client. The observable is the CONTRACT (no post-teardown
+  // delivery), guarded jointly by cancelDiagnostics clearing the pending timer
+  // AND the timer's own `!alive` bail — a delivery-level test cannot isolate one
+  // from the other, but it does lock the path, which previously had no coverage.
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_DIAGNOSTICS", "1");
+  const received: string[] = [];
+  const unsubscribe = onDiagnostics((absPath) => received.push(absPath));
+  try {
+    const client = await getLspClient(root, tsDef(), root);
+    await client!.openIfActive(path.join(root, "main.ts"));
+    // Catch the push mid-debounce: diagnosticsFor is non-empty the instant the
+    // push is stored, and the 300ms fan-out timer is scheduled with that same
+    // store write — so here the timer is pending but has NOT fired.
+    await until(() => diagnosticsFor(path.join(root, "main.ts")).length > 0);
+    expect(received.length).toBe(0);
+    await client!.destroy();
+    // Well past the debounce — a surviving delivery would have landed by now.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(received.length).toBe(0);
+  } finally {
+    unsubscribe();
   }
 });
 

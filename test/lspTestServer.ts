@@ -26,6 +26,16 @@
  *    nested child) | "flat" (SymbolInformation[]) | "empty" ([]): the
  *    documentSymbol response shape. The canned symbols name main.ts's own
  *    tokens so a same-file landing is assertable.
+ *  - STAGE_TEST_HOVER_MODE=null: answer hover with null (no-hover-info path).
+ *  - STAGE_TEST_HANG=hover: never answer hover (timeout path).
+ *  - STAGE_TEST_DIAGNOSTICS: "1" pushes ONE unsolicited publishDiagnostics
+ *    after didOpen (a real server's behavior — ~457ms, unrequested); "double"
+ *    pushes a second one right after so the client's last-wins + debounce can
+ *    be asserted. The canned range covers main.ts's `name` (0-based line 1,
+ *    chars 6-10) plus a severity-4 hint the UI must DROP. A subsequent
+ *    textDocument/didChange re-pushes with the message "test error: changed",
+ *    so a client that resyncs an edited file (didChange, not a pinned didOpen)
+ *    can be observed switching to the fresh diagnostic.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -84,12 +94,59 @@ connection.onNotification("initialized", () => {
     .catch(() => {});
 });
 
+// Unsolicited, exactly like a real server: no request, no capability
+// negotiation beyond initialize. The severity-4 hint is deliberate — the UI
+// paints errors and warnings only.
+const push = (uri: string, message: string) =>
+  void connection.sendNotification("textDocument/publishDiagnostics", {
+    uri,
+    diagnostics: [
+      {
+        range: { start: { line: 1, character: 6 }, end: { line: 1, character: 10 } },
+        severity: 1,
+        source: "stage-test",
+        message,
+      },
+      {
+        range: { start: { line: 3, character: 6 }, end: { line: 3, character: 11 } },
+        severity: 4,
+        source: "stage-test",
+        message: "hint that must not paint",
+      },
+    ],
+  });
+
 connection.onNotification("textDocument/didOpen", (params: { textDocument?: { uri?: string } }) => {
   const uri = params.textDocument?.uri;
-  if (uri) {
-    opened.add(uri);
+  if (!uri) {
+    return;
+  }
+  opened.add(uri);
+  const mode = process.env["STAGE_TEST_DIAGNOSTICS"];
+  if (!mode) {
+    return;
+  }
+  push(uri, "test error: first");
+  if (mode === "double") {
+    // A second whole-file push: last wins, and the debounce collapses both
+    // into one delivery.
+    setTimeout(() => push(uri, "test error: second"), 20);
   }
 });
+
+// The client resyncs an edited file with didChange (not a fresh didOpen — the
+// document stays open). A real server re-analyzes and re-pushes; mirror that so
+// a test can watch the stale didOpen-time diagnostic get replaced.
+connection.onNotification(
+  "textDocument/didChange",
+  (params: { textDocument?: { uri?: string } }) => {
+    const uri = params.textDocument?.uri;
+    if (!uri || !process.env["STAGE_TEST_DIAGNOSTICS"]) {
+      return;
+    }
+    push(uri, "test error: changed");
+  },
+);
 
 connection.onRequest(
   "textDocument/definition",
@@ -165,6 +222,28 @@ connection.onRequest(
     return [sym("main", 12, 0, 9, [sym("name", 13, 1, 6)]), sym("extra", 13, 3, 6)];
   },
 );
+
+// Hover: the probe-verified typescript-language-server shape — a fenced code
+// block carrying the signature, plus prose, plus the hovered symbol's range.
+connection.onRequest("textDocument/hover", (params: { textDocument?: { uri?: string } }) => {
+  if (process.env["STAGE_TEST_HANG"] === "hover") {
+    return new Promise(() => {});
+  }
+  const uri = params.textDocument?.uri;
+  if (!initialized || !uri || !opened.has(uri)) {
+    return null;
+  }
+  if (process.env["STAGE_TEST_HOVER_MODE"] === "null") {
+    return null;
+  }
+  return {
+    contents: {
+      kind: "markdown",
+      value: "\n```typescript\nfunction greet(name: string): string\n```\n\nGreets somebody.\n",
+    },
+    range: { start: { line: 0, character: 9 }, end: { line: 0, character: 14 } },
+  };
+});
 
 connection.onRequest("shutdown", () => null);
 connection.onNotification("exit", () => process.exit(0));

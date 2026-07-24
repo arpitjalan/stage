@@ -6,6 +6,7 @@
  * to the target file, ctrl+o walks back, esc dismisses, and a missing binary
  * degrades to a notice.
  */
+import { TextAttributes } from "@opentui/core";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
@@ -15,7 +16,8 @@ import { resolveStageTheme } from "../src/ui/theme";
 import { claimTempConfigHome, createFixtureRepo, launchApp, type AppHarness } from "./harness";
 
 const SERVER = path.join(import.meta.dir, "lspTestServer.ts");
-const CURSOR_BG = resolveStageTheme("github-dark-default").cursorBg;
+const THEME = resolveStageTheme("github-dark-default");
+const CURSOR_BG = THEME.cursorBg;
 
 let harness: AppHarness | null = null;
 let restoreConfigHome: () => void;
@@ -37,6 +39,8 @@ afterEach(async () => {
   delete process.env["STAGE_TEST_DEF_CHAR"];
   delete process.env["STAGE_TEST_DEF_MODE"];
   delete process.env["STAGE_TEST_SYMBOLS_MODE"];
+  delete process.env["STAGE_TEST_HOVER_MODE"];
+  delete process.env["STAGE_TEST_DIAGNOSTICS"];
 });
 
 /** Write the lsp config section pointing `typescript` at a chosen command. */
@@ -99,6 +103,22 @@ function cursorToken(app: AppHarness): string {
     }
   }
   return "";
+}
+
+/** Every span the frame paints with a real UNDERLINE attribute — what an LSP
+ *  diagnostic squiggle is (CapturedSpan exposes `attributes`, so this is the
+ *  actual painted bit, not a proxy for it). */
+function underlinedSpans(app: AppHarness) {
+  const frame = app.setup.captureSpans();
+  const marks: Array<{ text: string; fg: { toInts(): number[] } }> = [];
+  for (const line of frame.lines) {
+    for (const span of line.spans) {
+      if ((span.attributes & TextAttributes.UNDERLINE) !== 0 && span.text.trim() !== "") {
+        marks.push({ text: span.text, fg: span.fg });
+      }
+    }
+  }
+  return marks;
 }
 
 /** Open main.ts as a focused file view via the explorer (RETURN focuses the
@@ -424,6 +444,185 @@ test("s with a flat SymbolInformation response still lists and lands", async () 
   // extra: 0-based line 3 char 6 → file line 4 "const extra = 1;", token at 6.
   await harness.waitForText("jumped to line 4");
   expect(cursorToken(harness)).toBe("extra");
+});
+
+test("K shows the hover strip; back peels it before the cursor; w clears it", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  // K without a cursor: the position IS the question, so it asks for one.
+  await harness.press("K", { shift: true });
+  await harness.waitForText("press w to pick an identifier first");
+
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet");
+  await harness.press("K", { shift: true });
+  // The fenced signature survives markdown normalization, the prose follows,
+  // and the strip is a FOOTER — the diff still renders above it.
+  await harness.waitForText("function greet(name: string): string");
+  expect(harness.screen()).toContain("Greets somebody.");
+  expect(harness.screen()).toContain("const extra = 1;");
+
+  // BACK peels the strip FIRST, leaving the cursor alone (h is a BACK key and
+  // delivers a plain byte — see the esc-buffering note above).
+  await harness.press("h");
+  await harness.waitForGone("function greet(name: string): string");
+  expect(cursorToken(harness)).toBe("greet");
+  // …and only the next one dismisses the cursor.
+  await harness.press("h");
+  expect(cursorToken(harness)).toBe("");
+
+  // Moving the cursor drops a shown strip: a signature under a moved cursor
+  // would be a lie.
+  await harness.press("w");
+  await harness.press("K", { shift: true });
+  await harness.waitForText("function greet(name: string): string");
+  await harness.press("w");
+  await harness.waitForGone("function greet(name: string): string");
+  expect(cursorToken(harness)).toBe("util");
+});
+
+test("a pushed diagnostic underlines its range and reads out in the info strip", async () => {
+  writeLspConfig(["bun", SERVER]);
+  process.env["STAGE_TEST_DIAGNOSTICS"] = "1"; // one unsolicited push after didOpen
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  // The opt-in: merely VIEWING a file must never spawn a server, so nothing is
+  // diagnosed until a nav action opens the document.
+  await harness.press("w");
+  expect(underlinedSpans(harness)).toEqual([]);
+
+  // K is that action, and unlike a cross-file g it keeps the diagnosed file on
+  // screen. Two more hops put the cursor on the diagnosed line (`name`, file
+  // line 2), so the strip reads the squiggle's message.
+  await harness.press("K", { shift: true });
+  await harness.waitForText("function greet(name: string): string");
+  await harness.press("w"); // util
+  await harness.press("w"); // name
+  expect(cursorToken(harness)).toBe("name");
+  // Also covers the 300ms delivery debounce.
+  await harness.waitForText("✗ test error: first");
+
+  // The squiggle itself: a REAL underline attribute in the error color, over
+  // the diagnosed range only. The server's severity-4 hint on line 4 is
+  // dropped by policy — underlining every unused variable is noise.
+  const marks = underlinedSpans(harness);
+  expect(marks.map((mark) => mark.text)).toEqual(["name"]);
+  expect(sameColor(marks[0]!.fg, THEME.removed)).toBe(true);
+  expect(harness.screen()).toContain("const extra = 1;");
+});
+
+test("tab jumps forward after ctrl+o; a new jump clears the forward stack", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  // Nothing ahead yet — and tab is NOT next-panel here (main shadows global).
+  await harness.press("TAB");
+  await harness.waitForText("no jump to go forward to");
+
+  await harness.press("w");
+  await harness.press("g");
+  await harness.waitForText("util.ts (file)");
+  expect(cursorToken(harness)).toBe("prefix");
+
+  await harness.press("o", { ctrl: true });
+  await harness.waitForText("main.ts (file)");
+  expect(cursorToken(harness)).toBe("greet");
+
+  // tab replays the hop exactly: same file, same cursor.
+  await harness.press("TAB");
+  await harness.waitForText("util.ts (file)");
+  expect(cursorToken(harness)).toBe("prefix");
+
+  // The vim rule: a NEW jump invalidates everything ahead of you.
+  await harness.press("o", { ctrl: true });
+  await harness.waitForText("main.ts (file)");
+  await harness.press("g");
+  await harness.waitForText("util.ts (file)");
+  await harness.press("TAB");
+  await harness.waitForText("no jump to go forward to");
+});
+
+test("after a full unwind (g then ctrl+o), a single BACK leaves the pane — no wasted keypress", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("w");
+  await harness.press("g");
+  await harness.waitForText("util.ts (file)");
+  expect(cursorToken(harness)).toBe("prefix");
+
+  // ctrl+o fully unwinds: jumpStack empties while the forward stack keeps
+  // util.ts's position — the invisible layer that used to steal an esc.
+  await harness.press("o", { ctrl: true });
+  await harness.waitForText("main.ts (file)");
+  expect(cursorToken(harness)).toBe("greet");
+
+  // BACK #1 peels the cursor (codeNav.peel), still inside the main pane.
+  await harness.press("h");
+  expect(cursorToken(harness)).toBe("");
+
+  // BACK #2 must LEAVE the pane in ONE press, clearing the stale forward stack
+  // in the SAME keypress rather than spending a press silently emptying it (the
+  // regression). Proof that focus is now on the source panel: `w` no longer
+  // activates a code-nav cursor (it is `main`-context only) — under the
+  // regression the pane would still be focused and `w` would re-paint `greet`.
+  await harness.press("h");
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("");
+  expect(harness.screen()).toContain("main.ts (file)");
+});
+
+test("a full unwind then navigating AWAY clears the forward stack (no tab resurrection)", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("w");
+  await harness.press("g");
+  await harness.waitForText("util.ts (file)");
+  expect(cursorToken(harness)).toBe("prefix");
+
+  // Full unwind: jumpStack empties, the forward stack holds util.ts's position.
+  await harness.press("o", { ctrl: true });
+  await harness.waitForText("main.ts (file)");
+  expect(cursorToken(harness)).toBe("greet");
+
+  // Navigate AWAY via a panel jump — NOT esc/main.back, NOT a new g. The only
+  // thing that can clear the now-stale forward stack on this path is the
+  // invalidation effect firing on the contentSource change.
+  await harness.press("4"); // the commits panel
+  await harness.waitForText("seed");
+
+  // Return to the main file view and tab: a surviving forward entry would
+  // resurrect the jump into util.ts. The invalidation effect must have cleared
+  // it, so tab has nothing ahead.
+  await harness.press("6"); // explorer
+  await harness.waitForText("main.ts (file)");
+  await harness.press("RETURN"); // focus the main pane
+  await harness.press("TAB");
+  await harness.waitForText("no jump to go forward to");
+});
+
+test("tab still switches panels when a PANEL is focused (the shadow is main-only)", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press("2"); // the files panel, NOT the main pane
+  await harness.press("TAB"); // → the branches slot (global.nextPanel)
+  await harness.press("n"); // a branches-context verb proves where focus went
+  await harness.waitForText("New branch off");
 });
 
 test("s on an empty symbol result notices instead of opening the picker", async () => {

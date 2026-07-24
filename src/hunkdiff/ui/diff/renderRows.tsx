@@ -50,7 +50,14 @@ export function fitText(text: string, width: number) {
 /** Append a styled span while preserving color-run coalescing. */
 function appendRenderSpan(target: RenderSpan[], span: RenderSpan) {
   const previous = target.at(-1);
-  if (previous && previous.fg === span.fg && previous.bg === span.bg) {
+  // STAGE: attributes are part of the run identity (see mergeSpan in pierre.ts)
+  // — both sliceSpansWindow and wrapSpans coalesce through here.
+  if (
+    previous &&
+    previous.fg === span.fg &&
+    previous.bg === span.bg &&
+    previous.attributes === span.attributes
+  ) {
     previous.text += span.text;
   } else {
     target.push(span);
@@ -136,10 +143,13 @@ function renderInlineSpans(
 
   for (const span of trimmed) {
     elements.push(
+      // STAGE: attributes forwarded so a diagnostic's UNDERLINE bit reaches
+      // opentui's TextNode (the frame buffer honors it end-to-end).
       <span
         key={`${keyPrefix}:${elementIndex++}`}
         fg={span.fg ?? fallbackColor}
         bg={overrideBg ?? span.bg ?? fallbackBg}
+        attributes={span.attributes}
       >
         {span.text}
       </span>,

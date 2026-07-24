@@ -111,6 +111,10 @@ export interface RenderSpan {
   text: string;
   fg?: string;
   bg?: string;
+  // STAGE: opentui TextAttributes bitmask (UNDERLINE for LSP diagnostics).
+  // Carried through every span pipeline and forwarded by renderInlineSpans;
+  // undefined means "no attributes", which is what every non-stage path emits.
+  attributes?: number;
 }
 
 export interface SplitLineCell {
@@ -374,7 +378,14 @@ function mergeSpan(target: RenderSpan[], next: RenderSpan) {
   }
 
   const previous = target[target.length - 1];
-  if (previous && previous.fg === next.fg && previous.bg === next.bg) {
+  // STAGE: attributes join the run identity — without it an underlined
+  // diagnostic piece would merge into its plain neighbour (or erase it).
+  if (
+    previous &&
+    previous.fg === next.fg &&
+    previous.bg === next.bg &&
+    previous.attributes === next.attributes
+  ) {
     previous.text += next.text;
     return;
   }

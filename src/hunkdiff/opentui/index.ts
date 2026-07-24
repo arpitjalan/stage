@@ -23,7 +23,7 @@ export { DiffRowView } from "../ui/diff/renderRows";
 // selection's clean re-render maps painted cells through the same layout.
 export { renderCodeOnlyPlannedRowText, stackRowCodeOffsetAt } from "../ui/diff/renderRows";
 export type { PlannedReviewRow } from "../ui/diff/reviewRenderPlan";
-export type { IdentCursor, LineCursor } from "./types";
+export type { DiagnosticSpan, IdentCursor, LineCursor } from "./types";
 export {
   buildStackRows,
   type DiffRow,

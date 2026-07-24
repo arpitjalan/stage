@@ -59,6 +59,34 @@ export type DocumentSymbolResult =
   | { ok: true; symbols: LspSymbol[] }
   | { ok: false; error: string };
 
+/** A hover payload in any of the three LSP shapes (MarkupContent, a legacy
+ *  MarkedString, or an array of either). The boundary passes it through
+ *  untouched: turning markdown into display lines is presentation, and
+ *  src/lsp must not import src/ui (see src/ui/lib/hoverText.ts). */
+export type HoverContents =
+  | string
+  | { language?: string; value?: string; kind?: string }
+  | Array<string | { language?: string; value?: string; kind?: string }>
+  | null;
+
+export type HoverResult = { ok: true; contents: HoverContents } | { ok: false; error: string };
+
+/** One diagnostic normalized to a SINGLE new-side line. Line/characters are
+ *  0-based; a range spanning lines is clamped to its start line and carries
+ *  END_OF_LINE as its end (the render mapping clamps it to the line length). */
+export interface LspDiagnostic {
+  line: number;
+  startChar: number;
+  endChar: number;
+  /** LSP severity: 1 error, 2 warning, 3 information, 4 hint. All four are
+   *  carried; which ones get painted is a UI policy (see useCodeNav). */
+  severity: 1 | 2 | 3 | 4;
+  message: string;
+}
+
+/** endChar for a diagnostic clamped off a multi-line range. */
+export const DIAGNOSTIC_END_OF_LINE = Number.MAX_SAFE_INTEGER;
+
 /** One live server connection, keyed by workspace root + server id. */
 export interface LspClient {
   readonly def: LspServerDef;
@@ -69,6 +97,14 @@ export interface LspClient {
   /** The document symbols of absPath (both DocumentSymbol[] and
    *  SymbolInformation[] shapes normalized). Never rejects. */
   documentSymbol(absPath: string): Promise<DocumentSymbolResult>;
+  /** The hover payload at a 0-based (line, character). Never rejects. */
+  hover(absPath: string, line: number, character: number): Promise<HoverResult>;
+  /** didOpen a file on an ALREADY-RUNNING server so its diagnostics start
+   *  arriving — never spawns, never reads config. This is what makes squiggles
+   *  appear on files you merely visit once a server is warm, while a cold repo
+   *  still stays silent until the first navigation keypress (the lazy-spawn
+   *  opt-in). */
+  openIfActive(absPath: string): Promise<void>;
   /** Shutdown/exit with a short grace, then kill. Idempotent. */
   destroy(): Promise<void>;
 }
@@ -100,6 +136,91 @@ const broken = new Set<string>();
 
 function clientKey(workspaceRoot: string, serverId: string): string {
   return `${workspaceRoot}\0${serverId}`;
+}
+
+// ── the diagnostics bus ───────────────────────────────────────────────────────
+//
+// publishDiagnostics arrives UNSOLICITED, ~half a second after didOpen, from a
+// client that did not exist when the UI mounted (clients are spawned by the
+// first navigation keypress). A per-client subscription would therefore have
+// nothing to attach to at effect time and would miss the single push. So the
+// bus is module-level and fans in from every client, and a late subscriber gets
+// the stored last push per file REPLAYED on subscribe.
+
+/** Handlers registered through onDiagnostics (module-level, client-agnostic). */
+const diagnosticHandlers = new Set<(absPath: string, diagnostics: LspDiagnostic[]) => void>();
+/** The last push per absolute path (servers re-push whole files: last wins).
+ *  The owning client key is recorded so teardown can drop just its entries. */
+const diagnosticStore = new Map<string, { key: string; diagnostics: LspDiagnostic[] }>();
+
+// Servers storm during rapid opens; coalesce like the watcher does.
+const DIAGNOSTICS_DEBOUNCE_MS = 300;
+
+/**
+ * Subscribe to diagnostics from every live (and future) server, replaying the
+ * last push already stored for each file so a subscriber that mounts after the
+ * push still sees it. Returns an idempotent unsubscribe (the watchRepo
+ * contract).
+ */
+export function onDiagnostics(
+  handler: (absPath: string, diagnostics: LspDiagnostic[]) => void,
+): () => void {
+  diagnosticHandlers.add(handler);
+  for (const [absPath, entry] of diagnosticStore) {
+    handler(absPath, entry.diagnostics);
+  }
+  return () => {
+    diagnosticHandlers.delete(handler);
+  };
+}
+
+/** The stored last push for a file (no subscription) — what a view switch reads
+ *  so a newly-viewed file shows the squiggles its server already sent. */
+export function diagnosticsFor(absPath: string): LspDiagnostic[] {
+  return diagnosticStore.get(absPath)?.diagnostics ?? [];
+}
+
+/** A raw publishDiagnostics payload normalized to single-line marks. */
+function normalizeDiagnostics(raw: unknown): LspDiagnostic[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: LspDiagnostic[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const range = record.range as
+      | {
+          start?: { line?: number; character?: number };
+          end?: { line?: number; character?: number };
+        }
+      | undefined;
+    const start = range?.start;
+    if (!start || typeof start.line !== "number") {
+      continue;
+    }
+    const endLine = range?.end?.line;
+    const startChar = start.character ?? 0;
+    // Multi-line ranges are clamped to the START line, running to end-of-line:
+    // the renderer paints one row per line and a wrapping underline would have
+    // to be re-derived per row.
+    const endChar =
+      typeof endLine === "number" && endLine === start.line
+        ? (range?.end?.character ?? startChar + 1)
+        : DIAGNOSTIC_END_OF_LINE;
+    const severityRaw = typeof record.severity === "number" ? record.severity : 1;
+    const severity = (severityRaw >= 1 && severityRaw <= 4 ? severityRaw : 1) as 1 | 2 | 3 | 4;
+    out.push({
+      line: start.line,
+      startChar,
+      endChar: Math.max(endChar, startChar + 1),
+      severity,
+      message: typeof record.message === "string" ? record.message : "",
+    });
+  }
+  return out;
 }
 
 /**
@@ -253,9 +374,24 @@ export function lspAvailabilitySummary(): string {
 }
 
 /** Answer server→client requests an unanswering client would hang the server
- *  on, and swallow every notification (probe-verified list). */
-function wireServerStubs(connection: MessageConnection, workspaceRoot: string): void {
+ *  on, route publishDiagnostics, and swallow every other notification
+ *  (probe-verified list). Registration order against the catch-all is
+ *  irrelevant: vscode-jsonrpc prefers a specific handler and only falls back to
+ *  the star handler. */
+function wireServerStubs(
+  connection: MessageConnection,
+  workspaceRoot: string,
+  onPublishDiagnostics: (uri: string, raw: unknown) => void,
+): void {
   const folderUri = pathToFileURL(workspaceRoot).toString();
+  connection.onNotification(
+    "textDocument/publishDiagnostics",
+    (params: { uri?: string; diagnostics?: unknown }) => {
+      if (typeof params?.uri === "string") {
+        onPublishDiagnostics(params.uri, params.diagnostics);
+      }
+    },
+  );
   connection.onRequest("workspace/configuration", (params: { items?: unknown[] }) =>
     (params.items ?? []).map(() => null),
   );
@@ -308,8 +444,22 @@ async function createClient(
   });
   // The unconsumed deathSignal must never surface as an unhandled rejection.
   deathSignal.catch(() => {});
+  // Debounced diagnostics fan-out, cancelled on teardown: a push received a
+  // moment before destroy()/die() must not fire after connection.dispose() —
+  // in a test that is a setState on a torn-down tree plus a stray timer.
+  const key = clientKey(workspaceRoot, def.id);
+  let diagnosticsTimer: ReturnType<typeof setTimeout> | null = null;
+  const pendingDiagnosticPaths = new Set<string>();
+  const cancelDiagnostics = () => {
+    if (diagnosticsTimer) {
+      clearTimeout(diagnosticsTimer);
+      diagnosticsTimer = null;
+    }
+    pendingDiagnosticPaths.clear();
+  };
   const die = () => {
     alive = false;
+    cancelDiagnostics();
     signalDeath();
   };
   child.on("error", die);
@@ -321,7 +471,35 @@ async function createClient(
   );
   connection.onClose(die);
   connection.onError(die);
-  wireServerStubs(connection, workspaceRoot);
+  wireServerStubs(connection, workspaceRoot, (uri, raw) => {
+    let absPath: string;
+    try {
+      absPath = fileURLToPath(uri);
+    } catch {
+      return;
+    }
+    // Store immediately (a replay-on-subscribe must never serve stale marks),
+    // notify on the debounce.
+    diagnosticStore.set(absPath, { key, diagnostics: normalizeDiagnostics(raw) });
+    pendingDiagnosticPaths.add(absPath);
+    if (diagnosticsTimer) {
+      return;
+    }
+    diagnosticsTimer = setTimeout(() => {
+      diagnosticsTimer = null;
+      const paths = [...pendingDiagnosticPaths];
+      pendingDiagnosticPaths.clear();
+      if (!alive) {
+        return;
+      }
+      for (const target of paths) {
+        const entry = diagnosticStore.get(target);
+        for (const handler of diagnosticHandlers) {
+          handler(target, entry?.diagnostics ?? []);
+        }
+      }
+    }, DIAGNOSTICS_DEBOUNCE_MS);
+  });
   connection.listen();
 
   const folderUri = pathToFileURL(workspaceRoot).toString();
@@ -334,6 +512,8 @@ async function createClient(
         textDocument: {
           definition: { linkSupport: true },
           documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+          hover: { contentFormat: ["plaintext", "markdown"] },
+          publishDiagnostics: {},
           synchronization: {},
         },
         workspace: { workspaceFolders: true, configuration: true },
@@ -356,19 +536,41 @@ async function createClient(
     return null;
   }
 
-  const opened = new Set<string>();
+  // Tracks each open document's synced version and the exact text the server
+  // was last told about. Without the text, a file edited on disk after didOpen
+  // would keep the server pinned to the version-1 content: stage disables the
+  // server's own file watcher, so the only way its diagnostics realign with the
+  // new lines is a didChange carrying the fresh full text.
+  const opened = new Map<string, { version: number; text: string }>();
   const ensureOpen = async (absPath: string): Promise<void> => {
     const uri = pathToFileURL(absPath).toString();
-    if (opened.has(uri)) {
-      return;
-    }
-    opened.add(uri);
     let text: string;
     try {
       text = fs.readFileSync(absPath, "utf8");
     } catch {
       text = "";
     }
+    const existing = opened.get(uri);
+    if (existing) {
+      // Unchanged since the last sync: nothing to tell the server.
+      if (existing.text === text) {
+        return;
+      }
+      // The file changed on disk. Push the whole new text (full-document sync)
+      // so stale marks clear and live ones land on the shifted lines, instead
+      // of the version-1 diagnostics drifting onto content that has moved.
+      const version = existing.version + 1;
+      opened.set(uri, { version, text });
+      await connection.sendNotification("textDocument/didChange", {
+        textDocument: { uri, version },
+        contentChanges: [{ text }],
+      });
+      return;
+    }
+    // First open. Set the map entry BEFORE the await so two concurrent opens of
+    // the same not-yet-open file can't both emit a didOpen (the sync section up
+    // to here runs atomically; readFileSync is synchronous).
+    opened.set(uri, { version: 1, text });
     await connection.sendNotification("textDocument/didOpen", {
       textDocument: { uri, languageId: languageIdForFile(absPath), version: 1, text },
     });
@@ -424,9 +626,52 @@ async function createClient(
         requestTimeout.cancel();
       }
     },
+    async hover(absPath, line, character) {
+      if (!alive) {
+        return { ok: false, error: "server unavailable" };
+      }
+      try {
+        await ensureOpen(absPath);
+      } catch {
+        return { ok: false, error: "server unavailable" };
+      }
+      const uri = pathToFileURL(absPath).toString();
+      const request = connection.sendRequest("textDocument/hover", {
+        textDocument: { uri },
+        position: { line, character },
+      });
+      const requestTimeout = timeout(requestTimeoutMs());
+      try {
+        const raw = await Promise.race([request, requestTimeout.promise]);
+        const record = (typeof raw === "object" && raw !== null ? raw : {}) as Record<
+          string,
+          unknown
+        >;
+        return { ok: true, contents: (record.contents ?? null) as HoverContents };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "server unavailable" };
+      } finally {
+        requestTimeout.cancel();
+      }
+    },
+    async openIfActive(absPath) {
+      if (!alive) {
+        return;
+      }
+      try {
+        await ensureOpen(absPath);
+      } catch {
+        // A didOpen that fails just means no diagnostics — never a notice.
+      }
+    },
     async destroy() {
-      const key = clientKey(workspaceRoot, def.id);
+      cancelDiagnostics();
       clients.delete(key);
+      for (const [absPath, entry] of diagnosticStore) {
+        if (entry.key === key) {
+          diagnosticStore.delete(absPath);
+        }
+      }
       if (alive) {
         try {
           const shutdown = connection.sendRequest("shutdown");
@@ -589,6 +834,33 @@ export async function getLspClient(
   });
   inflight.set(key, promise);
   return promise;
+}
+
+/**
+ * The ALREADY-RUNNING client that owns a file, or null. No spawn, no config
+ * read, no await — this is the diagnostics opt-in's middle path: visiting a
+ * file on a warm server opens it (squiggles appear), while a cold repo stays
+ * silent until the first navigation keypress spawns something.
+ */
+export function activeClientForFile(absFilePath: string, repoRoot: string): LspClient | null {
+  if (process.env["STAGE_NO_LSP"] === "1") {
+    return null;
+  }
+  // No server has ever spawned this session: skip the marker/root resolution
+  // walks (each a chain of fs.existsSync stats). This is the common case — a
+  // repo with no language server pays nothing per file selection, which the
+  // (unconditional) resolution below would otherwise charge on every j/k.
+  if (clients.size === 0) {
+    return null;
+  }
+  const def = resolveServerForFile(absFilePath, repoRoot);
+  if (!def) {
+    return null;
+  }
+  // The config command override never changes def.id, and the key is
+  // workspaceRoot\0id — so this lookup is correct without reading config.
+  const workspaceRoot = resolveWorkspaceRoot(def, absFilePath, repoRoot);
+  return clients.get(clientKey(workspaceRoot, def.id)) ?? null;
 }
 
 /** No-create peek at the live clients for a repo (or all). Honors STAGE_NO_LSP
