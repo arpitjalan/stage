@@ -37,8 +37,9 @@ async function launchDirtyRepo(options: { width?: number; height?: number } = {}
 
 describe("boot", () => {
   test("renders panels, footer hints, and the working-tree state", async () => {
-    // Wide enough that the full files-context hint list fits the footer.
-    const app = await launchDirtyRepo({ width: 170 });
+    // Wide enough that the full files-context hint list fits the footer
+    // (includes l/→ focus diff after enter was claimed by edit hunks).
+    const app = await launchDirtyRepo({ width: 200 });
     const frame = await app.waitForText("[2] Files");
     expect(frame).toContain("[1] Status");
     expect(frame).toContain("[3] Branches");
@@ -48,6 +49,7 @@ describe("boot", () => {
     expect(frame).toContain("notes.txt");
     // Footer is generated from the keymap table for the files context.
     expect(frame).toContain("space stage/unstage");
+    expect(frame).toContain("l/→ focus diff");
     expect(frame).toContain("? help");
   });
 
@@ -93,6 +95,17 @@ describe("staging editor", () => {
     // esc leaves the editor.
     await app.press("ESCAPE"); //");
     await app.waitForGone("Staging: src/app.ts");
+  });
+
+  test("w in staging notices that code nav needs the read view", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("src/app.ts");
+    await app.press("RETURN");
+    await app.waitForText("Staging: src/app.ts");
+    await app.press("w");
+    await app.waitForText("code nav not available in staging");
+    // Still in staging — the notice is guidance, not an exit.
+    expect(app.screen()).toContain("Staging: src/app.ts");
   });
 
   test("space stages the hunk — verified against the real index", async () => {

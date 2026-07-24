@@ -447,6 +447,10 @@ export function useStagingController(
       staging && moveCursor(staging.cursor - strideForCells(staging, -1, deps.viewportHeight())),
     "staging.first": () => moveCursor(0),
     "staging.last": () => staging && moveCursor(staging.rows.length - 1),
+    // w/W are code-nav on the main read view; staging has no identifier cursor.
+    // Notice into the footer so a press is not a silent no-op.
+    "staging.codeNavUnavailable": () =>
+      ctx.showNotice("code nav not available in staging — esc, then l to focus the diff"),
   };
 
   return { staging, enterStaging, exitStaging, reloadIfOpen, handlers };

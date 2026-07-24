@@ -444,6 +444,17 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's staging-view e: the editor at the CURSOR's line.
       { id: "staging.edit", keys: [ch("e")], label: "edit at line", footer: false },
       { id: "staging.commit", keys: [ch("c")], label: "commit" },
+      // Code-nav (w/W) only lives on the main-pane read view. Staging is isolated
+      // from main, so a bare press was a silent no-op — claim the keys and notice
+      // instead. footer:false (press-to-notice, not a permanent hint); help lists
+      // it so ? documents the gap.
+      {
+        id: "staging.codeNavUnavailable",
+        keys: [ch("w"), sh("w")],
+        label: "code nav (read view only)",
+        display: "w",
+        footer: false,
+      },
       // Staging is deliberately isolated from the global context (contextChain);
       // only help and force-quit reach through, mirroring the pre-table behavior.
       { id: "global.help", keys: [ch("?")], label: "help" },
@@ -805,10 +816,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // tracking branch or detached; a same-named local checks out directly).
       { id: "remotes.checkout", keys: [sp("space")], label: "checkout" },
       // Enter mirrors space on remote rows (the files-panel dir gesture) and
-      // opens the branch log on branch rows. Carries list.open's FULL key set:
-      // the footer dedupe drops a whole shadowed row (not just the shared
-      // key), so l/→ must live here too or they'd silently fall through to
-      // list.open on remote headers while the footer advertised nothing.
+      // opens the branch log on branch rows. Carries list.open's FULL key set
+      // (enter/l/→) so those keys expand/open here rather than falling through
+      // to list.open's "focus diff" on a remote header.
       {
         id: "remotes.open",
         keys: [sp("enter"), ch("l"), sp("right")],
@@ -1583,18 +1593,27 @@ export function footerHints(chain: KeyContext[]): KeyHint[] {
       if (binding.keys.length === 0) {
         continue; // disabled by config
       }
-      // Every key this binding consumes is claimed, so a later (less specific)
-      // context never advertises a key a more specific context already owns —
-      // mirrors dispatch precedence exactly.
-      const claimed = binding.keys.map(displayKeySpec);
-      const alreadyClaimed = seenKeys.has(claimed[0]!);
-      for (const claim of claimed) {
-        seenKeys.add(claim);
+      // Dispatch precedence is per-key, not per-row: a more specific context may
+      // claim only SOME of a multi-key binding (files.editHunks claims enter,
+      // leaving list.open's l/→ free). Advertise the free keys only — dropping
+      // the whole row when the primary is claimed hid working keys (l/→ "focus
+      // diff" vanished on the files panel) and made code-nav unreachable by
+      // keyboard-only users who never learned the secondary focus keys.
+      const freeSpecs = binding.keys.filter((spec) => !seenKeys.has(displayKeySpec(spec)));
+      for (const spec of binding.keys) {
+        seenKeys.add(displayKeySpec(spec));
       }
-      if (binding.footer === false || alreadyClaimed) {
+      if (binding.footer === false || freeSpecs.length === 0) {
         continue;
       }
-      hints.push({ id: binding.id, keys: bindingDisplay(binding), label: binding.label });
+      // Curated `display` is only truthful when every key is free; a partial
+      // shadow recomputes from the free specs so the footer never advertises a
+      // claimed key (e.g. "enter" on list.open while files owns enter).
+      const keys =
+        freeSpecs.length === binding.keys.length
+          ? bindingDisplay(binding)
+          : freeSpecs.map(displayKeySpec).join("/");
+      hints.push({ id: binding.id, keys, label: binding.label });
     }
   }
   return hints;

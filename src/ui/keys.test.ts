@@ -395,6 +395,26 @@ describe("footerHints (the footer can never lie)", () => {
     expect(hints.filter((hint) => hint.keys === "space")).toHaveLength(1);
     expect(hints.find((hint) => hint.keys === "space")!.label).toBe("stage/unstage");
   });
+
+  test("partially shadowed multi-key bindings still advertise their free keys", () => {
+    // files.editHunks claims enter; list.open's l/→ must stay in the footer so
+    // keyboard-only users can discover "focus diff" (required before w hops).
+    const hints = footerHints(
+      contextChain({
+        staging: false,
+        focus: "files",
+        mainIsLog: false,
+        mainIsReferences: false,
+        inConflict: false,
+      }),
+    );
+    expect(hints.find((hint) => hint.label === "edit hunks")?.keys).toBe("enter");
+    const focusDiff = hints.find((hint) => hint.id === "list.open");
+    expect(focusDiff).toBeDefined();
+    expect(focusDiff!.label).toBe("focus diff");
+    expect(focusDiff!.keys).toContain("l");
+    expect(focusDiff!.keys).not.toMatch(/enter/i);
+  });
 });
 
 describe("keyEventToNotation", () => {
