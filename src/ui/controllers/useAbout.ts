@@ -4,6 +4,7 @@ import { type GithubTokenSource, resolveGithubTokenSource } from "../../core/git
 import { resolveService } from "../../core/hostingService";
 import { formatIdentity, type Identity, readIdentity } from "../../core/identity";
 import type { Remote } from "../../core/types";
+import { lspAvailabilitySummary } from "../../lsp/lspClient";
 import { fffAvailability, type FffAvailability } from "../../search/fffClient";
 import { VERSION } from "../../version";
 import { IDENTITY_SCOPES, type AboutRow } from "./useSettings";
@@ -70,6 +71,10 @@ export function useAbout(deps: {
   const githubHost = useMemo(() => githubHostFor(remotes, services), [remotes, services]);
   const probedRef = useRef(false);
   const [fff, setFff] = useState<FffAvailability | "pending">("pending");
+  // The LSP binaries-on-PATH summary (Bun.which ×11). Computed in the same
+  // effect-gated probe as fff — NEVER in the render path (A1) — so the
+  // about-tab render stays free of the sync PATH walk.
+  const [lsp, setLsp] = useState<string | null>(null);
   const [tokenSource, setTokenSource] = useState<GithubTokenSource | "pending">("pending");
   const [identity, setIdentity] = useState<Record<string, IdentityValue>>({
     repo: "loading",
@@ -111,6 +116,8 @@ export function useAbout(deps: {
     // fff availability is synchronous but done here (not in render) so forcing
     // the finder's create attempt stays out of the render path.
     setFff(fffAvailability(root));
+    // Bun.which ×11 is trivially cheap but still kept out of render (A1).
+    setLsp(lspAvailabilitySummary());
     // The resolve ALWAYS writes state — never abandoned on cleanup. A resolve
     // arriving after the tab closed (or a repo switch) updates an unread value,
     // harmless: this is plain hook state, not the modal slot, so it cannot
@@ -127,6 +134,7 @@ export function useAbout(deps: {
       value: tokenSource === "pending" ? "checking…" : tokenSourceLabel(tokenSource),
     },
     { label: "fff", value: fff === "pending" ? "checking…" : fff },
+    { label: "code nav", value: lsp === null ? "checking…" : lsp },
     { label: "config", value: configPath() },
     // The two identity rows ARE the scope picker: selectable, enter opens the
     // editor. Their order matches IDENTITY_SCOPES (the about-tab cursor index).

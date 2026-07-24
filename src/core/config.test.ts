@@ -248,4 +248,15 @@ describe("config", () => {
       expect((await loadConfig()).renameThreshold).toBeUndefined();
     }
   });
+
+  test("codeNav round-trips as a plain boolean; non-booleans load as undefined", async () => {
+    await saveConfig({ codeNav: false });
+    expect((await loadConfig()).codeNav).toBe(false);
+    await saveConfig({ codeNav: true });
+    expect((await loadConfig()).codeNav).toBe(true);
+    for (const bad of ["off", 0, 1, null]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ codeNav: bad }));
+      expect((await loadConfig()).codeNav).toBeUndefined();
+    }
+  });
 });

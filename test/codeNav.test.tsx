@@ -30,11 +30,13 @@ afterEach(async () => {
   harness = null;
   await destroyLspClients();
   restoreConfigHome();
-  // The fake server reads its canned target from the (inherited) env — clear it
-  // so one test's override can't leak into the next.
+  // The fake server reads its canned target + modes from the (inherited) env —
+  // clear them so one test's override can't leak into the next.
   delete process.env["STAGE_TEST_DEF_FILE"];
   delete process.env["STAGE_TEST_DEF_LINE"];
   delete process.env["STAGE_TEST_DEF_CHAR"];
+  delete process.env["STAGE_TEST_DEF_MODE"];
+  delete process.env["STAGE_TEST_SYMBOLS_MODE"];
 });
 
 /** Write the lsp config section pointing `typescript` at a chosen command. */
@@ -259,4 +261,154 @@ test("missing server binary degrades to a notice", async () => {
   expect(cursorToken(harness)).toBe("greet");
   await harness.press("g");
   await harness.waitForText("not found");
+});
+
+test("g on a null-definition result notices, leaving the view and cursor intact", async () => {
+  writeLspConfig(["bun", SERVER]);
+  process.env["STAGE_TEST_DEF_MODE"] = "null"; // the server answers definition null
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet");
+  await harness.press("g");
+  await harness.waitForText("no definition found");
+  // Nothing navigated and the origin cursor is still painted.
+  expect(harness.screen()).toContain("main.ts (file)");
+  expect(cursorToken(harness)).toBe("greet");
+});
+
+test("w on a view with no identifiers notices and paints no cursor", async () => {
+  writeLspConfig(["bun", SERVER]);
+  // Its OWN fixture (not seedCodeRepo): the shared seed's explorer sort would
+  // shift the default selection. A single file whose every word is a keyword or
+  // a number — no tokenizable identifier anywhere.
+  const repo = createFixtureRepo();
+  repo.write("tsconfig.json", "{}\n");
+  repo.write("punct.ts", "if (1) { return; }\n");
+  repo.git("add -A");
+  repo.git('commit -qm "seed"');
+  repo.write("punct.ts", "if (1) { return; }\nwhile (0) { break; }\n");
+  harness = await launchApp(repo, { width: 170 });
+
+  await harness.waitForText("[2] Files");
+  await harness.press("6"); // explorer
+  await harness.waitForText("punct.ts (file)");
+  await harness.press("RETURN"); // focus the main pane
+
+  await harness.press("w");
+  await harness.waitForText("no identifiers in view");
+  expect(cursorToken(harness)).toBe("");
+});
+
+test("g on an executesCode server confirms once, then trusts the session", async () => {
+  // Its OWN fixture (A3): adding lib.rs to the shared seed would displace
+  // main.ts as the explorer's default selection and hang the ts tests. The rust
+  // server carries executesCode:true; a command override keeps that flag, so
+  // the confirm names the effective argv0 ("bun").
+  const file = configPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ lsp: { rust: { command: ["bun", SERVER] } } }, null, 2));
+  setDefTarget("lib.rs", 0, 0); // canned target: lib.rs line 1 (same-file jump)
+
+  const repo = createFixtureRepo();
+  repo.write("Cargo.toml", '[package]\nname = "x"\n');
+  repo.write("lib.rs", "pub fn greet(name: &str) -> String {\n    name.to_string()\n}\n");
+  repo.git("add -A");
+  repo.git('commit -qm "seed"');
+  repo.write("lib.rs", "pub fn greet(name: &str) -> String {\n    name.to_string()\n}\n// edit\n");
+  harness = await launchApp(repo, { width: 170 });
+
+  await harness.waitForText("[2] Files");
+  await harness.press("6"); // explorer
+  // Cargo.toml sorts before lib.rs, so step down to lib.rs before focusing.
+  await harness.waitForText("Cargo.toml (file)");
+  await harness.press("j");
+  await harness.waitForText("lib.rs (file)");
+  await harness.press("RETURN"); // focus the main pane
+
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet");
+  await harness.press("g");
+  // The trust confirm gates the first spawn of an executesCode server.
+  await harness.waitForText("executes repository code");
+  await harness.press("y"); // accept → the jump proceeds
+  await harness.waitForText("jumped to line 1");
+
+  // Trust is session-scoped: a second g must NOT re-confirm. But the notice
+  // still reads "jumped to line 1" from the first jump, and the harness's
+  // waitPredicate checks the CURRENT frame before it ever polls — a bare
+  // waitForText("jumped to line 1") would pass INSTANTLY off that stale notice,
+  // and the not.toContain below would then run before withServer's async chain
+  // (loadConfig → ctx.confirm) could re-open a modal, so a regressed trust guard
+  // would ship green. Walk the jump stack empty first: that resets the notice to
+  // a DISTINCT string (and restores the greet cursor the second g needs), so the
+  // second g's waitForText has to genuinely POLL for a fresh jump — if trust
+  // regressed and the confirm modal reopened, "jumped to line 1" never returns
+  // and this times out instead of passing.
+  await harness.press("o", { ctrl: true }); // walk back → greet cursor, stack empty
+  await harness.press("o", { ctrl: true }); // empty stack → distinct notice
+  await harness.waitForText("no jump to go back to");
+  expect(cursorToken(harness)).toBe("greet");
+
+  await harness.press("g");
+  await harness.waitForText("jumped to line 1");
+  expect(harness.screen()).not.toContain("executes repository code");
+});
+
+test("s opens the symbol picker; a pick jumps in-file and ctrl+o restores the FROM", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet"); // FROM anchor for the jump-back
+
+  await harness.press("s");
+  // The typeahead lists the canned symbols (naming main.ts's own tokens).
+  await harness.waitForText("name · variable · 2");
+  await harness.type("name");
+  await harness.press("RETURN");
+
+  // Same-file landing: the view stays main.ts and the cursor lands on `name`
+  // (symbol at 0-based line 1 char 6 → file line 2, first token at char 6).
+  await harness.waitForText("jumped to line 2");
+  expect(harness.screen()).toContain("main.ts (file)");
+  expect(cursorToken(harness)).toBe("name");
+
+  // ctrl+o restores the FROM identifier (greet), the same as a definition jump.
+  await harness.press("o", { ctrl: true });
+  await harness.waitForText("main.ts (file)");
+  expect(cursorToken(harness)).toBe("greet");
+});
+
+test("s with a flat SymbolInformation response still lists and lands", async () => {
+  writeLspConfig(["bun", SERVER]);
+  process.env["STAGE_TEST_SYMBOLS_MODE"] = "flat";
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("s");
+  await harness.waitForText("extra · variable · 4");
+  await harness.type("extra");
+  await harness.press("RETURN");
+  // extra: 0-based line 3 char 6 → file line 4 "const extra = 1;", token at 6.
+  await harness.waitForText("jumped to line 4");
+  expect(cursorToken(harness)).toBe("extra");
+});
+
+test("s on an empty symbol result notices instead of opening the picker", async () => {
+  writeLspConfig(["bun", SERVER]);
+  process.env["STAGE_TEST_SYMBOLS_MODE"] = "empty";
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("s");
+  await harness.waitForText("no symbols in view");
+  // No modal opened — the file view is still the focused surface.
+  expect(harness.screen()).toContain("main.ts (file)");
 });

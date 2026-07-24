@@ -19,13 +19,55 @@ export interface NewSideLine {
   text: string;
 }
 
+/** One identifier occurrence flattened across a file's new-side lines. */
+export interface FlatToken {
+  line: number;
+  start: number;
+  end: number;
+  text: string;
+}
+
+// Per-file caches: w/W and the symbol FROM computation both retokenize the
+// whole file on every keypress otherwise (Review F11). A content rebuild
+// allocates a fresh HunkDiffFile object, so a WeakMap keyed by the file makes
+// invalidation automatic — stale entries are collected with their file.
+const newSideLineCache = new WeakMap<HunkDiffFile, NewSideLine[]>();
+const tokenCache = new WeakMap<HunkDiffFile, FlatToken[]>();
+
 /**
  * Every new-side (context + addition) line of a file view, ascending by file
  * line. Mirrors buildStackRows' index/number advancement (pierre.ts): within a
  * hunk, additionLineIndex and additionLineNumber advance together across
- * context and addition segments; deletions advance neither.
+ * context and addition segments; deletions advance neither. Cached per file.
  */
 export function newSideLines(file: HunkDiffFile): NewSideLine[] {
+  const cached = newSideLineCache.get(file);
+  if (cached) {
+    return cached;
+  }
+  const lines = computeNewSideLines(file);
+  newSideLineCache.set(file, lines);
+  return lines;
+}
+
+/** Every identifier of a file view in reading order (line, then column),
+ *  cached per file — the shared source for w/W movement and the symbol FROM. */
+export function fileTokens(file: HunkDiffFile): FlatToken[] {
+  const cached = tokenCache.get(file);
+  if (cached) {
+    return cached;
+  }
+  const tokens: FlatToken[] = [];
+  for (const entry of newSideLines(file)) {
+    for (const ident of tokenizeIdentifiers(entry.text)) {
+      tokens.push({ line: entry.line, start: ident.start, end: ident.end, text: ident.text });
+    }
+  }
+  tokenCache.set(file, tokens);
+  return tokens;
+}
+
+function computeNewSideLines(file: HunkDiffFile): NewSideLine[] {
   const lines: NewSideLine[] = [];
   const additionLines = file.metadata.additionLines;
   for (const hunk of file.metadata.hunks) {

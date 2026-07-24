@@ -281,6 +281,7 @@ export function App({
   initialAutoFetch = true,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
   initialPullMode = "auto",
+  initialCodeNav = true,
   initialWorktreeDefaultPath,
   initialServices,
   initialExplorerIgnored = true,
@@ -327,6 +328,8 @@ export function App({
   initialAutoFetchInterval?: number;
   /** How pull integrates upstream work; "auto" defers to git's own config. */
   initialPullMode?: PullMode;
+  /** Code navigation master switch (the settings "Code nav" row toggles live). */
+  initialCodeNav?: boolean;
   /** Default parent dir offered for new worktrees (config-file only). */
   initialWorktreeDefaultPath?: string;
   /** Custom forge hosts for the browser/PR verbs (config-file only). */
@@ -600,6 +603,7 @@ export function App({
       autoFetch: initialAutoFetch,
       autoFetchInterval: initialAutoFetchInterval,
       pullMode: initialPullMode,
+      codeNav: initialCodeNav,
       worktreeDefaultPath: initialWorktreeDefaultPath,
       services: initialServices,
       explorerIgnored: initialExplorerIgnored,
@@ -1598,6 +1602,8 @@ export function App({
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
     eligible: codeNavEligible,
     viewedPath: codeNavPath,
+    codeNavEnabled: () => settings.codeNav.ref.current,
+    modalOpen: () => activeModalRef.current !== null,
     onDefinition: applyDefinition,
   });
   codeNavRef.current = codeNav;

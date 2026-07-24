@@ -19,8 +19,13 @@
  *  - STAGE_TEST_SPAWN_LOG: append a byte on startup (spawn counter for dedup).
  *  - STAGE_TEST_DIE=initialize: exit the instant initialize arrives (broken set).
  *  - STAGE_TEST_HANG=definition: never answer definition (timeout / kill tests).
+ *  - STAGE_TEST_DEF_MODE=null: answer definition with null (no-definition-found).
  *  - STAGE_TEST_DEF_FILE (default "util.ts"), STAGE_TEST_DEF_LINE (default "2"),
  *    STAGE_TEST_DEF_CHAR (default "4"): the canned target.
+ *  - STAGE_TEST_SYMBOLS_MODE: "hierarchical" (default, DocumentSymbol[] with a
+ *    nested child) | "flat" (SymbolInformation[]) | "empty" ([]): the
+ *    documentSymbol response shape. The canned symbols name main.ts's own
+ *    tokens so a same-file landing is assertable.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -58,7 +63,11 @@ connection.onRequest("initialize", () => {
     process.exit(1);
   }
   return {
-    capabilities: { definitionProvider: true, textDocumentSync: 1 },
+    capabilities: {
+      definitionProvider: true,
+      documentSymbolProvider: true,
+      textDocumentSync: 1,
+    },
     serverInfo: { name: "stage-test-server" },
   };
 });
@@ -94,6 +103,10 @@ connection.onRequest(
     if (!initialized || !uri || !opened.has(uri)) {
       return null;
     }
+    if (process.env["STAGE_TEST_DEF_MODE"] === "null") {
+      // No definition found: the client must notice, not navigate.
+      return null;
+    }
     const dir = path.dirname(fileURLToPath(uri));
     const targetUri = pathToFileURL(path.join(dir, defFile)).toString();
     return {
@@ -103,6 +116,53 @@ connection.onRequest(
         end: { line: defLine, character: defChar + 3 },
       },
     };
+  },
+);
+
+// Canned document symbols naming the VIEWED file's own tokens (main.ts: `name`
+// at 0-based line 1 char 6, `extra` at line 3 char 6), so a same-file landing
+// is assertable. Hierarchical nests `name` under `main` to exercise depth.
+connection.onRequest(
+  "textDocument/documentSymbol",
+  (params: { textDocument?: { uri?: string } }) => {
+    const uri = params.textDocument?.uri;
+    if (!initialized || !uri || !opened.has(uri)) {
+      return null;
+    }
+    const mode = process.env["STAGE_TEST_SYMBOLS_MODE"] ?? "hierarchical";
+    if (mode === "empty") {
+      return [];
+    }
+    if (mode === "flat") {
+      // SymbolInformation[]: flat, position from location.range.start.
+      const loc = (line: number, character: number) => ({
+        uri,
+        range: {
+          start: { line, character },
+          end: { line, character: character + 4 },
+        },
+      });
+      return [
+        { name: "main", kind: 12, location: loc(0, 9) },
+        { name: "name", kind: 13, location: loc(1, 6) },
+        { name: "extra", kind: 13, location: loc(3, 6) },
+      ];
+    }
+    // DocumentSymbol[]: hierarchical, position from selectionRange.start.
+    const sym = (
+      name: string,
+      kind: number,
+      line: number,
+      character: number,
+      children?: unknown[],
+    ) => ({
+      name,
+      kind,
+      range: { start: { line, character }, end: { line: line + 1, character: 0 } },
+      selectionRange: { start: { line, character }, end: { line, character: character + 4 } },
+      ...(children ? { children } : {}),
+    });
+    return [sym("main", 12, 0, 9, [sym("name", 13, 1, 6)]), sym("extra", 13, 3, 6)];
   },
 );
 

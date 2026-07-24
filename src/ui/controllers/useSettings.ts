@@ -66,7 +66,8 @@ export type SettingsRowId =
   | "commitGraph"
   | "explorerIgnored"
   | "autoFetch"
-  | "pullMode";
+  | "pullMode"
+  | "codeNav";
 
 export interface SettingsRow {
   id: SettingsRowId;
@@ -79,7 +80,7 @@ export interface SettingsRow {
  *  cursor position straight to its scope. */
 export const IDENTITY_SCOPES = ["repo", "global"] as const;
 
-/** One about-tab row. The first four are read-only diagnostics; a row WITH a
+/** One about-tab row. The first five are read-only diagnostics; a row WITH a
  *  scope is an editable identity row (selectable, enter opens the form). */
 export interface AboutRow {
   label: string;
@@ -139,6 +140,8 @@ export interface InitialSettings {
   autoFetch: boolean;
   autoFetchInterval: number;
   pullMode: PullMode;
+  /** Code navigation (LSP go-to-definition / jump-to-symbol) master switch. */
+  codeNav: boolean;
   /** Default parent dir for new worktrees (config-file only, no row). */
   worktreeDefaultPath: string | undefined;
   /** Custom forge hosts for the browser/PR verbs (config-file only, no row). */
@@ -198,6 +201,9 @@ export function useSettings(
   const autoFetchInterval = useSettingState(initial.autoFetchInterval);
   // Read at pull time via the ref (the handler lives in a controller).
   const pullMode = useSettingState(initial.pullMode);
+  // The code-nav master switch. useCodeNav reads the ref for the session-level
+  // short-circuit; the lazy config read stays the spawn layer's source of truth.
+  const codeNav = useSettingState(initial.codeNav);
   // Config-file only (like the interval): lives here so a config-editor
   // reload applies it live.
   const worktreeDefaultPath = useSettingState(initial.worktreeDefaultPath);
@@ -274,6 +280,7 @@ export function useSettings(
     autoFetch.set(config.autoFetch ?? true);
     autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
     pullMode.set(config.pullMode ?? "auto");
+    codeNav.set(config.codeNav ?? true);
     worktreeDefaultPath.set(config.worktreeDefaultPath);
     services.set(config.services);
   };
@@ -324,6 +331,9 @@ export function useSettings(
     { id: "explorerIgnored", label: "Ignored files", value: explorerIgnored.value ? "on" : "off" },
     { id: "autoFetch", label: "Auto fetch", value: autoFetch.value ? "on" : "off" },
     { id: "pullMode", label: "Pull mode", value: pullMode.value },
+    // Appended LAST: the settings TUI tests navigate options by hard-coded j
+    // counts, so a new row anywhere but the end shifts them.
+    { id: "codeNav", label: "Code nav", value: codeNav.value ? "on" : "off" },
   ];
 
   // Keys-tab rows: EVERY binding with its LIVE display (bindingDisplayById —
@@ -422,6 +432,12 @@ export function useSettings(
       const next = PULL_MODES[(index + direction + PULL_MODES.length) % PULL_MODES.length]!;
       pullMode.set(next);
       void saveConfig({ pullMode: next }).catch(onSaveError);
+    } else if (row.id === "codeNav") {
+      // Owns `codeNav` — NOT the `lsp` section — so an off/on cycle can't
+      // clobber a user's per-server map.
+      const next = !codeNav.ref.current;
+      codeNav.set(next);
+      void saveConfig({ codeNav: next }).catch(onSaveError);
     }
   };
 
@@ -452,6 +468,7 @@ export function useSettings(
     autoFetch,
     autoFetchInterval,
     pullMode,
+    codeNav,
     worktreeDefaultPath,
     services,
     optionsRows,

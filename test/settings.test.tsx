@@ -537,7 +537,7 @@ test("pull mode cycles and persists", async () => {
   await harness.press("TAB");
   await harness.waitForText("Pull mode");
   for (let i = 0; i < 13; i += 1) {
-    await harness.press("j"); // down to the Pull mode row (last)
+    await harness.press("j"); // down to the Pull mode row (Code nav now follows it)
   }
   await harness.press("l"); // auto → merge
   await harness.waitForText("merge");
@@ -549,6 +549,43 @@ test("pull mode cycles and persists", async () => {
 
   await harness.press("h"); // back: rebase → merge
   expect((await savedConfig()).pullMode).toBe("merge");
+});
+
+test("code nav: the settings row toggles off, persists, and disables g", async () => {
+  const repo = createFixtureRepo();
+  repo.write("main.ts", "const value = 1;\n");
+  repo.git("add -A");
+  repo.git('commit -qm "seed"');
+  // A worktree change so main.ts is an eligible file view; a root file so it is
+  // the explorer's default selection.
+  repo.write("main.ts", "const value = 1;\nconst two = 2;\n");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await harness.waitForText("[ options ]");
+  // Code nav is the LAST options row (index 14): walk down to it and confirm
+  // the walk landed before toggling.
+  for (let i = 0; i < 14; i += 1) {
+    await harness.press("j");
+  }
+  await harness.waitForText("▌ Code nav");
+  await harness.press(" "); // space cycles the toggle: on → off
+  await harness.waitForText("off");
+  expect((await savedConfig()).codeNav).toBe(false);
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+
+  // The session value is live: g in a file view short-circuits before any spawn.
+  await harness.press("6"); // explorer
+  await harness.waitForText("main.ts (file)");
+  await harness.press("RETURN"); // focus the main pane
+  await harness.press("w"); // activate the identifier cursor
+  await harness.press("g");
+  await harness.waitForText("code navigation disabled (settings)");
 });
 
 // ── theme "auto" (follows the terminal's light/dark mode) ────────────────────

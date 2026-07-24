@@ -27,7 +27,7 @@ import {
   type MessageConnection,
 } from "vscode-jsonrpc/node";
 import { loadConfig } from "../core/config";
-import { languageIdForFile, type LspServerDef, serverForFile } from "./servers";
+import { languageIdForFile, LSP_SERVERS, type LspServerDef, serverForFile } from "./servers";
 
 export { serverForFile, type LspServerDef };
 
@@ -43,6 +43,22 @@ export type DefinitionResult =
   | { ok: true; locations: LspLocation[] }
   | { ok: false; error: string };
 
+/** One symbol from documentSymbol, flattened from either response shape. Line
+ *  and character are 0-based (the selectionRange/location range start). */
+export interface LspSymbol {
+  name: string;
+  /** LSP SymbolKind (1–26); the controller maps it to a short label. */
+  kind: number;
+  line: number;
+  character: number;
+  /** Nesting depth in a hierarchical DocumentSymbol tree (0 for a flat list). */
+  depth: number;
+}
+
+export type DocumentSymbolResult =
+  | { ok: true; symbols: LspSymbol[] }
+  | { ok: false; error: string };
+
 /** One live server connection, keyed by workspace root + server id. */
 export interface LspClient {
   readonly def: LspServerDef;
@@ -50,6 +66,9 @@ export interface LspClient {
   /** Resolve the definition at a 0-based (line, UTF-16 character) in absPath.
    *  Never rejects: death, timeout, and empty results are values. */
   definition(absPath: string, line: number, character: number): Promise<DefinitionResult>;
+  /** The document symbols of absPath (both DocumentSymbol[] and
+   *  SymbolInformation[] shapes normalized). Never rejects. */
+  documentSymbol(absPath: string): Promise<DocumentSymbolResult>;
   /** Shutdown/exit with a short grace, then kill. Idempotent. */
   destroy(): Promise<void>;
 }
@@ -93,8 +112,15 @@ function clientKey(workspaceRoot: string, serverId: string): string {
  */
 export async function effectiveServerDef(
   def: LspServerDef,
-): Promise<LspServerDef | "feature-off" | "disabled"> {
+): Promise<LspServerDef | "feature-off" | "feature-off-settings" | "disabled"> {
   const config = await loadConfig();
+  // The options-tab "Code nav" toggle owns `codeNav` (kept SEPARATE from `lsp`
+  // so a toggle cycle can't clobber a user's per-server map). A distinct value
+  // lets the controller word the notice "(settings)" vs. `lsp: false`'s
+  // "(lsp: false)".
+  if (config.codeNav === false) {
+    return "feature-off-settings";
+  }
   const lsp = config.lsp;
   if (lsp === false) {
     return "feature-off";
@@ -162,6 +188,68 @@ export function resolveWorkspaceRoot(
     dir = parent;
   }
   return repoRoot;
+}
+
+/**
+ * The server for a file, resolving the deno/tsserver ambiguity a plain
+ * extension lookup can't (serverForFile answers deno for every ts-family file
+ * because deno is first in the table). Single-candidate extensions skip the
+ * walk; a ts-family file walks its dir → repo root and, at EACH level, picks the
+ * first candidate whose root marker is present (deno.json/deno.jsonc before
+ * tsconfig.json/jsconfig.json/package.json — opencode's rule that a deno.json
+ * EXCLUDES tsserver). No marker anywhere falls back to typescript, the
+ * plain-node default. Lives here (with the fs code), keeping servers.ts pure
+ * data; does NOT change resolveWorkspaceRoot's behavior.
+ */
+export function resolveServerForFile(absFilePath: string, repoRoot: string): LspServerDef | null {
+  const lower = absFilePath.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  if (dot < 0) {
+    return null;
+  }
+  const ext = lower.slice(dot);
+  const candidates = LSP_SERVERS.filter((server) => server.extensions.includes(ext));
+  if (candidates.length <= 1) {
+    return candidates[0] ?? null;
+  }
+  let dir = path.dirname(absFilePath);
+  const stop = path.resolve(repoRoot);
+  for (;;) {
+    for (const candidate of candidates) {
+      for (const marker of candidate.rootMarkers) {
+        if (fs.existsSync(path.join(dir, marker))) {
+          return candidate;
+        }
+      }
+    }
+    if (path.resolve(dir) === stop) {
+      break;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  return candidates.find((candidate) => candidate.id === "typescript") ?? candidates[0]!;
+}
+
+/**
+ * A synchronous PATH probe of every server's argv0 for the about-tab diagnostic
+ * row — binaries only, no spawning and no config read (the toggle row reports
+ * config; this row reports what is installed). e.g. "typescript, go on PATH
+ * (2/11)", "none on PATH (0/11)", or the STAGE_NO_LSP escape hatch.
+ */
+export function lspAvailabilitySummary(): string {
+  if (process.env["STAGE_NO_LSP"] === "1") {
+    return "disabled (STAGE_NO_LSP)";
+  }
+  const onPath = LSP_SERVERS.filter((server) => Bun.which(server.command[0] ?? ""));
+  const total = LSP_SERVERS.length;
+  if (onPath.length === 0) {
+    return `none on PATH (0/${total})`;
+  }
+  return `${onPath.map((server) => server.id).join(", ")} on PATH (${onPath.length}/${total})`;
 }
 
 /** Answer server→client requests an unanswering client would hang the server
@@ -245,6 +333,7 @@ async function createClient(
       capabilities: {
         textDocument: {
           definition: { linkSupport: true },
+          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
           synchronization: {},
         },
         workspace: { workspaceFolders: true, configuration: true },
@@ -306,6 +395,29 @@ async function createClient(
       try {
         const raw = await Promise.race([request, requestTimeout.promise]);
         return { ok: true, locations: normalizeLocations(raw) };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "server unavailable" };
+      } finally {
+        requestTimeout.cancel();
+      }
+    },
+    async documentSymbol(absPath) {
+      if (!alive) {
+        return { ok: false, error: "server unavailable" };
+      }
+      try {
+        await ensureOpen(absPath);
+      } catch {
+        return { ok: false, error: "server unavailable" };
+      }
+      const uri = pathToFileURL(absPath).toString();
+      const request = connection.sendRequest("textDocument/documentSymbol", {
+        textDocument: { uri },
+      });
+      const requestTimeout = timeout(requestTimeoutMs());
+      try {
+        const raw = await Promise.race([request, requestTimeout.promise]);
+        return { ok: true, symbols: normalizeSymbols(raw) };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : "server unavailable" };
       } finally {
@@ -382,6 +494,60 @@ function normalizeLocations(raw: unknown): LspLocation[] {
     });
   }
   return locations;
+}
+
+/**
+ * A raw documentSymbol response normalized to a flat LspSymbol list. Two server
+ * shapes: DocumentSymbol[] (hierarchical — recurse children depth-first,
+ * stamping depth, position from selectionRange.start with a range.start
+ * fallback) and SymbolInformation[] (flat — location.range.start, depth 0).
+ * null/undefined → []. Order is preserved (depth-first for the tree), so the
+ * picker lists symbols in document order.
+ */
+function normalizeSymbols(raw: unknown): LspSymbol[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [];
+  }
+  const symbols: LspSymbol[] = [];
+  // SymbolInformation carries `location`; DocumentSymbol carries
+  // `selectionRange`/`range` and (maybe) `children`. Detect per item.
+  const visit = (item: unknown, depth: number): void => {
+    if (typeof item !== "object" || item === null) {
+      return;
+    }
+    const record = item as Record<string, unknown>;
+    const name = typeof record.name === "string" ? record.name : "";
+    const kind = typeof record.kind === "number" ? record.kind : 0;
+    const location = record.location as
+      | { range?: { start?: { line?: number; character?: number } } }
+      | undefined;
+    const selectionRange = record.selectionRange as
+      | { start?: { line?: number; character?: number } }
+      | undefined;
+    const range = record.range as { start?: { line?: number; character?: number } } | undefined;
+    const start = location?.range?.start ??
+      selectionRange?.start ??
+      range?.start ?? { line: 0, character: 0 };
+    if (name !== "") {
+      symbols.push({
+        name,
+        kind,
+        line: start.line ?? 0,
+        character: start.character ?? 0,
+        depth,
+      });
+    }
+    // DocumentSymbol children (SymbolInformation has none).
+    if (Array.isArray(record.children)) {
+      for (const child of record.children) {
+        visit(child, depth + 1);
+      }
+    }
+  };
+  for (const item of raw) {
+    visit(item, 0);
+  }
+  return symbols;
 }
 
 /**

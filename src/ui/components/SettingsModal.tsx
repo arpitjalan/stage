@@ -294,7 +294,7 @@ export function SettingsModal({
       ["esc", "close"],
     ];
   } else if (tab === "about") {
-    // Four read-only diagnostics + two SELECTABLE identity rows (a scope
+    // Five read-only diagnostics + two SELECTABLE identity rows (a scope
     // marks them). Only identity rows take the cursor, so a fact row can never
     // be "selected" — the "enter edit" hint would then lie. The value column
     // fitText-truncates like every other tab's, so the frame width holds.

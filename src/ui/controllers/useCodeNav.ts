@@ -5,44 +5,28 @@ import {
   effectiveServerDef,
   getLspClient,
   lspAvailability,
+  resolveServerForFile,
   resolveWorkspaceRoot,
-  serverForFile,
   type LspServerDef,
 } from "../../lsp/lspClient";
 import { mainSelectContentWidth, selectGeometry, selectTargetOf } from "../lib/mainSelectView";
 import {
+  fileTokens,
   newSideLines,
   topVisibleNewLine,
   type CodeNavCursor,
   type NewSideLine,
 } from "../lib/codeNavView";
 import { tokenizeIdentifiers } from "../lib/identifiers";
+import { symbolKindLabel } from "../lib/symbolKind";
 import type { MainContent } from "./mainContent";
 import type { BindingHandlers, ControllerContext } from "./context";
 
-/** One identifier occurrence flattened across the file's new-side lines. */
-interface FlatToken {
-  line: number;
-  start: number;
-  end: number;
-  text: string;
-}
-
-/** Every identifier of a file view in reading order (line, then column). */
-function flatTokens(lines: NewSideLine[]): FlatToken[] {
-  const tokens: FlatToken[] = [];
-  for (const entry of lines) {
-    for (const ident of tokenizeIdentifiers(entry.text)) {
-      tokens.push({ line: entry.line, start: ident.start, end: ident.end, text: ident.text });
-    }
-  }
-  return tokens;
-}
-
 /**
  * The main pane's CODE NAVIGATION: an identifier cursor over a worktree file
- * view (w/W to hop, g to go to definition), no new mode — the file view IS the
- * nav surface (Niko's constraint), so its keys live in the `main` context. The
+ * view (w/W to hop, g to go to definition, s to jump to a symbol), no new mode
+ * — the file view IS the nav surface (Niko's constraint), so its keys live in
+ * the `main` context. The
  * cursor is content-anchored (a new-side file line + RAW UTF-16 offsets), so it
  * survives offscreen scrolling and refreshes; it dismisses silently when its
  * line vanishes. The LSP boundary (src/lsp) resolves definitions; the shell
@@ -61,7 +45,14 @@ export function useCodeNav(
     eligible: () => boolean;
     /** Repo-relative path of the viewed file, or null when not a file view. */
     viewedPath: () => string | null;
-    /** A resolved definition: the shell manages the jump stack + landing. */
+    /** The options-tab "Code nav" toggle (session value): a false short-circuits
+     *  g/s before any spawn with the "(settings)" notice. */
+    codeNavEnabled: () => boolean;
+    /** True when a modal owns the keyboard: an async symbol result arriving
+     *  while a modal is open is dropped rather than clobbering it (A4). */
+    modalOpen: () => boolean;
+    /** A resolved definition (or same-file symbol jump): the shell manages the
+     *  jump stack + landing. */
     onDefinition: (
       from: { path: string; line: number; character: number },
       to: { absPath: string; line: number; character: number },
@@ -111,11 +102,13 @@ export function useCodeNav(
     if (!pending || !target || !contentIsFileViewOf(pending.path)) {
       return;
     }
+    // The target file's view is mounted: this is the pending's ONLY landing
+    // opportunity. Consume it either way — place the cursor when a token is on
+    // the line, else clear the pending and dismiss silently (A6b). A pending
+    // must never outlive its landing and resurrect a cursor on a later remount.
     const placed = tokenAt(newSideLines(target.file), pending.line, pending.character);
-    if (placed) {
-      pendingRef.current = null;
-      apply(placed);
-    }
+    pendingRef.current = null;
+    apply(placed);
   };
 
   // Consume a pending landing once its file's content is mounted (same-file
@@ -161,8 +154,7 @@ export function useCodeNav(
     if (!target) {
       return false;
     }
-    const lines = newSideLines(target.file);
-    const tokens = flatTokens(lines);
+    const tokens = fileTokens(target.file);
     if (tokens.length === 0) {
       ctx.showNotice("no identifiers in view");
       return false;
@@ -189,7 +181,7 @@ export function useCodeNav(
       activate();
       return;
     }
-    const tokens = flatTokens(newSideLines(target.file));
+    const tokens = fileTokens(target.file);
     if (tokens.length === 0) {
       apply(null);
       return;
@@ -216,32 +208,40 @@ export function useCodeNav(
     apply({ line: token.line, start: token.start, end: token.end });
   };
 
-  const gotoDef = () => {
-    if (!target || !deps.eligible()) {
-      ctx.showNotice("code navigation needs a worktree file view (v)");
-      return;
-    }
-    const current = cursorRef.current;
-    if (!current) {
-      ctx.showNotice("press w to pick an identifier first");
-      return;
-    }
-    const relPath = deps.viewedPath();
-    if (relPath === null) {
-      ctx.showNotice("code navigation needs a worktree file view (v)");
-      return;
-    }
-    const server = serverForFile(relPath);
-    if (!server) {
-      ctx.showNotice("no language server for this file type");
+  /**
+   * Resolve the effective, available, trusted server for the viewed file, then
+   * hand it to `onReady`. Shared by g and s: the session short-circuit, server
+   * resolution (deno/tsserver exclusion via resolveServerForFile), config, the
+   * availability notices, and the executesCode trust gate all live here once.
+   * The FROM path (absPath computed BEFORE resolution — resolveServerForFile
+   * needs it, A5) and workspace root threading are the caller's job via onReady.
+   */
+  const withServer = (
+    relPath: string,
+    onReady: (effective: LspServerDef, root: string, absPath: string) => void,
+  ) => {
+    // Session-level short-circuit: the toggle is off, so notice immediately —
+    // even before any spawn — while the lazy config read stays the spawn
+    // layer's source of truth (headless/test paths).
+    if (!deps.codeNavEnabled()) {
+      ctx.showNotice("code navigation disabled (settings)");
       return;
     }
     const root = ctx.repo.root;
     const absPath = path.resolve(root, relPath);
+    const server = resolveServerForFile(absPath, root);
+    if (!server) {
+      ctx.showNotice("no language server for this file type");
+      return;
+    }
     void (async () => {
       const effective = await effectiveServerDef(server);
       if (effective === "feature-off") {
         ctx.showNotice("code navigation disabled (lsp: false)");
+        return;
+      }
+      if (effective === "feature-off-settings") {
+        ctx.showNotice("code navigation disabled (settings)");
         return;
       }
       if (effective === "disabled") {
@@ -263,7 +263,7 @@ export function useCodeNav(
       }
       const proceed = () => {
         trustedRef.current.add(effective.id);
-        void resolveDefinition(effective, root, absPath, relPath, current);
+        onReady(effective, root, absPath);
       };
       if (effective.executesCode && !trustedRef.current.has(effective.id)) {
         ctx.confirm(
@@ -275,6 +275,135 @@ export function useCodeNav(
       }
       proceed();
     })();
+  };
+
+  const gotoDef = () => {
+    if (!target || !deps.eligible()) {
+      ctx.showNotice("code navigation needs a worktree file view (v)");
+      return;
+    }
+    const current = cursorRef.current;
+    if (!current) {
+      ctx.showNotice("press w to pick an identifier first");
+      return;
+    }
+    const relPath = deps.viewedPath();
+    if (relPath === null) {
+      ctx.showNotice("code navigation needs a worktree file view (v)");
+      return;
+    }
+    withServer(relPath, (effective, root, absPath) => {
+      void resolveDefinition(effective, root, absPath, relPath, current);
+    });
+  };
+
+  /** Jump to a document symbol via the typeahead picker. No active cursor
+   *  required (unlike g) — symbols are file-wide. The landing is always
+   *  same-file, so it routes through onDefinition (to.absPath = the viewed
+   *  file) to reuse the stack-push + placeCursor + notice path. */
+  const symbols = () => {
+    if (!target || !deps.eligible()) {
+      ctx.showNotice("code navigation needs a worktree file view (v)");
+      return;
+    }
+    const relPath = deps.viewedPath();
+    if (relPath === null) {
+      ctx.showNotice("code navigation needs a worktree file view (v)");
+      return;
+    }
+    withServer(relPath, (effective, root, absPath) => {
+      void resolveSymbols(effective, root, absPath, relPath);
+    });
+  };
+
+  /** The jump FROM for a symbol landing: the active cursor, else the first
+   *  TOKEN-BEARING new-side line at/after the top visible line (A6a — a bare
+   *  top line may have no identifier to restore onto), else the first line. */
+  const symbolFrom = (relPath: string): { path: string; line: number; character: number } => {
+    const current = cursorRef.current;
+    if (current) {
+      return { path: relPath, line: current.line, character: current.start };
+    }
+    if (!target) {
+      return { path: relPath, line: 1, character: 0 };
+    }
+    const tokens = fileTokens(target.file);
+    const measured = geometry();
+    const bodyRow = Math.max(0, deps.scrollTop() - target.offsetRows);
+    const topLine = measured ? topVisibleNewLine(measured, bodyRow) : null;
+    const first =
+      (topLine !== null ? tokens.find((token) => token.line >= topLine) : undefined) ?? tokens[0];
+    if (first) {
+      return { path: relPath, line: first.line, character: first.start };
+    }
+    return { path: relPath, line: newSideLines(target.file)[0]?.line ?? 1, character: 0 };
+  };
+
+  const resolveSymbols = async (
+    effective: LspServerDef,
+    root: string,
+    absPath: string,
+    relPath: string,
+  ) => {
+    // A read, not a mutation (the definition precedent): a plain notice, never
+    // runAction.
+    ctx.showNotice("resolving symbols…");
+    const workspaceRoot = resolveWorkspaceRoot(effective, absPath, root);
+    const client = await getLspClient(root, effective, workspaceRoot);
+    if (!client) {
+      ctx.showNotice(`✗ ${effective.command[0]} unavailable`);
+      return;
+    }
+    const result = await client.documentSymbol(absPath);
+    // Stale-guard: the viewed file changed, OR a modal opened while the request
+    // was in flight (A4) — dropping the result rather than clobbering the modal.
+    if (deps.viewedPath() !== relPath || deps.modalOpen()) {
+      return;
+    }
+    if (!result.ok) {
+      ctx.showNotice(result.error === "timed out" ? "symbols timed out" : "no symbols in view");
+      return;
+    }
+    if (result.symbols.length === 0) {
+      ctx.showNotice("no symbols in view");
+      return;
+    }
+    // Cap the corpus (usePathFilter's SUGGESTION_CAP precedent; the typeahead
+    // windows to 8 visible rows regardless).
+    const positions = new Map<string, { line: number; character: number }>();
+    const suggestions: string[] = [];
+    for (const symbol of result.symbols.slice(0, 500)) {
+      // 0-based from the server → 1-based line for display and the placeCursor
+      // layer; depth renders as two leading spaces per level (a hierarchy cue
+      // the string-only modal survives); the line disambiguates duplicate names.
+      const line = symbol.line + 1;
+      const label = `${"  ".repeat(symbol.depth)}${symbol.name} · ${symbolKindLabel(symbol.kind)} · ${line}`;
+      // First writer wins on a collision so the map key matches the FIRST
+      // suggestion the filter would surface.
+      if (!positions.has(label)) {
+        suggestions.push(label);
+        positions.set(label, { line, character: symbol.character });
+      }
+    }
+    ctx.openModal({
+      kind: "typeahead",
+      title: `Symbols in ${relPath}`,
+      placeholder: "symbol name or kind",
+      suggestions,
+      onSubmit: (value) => {
+        ctx.closeModal();
+        const pos = positions.get(value);
+        if (!pos) {
+          ctx.showNotice("no matching symbol");
+          return;
+        }
+        deps.onDefinition(symbolFrom(relPath), {
+          absPath,
+          line: pos.line,
+          character: pos.character,
+        });
+      },
+    });
   };
 
   const resolveDefinition = async (
@@ -323,6 +452,7 @@ export function useCodeNav(
     "main.identNext": () => hop(1),
     "main.identPrev": () => hop(-1),
     "main.gotoDef": () => gotoDef(),
+    "main.symbols": () => symbols(),
   };
 
   return {

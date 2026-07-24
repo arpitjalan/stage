@@ -24,12 +24,27 @@ export interface LspServerDef {
 }
 
 /**
- * v1 server table. The LSP languageId sent on didOpen is derived from the
+ * The server table. The LSP languageId sent on didOpen is derived from the
  * extension at the call site; these ids are stage-internal (client keys, trust,
- * config overrides). Order matters only for the (currently disjoint) extension
- * sets — first match wins in serverForFile.
+ * config overrides).
+ *
+ * Extension sets are NO LONGER disjoint: deno and typescript both claim the
+ * ts-family, so ORDER is meaningful — deno comes FIRST, and serverForFile's
+ * extension-only answer for a ts-family file is deno. Production resolution does
+ * NOT go through serverForFile: it uses lspClient.resolveServerForFile, which
+ * collects every candidate and walks deno.json/tsconfig.json markers to pick
+ * (opencode's rule: a deno.json EXCLUDES tsserver). serverForFile stays for the
+ * availability summary (which reports binaries, not per-file resolution).
  */
 export const LSP_SERVERS: LspServerDef[] = [
+  {
+    // Deno before typescript: candidate collection yields [deno, typescript] so
+    // resolveServerForFile's deno-marker-first walk reads naturally.
+    id: "deno",
+    extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
+    rootMarkers: ["deno.json", "deno.jsonc"],
+    command: ["deno", "lsp"],
+  },
   {
     id: "typescript",
     extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
@@ -54,6 +69,47 @@ export const LSP_SERVERS: LspServerDef[] = [
     extensions: [".py", ".pyi"],
     rootMarkers: ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"],
     command: ["pyright-langserver", "--stdio"],
+  },
+  {
+    id: "clangd",
+    extensions: [".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".cxx", ".m", ".mm"],
+    rootMarkers: ["compile_commands.json", "compile_flags.txt", ".clangd"],
+    command: ["clangd"],
+  },
+  {
+    id: "zig",
+    extensions: [".zig", ".zon"],
+    rootMarkers: ["build.zig"],
+    command: ["zls"],
+  },
+  {
+    id: "lua",
+    extensions: [".lua"],
+    rootMarkers: [".luarc.json", ".luarc.jsonc"],
+    command: ["lua-language-server"],
+  },
+  {
+    // No repo-level marker in wide use — the workspace walk falls back to the
+    // repo root.
+    id: "bash",
+    extensions: [".sh", ".bash"],
+    rootMarkers: [],
+    command: ["bash-language-server", "start"],
+  },
+  {
+    id: "ruby",
+    extensions: [".rb", ".rake", ".gemspec"],
+    rootMarkers: ["Gemfile", ".ruby-version"],
+    command: ["ruby-lsp"],
+  },
+  {
+    // sourcekit-lsp drives background indexing that can run SwiftPM
+    // plugins/macros — the trust confirm gates the first spawn.
+    id: "swift",
+    extensions: [".swift"],
+    rootMarkers: ["Package.swift"],
+    command: ["sourcekit-lsp"],
+    executesCode: true,
   },
 ];
 
@@ -93,6 +149,30 @@ export function languageIdForFile(filePath: string): string {
   }
   if (/\.(py|pyi)$/.test(lower)) {
     return "python";
+  }
+  if (/\.(c|h)$/.test(lower)) {
+    return "c";
+  }
+  if (/\.(cpp|hpp|cc|hh|cxx)$/.test(lower)) {
+    return "cpp";
+  }
+  if (/\.(m|mm)$/.test(lower)) {
+    return "objective-c";
+  }
+  if (/\.(zig|zon)$/.test(lower)) {
+    return "zig";
+  }
+  if (lower.endsWith(".lua")) {
+    return "lua";
+  }
+  if (/\.(sh|bash)$/.test(lower)) {
+    return "shellscript";
+  }
+  if (/\.(rb|rake|gemspec)$/.test(lower)) {
+    return "ruby";
+  }
+  if (lower.endsWith(".swift")) {
+    return "swift";
   }
   return "plaintext";
 }

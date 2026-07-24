@@ -588,6 +588,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         help: false,
       },
       { id: "main.gotoDef", keys: [ch("g")], label: "go to definition", footer: false },
+      { id: "main.symbols", keys: [ch("s")], label: "jump to symbol", footer: false },
       { id: "main.jumpBack", keys: [ctrl("o")], label: "jump back", footer: false },
     ],
 

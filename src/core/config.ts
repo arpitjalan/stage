@@ -136,6 +136,13 @@ export interface StageConfig {
    * at spawn-resolution time, NOT threaded through Session props.
    */
   lsp?: false | Record<string, false | { command?: string[] }>;
+  /**
+   * The code-navigation feature master switch (the options-tab "Code nav"
+   * toggle). Default true. Kept SEPARATE from `lsp` so toggling it off/on can't
+   * clobber a user's per-server map: `lsp: false` is the hard config-only off,
+   * this owns the live toggle. Read lazily by src/lsp at spawn-resolution time.
+   */
+  codeNav?: boolean;
 }
 
 /** Keep the lsp section well-formed: `false` (feature off) passes through; a
@@ -357,6 +364,7 @@ export async function loadConfig(): Promise<StageConfig> {
     customCommands: parseCustomCommands(raw.customCommands),
     services: parseServices(raw.services),
     lsp: parseLspSection(raw.lsp),
+    codeNav: typeof raw.codeNav === "boolean" ? raw.codeNav : undefined,
   };
 }
 
