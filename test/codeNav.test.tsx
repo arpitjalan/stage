@@ -220,6 +220,30 @@ test("g on a same-file definition moves the cursor without masking the view", as
   expect(cursorToken(harness)).toBe("greet");
 });
 
+test("a definition landing on a token-less line clears the cursor, no resurrection", async () => {
+  writeLspConfig(["bun", SERVER]);
+  // util.ts line 4 (0-based 3) is a bare `}` — no identifier. The jump lands
+  // there, consumePending finds no token, and must clear the pending + dismiss
+  // silently (A6b): a pending that outlived its landing would resurrect a
+  // cursor on a later remount of the same file.
+  setDefTarget("util.ts", 3, 0);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet");
+  await harness.press("g");
+  await harness.waitForText("util.ts (file)"); // the jump landed
+  // consumePending ran on the `}` line, found no token, and applied null — no
+  // cursor painted, and the pending was cleared (never left to resurrect).
+  expect(cursorToken(harness)).toBe("");
+  // The view is intact and interactive: w re-activates fresh from the top,
+  // proving the null landing left clean state, not a wedged pending.
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet"); // util.ts's first identifier
+});
+
 test("g on a definition outside the repository notices instead of navigating", async () => {
   writeLspConfig(["bun", SERVER]);
   // A sibling checkout / global typings target: the server resolves it as a

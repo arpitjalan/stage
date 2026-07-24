@@ -149,18 +149,23 @@ export function renderedDiagnosticSpans(
   if (diagnostics.length === 0) {
     return [];
   }
-  const lines = newSideLines(file);
+  // Index the new-side lines once (O(lines)); a linear find per diagnostic
+  // would be O(diagnostics × lines) on a heavily-flagged file.
+  const textByLine = new Map<number, string>();
+  for (const entry of newSideLines(file)) {
+    textByLine.set(entry.line, entry.text);
+  }
   const spans: Array<{ line: number; start: number; end: number; fg: string; severity: number }> =
     [];
   for (const diagnostic of diagnostics) {
     // LSP lines are 0-based; the new-side line space is 1-based.
     const fileLine = diagnostic.line + 1;
-    const entry = lines.find((candidate) => candidate.line === fileLine);
-    if (!entry) {
+    const text = textByLine.get(fileLine);
+    if (text === undefined) {
       continue;
     }
-    const start = rawOffsetToRendered(entry.text, diagnostic.startChar);
-    const end = rawOffsetToRendered(entry.text, diagnostic.endChar);
+    const start = rawOffsetToRendered(text, diagnostic.startChar);
+    const end = rawOffsetToRendered(text, diagnostic.endChar);
     if (end <= start) {
       continue;
     }

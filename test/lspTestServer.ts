@@ -132,6 +132,11 @@ connection.onNotification("textDocument/didOpen", (params: { textDocument?: { ur
     // into one delivery.
     setTimeout(() => push(uri, "test error: second"), 20);
   }
+  if (process.env["STAGE_TEST_DIE"] === "after-diagnostics") {
+    // Crash after pushing (a real child exit → the client's die() path), so a
+    // test can assert a dead server's stored squiggles get purged.
+    setTimeout(() => process.exit(1), 20);
+  }
 });
 
 // The client resyncs an edited file with didChange (not a fresh didOpen — the

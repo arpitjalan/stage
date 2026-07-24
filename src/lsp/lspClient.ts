@@ -457,9 +457,24 @@ async function createClient(
     }
     pendingDiagnosticPaths.clear();
   };
+  // Purge this client's stored diagnostics and TELL subscribers they are gone:
+  // a crashed or torn-down server's squiggles must not stay painted (and must
+  // not be replayed to a later subscriber). Both teardown paths use it.
+  const dropDiagnostics = () => {
+    cancelDiagnostics();
+    for (const [absPath, entry] of diagnosticStore) {
+      if (entry.key !== key) {
+        continue;
+      }
+      diagnosticStore.delete(absPath);
+      for (const handler of diagnosticHandlers) {
+        handler(absPath, []);
+      }
+    }
+  };
   const die = () => {
     alive = false;
-    cancelDiagnostics();
+    dropDiagnostics();
     signalDeath();
   };
   child.on("error", die);
@@ -665,13 +680,8 @@ async function createClient(
       }
     },
     async destroy() {
-      cancelDiagnostics();
+      dropDiagnostics();
       clients.delete(key);
-      for (const [absPath, entry] of diagnosticStore) {
-        if (entry.key === key) {
-          diagnosticStore.delete(absPath);
-        }
-      }
       if (alive) {
         try {
           const shutdown = connection.sendRequest("shutdown");

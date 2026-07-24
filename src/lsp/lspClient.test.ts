@@ -12,6 +12,7 @@ import {
   diagnosticsFor,
   getLspClient,
   lspAvailability,
+  lspAvailabilitySummary,
   onDiagnostics,
   resolveServerForFile,
   type LspDiagnostic,
@@ -404,8 +405,15 @@ test("diagnostics: a push received inside the debounce window delivers nothing a
   const root = tempRoot();
   roots.push(root);
   setEnv("STAGE_TEST_DIAGNOSTICS", "1");
-  const received: string[] = [];
-  const unsubscribe = onDiagnostics((absPath) => received.push(absPath));
+  // Only NON-EMPTY deliveries are the hazard: destroy() legitimately fans out
+  // an empty-clear (dropDiagnostics), but the real "test error: first" push
+  // pending in the debounce window must never land on the torn-down client.
+  const delivered: LspDiagnostic[][] = [];
+  const unsubscribe = onDiagnostics((_absPath, diagnostics) => {
+    if (diagnostics.length > 0) {
+      delivered.push(diagnostics);
+    }
+  });
   try {
     const client = await getLspClient(root, tsDef(), root);
     await client!.openIfActive(path.join(root, "main.ts"));
@@ -413,14 +421,56 @@ test("diagnostics: a push received inside the debounce window delivers nothing a
     // push is stored, and the 300ms fan-out timer is scheduled with that same
     // store write — so here the timer is pending but has NOT fired.
     await until(() => diagnosticsFor(path.join(root, "main.ts")).length > 0);
-    expect(received.length).toBe(0);
+    expect(delivered.length).toBe(0);
     await client!.destroy();
     // Well past the debounce — a surviving delivery would have landed by now.
     await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(received.length).toBe(0);
+    expect(delivered.length).toBe(0);
   } finally {
     unsubscribe();
   }
+});
+
+test("diagnostics: a crashed server's stored squiggles are purged and subscribers cleared", async () => {
+  // The die() path (server exit) must drop the client's diagnosticStore entries
+  // AND notify subscribers with an empty list — otherwise a crashed server's
+  // last squiggles stay painted and replay to a later subscriber.
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_DIAGNOSTICS", "1");
+  // The server exits ~20ms after pushing: a REAL child exit drives the client's
+  // die() path (not destroy()), which is the finding's uncovered branch.
+  setEnv("STAGE_TEST_DIE", "after-diagnostics");
+  const main = path.join(root, "main.ts");
+  const cleared: string[] = [];
+  const unsubscribe = onDiagnostics((absPath, diagnostics) => {
+    if (diagnostics.length === 0) {
+      cleared.push(absPath);
+    }
+  });
+  try {
+    const client = await getLspClient(root, tsDef(), root);
+    await client!.openIfActive(main);
+    await until(() => diagnosticsFor(main).length > 0); // the push landed + stored
+    await until(() => diagnosticsFor(main).length === 0); // then the server died
+    expect(diagnosticsFor(main)).toEqual([]); // store purged by die()
+    expect(cleared).toContain(main); // subscribers told it is gone
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("lspAvailabilitySummary lists installed servers and honors STAGE_NO_LSP", async () => {
+  // No spawning — a pure PATH probe of every server's argv0.
+  const summary = lspAvailabilitySummary();
+  // Format: "<ids> on PATH (n/total)" or "none on PATH (0/total)"; the total is
+  // the whole server table, so it must not be hard-coded to an old count.
+  expect(summary).toMatch(/\((\d+)\/(\d+)\)$|^disabled/);
+  const total = Number(summary.match(/\/(\d+)\)$/)?.[1] ?? "0");
+  expect(total).toBeGreaterThanOrEqual(11); // the 11-server table (tranche 2)
+
+  setEnv("STAGE_NO_LSP", "1");
+  expect(lspAvailabilitySummary()).toBe("disabled (STAGE_NO_LSP)");
 });
 
 // ── resolveServerForFile: the deno/tsserver exclusion walk ─────────────────────

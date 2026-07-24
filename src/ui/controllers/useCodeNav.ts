@@ -1,5 +1,5 @@
 import path from "node:path";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppTheme } from "../../hunkdiff/opentui";
 import {
   activeClientForFile,
@@ -616,20 +616,27 @@ export function useCodeNav(
 
   // The info strip's content: an explicit hover WINS while it is showing (the
   // user asked for it), else the worst diagnostic on the cursor's own line —
-  // the squiggle marks it, the strip reads it, and no key is needed.
-  const cursorDiagnostic = cursor
-    ? diagnostics
-        .filter((entry) => entry.line + 1 === cursor.line)
-        .sort((a, b) => a.severity - b.severity)[0]
-    : undefined;
-  const info: CodeNavInfo | null = hover
-    ? { lines: hover, tone: "hover" }
-    : cursorDiagnostic
-      ? {
-          lines: [`${cursorDiagnostic.severity === 1 ? "✗ " : "! "}${cursorDiagnostic.message}`],
-          tone: cursorDiagnostic.severity === 1 ? "error" : "warning",
-        }
-      : null;
+  // the squiggle marks it, the strip reads it, and no key is needed. Memoized
+  // so its object identity is stable while the content is unchanged: MainPane
+  // is memo'd, and a fresh literal every render would re-render the pane (the
+  // app's most expensive subtree) on every keystroke while the strip shows.
+  const info: CodeNavInfo | null = useMemo(() => {
+    if (hover) {
+      return { lines: hover, tone: "hover" };
+    }
+    const cursorDiagnostic = cursor
+      ? diagnostics
+          .filter((entry) => entry.line + 1 === cursor.line)
+          .sort((a, b) => a.severity - b.severity)[0]
+      : undefined;
+    if (!cursorDiagnostic) {
+      return null;
+    }
+    return {
+      lines: [`${cursorDiagnostic.severity === 1 ? "✗ " : "! "}${cursorDiagnostic.message}`],
+      tone: cursorDiagnostic.severity === 1 ? "error" : "warning",
+    };
+  }, [hover, cursor, diagnostics]);
 
   return {
     cursor,
