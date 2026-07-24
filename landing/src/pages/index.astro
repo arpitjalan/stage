@@ -1,0 +1,40 @@
+---
+import "../styles/global.css";
+import Hero from "../components/Hero.astro";
+import Mockup from "../components/Mockup.astro";
+import Features from "../components/Features.astro";
+import Install from "../components/Install.astro";
+import Footer from "../components/Footer.astro";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>stage: the modern git client, built for agentic coding</title>
+    <meta
+      name="description"
+      content="stage is an open-source git TUI for the agentic-coding era: read every change like a code review and stage exactly the lines you accept, in the terminal your agent works in."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Crect x='10.5' y='10.5' width='11' height='11' rx='3' fill='white'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <Hero />
+    <div class="container mockup-slot">
+      <Mockup />
+    </div>
+    <Features />
+    <Install />
+    <Footer />
+  </body>
+</html>
+
+<style>
+  .mockup-slot {
+    max-width: 980px;
+  }
+</style>

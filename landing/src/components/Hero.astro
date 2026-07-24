@@ -1,0 +1,241 @@
+---
+const repo = "https://github.com/nikok6/stage";
+const installCmd = "curl -fsSL https://raw.githubusercontent.com/nikok6/stage/main/install.sh | sh";
+---
+
+<header class="top container">
+  <a class="brand" href="/">
+    <span class="mark" aria-hidden="true"><span class="mark-inner"></span></span>
+    stage
+  </a>
+  <nav class="top-nav">
+    <a href="#features">Features</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/nikok6/stage#readme">Docs</a>
+    <a class="gh" href={repo}>GitHub ↗</a>
+  </nav>
+</header>
+
+<section class="hero">
+  <div class="dots" aria-hidden="true"></div>
+  <div class="container hero-inner">
+    <h1>The modern git client,<br />built for <em>agentic coding</em>.</h1>
+    <p class="sub">
+      Your agent writes the code. You still own the commit. Read every change
+      like a code review, browse the entire working tree, and stage exactly
+      the lines you accept, right in the terminal your agent works in.
+    </p>
+    <div class="cta">
+      <a class="btn" href={repo}>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        View on GitHub
+      </a>
+      <div class="install-pill">
+        <span class="prompt" aria-hidden="true">$</span>
+        <code id="install-cmd">{installCmd}</code>
+        <button id="copy-btn" type="button" aria-label="Copy install command">
+          <span class="label-copy">Copy</span>
+          <span class="label-check">Copied</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 20px;
+    padding-bottom: 20px;
+    position: relative;
+    z-index: 2;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    font-size: 16.5px;
+    text-decoration: none;
+  }
+  .mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--accent);
+  }
+  .mark-inner {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--on-accent);
+  }
+  .top-nav {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    font-size: 14px;
+  }
+  .top-nav a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .top-nav a:hover {
+    color: var(--text);
+  }
+  .top-nav .gh {
+    padding: 7px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 550;
+  }
+  .top-nav .gh:hover {
+    border-color: var(--border-strong);
+  }
+
+  .hero {
+    position: relative;
+    text-align: center;
+  }
+  .dots {
+    position: absolute;
+    inset: -76px 0 auto;
+    height: 340px;
+    background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
+    background-size: 26px 26px;
+    mask-image: radial-gradient(ellipse 60% 100% at 50% 0%, black 30%, transparent 75%);
+    -webkit-mask-image: radial-gradient(ellipse 60% 100% at 50% 0%, black 30%, transparent 75%);
+    pointer-events: none;
+  }
+  .hero-inner {
+    position: relative;
+    padding-top: 64px;
+    padding-bottom: 56px;
+  }
+  h1 {
+    margin: 0 auto;
+    max-width: 22ch;
+    font-size: clamp(2.3rem, 6.4vw, 3.9rem);
+    line-height: 1.06;
+    letter-spacing: -0.03em;
+    font-weight: 700;
+  }
+  h1 em {
+    font-style: normal;
+    color: var(--accent);
+  }
+  .sub {
+    max-width: 60ch;
+    margin: 24px auto 0;
+    font-size: 17px;
+    color: var(--muted);
+  }
+  .sub a {
+    color: var(--text);
+    text-decoration-color: var(--border-strong);
+    text-underline-offset: 3px;
+  }
+
+  .cta {
+    margin-top: 34px;
+    display: flex;
+    gap: 14px;
+    justify-content: center;
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 20px;
+    height: 46px;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 14.5px;
+    font-weight: 570;
+    text-decoration: none;
+  }
+  .btn:hover {
+    filter: brightness(1.08);
+  }
+
+  .install-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 46px;
+    max-width: min(92vw, 480px);
+    background: var(--term-bg);
+    border: 1px solid var(--term-border);
+    border-radius: 10px;
+    overflow: hidden;
+    font-family: var(--mono);
+  }
+  .prompt {
+    padding-left: 16px;
+    color: var(--term-muted);
+    font-size: 13px;
+  }
+  .install-pill code {
+    flex: 1;
+    min-width: 0;
+    padding: 0 14px 0 10px;
+    font-size: 12.5px;
+    color: var(--term-text);
+    white-space: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .install-pill button {
+    flex: 0 0 auto;
+    align-self: center;
+    margin-right: 8px;
+    padding: 5px 10px;
+    border: 1px solid var(--term-border);
+    border-radius: 7px;
+    background: var(--surface-2);
+    color: var(--term-text);
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 550;
+    cursor: pointer;
+  }
+  .install-pill button:hover {
+    background: var(--border);
+  }
+  .label-check {
+    display: none;
+    color: var(--add-fg);
+  }
+  .install-pill button.copied .label-copy {
+    display: none;
+  }
+  .install-pill button.copied .label-check {
+    display: inline;
+  }
+
+  @media (max-width: 560px) {
+    .top-nav a:not(.gh) {
+      display: none;
+    }
+  }
+</style>
+
+<script>
+  const btn = document.getElementById("copy-btn");
+  const cmd = document.getElementById("install-cmd");
+  btn?.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(cmd?.textContent?.trim() ?? "");
+    btn.classList.add("copied");
+    setTimeout(() => btn.classList.remove("copied"), 1600);
+  });
+</script>

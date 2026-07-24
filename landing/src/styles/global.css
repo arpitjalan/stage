@@ -1,0 +1,143 @@
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/geist-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  --sans:
+    "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --mono:
+    "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo,
+    Consolas, monospace;
+
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;
+  --text: #18181b;
+  --muted: #6b6b76;
+  --faint: #a1a1aa;
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --accent: #4f46e5;
+  --accent-soft: #eef0ff;
+  --on-accent: #ffffff;
+
+  --add-bg: #eafaf1;
+  --add-word: #c4f0d6;
+  --add-fg: #106939;
+  --del-bg: #fdeff1;
+  --del-word: #f9d3da;
+  --del-fg: #a0293c;
+
+  --tok-kw: #7c3aed;
+  --tok-str: #0e7490;
+  --tok-fn: #1d4ed8;
+  --tok-num: #b45309;
+
+  /* terminal-styled blocks follow the page theme */
+  --term-bg: var(--surface);
+  --term-border: var(--border);
+  --term-text: var(--text);
+  --term-muted: var(--muted);
+
+  --shadow:
+    0 1px 2px rgba(24, 24, 27, 0.04), 0 8px 24px rgba(24, 24, 27, 0.07),
+    0 24px 64px rgba(24, 24, 27, 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0c0f;
+    --surface: #131318;
+    --surface-2: #1a1a21;
+    --text: #f0f0f2;
+    --muted: #9d9daa;
+    --faint: #62626e;
+    --border: #24242c;
+    --border-strong: #32323c;
+    --accent: #8b8bf5;
+    --accent-soft: #1d1d33;
+    --on-accent: #0c0c0f;
+
+    --add-bg: rgba(70, 190, 110, 0.13);
+    --add-word: rgba(70, 190, 110, 0.32);
+    --add-fg: #6fd696;
+    --del-bg: rgba(240, 90, 110, 0.12);
+    --del-word: rgba(240, 90, 110, 0.3);
+    --del-fg: #f19aa8;
+
+    --tok-kw: #b8a5f7;
+    --tok-str: #7dd3e8;
+    --tok-fn: #93b8f8;
+    --tok-num: #e8b573;
+
+    --shadow:
+      0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45),
+      0 24px 64px rgba(0, 0, 0, 0.4);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.container {
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+a {
+  color: inherit;
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--mono);
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
