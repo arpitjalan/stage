@@ -94,6 +94,10 @@ export interface LspClient {
   /** Resolve the definition at a 0-based (line, UTF-16 character) in absPath.
    *  Never rejects: death, timeout, and empty results are values. */
   definition(absPath: string, line: number, character: number): Promise<DefinitionResult>;
+  /** The references to the symbol at a 0-based (line, character) — the same flat
+   *  Location[] shape as definition. includeDeclaration:false (g already goes to
+   *  the decl). Never rejects. */
+  references(absPath: string, line: number, character: number): Promise<DefinitionResult>;
   /** The document symbols of absPath (both DocumentSymbol[] and
    *  SymbolInformation[] shapes normalized). Never rejects. */
   documentSymbol(absPath: string): Promise<DocumentSymbolResult>;
@@ -281,34 +285,51 @@ export function lspAvailability(def: LspServerDef): LspAvailability {
 }
 
 /**
- * The nearest-marker workspace root: walk file dir → repo root, first dir
- * holding one of the server's rootMarkers wins; none found falls back to the
- * repo root. Keeps monorepo packages on their own server instance even though
- * v1's callers pass a single repo.
+ * The workspace root for a file. When the server declares rootMarkerTiers, the
+ * walk is TIERED: the whole file-dir → repo-root climb runs for tier 1, and only
+ * if no dir in the path carries a tier-1 marker does it retry for tier 2, etc.;
+ * no tier hits → the repo root. Within a tier the nearest dir wins. This is what
+ * lets a per-package tsconfig outrank a nearer bare package.json (a flat
+ * nearest-marker list cannot, since the nearer dir's marker always wins first).
+ * Without rootMarkerTiers it is the flat rootMarkers walk (rust/go/etc.
+ * unchanged). Keeps monorepo packages on their own server instance.
  */
 export function resolveWorkspaceRoot(
   def: LspServerDef,
   absFilePath: string,
   repoRoot: string,
 ): string {
-  let dir = path.dirname(absFilePath);
   const stop = path.resolve(repoRoot);
-  for (;;) {
-    for (const marker of def.rootMarkers) {
-      if (fs.existsSync(path.join(dir, marker))) {
-        return dir;
+  // One climb for a marker set; the nearest dir carrying any of them, or null.
+  const climb = (markers: string[]): string | null => {
+    let dir = path.dirname(absFilePath);
+    for (;;) {
+      for (const marker of markers) {
+        if (fs.existsSync(path.join(dir, marker))) {
+          return dir;
+        }
+      }
+      if (path.resolve(dir) === stop) {
+        break;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) {
+        break;
+      }
+      dir = parent;
+    }
+    return null;
+  };
+  if (def.rootMarkerTiers) {
+    for (const tier of def.rootMarkerTiers) {
+      const hit = climb(tier);
+      if (hit !== null) {
+        return hit;
       }
     }
-    if (path.resolve(dir) === stop) {
-      break;
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      break;
-    }
-    dir = parent;
+    return repoRoot;
   }
-  return repoRoot;
+  return climb(def.rootMarkers) ?? repoRoot;
 }
 
 /**
@@ -526,6 +547,7 @@ async function createClient(
       capabilities: {
         textDocument: {
           definition: { linkSupport: true },
+          references: {},
           documentSymbol: { hierarchicalDocumentSymbolSupport: true },
           hover: { contentFormat: ["plaintext", "markdown"] },
           publishDiagnostics: {},
@@ -607,6 +629,32 @@ async function createClient(
       const request = connection.sendRequest("textDocument/definition", {
         textDocument: { uri },
         position: { line, character },
+      });
+      const requestTimeout = timeout(requestTimeoutMs());
+      try {
+        const raw = await Promise.race([request, requestTimeout.promise]);
+        return { ok: true, locations: normalizeLocations(raw) };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "server unavailable" };
+      } finally {
+        requestTimeout.cancel();
+      }
+    },
+    async references(absPath, line, character) {
+      if (!alive) {
+        return { ok: false, error: "server unavailable" };
+      }
+      try {
+        await ensureOpen(absPath);
+      } catch {
+        return { ok: false, error: "server unavailable" };
+      }
+      const uri = pathToFileURL(absPath).toString();
+      const request = connection.sendRequest("textDocument/references", {
+        textDocument: { uri },
+        position: { line, character },
+        // g already jumps to the declaration; references lists the USAGES.
+        context: { includeDeclaration: false },
       });
       const requestTimeout = timeout(requestTimeoutMs());
       try {

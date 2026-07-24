@@ -6,6 +6,7 @@
 
 import { testRender } from "@opentui/react/test-utils";
 export {
+  claimTempCacheHome,
   claimTempConfigHome,
   createFixtureRepo,
   seedBareRemote,

@@ -13,8 +13,10 @@ import {
   type LspDiagnostic,
   type LspServerDef,
 } from "../../lsp/lspClient";
+import { grantTrust, isTrusted } from "../../lsp/trust";
+import { readWorktreeFile } from "../../core/blob";
 import { hoverLines } from "../lib/hoverText";
-import { mainSelectContentWidth, selectGeometry, selectTargetOf } from "../lib/mainSelectView";
+import { mainSelectContentWidth, navTargetOf, selectGeometry } from "../lib/mainSelectView";
 import {
   fileTokens,
   newSideLines,
@@ -24,7 +26,7 @@ import {
 } from "../lib/codeNavView";
 import { tokenizeIdentifiers } from "../lib/identifiers";
 import { symbolKindLabel } from "../lib/symbolKind";
-import type { MainContent } from "./mainContent";
+import type { MainContent, RefHit } from "./mainContent";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /** What the main pane's info strip shows: an explicit hover result, or the
@@ -88,6 +90,15 @@ export function useCodeNav(
       from: { path: string; line: number; character: number },
       to: { absPath: string; line: number; character: number },
     ) => void;
+    /** Hand the grouped reference hits to the shell (it sets refsView + places
+     *  the cursor on hit 0). `from` is the launch position captured while the
+     *  identifier cursor is still LIVE (A1) — the cursor is dismissed the instant
+     *  the references pane mounts, so it cannot be read at pick time. */
+    onReferences: (
+      symbol: string,
+      hits: RefHit[],
+      from: { path: string; line: number; character: number },
+    ) => void;
   },
 ) {
   const [cursor, setCursor] = useState<CodeNavCursor | null>(null);
@@ -118,12 +129,17 @@ export function useCodeNav(
   // consumed once the mounted content is that file's view (title match — jump
   // views are always worktree "(file)" views).
   const pendingRef = useRef<{ path: string; line: number; character: number } | null>(null);
-  // Session-scoped trust for executesCode servers (rust-analyzer): confirmed
-  // once, then spawned freely for the rest of the session.
+  // Session read-through cache over the persisted trust store (src/lsp/trust):
+  // an executesCode server confirmed once is spawned freely the rest of the
+  // session, and the grant is persisted so future sessions skip the prompt too.
   const trustedRef = useRef<Set<string>>(new Set());
 
   const { content } = deps;
-  const target = selectTargetOf(content);
+  // navTargetOf (NOT the shared selectTargetOf): code-nav also operates on a
+  // single-section, single-file COMPACT diff (fileView undefined). selectTargetOf
+  // stays file-view-only so mouse-copy + select mode never reroute onto compact
+  // diffs (A6). For file views the two resolvers return identical targets.
+  const target = navTargetOf(content);
 
   const contentKey = `${content.kind}:${content.title}:${
     content.kind === "diff" ? (content.fileView ?? "") : ""
@@ -186,10 +202,20 @@ export function useCodeNav(
     void activeClientForFile(absViewed, ctx.repo.root)?.openIfActive(absViewed);
   }, [absViewed, contentKey, deps.refreshSignal()]);
 
-  /** True when the mounted content is `path`'s worktree file view — the only
-   *  content a landing may resolve against. */
-  const contentIsFileViewOf = (path: string): boolean =>
-    content.kind === "diff" && content.fileView !== undefined && content.title === `${path} (file)`;
+  /** True when the mounted content is `path`'s nav surface — either its worktree
+   *  file view (title `${path} (file)`) OR its single-file COMPACT diff (fileView
+   *  undefined, titled the bare path). Both are the content a landing may resolve
+   *  against; a same-file jump launched FROM a compact diff lands on the compact
+   *  diff it started on, so restricting this to file views alone would silently
+   *  drop the placement (the cursor never moves while the notice claims a jump). */
+  const contentIsFileViewOf = (path: string): boolean => {
+    if (content.kind !== "diff") {
+      return false;
+    }
+    return content.fileView !== undefined
+      ? content.title === `${path} (file)`
+      : content.title === path;
+  };
 
   const consumePending = () => {
     const pending = pendingRef.current;
@@ -356,10 +382,20 @@ export function useCodeNav(
         return;
       }
       const proceed = () => {
+        // The session Set is a read-through cache over the persisted store;
+        // grantTrust is best-effort (session-only on a write failure).
         trustedRef.current.add(effective.id);
+        grantTrust(root, effective.id);
         onReady(effective, root, absPath);
       };
-      if (effective.executesCode && !trustedRef.current.has(effective.id)) {
+      // Session Set FIRST so a granted server skips the sync fs read for the
+      // rest of the session (A11); the persisted grant makes trust sticky across
+      // sessions (editor workspace-trust).
+      if (
+        effective.executesCode &&
+        !trustedRef.current.has(effective.id) &&
+        !isTrusted(root, effective.id)
+      ) {
         ctx.confirm(
           `Run ${effective.command[0]}?`,
           `${effective.command[0]} executes repository code (build scripts, proc macros) to analyze it.`,
@@ -430,6 +466,102 @@ export function useCodeNav(
     withServer(relPath, (effective, root, absPath) => {
       void resolveHover(effective, root, absPath, relPath, current);
     });
+  };
+
+  /** Find references to the identifier under the cursor and open the results
+   *  pane. Needs an active cursor (the position IS the query). The launch FROM
+   *  (viewed path + LIVE cursor) is captured HERE, while the cursor is still
+   *  live — the pane mounts as content kind "references", whose content-key
+   *  change dismisses the cursor before pick time (A1). */
+  const references = () => {
+    if (!target || !deps.eligible()) {
+      ctx.showNotice("code navigation needs a worktree file view (v)");
+      return;
+    }
+    const current = cursorRef.current;
+    if (!current) {
+      ctx.showNotice("press w to pick an identifier first");
+      return;
+    }
+    const relPath = deps.viewedPath();
+    if (relPath === null) {
+      ctx.showNotice("code navigation needs a worktree file view (v)");
+      return;
+    }
+    const from = { path: relPath, line: current.line, character: current.start };
+    const entry = newSideLines(target.file).find((line) => line.line === current.line);
+    const symbol = entry ? entry.text.slice(current.start, current.end) : "";
+    withServer(relPath, (effective, root, absPath) => {
+      void resolveReferences(effective, root, absPath, relPath, current, from, symbol);
+    });
+  };
+
+  const resolveReferences = async (
+    effective: LspServerDef,
+    root: string,
+    absPath: string,
+    relPath: string,
+    fromCursor: CodeNavCursor,
+    from: { path: string; line: number; character: number },
+    symbol: string,
+  ) => {
+    // A read, not a mutation: a plain notice, never runAction.
+    ctx.showNotice("finding references…");
+    const workspaceRoot = resolveWorkspaceRoot(effective, absPath, root);
+    const client = await getLspClient(root, effective, workspaceRoot);
+    if (!client) {
+      ctx.showNotice(`✗ ${effective.command[0]} unavailable`);
+      return;
+    }
+    const result = await client.references(absPath, fromCursor.line - 1, fromCursor.start);
+    // Stale-guard: the viewed file changed, the cursor moved, or a modal opened
+    // while the request was in flight — drop a result that no longer matches.
+    if (
+      deps.viewedPath() !== relPath ||
+      deps.modalOpen() ||
+      cursorRef.current?.line !== fromCursor.line ||
+      cursorRef.current?.start !== fromCursor.start
+    ) {
+      return;
+    }
+    if (!result.ok) {
+      ctx.showNotice(result.error === "timed out" ? "references timed out" : "no references");
+      return;
+    }
+    // Read each distinct file's lines once (batched), cap at 500 hits, skip
+    // files outside the repo root (readWorktreeFile is root-relative).
+    const linesByPath = new Map<string, string[]>();
+    const hits: RefHit[] = [];
+    for (const location of result.locations.slice(0, 500)) {
+      const rel = path.relative(root, location.path);
+      if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
+        continue;
+      }
+      const relNorm = rel.split(path.sep).join("/");
+      let lines = linesByPath.get(relNorm);
+      if (!lines) {
+        const read = await readWorktreeFile(root, relNorm);
+        lines = read.kind === "text" ? read.text.split("\n") : [];
+        linesByPath.set(relNorm, lines);
+      }
+      hits.push({
+        path: relNorm,
+        line: location.line + 1,
+        character: location.character,
+        text: lines[location.line] ?? "",
+      });
+    }
+    if (hits.length === 0) {
+      ctx.showNotice("no references");
+      return;
+    }
+    // Group by file, in path then line order: ReferencesPane builds file-header
+    // groups by comparing each hit to the PREVIOUS one, so an unsorted result
+    // (the LSP spec does not promise a per-file order) would fragment a file
+    // into repeated headers. Sorting here keeps the pane's sequential grouping
+    // correct and the list readable.
+    hits.sort((a, b) => (a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1));
+    deps.onReferences(symbol, hits, from);
   };
 
   const resolveHover = async (
@@ -612,6 +744,7 @@ export function useCodeNav(
     "main.gotoDef": () => gotoDef(),
     "main.symbols": () => symbols(),
     "main.hover": () => hoverAt(),
+    "main.references": () => references(),
   };
 
   // The info strip's content: an explicit hover WINS while it is showing (the

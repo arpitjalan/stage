@@ -46,6 +46,16 @@ export interface DiffSection {
   files: HunkDiffFile[];
 }
 
+/** One reference hit in the references results list: a repo-relative path, a
+ *  1-based line + 0-based UTF-16 character, and the code at that line (context
+ *  for the grouped display). */
+export interface RefHit {
+  path: string;
+  line: number;
+  character: number;
+  text: string;
+}
+
 /**
  * Everything the main-pane slot can display, driven by the focused side panel.
  * The log variant renders in LogPane (it carries a cursor); the rest in MainPane.
@@ -75,7 +85,10 @@ export type MainContent =
       files: HunkDiffFile[];
       truncation?: DiffViewTruncation;
     }
-  | { kind: "log"; title: string; commits: Commit[] };
+  | { kind: "log"; title: string; commits: Commit[] }
+  // Produced IMPERATIVELY by useCodeNav (not a panel selection) and NEVER
+  // cached: renders in ReferencesPane with its own cursor, like log.
+  | { kind: "references"; title: string; symbol: string; hits: RefHit[] };
 
 /** Cap synthesized untracked-file patches in the whole-tree overview. */
 const MAX_UNTRACKED_OVERVIEW_FILES = 50;

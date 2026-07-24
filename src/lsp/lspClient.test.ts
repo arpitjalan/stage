@@ -15,9 +15,11 @@ import {
   lspAvailabilitySummary,
   onDiagnostics,
   resolveServerForFile,
+  resolveWorkspaceRoot,
   type LspDiagnostic,
   type LspServerDef,
 } from "./lspClient";
+import { LSP_SERVERS } from "./servers";
 
 const SERVER = path.join(import.meta.dir, "..", "..", "test", "lspTestServer.ts");
 
@@ -80,6 +82,51 @@ test("happy path: initialize → didOpen → definition returns the canned locat
     // 0-based from the server; the client passes it through untouched.
     expect(result.locations[0]!.line).toBe(2);
     expect(result.locations[0]!.character).toBe(4);
+  }
+});
+
+test("references: a canned multi-file result normalizes to absolute-path locations", async () => {
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_REFS", "1");
+  const client = await getLspClient(root, tsDef(), root);
+  expect(client).not.toBeNull();
+  const result = await client!.references(path.join(root, "main.ts"), 0, 9);
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    // Two hits in main.ts, one in util.ts (the canned set) — the same flat
+    // Location[] shape as definition, so normalizeLocations is reused.
+    expect(result.locations.length).toBe(3);
+    expect(result.locations.filter((loc) => loc.path.endsWith("main.ts")).length).toBe(2);
+    expect(result.locations.filter((loc) => loc.path.endsWith("util.ts")).length).toBe(1);
+    expect(result.locations[0]!.line).toBe(0);
+    expect(result.locations[0]!.character).toBe(9);
+  }
+});
+
+test("references: an empty result is an ok, empty list", async () => {
+  const root = tempRoot();
+  roots.push(root);
+  // No STAGE_TEST_REFS → the fake server answers [].
+  const client = await getLspClient(root, tsDef(), root);
+  const result = await client!.references(path.join(root, "main.ts"), 0, 9);
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    expect(result.locations).toEqual([]);
+  }
+});
+
+test("references: a hanging server times out to a value, never a hang", async () => {
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_REFS", "1");
+  setEnv("STAGE_TEST_HANG", "references");
+  setEnv("STAGE_LSP_TIMEOUT_MS", "300");
+  const client = await getLspClient(root, tsDef(), root);
+  const result = await client!.references(path.join(root, "main.ts"), 0, 9);
+  expect(result.ok).toBe(false);
+  if (!result.ok) {
+    expect(result.error).toBe("timed out");
   }
 });
 
@@ -549,4 +596,53 @@ test("resolveServerForFile: no marker anywhere falls back to typescript, not den
   // the plain-node typescript server, NOT candidates[0] (deno).
   const root = makeRepo(["src/main.ts"]);
   expect(resolveServerForFile(path.join(root, "src", "main.ts"), root)?.id).toBe("typescript");
+});
+
+// ── resolveWorkspaceRoot: the tiered monorepo walk ─────────────────────────────
+//
+// typescript declares rootMarkerTiers [[tsconfig,jsconfig],[lockfiles],
+// [package.json]]: a per-package tsconfig outranks a NEARER bare package.json
+// (which a flat nearest-marker list cannot express). Non-tiered servers (rust)
+// keep the flat walk. The real production defs are used (not synthetic).
+
+const tsServerDef = LSP_SERVERS.find((server) => server.id === "typescript")!;
+const rustServerDef = LSP_SERVERS.find((server) => server.id === "rust")!;
+
+test("resolveWorkspaceRoot: a per-package tsconfig wins over a higher lockfile", () => {
+  // Lockfile at the repo root, tsconfig in the package: tier 1 (tsconfig) is
+  // walked first across the WHOLE path and finds pkg, so pkg wins.
+  const root = makeRepo(["package-lock.json", "pkg/tsconfig.json", "pkg/src/main.ts"]);
+  const file = path.join(root, "pkg", "src", "main.ts");
+  expect(resolveWorkspaceRoot(tsServerDef, file, root)).toBe(path.join(root, "pkg"));
+});
+
+test("resolveWorkspaceRoot: the lockfile dir wins when no tsconfig exists", () => {
+  // No tsconfig anywhere → tier 1 misses; tier 2 (lockfiles) finds the root.
+  const root = makeRepo(["pnpm-lock.yaml", "pkg/package.json", "pkg/src/main.ts"]);
+  const file = path.join(root, "pkg", "src", "main.ts");
+  // A nearer bare package.json exists in pkg, but the lockfile tier is higher
+  // priority, so the lockfile dir (root) wins — no redundant per-package root.
+  expect(resolveWorkspaceRoot(tsServerDef, file, root)).toBe(root);
+});
+
+test("resolveWorkspaceRoot: a bare package.json wins only when no tsconfig/lockfile", () => {
+  const root = makeRepo(["pkg/package.json", "pkg/src/main.ts"]);
+  const file = path.join(root, "pkg", "src", "main.ts");
+  expect(resolveWorkspaceRoot(tsServerDef, file, root)).toBe(path.join(root, "pkg"));
+});
+
+test("resolveWorkspaceRoot: no tier marker anywhere falls back to the repo root", () => {
+  const root = makeRepo(["src/main.ts"]);
+  const file = path.join(root, "src", "main.ts");
+  expect(resolveWorkspaceRoot(tsServerDef, file, root)).toBe(root);
+});
+
+test("resolveWorkspaceRoot: a non-tiered server keeps the flat nearest-marker walk", () => {
+  // rust has no rootMarkerTiers: the flat rootMarkers (Cargo.toml) walk is
+  // unchanged — nearest dir with the marker wins, else the repo root.
+  const root = makeRepo(["Cargo.toml", "crate/Cargo.toml", "crate/src/lib.rs"]);
+  const file = path.join(root, "crate", "src", "lib.rs");
+  expect(resolveWorkspaceRoot(rustServerDef, file, root)).toBe(path.join(root, "crate"));
+  const bare = makeRepo(["src/lib.rs"]);
+  expect(resolveWorkspaceRoot(rustServerDef, path.join(bare, "src", "lib.rs"), bare)).toBe(bare);
 });

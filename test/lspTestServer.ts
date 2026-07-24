@@ -28,6 +28,9 @@
  *    tokens so a same-file landing is assertable.
  *  - STAGE_TEST_HOVER_MODE=null: answer hover with null (no-hover-info path).
  *  - STAGE_TEST_HANG=hover: never answer hover (timeout path).
+ *  - STAGE_TEST_REFS: "1" answers references with a canned multi-file Location[]
+ *    (two hits in main.ts, one in util.ts) so the references pane's grouping is
+ *    assertable; unset answers []. STAGE_TEST_HANG=references never answers.
  *  - STAGE_TEST_DIAGNOSTICS: "1" pushes ONE unsolicited publishDiagnostics
  *    after didOpen (a real server's behavior — ~457ms, unrequested); "double"
  *    pushes a second one right after so the client's last-wins + debounce can
@@ -75,6 +78,7 @@ connection.onRequest("initialize", () => {
   return {
     capabilities: {
       definitionProvider: true,
+      referencesProvider: true,
       documentSymbolProvider: true,
       textDocumentSync: 1,
     },
@@ -180,6 +184,32 @@ connection.onRequest(
     };
   },
 );
+
+// References: a canned flat Location[] spanning two files (main.ts twice,
+// util.ts once) so the pane's file-grouping and cross-file jump are assertable.
+// includeDeclaration is false in the request; the canned set is usages only.
+connection.onRequest("textDocument/references", (params: { textDocument?: { uri?: string } }) => {
+  if (process.env["STAGE_TEST_HANG"] === "references") {
+    return new Promise(() => {});
+  }
+  const uri = params.textDocument?.uri;
+  if (!initialized || !uri || !opened.has(uri)) {
+    return null;
+  }
+  if (!process.env["STAGE_TEST_REFS"]) {
+    return [];
+  }
+  const dir = path.dirname(fileURLToPath(uri));
+  const mainUri = pathToFileURL(path.join(dir, "main.ts")).toString();
+  const utilUri = pathToFileURL(path.join(dir, "util.ts")).toString();
+  const loc = (u: string, line: number, character: number) => ({
+    uri: u,
+    range: { start: { line, character }, end: { line, character: character + 5 } },
+  });
+  // main.ts line 1 `greet` (import), line 3 `greet` (call); util.ts line 1
+  // `greet` (the function name inside the decl line).
+  return [loc(mainUri, 0, 9), loc(mainUri, 2, 12), loc(utilUri, 0, 16)];
+});
 
 // Canned document symbols naming the VIEWED file's own tokens (main.ts: `name`
 // at 0-based line 1 char 6, `extra` at line 3 char 6), so a same-file landing

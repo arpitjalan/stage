@@ -11,6 +11,7 @@ import { useScrollViewport } from "../lib/scrollViewport";
 import { useScrollRowIntoView } from "../lib/scroll";
 import {
   commitBodyLines,
+  navTargetOf,
   selectGeometry,
   selectTargetOf,
   selectableRowForLine,
@@ -68,10 +69,11 @@ function TruncationBanner({
 }
 
 /**
- * The content variants MainPane itself renders. The log variant is excluded at
- * the type level: it carries an interactive cursor and renders in LogPane.
+ * The content variants MainPane itself renders. The log and references variants
+ * are excluded at the type level: each carries an interactive cursor and renders
+ * in its own pane (LogPane / ReferencesPane).
  */
-type BrowseContent = Exclude<MainContent, { kind: "log" }>;
+type BrowseContent = Exclude<MainContent, { kind: "log" } | { kind: "references" }>;
 
 function contentStats(content: BrowseContent) {
   const files =
@@ -469,7 +471,11 @@ function MainPaneComponent({
   // whole file's new-side line array while selectableRowForLine linearly scans
   // every row — uncached, that reintroduces per-frame full-file work on the
   // scroll hot path (the select-mode counterpart is O(1) via rowBounds[cursor]).
-  const navTarget = useMemo(() => (codeNav ? selectTargetOf(content) : null), [codeNav, content]);
+  // navTargetOf (NOT selectTargetOf): the code-nav cursor + diagnostics also
+  // paint on a single-section, single-file COMPACT diff. selectGeometry keys its
+  // showHunkHeaders off navTarget.fileViewStyle (undefined → true for compact),
+  // so the geometry matches the header-bearing render below.
+  const navTarget = useMemo(() => (codeNav ? navTargetOf(content) : null), [codeNav, content]);
   const navGeo = useMemo(
     () =>
       navTarget
@@ -500,7 +506,7 @@ function MainPaneComponent({
   // renderer). Memoized like navGeo — MainPane re-renders every coalesced
   // scroll frame and this walks the file's new-side lines.
   const diagnosticTarget = useMemo(
-    () => (codeNavDiagnostics && codeNavDiagnostics.length > 0 ? selectTargetOf(content) : null),
+    () => (codeNavDiagnostics && codeNavDiagnostics.length > 0 ? navTargetOf(content) : null),
     [codeNavDiagnostics, content],
   );
   const diagnosticSpans = useMemo(

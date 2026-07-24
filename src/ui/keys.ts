@@ -85,6 +85,7 @@ export type KeyContext =
   | "pbfiles"
   | "pbedit"
   | "log"
+  | "references"
   | "main"
   | "mainSelect"
   | "mainSearch"
@@ -527,6 +528,24 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "log.back", keys: BACK, label: "back", display: "esc" },
     ],
 
+    // The references results list (r on an identifier): a cursor over hit rows,
+    // cloned from the log context. RETURN jumps (not space — enter is the pick);
+    // esc closes back to the origin file view.
+    references: [
+      { id: "references.pick", keys: [sp("enter")], label: "go to reference", display: "enter" },
+      { id: "references.down", keys: DOWN, label: "move", display: "j/k" },
+      { id: "references.up", keys: UP, label: "up", footer: false, help: false },
+      {
+        id: "references.first",
+        keys: FIRST,
+        label: "first/last",
+        display: "</>",
+        footer: false,
+      },
+      { id: "references.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "references.back", keys: BACK, label: "back", display: "esc" },
+    ],
+
     main: [
       { id: "main.back", keys: BACK, label: "back", display: "esc" },
       { id: "main.down", keys: DOWN, label: "scroll", display: "j/k" },
@@ -589,6 +608,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       },
       { id: "main.gotoDef", keys: [ch("g")], label: "go to definition", footer: false },
       { id: "main.symbols", keys: [ch("s")], label: "jump to symbol", footer: false },
+      // References: r opens the results list (a new `references` context). Free
+      // in main+log (the other ch("r") rows live in plan/branches/commits);
+      // global.refresh is sh("r"), a distinct spec.
+      { id: "main.references", keys: [ch("r")], label: "references", footer: false },
       // K is vim's hover key and is free in the main+global chain (the other
       // sh("k") rows live in plan/list, neither of which precedes main).
       { id: "main.hover", keys: [sh("k")], label: "hover", footer: false },
@@ -1472,6 +1495,7 @@ export function contextChain(state: {
   plan?: boolean;
   focus: FocusArea;
   mainIsLog: boolean;
+  mainIsReferences: boolean;
   inConflict: boolean;
   filterEditing?: boolean;
   mainSearchEditing?: boolean;
@@ -1532,7 +1556,7 @@ export function contextChain(state: {
     chain.push("conflict");
   }
   if (state.focus === "main") {
-    chain.push(state.mainIsLog ? "log" : "main");
+    chain.push(state.mainIsReferences ? "references" : state.mainIsLog ? "log" : "main");
   } else {
     if (state.focus !== "status") {
       chain.push(state.focus);
@@ -1595,6 +1619,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Commits panel (history editing)", context: "commits" },
   { title: "Reflog panel (] from commits)", context: "reflog" },
   { title: "Branch log (enter on a branch)", context: "log" },
+  { title: "References (r on an identifier)", context: "references" },
   { title: "Stash panel", context: "stash" },
   { title: "During conflicts", context: "conflict" },
   { title: "Diff view", context: "main" },

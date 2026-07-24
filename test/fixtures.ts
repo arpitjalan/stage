@@ -88,6 +88,25 @@ export function claimTempConfigHome(prefix = "stage-xdg-") {
   };
 }
 
+/**
+ * Sandbox XDG_CACHE_HOME in a fresh temp dir (per-repo trust grants / caches
+ * stay out of the real ~/.cache) — an exact mirror of claimTempConfigHome
+ * swapping the cache-home var. Returns the cleanup that restores it.
+ */
+export function claimTempCacheHome(prefix = "stage-cache-") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const previous = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = dir;
+  return () => {
+    if (previous === undefined) {
+      delete process.env.XDG_CACHE_HOME;
+    } else {
+      process.env.XDG_CACHE_HOME = previous;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  };
+}
+
 /** Base history: one committed file, ready for staged/unstaged mutations. */
 export function seedBasicRepo(repo: FixtureRepo) {
   repo.write(

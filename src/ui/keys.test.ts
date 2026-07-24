@@ -57,7 +57,7 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
   const handlerIds = new Set(
     [
       ...(appSource + controllerSources).matchAll(
-        /"((?:staging|resolve|plan|filter|cmdlog|pbfiles|pbedit|files|worktrees|submodules|branches|remotes|tags|commits|reflog|stash|explorer|search|list|mainSelect|mainSearch|main|log|global|op|diff)\.[a-zA-Z]+)":/g,
+        /"((?:staging|resolve|plan|filter|cmdlog|pbfiles|pbedit|files|worktrees|submodules|branches|remotes|tags|commits|reflog|stash|explorer|search|list|mainSelect|mainSearch|references|main|log|global|op|diff)\.[a-zA-Z]+)":/g,
       ),
     ].map((match) => match[1]!),
   );
@@ -201,6 +201,7 @@ describe("setKeyOverrides", () => {
     staging: false,
     focus: "files",
     mainIsLog: false,
+    mainIsReferences: false,
     inConflict: false,
   });
 
@@ -270,26 +271,68 @@ describe("setKeyOverrides", () => {
 describe("contextChain", () => {
   test("staging is isolated except during conflicts", () => {
     expect(
-      contextChain({ staging: true, focus: "main", mainIsLog: false, inConflict: false }),
+      contextChain({
+        staging: true,
+        focus: "main",
+        mainIsLog: false,
+        mainIsReferences: false,
+        inConflict: false,
+      }),
     ).toEqual(["staging"]);
     expect(
-      contextChain({ staging: true, focus: "main", mainIsLog: false, inConflict: true }),
+      contextChain({
+        staging: true,
+        focus: "main",
+        mainIsLog: false,
+        mainIsReferences: false,
+        inConflict: true,
+      }),
     ).toEqual(["conflict", "staging"]);
   });
 
   test("side panels get their own context, shared list nav, then global", () => {
     expect(
-      contextChain({ staging: false, focus: "files", mainIsLog: false, inConflict: false }),
+      contextChain({
+        staging: false,
+        focus: "files",
+        mainIsLog: false,
+        mainIsReferences: false,
+        inConflict: false,
+      }),
     ).toEqual(["files", "list", "global"]);
     expect(
-      contextChain({ staging: false, focus: "status", mainIsLog: false, inConflict: false }),
+      contextChain({
+        staging: false,
+        focus: "status",
+        mainIsLog: false,
+        mainIsReferences: false,
+        inConflict: false,
+      }),
     ).toEqual(["list", "global"]);
   });
 
   test("main pane becomes the log context when a branch log is shown", () => {
     expect(
-      contextChain({ staging: false, focus: "main", mainIsLog: true, inConflict: false }),
+      contextChain({
+        staging: false,
+        focus: "main",
+        mainIsLog: true,
+        mainIsReferences: false,
+        inConflict: false,
+      }),
     ).toEqual(["log", "global"]);
+  });
+
+  test("main pane becomes the references context when a references list is shown", () => {
+    expect(
+      contextChain({
+        staging: false,
+        focus: "main",
+        mainIsLog: false,
+        mainIsReferences: true,
+        inConflict: false,
+      }),
+    ).toEqual(["references", "global"]);
   });
 
   test("a focused filter input isolates the whole chain", () => {
@@ -297,6 +340,7 @@ describe("contextChain", () => {
       staging: false,
       focus: "files",
       mainIsLog: false,
+      mainIsReferences: false,
       inConflict: false,
       filterEditing: true,
     });
@@ -309,7 +353,13 @@ describe("contextChain", () => {
 describe("footerHints (the footer can never lie)", () => {
   test("staging footer does not advertise q as quit (staging.back consumes q)", () => {
     const hints = footerHints(
-      contextChain({ staging: true, focus: "main", mainIsLog: false, inConflict: false }),
+      contextChain({
+        staging: true,
+        focus: "main",
+        mainIsLog: false,
+        mainIsReferences: false,
+        inConflict: false,
+      }),
     );
     const quit = hints.find((hint) => hint.keys === "q");
     expect(quit).toBeUndefined();
@@ -318,7 +368,13 @@ describe("footerHints (the footer can never lie)", () => {
 
   test("during conflicts, x means abort and panel x hints are suppressed", () => {
     const hints = footerHints(
-      contextChain({ staging: false, focus: "commits", mainIsLog: false, inConflict: true }),
+      contextChain({
+        staging: false,
+        focus: "commits",
+        mainIsLog: false,
+        mainIsReferences: false,
+        inConflict: true,
+      }),
     );
     const xHints = hints.filter((hint) => hint.keys.split("/")[0] === "x");
     expect(xHints).toHaveLength(1);
@@ -328,7 +384,13 @@ describe("footerHints (the footer can never lie)", () => {
   test("a more specific context's key shadows the same key from later contexts", () => {
     // files claims space; list/global must not re-advertise it.
     const hints = footerHints(
-      contextChain({ staging: false, focus: "files", mainIsLog: false, inConflict: false }),
+      contextChain({
+        staging: false,
+        focus: "files",
+        mainIsLog: false,
+        mainIsReferences: false,
+        inConflict: false,
+      }),
     );
     expect(hints.filter((hint) => hint.keys === "space")).toHaveLength(1);
     expect(hints.find((hint) => hint.keys === "space")!.label).toBe("stage/unstage");

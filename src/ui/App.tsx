@@ -102,6 +102,7 @@ import { PatchBuildPane } from "./components/PatchBuildPane";
 import { Footer } from "./components/Footer";
 import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
+import { ReferencesPane } from "./components/ReferencesPane";
 import { RebasePlanPane } from "./components/RebasePlanPane";
 import { ResolvePane } from "./components/ResolvePane";
 import { StagingPane } from "./components/StagingPane";
@@ -116,6 +117,7 @@ import {
   mainContentCacheKey,
   readMainContentCache,
   type MainContent,
+  type RefHit,
 } from "./controllers/mainContent";
 import { useDiffingMode } from "./controllers/useDiffingMode";
 import { usePathFilter } from "./controllers/usePathFilter";
@@ -218,6 +220,33 @@ function resolveLogCursor(cursor: LogCursor, content: MainContent): number {
     : -1;
   // The tagged commit can vanish (rebase, drop): fall back to the clamped row.
   return byHash >= 0 ? byHash : clampIndex(cursor.index, content.commits.length);
+}
+
+/**
+ * The references list's cursor, anchored by (title, path, line) so it survives
+ * a refresh — resolveRefCursor re-finds the hit by path+line, else clamps the
+ * index. `index` addresses the HIT list (file-header rows are excluded from
+ * that space). Mirrors LogCursor exactly.
+ */
+interface RefCursor {
+  title: string | null;
+  path: string | null;
+  line: number | null;
+  index: number;
+}
+
+const NO_REF_CURSOR: RefCursor = { title: null, path: null, line: null, index: 0 };
+
+/** The hit-index this cursor means in the given content (0 for any other list). */
+function resolveRefCursor(cursor: RefCursor, content: MainContent): number {
+  if (content.kind !== "references" || cursor.title !== content.title) {
+    return 0;
+  }
+  const byAnchor =
+    cursor.path !== null && cursor.line !== null
+      ? content.hits.findIndex((hit) => hit.path === cursor.path && hit.line === cursor.line)
+      : -1;
+  return byAnchor >= 0 ? byAnchor : clampIndex(cursor.index, content.hits.length);
 }
 
 /**
@@ -496,6 +525,24 @@ export function App({
   // set, not this render's value.
   const [logCursorState, setLogCursorState] = useState(NO_LOG_CURSOR);
   const logCursorRef = useRef(logCursorState);
+
+  // References results (r on an identifier). Produced imperatively by useCodeNav
+  // (never a panel selection, never cached): the content effect short-circuits
+  // to build the references view when this is set. `from` is the launch position
+  // captured while the identifier cursor was still LIVE (A1) — references.pick
+  // routes it through applyDefinition. State + ref (the lspJump idiom): the
+  // effect depends on the state; handlers read the ref within one tick.
+  const [refsView, setRefsView] = useState<{
+    symbol: string;
+    hits: RefHit[];
+    from: { path: string; line: number; character: number };
+  } | null>(null);
+  const refsViewRef = useRef(refsView);
+  refsViewRef.current = refsView;
+  // The references list's cursor (RefCursor); the ref mirrors the state so
+  // handlers batched into one tick read what the previous one set.
+  const [refCursorState, setRefCursorState] = useState(NO_REF_CURSOR);
+  const refCursorRef = useRef(refCursorState);
 
   const [activeModal, setActiveModalState] = useState<ActiveModal | null>(null);
   // State+ref lockstep (the settings-cycle idiom): keystrokes batched into
@@ -1570,6 +1617,24 @@ export function App({
     if (contentSource === "explorer" && selectedExplorerFile?.isUnmerged) {
       return false;
     }
+    // A compact diff honors the diffLayout setting, but the code-nav geometry
+    // only measures STACK — under split layout the cursor would map onto the
+    // wrong column and g/K would act on the wrong identifier. File views force
+    // stack (always safe). Refuse a split-effective compact diff; `v` (a file
+    // view) is the fix the notice names. Mirrors in-view search's stack-only
+    // rule, resolving "auto" the same width-based way.
+    const content = mainContentRef.current;
+    if (content.kind === "diff" && content.fileView === undefined) {
+      const effectiveLayout =
+        diffLayoutMode === "auto"
+          ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
+            ? "split"
+            : "stack"
+          : diffLayoutMode;
+      if (effectiveLayout !== "stack") {
+        return false;
+      }
+    }
     return true;
   };
   // Apply a resolved definition: push the FROM onto the jump stack, then either
@@ -1628,6 +1693,48 @@ export function App({
     codeNavRef.current?.placeCursor(entry.path, entry.line, entry.character);
   };
 
+  // Clear the references mask + its cursor (esc, a pick, or navigating away).
+  const clearReferences = () => {
+    refsViewRef.current = null;
+    setRefsView(null);
+    refCursorRef.current = NO_REF_CURSOR;
+    setRefCursorState(NO_REF_CURSOR);
+  };
+  // The controller found references: mask the pane with the results list and
+  // put the cursor on hit 0 (NO_REF_CURSOR resolves to it). r fires from a
+  // focused file view, so focus is already main.
+  const onReferences = (
+    symbol: string,
+    hits: RefHit[],
+    from: { path: string; line: number; character: number },
+  ) => {
+    const view = { symbol, hits, from };
+    refsViewRef.current = view;
+    setRefsView(view);
+    refCursorRef.current = NO_REF_CURSOR;
+    setRefCursorState(NO_REF_CURSOR);
+  };
+  // references.pick (enter): drop the mask, then route the selected hit through
+  // applyDefinition (the NEW-JUMP primitive — pushes the FROM, clears the
+  // forward stack, A2) using the FROM captured at r-press (A1). ctrl+o then
+  // returns from a picked reference exactly like any jump.
+  const pickReference = () => {
+    if (mainContent.kind !== "references") {
+      return;
+    }
+    const hit = mainContent.hits[resolveRefCursor(refCursorRef.current, mainContent)];
+    const view = refsViewRef.current;
+    if (!hit || !view) {
+      return;
+    }
+    clearReferences();
+    applyDefinition(view.from, {
+      absPath: nodePath.resolve(repo.root, hit.path),
+      line: hit.line,
+      character: hit.character,
+    });
+  };
+
   const codeNav = useCodeNav(ctx, {
     content: mainContent,
     scrollTop: () => mainScrollRef.current?.scrollTop ?? 0,
@@ -1641,6 +1748,7 @@ export function App({
     modalOpen: () => activeModalRef.current !== null,
     refreshSignal: () => refreshToken,
     onDefinition: applyDefinition,
+    onReferences,
   });
   codeNavRef.current = codeNav;
 
@@ -1963,6 +2071,20 @@ export function App({
     if (staging.staging || filterEditing !== null) {
       return;
     }
+    // References results are computed by the controller (not a panel selection)
+    // and are NEVER cached (unlike the lspJump view, which IS): build the view
+    // here, before the cache path, and short-circuit. refsView is in this
+    // effect's deps (so setting it re-runs) and in the invalidation guard (A3).
+    const refs = refsView;
+    if (refs) {
+      setMainContent({
+        kind: "references",
+        title: `references to ${refs.symbol}`,
+        symbol: refs.symbol,
+        hits: refs.hits,
+      });
+      return;
+    }
     const inputs = {
       files,
       statusLoaded: status !== null,
@@ -2149,6 +2271,9 @@ export function App({
     // A code-nav jump masks the panel content with the jumped-to file view;
     // clearing it (esc / ctrl+o to the origin) rebuilds the panel content.
     lspJump,
+    // References results mask the pane with their own list (built above,
+    // uncached); clearing refsView rebuilds the panel content.
+    refsView,
   ]);
 
   // The full-diff hatch is view-scoped: drop back to the budgeted build on any
@@ -2205,13 +2330,20 @@ export function App({
       // A full unwind leaves both of those empty while the FORWARD stack still
       // holds entries; without this a later tab would resurrect a jump into a
       // view the user has already navigated away from.
-      forwardStackRef.current.length > 0
+      forwardStackRef.current.length > 0 ||
+      // An open references list is also a navigation mask (A3): navigating away
+      // drops it so the panel content re-derives.
+      refsViewRef.current !== null
     ) {
       lspJumpRef.current = null;
       setLspJump(null);
       jumpStackRef.current = [];
       setJumpStack([]);
       forwardStackRef.current = [];
+      refsViewRef.current = null;
+      setRefsView(null);
+      refCursorRef.current = NO_REF_CURSOR;
+      setRefCursorState(NO_REF_CURSOR);
     }
   }, [
     contentSource,
@@ -2505,10 +2637,34 @@ export function App({
   // ── keyboard dispatch ───────────────────────────────────────────────────────
 
   const mainIsLog = mainContent.kind === "log";
+  const mainIsReferences = mainContent.kind === "references";
   const inConflict = activity !== "normal";
 
   /** This render's cursor row; LogPane highlights it, log.pick targets it. */
   const logCursor = resolveLogCursor(logCursorState, mainContent);
+  /** This render's references hit-index; ReferencesPane highlights it. */
+  const refCursor = resolveRefCursor(refCursorState, mainContent);
+
+  // Ref-mirrored like the log cursor: two moves in one tick each advance from
+  // the previous one's result, not this render's snapshot.
+  const moveRefCursor = (move: number | "first" | "last") => {
+    if (mainContent.kind !== "references") {
+      return;
+    }
+    const { title, hits } = mainContent;
+    const current = resolveRefCursor(refCursorRef.current, mainContent);
+    const target = move === "first" ? 0 : move === "last" ? hits.length - 1 : current + move;
+    const index = clampIndex(target, hits.length);
+    const hit = hits[index];
+    const next: RefCursor = {
+      title,
+      path: hit?.path ?? null,
+      line: hit?.line ?? null,
+      index,
+    };
+    refCursorRef.current = next;
+    setRefCursorState(next);
+  };
 
   // Computed from the ref, not this render's state: two moves landing in one
   // tick (key repeat, pasted input) must each advance from the previous one —
@@ -3005,6 +3161,16 @@ export function App({
     // Through focusPanel, not a bare setFocus: leaving must forget the cursor.
     "log.back": () => focusPanel(contentSource),
 
+    "references.down": () => moveRefCursor(1),
+    "references.up": () => moveRefCursor(-1),
+    "references.first": () => moveRefCursor("first"),
+    "references.last": () => moveRefCursor("last"),
+    "references.pick": () => pickReference(),
+    // esc drops the references mask and KEEPS focus on main — the origin file
+    // view re-derives (A4). Unlike log.back, it does NOT eject to the sidebar:
+    // references launches from a focused main-pane file view, not a panel.
+    "references.back": () => clearReferences(),
+
     // esc peels the chain one layer at a time: the hover strip, then an active
     // code-nav cursor (both inside codeNav.peel), then a committed search, then
     // an active jump view (leaving the chain), then focus back to the source
@@ -3470,6 +3636,7 @@ export function App({
       plan: planCtl.plan !== null,
       focus,
       mainIsLog,
+      mainIsReferences,
       inConflict,
       filterEditing: filterEditing !== null,
       mainSearchEditing: mainSearchCtl.editing,
@@ -3574,6 +3741,7 @@ export function App({
       plan: planCtl.plan !== null,
       focus,
       mainIsLog,
+      mainIsReferences,
       inConflict,
       filterEditing: filterOpen,
       mainSearchEditing: mainSearchEditingOpen,
@@ -3645,6 +3813,7 @@ export function App({
     mainSearchEditingOpen,
     focus,
     mainIsLog,
+    mainIsReferences,
     inConflict,
     filesViewMode,
     explorerViewMode,
@@ -3880,6 +4049,17 @@ export function App({
               theme={theme}
               diffTheme={diffTheme}
               width={mainWidth}
+            />
+          ) : mainContent.kind === "references" ? (
+            <ReferencesPane
+              hits={mainContent.hits}
+              cursor={refCursor}
+              focused={focus === "main"}
+              scrollRef={mainScrollRef}
+              theme={theme}
+              title={mainContent.title}
+              width={mainWidth}
+              onFocus={focusMain}
             />
           ) : mainContent.kind === "log" ? (
             <LogPane

@@ -67,6 +67,52 @@ export function selectTargetOf(content: SelectableContent): SelectTarget | null 
   return { file, fileViewStyle: content.fileView, offsetRows };
 }
 
+/** The nav-cursor target — file views AND single-section, single-file COMPACT
+ *  diffs (fileView undefined). Its fileViewStyle may be undefined. */
+export interface NavTarget {
+  file: HunkDiffFile;
+  /** undefined for a compact diff (rendered WITH hunk + file headers); else the
+   *  file-view presentation. */
+  fileViewStyle: SelectFileViewStyle | undefined;
+  offsetRows: number;
+}
+
+/**
+ * The code-nav cursor's target (used ONLY by useCodeNav + MainPane's
+ * identCursor/diagnostics — NEVER copy or select mode, which stay on the
+ * file-view-only selectTargetOf, A6). Accepts a single-section, single-file
+ * COMPACT diff (fileView undefined) in addition to file views: added rows carry
+ * new-side line numbers there just as in a file view, so the identifier cursor
+ * is meaningful. A file with BOTH staged and unstaged changes is two sections
+ * and stays rejected (single-section guard) — the cursor is unavailable there.
+ * For file views this returns exactly what selectTargetOf does.
+ */
+export function navTargetOf(content: SelectableContent): NavTarget | null {
+  if (content.kind !== "diff") {
+    return null;
+  }
+  const section = content.sections?.[0];
+  const file = section?.files[0];
+  if (content.sections?.length !== 1 || !section || section.files.length !== 1 || !file) {
+    return null;
+  }
+  let offsetRows = content.truncation !== undefined ? 1 : 0;
+  if (content.note !== undefined) {
+    offsetRows += 1;
+  }
+  if (section.label) {
+    offsetRows += 1;
+  }
+  // A compact diff renders WITH the file header row above the body
+  // (showFileHeaders=true, MainPane); file views hide it. Count that row for the
+  // compact case or activate()'s top-line anchor and scroll-follow drift by one
+  // (A7). The truncation/note/label terms stay.
+  if (content.fileView === undefined) {
+    offsetRows += 1;
+  }
+  return { file, fileViewStyle: content.fileView, offsetRows };
+}
+
 /** The main pane's content width (PaneShell chrome), MainPane's own formula. */
 export function mainSelectContentWidth(paneWidth: number) {
   return Math.max(20, paneWidth - 2);
@@ -85,12 +131,17 @@ export function selectGeometry(
   theme: AppTheme,
   contentWidth: number,
   wrap: boolean,
-  fileViewStyle: SelectFileViewStyle,
+  fileViewStyle: SelectFileViewStyle | undefined,
 ): DiffSectionGeometry {
+  // A compact diff (fileViewStyle undefined) renders WITH hunk headers; file
+  // views hide them (MainPane: showHunkHeaders={!fileView}). The geometry MUST
+  // match, or the cursor's row lookups misalign by every header row — the
+  // load-bearing correctness pass for the compact-diff cursor.
+  const showHunkHeaders = fileViewStyle === undefined;
   return measureDiffSectionGeometry(
     toInternalDiffFile(file),
     "stack",
-    false, // file views hide hunk headers (MainPane: showHunkHeaders={!fileView})
+    showHunkHeaders,
     theme,
     contentWidth,
     true,

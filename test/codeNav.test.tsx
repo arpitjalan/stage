@@ -11,9 +11,18 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { configPath, flushConfigWrites } from "../src/core/config";
+import { fileContentToDiffFiles, newDiffViewBudget } from "../src/core/diffs";
+import { resolveTheme } from "../src/hunkdiff/opentui";
 import { destroyLspClients } from "../src/lsp/lspClient";
+import { navTargetOf, selectGeometry } from "../src/ui/lib/mainSelectView";
 import { resolveStageTheme } from "../src/ui/theme";
-import { claimTempConfigHome, createFixtureRepo, launchApp, type AppHarness } from "./harness";
+import {
+  claimTempCacheHome,
+  claimTempConfigHome,
+  createFixtureRepo,
+  launchApp,
+  type AppHarness,
+} from "./harness";
 
 const SERVER = path.join(import.meta.dir, "lspTestServer.ts");
 const THEME = resolveStageTheme("github-dark-default");
@@ -21,9 +30,13 @@ const CURSOR_BG = THEME.cursorBg;
 
 let harness: AppHarness | null = null;
 let restoreConfigHome: () => void;
+let restoreCacheHome: () => void;
 
 beforeEach(() => {
   restoreConfigHome = claimTempConfigHome("stage-codenav-");
+  // The trust-confirm flow now persists a grant via grantTrust — sandbox the
+  // cache home so it never writes the real ~/.cache (A12).
+  restoreCacheHome = claimTempCacheHome("stage-codenav-cache-");
 });
 
 afterEach(async () => {
@@ -31,6 +44,7 @@ afterEach(async () => {
   await harness?.dispose();
   harness = null;
   await destroyLspClients();
+  restoreCacheHome();
   restoreConfigHome();
   // The fake server reads its canned target + modes from the (inherited) env —
   // clear them so one test's override can't leak into the next.
@@ -41,6 +55,7 @@ afterEach(async () => {
   delete process.env["STAGE_TEST_SYMBOLS_MODE"];
   delete process.env["STAGE_TEST_HOVER_MODE"];
   delete process.env["STAGE_TEST_DIAGNOSTICS"];
+  delete process.env["STAGE_TEST_REFS"];
 });
 
 /** Write the lsp config section pointing `typescript` at a chosen command. */
@@ -401,6 +416,76 @@ test("g on an executesCode server confirms once, then trusts the session", async
   expect(harness.screen()).not.toContain("executes repository code");
 });
 
+test("trust PERSISTS across sessions: a second launch skips the confirm", async () => {
+  // The session test above proves the in-memory trustedRef Set suppresses a
+  // re-confirm within ONE launch — it never touches grantTrust/isTrusted (a
+  // no-op grant + a `true` gate leave it green). This exercises the persistence
+  // wiring: grant via the REAL confirm flow, then relaunch against the SAME
+  // sandboxed XDG_CACHE_HOME (a fresh hook with an empty Set), where only the
+  // on-disk grant read through isTrusted can skip the prompt.
+  const file = configPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ lsp: { rust: { command: ["bun", SERVER] } } }, null, 2));
+  setDefTarget("lib.rs", 0, 0);
+
+  const repo = createFixtureRepo();
+  repo.write("Cargo.toml", '[package]\nname = "x"\n');
+  repo.write("lib.rs", "pub fn greet(name: &str) -> String {\n    name.to_string()\n}\n");
+  repo.git("add -A");
+  repo.git('commit -qm "seed"');
+  repo.write("lib.rs", "pub fn greet(name: &str) -> String {\n    name.to_string()\n}\n// edit\n");
+
+  const openLibAndJump = async (app: AppHarness) => {
+    await app.waitForText("[2] Files");
+    await app.press("6"); // explorer
+    await app.waitForText("Cargo.toml (file)");
+    await app.press("j");
+    await app.waitForText("lib.rs (file)");
+    await app.press("RETURN"); // focus the main pane
+    await app.press("w");
+    expect(cursorToken(app)).toBe("greet");
+    await app.press("g");
+  };
+
+  // First session: the confirm gates the spawn; y grants and persists.
+  // harness.dispose() would rm the repo dir via repo.dispose(); the SECOND
+  // launch needs the SAME root (the trust grant is keyed by it), so the first
+  // launch gets a no-op-dispose view and the real repo (deleted in afterEach)
+  // backs the second.
+  harness = await launchApp({ ...repo, dispose: () => {} }, { width: 170 });
+  await openLibAndJump(harness);
+  await harness.waitForText("executes repository code");
+  await harness.press("y");
+  await harness.waitForText("jumped to line 1");
+  // grantTrust wrote the on-disk grant (the persistence half is real, not just
+  // the session Set): a no-op grant would leave the trust store empty. Scan the
+  // sandboxed cache home rather than reconstruct the hashed path — git resolves
+  // the repo root's symlinks, so repo.root here need not equal ctx.repo.root.
+  const trustDir = path.join(process.env["XDG_CACHE_HOME"]!, "stage", "trust");
+  const grants = fs.existsSync(trustDir)
+    ? fs
+        .readdirSync(trustDir)
+        .map((name) => fs.readFileSync(path.join(trustDir, name), "utf8"))
+        .filter((body) => body.includes("rust"))
+    : [];
+  expect(grants.length).toBeGreaterThan(0);
+
+  // Tear the whole session down — a fresh <App>, a fresh useCodeNav with an
+  // empty trustedRef, and a fresh LSP client — so ONLY the persisted grant can
+  // suppress the prompt.
+  await harness.dispose();
+  await destroyLspClients();
+
+  // Second session against the same cache home: the isTrusted gate reads the
+  // persisted grant and g jumps WITHOUT re-confirming. Replacing the
+  // `!isTrusted(...)` gate term with `true` (always-prompt) reopens the modal
+  // here and this times out.
+  harness = await launchApp(repo, { width: 170 });
+  await openLibAndJump(harness);
+  await harness.waitForText("jumped to line 1");
+  expect(harness.screen()).not.toContain("executes repository code");
+});
+
 test("s opens the symbol picker; a pick jumps in-file and ctrl+o restores the FROM", async () => {
   writeLspConfig(["bun", SERVER]);
   const repo = seedCodeRepo();
@@ -660,4 +745,206 @@ test("s on an empty symbol result notices instead of opening the picker", async 
   await harness.waitForText("no symbols in view");
   // No modal opened — the file view is still the focused surface.
   expect(harness.screen()).toContain("main.ts (file)");
+});
+
+/** All code the frame paints with the selected-row background (theme.panelAlt),
+ *  concatenated — the references pane highlights only its cursor's hit row, and
+ *  when the main pane is focused the sidebar's own selection reads "main.ts",
+ *  which never collides with the asserted code substrings. */
+function highlightedText(app: AppHarness): string {
+  const frame = app.setup.captureSpans();
+  const parts: string[] = [];
+  for (const line of frame.lines) {
+    for (const span of line.spans) {
+      if (sameColor(span.bg, THEME.panelAlt)) {
+        parts.push(span.text);
+      }
+    }
+  }
+  return parts.join("");
+}
+
+test("r lists references grouped by file; j/k move; enter jumps and ctrl+o returns", async () => {
+  writeLspConfig(["bun", SERVER]);
+  process.env["STAGE_TEST_REFS"] = "1"; // the canned multi-file references set
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet"); // the FROM anchor, captured at r
+
+  // r opens the results list, titled by the symbol and grouped by file: two
+  // main.ts hits, one util.ts hit.
+  await harness.press("r");
+  await harness.waitForText("references to greet");
+  expect(harness.screen()).toContain("main.ts  (2)");
+  expect(harness.screen()).toContain("util.ts  (1)");
+
+  // The cursor starts on hit 0 (main.ts line 1, the import).
+  expect(highlightedText(harness)).toContain('import { greet } from "./util";');
+
+  // j moves to hit 1 (main.ts line 3, the call).
+  await harness.press("j");
+  expect(highlightedText(harness)).toContain("console.log(greet(name));");
+  expect(highlightedText(harness)).not.toContain('import { greet } from "./util";');
+
+  // j again → the util.ts hit; enter jumps there (cross-file) and pushes the
+  // jump stack. The landing cursor is on util.ts's greet (line 1, char 16).
+  await harness.press("j");
+  await harness.press("RETURN");
+  await harness.waitForText("util.ts (file)");
+  expect(harness.screen()).toContain("const prefix");
+  expect(cursorToken(harness)).toBe("greet");
+
+  // ctrl+o returns to the origin file with the FROM identifier restored — a
+  // picked reference walks back exactly like any jump.
+  await harness.press("o", { ctrl: true });
+  await harness.waitForText("main.ts (file)");
+  expect(cursorToken(harness)).toBe("greet");
+});
+
+test("esc closes the references list back to the origin file view", async () => {
+  writeLspConfig(["bun", SERVER]);
+  process.env["STAGE_TEST_REFS"] = "1";
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("w");
+  await harness.press("r");
+  await harness.waitForText("references to greet");
+
+  // BACK (h is a BACK key delivering a plain byte, like the other tests) drops
+  // the references mask and KEEPS focus on main — the origin file re-derives.
+  await harness.press("h");
+  await harness.waitForText("main.ts (file)");
+  await harness.waitForGone("references to greet");
+  // Focus is still main: w re-activates a code-nav cursor (main-context only).
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet");
+});
+
+test("r with no active cursor notices instead of opening the list", async () => {
+  writeLspConfig(["bun", SERVER]);
+  process.env["STAGE_TEST_REFS"] = "1";
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  // No cursor yet — references needs a picked identifier (the position IS the
+  // query), like g and K.
+  await harness.press("r");
+  await harness.waitForText("press w to pick an identifier first");
+  expect(harness.screen()).toContain("main.ts (file)");
+});
+
+test("the identifier cursor activates and navigates on a compact diff", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  // A narrow terminal so the compact diff renders STACK layout (a wide terminal
+  // splits it) — the layout the code-nav geometry (always stack, headers shown)
+  // is aligned for.
+  harness = await launchApp(repo, { width: 120 });
+  await harness.waitForText("[2] Files");
+
+  // The files panel's default view is the COMPACT diff (not the `v` file view).
+  // main.ts is the only modified file, so it is selected; focus the main pane
+  // via list.open (l/right), NOT enter (which opens the staging editor).
+  await harness.press("2"); // files panel
+  await harness.waitForText("main.ts");
+  await harness.press("l"); // list.open → focus the main pane on the compact diff
+  await harness.waitForText("UNSTAGED CHANGES"); // the compact diff's section label
+
+  // w activates on the top visible token of the compact diff: navTargetOf
+  // resolves a single-section compact diff, and the cursor paints on the right
+  // token. (This unscrolled activation does NOT exercise the geometry-alignment
+  // terms — bodyRow clamps to 0 regardless — so the header/offset geometry is
+  // pinned by the "compact-diff geometry" unit test below, not here.)
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet");
+
+  // The full nav pipeline runs from the compact diff: g jumps to the definition.
+  await harness.press("g");
+  await harness.waitForText("util.ts (file)");
+  expect(cursorToken(harness)).toBe("prefix");
+});
+
+test("a SAME-FILE definition from a compact diff moves the cursor (not just the notice)", async () => {
+  writeLspConfig(["bun", SERVER]);
+  // Canned target is the compact diff's OWN file (main.ts): 0-based line 1 /
+  // char 6 → file line 2 "const name", identifier `name`. The same-file branch
+  // places the cursor against the CURRENT content, which here is the compact
+  // diff (fileView undefined, titled the bare path) — not a "(file)" view. A
+  // placement guard that only accepts file views silently drops this landing:
+  // the cursor stays on greet while the notice still claims a jump.
+  setDefTarget("main.ts", 1, 6);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 120 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press("2"); // files panel
+  await harness.waitForText("main.ts");
+  await harness.press("l"); // focus the main pane on the compact diff
+  await harness.waitForText("UNSTAGED CHANGES");
+
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet");
+
+  await harness.press("g");
+  await harness.waitForText("jumped to line 2");
+  // The cursor actually RELOCATED to the definition token on the compact diff.
+  expect(cursorToken(harness)).toBe("name");
+  // Still the compact diff (same-file jump never masks with a "(file)" view).
+  expect(harness.screen()).toContain("UNSTAGED CHANGES");
+});
+
+// ── unit: the compact-diff nav geometry (the load-bearing alignment terms) ──
+//
+// activate()/scroll-follow both read navTargetOf(content).offsetRows and
+// selectGeometry(..., fileViewStyle). On a SCROLLED compact diff a wrong value
+// misaligns the cursor by every file/hunk-header row, but the E2E test above
+// activates unscrolled (bodyRow clamps to 0), so it can't see either term. This
+// pins both directly: a compact diff (fileView undefined) renders WITH hunk +
+// file headers a file view hides, so its hunk-header rows have height and its
+// offsetRows carries the extra file-header row.
+test("compact-diff nav geometry: hunk headers shown, file-header row counted", () => {
+  const theme = resolveTheme("github-dark-default", null);
+  const budget = newDiffViewBudget();
+  const file = fileContentToDiffFiles(
+    "t.ts",
+    "const alpha = 1;\nconst beta = 2;\nconst gamma = 3;\n",
+    budget,
+  )[0]!;
+
+  // showHunkHeaders is driven by fileViewStyle === undefined: a compact diff
+  // KEEPS its hunk-header rows (height > 0); a file view hides them (height 0).
+  // Reverting selectGeometry's showHunkHeaders to a hard-coded false collapses
+  // the compact case to 0-height and fails the first expect.
+  const hunkHeaderHeights = (style: "hints" | undefined) => {
+    const geometry = selectGeometry(file, theme, 80, false, style);
+    return geometry.plannedRows
+      .map((planned, index) => ({
+        type: planned.row.type,
+        height: geometry.rowBounds[index]?.height ?? 0,
+      }))
+      .filter((row) => row.type === "hunk-header")
+      .map((row) => row.height);
+  };
+  expect(hunkHeaderHeights(undefined).some((height) => height > 0)).toBe(true);
+  expect(hunkHeaderHeights("hints").every((height) => height === 0)).toBe(true);
+
+  // offsetRows: a compact diff counts the visible file-header row a file view
+  // omits (the A7 term). Dropping `if (content.fileView === undefined)
+  // offsetRows += 1` collapses this to equality and fails.
+  const compact = { kind: "diff", title: "t.ts", sections: [{ files: [file] }] };
+  const fileView = {
+    kind: "diff",
+    title: "t.ts (file)",
+    fileView: "hints" as const,
+    sections: [{ files: [file] }],
+  };
+  const compactOffset = navTargetOf(compact)?.offsetRows;
+  const fileViewOffset = navTargetOf(fileView)?.offsetRows;
+  expect(compactOffset).toBe((fileViewOffset ?? 0) + 1);
 });

@@ -14,8 +14,17 @@ export interface LspServerDef {
   /** File extensions (with dot) this server handles. */
   extensions: string[];
   /** Nearest-marker workspace walk: file dir → repo root, first hit wins;
-   *  none found falls back to the repo root. */
+   *  none found falls back to the repo root. Also the marker set
+   *  resolveServerForFile reads for the deno/tsserver exclusion. */
   rootMarkers: string[];
+  /** Tiered workspace walk (resolveWorkspaceRoot ONLY — resolveServerForFile
+   *  keeps reading the flat rootMarkers): highest-priority tier first. The walk
+   *  finds the nearest dir with a tier-1 marker; failing every dir, it retries
+   *  the whole climb for tier 2; etc.; no tier hits → the repo root. This lets a
+   *  per-package tsconfig outrank a nearer bare package.json without its own
+   *  config, which a single flat list (nearest-dir-wins) cannot express. Absent
+   *  = the flat rootMarkers walk (rust/go/etc. unchanged). */
+  rootMarkerTiers?: string[][];
   /** Spawn argv; argv[0] is resolved through Bun.which (PATH discovery). */
   command: string[];
   /** rust-analyzer runs build scripts / proc-macros on load — a trust confirm
@@ -48,7 +57,17 @@ export const LSP_SERVERS: LspServerDef[] = [
   {
     id: "typescript",
     extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
+    // Flat markers (resolveServerForFile / the deno exclusion) stay unchanged.
     rootMarkers: ["tsconfig.json", "jsconfig.json", "package.json"],
+    // Tiered workspace root (resolveWorkspaceRoot): a per-package tsconfig wins
+    // (tsserver wants per-tsconfig roots), else the workspace lockfile dir, else
+    // a bare package.json, else the repo root — so a nested package.json without
+    // its own tsconfig/lockfile does not spawn a redundant root.
+    rootMarkerTiers: [
+      ["tsconfig.json", "jsconfig.json"],
+      ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"],
+      ["package.json"],
+    ],
     command: ["typescript-language-server", "--stdio"],
   },
   {
