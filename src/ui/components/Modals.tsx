@@ -321,6 +321,7 @@ const TYPEAHEAD_VISIBLE_MAX = 8;
  * (git's own DWIM resolves a ref/sha the corpus didn't list).
  */
 export function TypeaheadModal({
+  picker = false,
   placeholder,
   suggestions,
   terminalHeight,
@@ -330,6 +331,9 @@ export function TypeaheadModal({
   onCancel,
   onSubmit,
 }: ModalProps & {
+  /** Picker semantics: a bare Enter takes the highlighted row (see the
+   *  ActiveModal.typeahead doc). Prompts leave this false. */
+  picker?: boolean;
   placeholder: string;
   suggestions: string[];
   title: string;
@@ -357,12 +361,17 @@ export function TypeaheadModal({
   const bodyLines = noHits ? 1 : Math.max(1, visibleCount);
 
   const submit = () => {
-    // Empty input does nothing (allowEmpty=false idiom). filterTypeahead
-    // returns the WHOLE corpus for an empty/whitespace query, so without this
-    // guard a bare Enter would check out the top corpus row — the
-    // most-recently-committed branch, not necessarily the current one.
     const trimmed = value.trim();
     if (trimmed === "") {
+      // PICKER: the corpus IS the choice, so a bare Enter takes the highlighted
+      // row (arrow down, Enter — no typing required).
+      if (picker && hits.length > 0) {
+        onSubmit(hits[highlight] ?? hits[0]!);
+      }
+      // PROMPT: empty input does nothing (allowEmpty=false idiom).
+      // filterTypeahead returns the WHOLE corpus for an empty/whitespace query,
+      // so without this guard a bare Enter would check out the top corpus row —
+      // the most-recently-committed branch, not necessarily the current one.
       return;
     }
     if (hits.length > 0) {

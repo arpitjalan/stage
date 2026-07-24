@@ -62,6 +62,14 @@ export type ActiveModal =
       placeholder: string;
       /** The full corpus; the component filters/ranks it as the user types. */
       suggestions: string[];
+      /**
+       * PICKER semantics: the corpus is the point (a symbol list), so a bare
+       * Enter takes the highlighted row — arrow down, Enter, done, no typing.
+       * PROMPTS (checkout-by-name) leave this off: there the corpus is a
+       * convenience over free text, and an empty Enter must stay inert so it
+       * can't fire the top row as an action (see the branch-checkout test).
+       */
+      picker?: boolean;
       onSubmit: (value: string) => void | Promise<void>;
     }
   | {

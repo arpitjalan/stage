@@ -384,6 +384,32 @@ test("s opens the symbol picker; a pick jumps in-file and ctrl+o restores the FR
   expect(cursorToken(harness)).toBe("greet");
 });
 
+test("the symbol picker jumps on a bare Enter — no typing needed", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("s");
+  await harness.waitForText("main · function · 1"); // the top canned symbol
+
+  // The picker's whole point: the corpus IS the choice, so Enter with an EMPTY
+  // query takes the highlighted row. Under the PROMPT guard (checkout-by-name's
+  // inert empty Enter) this swallowed the key and the modal sat open forever.
+  await harness.press("RETURN");
+  await harness.waitForText("jumped to line 1");
+  expect(harness.screen()).not.toContain("Symbols in"); // the modal closed
+  expect(cursorToken(harness)).toBe("greet"); // line 1, char 9 → inside greet
+});
+
+// NOT TESTED HERE (harness limit, verified by hand): a bare Enter after ↑↓ has
+// moved the highlight off row 0. The mock input delivers an arrow's "\x1B[B" in
+// a way the modal reads as a bare ESC, so pressing DOWN inside a modal CLOSES
+// it instead of moving the highlight (the same escape-buffering quirk the
+// esc-dismiss comment above describes). Arrows work correctly against a real
+// terminal — confirmed with terminal-control: ↓ moved the highlight to
+// `d · constant · 7` and Enter jumped there with the cursor on `d`.
+
 test("s with a flat SymbolInformation response still lists and lands", async () => {
   writeLspConfig(["bun", SERVER]);
   process.env["STAGE_TEST_SYMBOLS_MODE"] = "flat";

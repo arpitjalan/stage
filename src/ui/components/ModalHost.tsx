@@ -148,6 +148,7 @@ export function ModalHost({
           title={modal.title}
           placeholder={modal.placeholder}
           suggestions={modal.suggestions}
+          picker={modal.picker === true}
           terminalHeight={terminalHeight}
           terminalWidth={terminalWidth}
           theme={theme}

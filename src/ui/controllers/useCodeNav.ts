@@ -390,6 +390,10 @@ export function useCodeNav(
       title: `Symbols in ${relPath}`,
       placeholder: "symbol name or kind",
       suggestions,
+      // A picker, not a prompt: the symbol list IS the choice, so ↑↓ + Enter
+      // jumps without typing anything (a jump is cheap and ctrl+o undoes it —
+      // unlike checkout-by-name, where a bare Enter must stay inert).
+      picker: true,
       onSubmit: (value) => {
         ctx.closeModal();
         const pos = positions.get(value);
