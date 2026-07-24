@@ -127,6 +127,48 @@ export interface StageConfig {
    * entry degrades that one host rather than failing load.
    */
   services?: Record<string, string>;
+  /**
+   * Language servers for code navigation (go-to-definition in file views).
+   * `false` disables the whole feature; a per-server `false` disables one
+   * (keyed by the server id — "typescript", "rust", "go", "python"); a
+   * `{ command }` overrides that server's spawn argv (also the test hook).
+   * Absent = the built-in table, discovered on PATH. Read lazily by src/lsp
+   * at spawn-resolution time, NOT threaded through Session props.
+   */
+  lsp?: false | Record<string, false | { command?: string[] }>;
+}
+
+/** Keep the lsp section well-formed: `false` (feature off) passes through; a
+ *  map keeps `false` per-server entries and `{ command }` overrides with a
+ *  non-empty string[] command. Anything else for an entry is dropped (the
+ *  parseServices pattern), so one bad entry never disables the rest. */
+function parseLspSection(
+  value: unknown,
+): false | Record<string, false | { command?: string[] }> | undefined {
+  if (value === false) {
+    return false;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const lsp: Record<string, false | { command?: string[] }> = {};
+  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (entry === false) {
+      lsp[id] = false;
+      continue;
+    }
+    if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+      const command = (entry as Record<string, unknown>).command;
+      if (
+        Array.isArray(command) &&
+        command.length > 0 &&
+        command.every((part) => typeof part === "string")
+      ) {
+        lsp[id] = { command: command as string[] };
+      }
+    }
+  }
+  return Object.keys(lsp).length > 0 ? lsp : undefined;
 }
 
 const CUSTOM_COMMAND_OUTPUTS: readonly CustomCommandOutput[] = ["none", "terminal"];
@@ -314,6 +356,7 @@ export async function loadConfig(): Promise<StageConfig> {
     keys: parseKeysSection(raw.keys),
     customCommands: parseCustomCommands(raw.customCommands),
     services: parseServices(raw.services),
+    lsp: parseLspSection(raw.lsp),
   };
 }
 

@@ -9,7 +9,7 @@ import { resolveVisiblePlannedRowWindow } from "../ui/diff/rowWindowing";
 import { fileWithinHighlightBudget, useHighlightedDiff } from "../ui/diff/useHighlightedDiff";
 import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
-import { overlayMatchSpans } from "./matchOverlay";
+import { overlayMatchSpans, overlayOffsetSpan } from "./matchOverlay";
 import { resolveHighlightSides } from "./highlightSides";
 import type { HunkDiffBodyProps } from "./types";
 
@@ -34,6 +34,7 @@ export function HunkDiffBody({
   focusLine,
   lineCursor,
   searchOverlay,
+  identCursor,
 }: HunkDiffBodyProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const internalFile = useMemo(() => (file ? toInternalDiffFile(file) : undefined), [file]);
@@ -224,6 +225,22 @@ export function HunkDiffBody({
               searchCurrent && searchOverlay.current
                 ? searchOverlay.current.bg
                 : searchOverlay.matchBg,
+            );
+          }
+          // STAGE: the code-nav cursor — paint the identifier's rendered-text
+          // span. Applied AFTER search so the cursor wins when both land on the
+          // same row; matched by new-side line like focusLine.
+          if (
+            identCursor !== undefined &&
+            row.type === "stack-line" &&
+            row.cell.newLineNumber === identCursor.line &&
+            renderedSpans
+          ) {
+            renderedSpans = overlayOffsetSpan(
+              renderedSpans,
+              identCursor.start,
+              identCursor.end,
+              identCursor.bg,
             );
           }
           const rendered =

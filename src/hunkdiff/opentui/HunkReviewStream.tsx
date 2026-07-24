@@ -43,6 +43,7 @@ export function HunkReviewStream({
   focusLine,
   lineCursor,
   searchOverlay,
+  identCursor,
 }: HunkReviewStreamProps) {
   const resolvedTheme = resolveTheme(theme, null);
   const activeSelection = resolveSelection(files, selection);
@@ -164,6 +165,9 @@ export function HunkReviewStream({
               // STAGE: select-mode cursor — single-file streams only; a
               // multi-file stream would need per-file index translation.
               lineCursor={files.length === 1 ? lineCursor : undefined}
+              // STAGE: code-nav cursor — single-file streams only (file views
+              // guarantee exactly one file).
+              identCursor={files.length === 1 ? identCursor : undefined}
               // STAGE: the highlight query paints on every file; the current
               // match's band is scoped to the file it sits in (index).
               searchOverlay={

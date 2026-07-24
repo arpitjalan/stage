@@ -9,7 +9,13 @@ import { memo, useEffect, useMemo, type RefObject } from "react";
 import type { DiffViewTruncation } from "../../core/diffs";
 import { useScrollViewport } from "../lib/scrollViewport";
 import { useScrollRowIntoView } from "../lib/scroll";
-import { commitBodyLines, selectGeometry, selectTargetOf } from "../lib/mainSelectView";
+import {
+  commitBodyLines,
+  selectGeometry,
+  selectTargetOf,
+  selectableRowForLine,
+} from "../lib/mainSelectView";
+import { renderedIdentSpan } from "../lib/codeNavView";
 import { matchScrollRow } from "../lib/mainSearch";
 import { fitText, padText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
@@ -170,6 +176,7 @@ function MainPaneComponent({
   focused,
   scrollRef,
   select,
+  codeNav,
   theme,
   width,
   wrap = false,
@@ -186,6 +193,10 @@ function MainPaneComponent({
   /** Select mode's cursor/anchor (useMainSelect); null = mode off. Only
    *  meaningful for file-view content — the mode is unenterable otherwise. */
   select?: { cursor: number; anchor: number | null } | null;
+  /** Code-nav cursor (useCodeNav): a new-side file line + RAW identifier
+   *  offsets. MainPane maps those to rendered offsets and follows the cursor;
+   *  null = inactive. Only meaningful for file-view content. */
+  codeNav?: { line: number; start: number; end: number } | null;
   theme: StageTheme;
   width: number;
   /** Wrap long lines (diff rows via the renderer, commit bodies here). */
@@ -362,6 +373,46 @@ function MainPaneComponent({
     height: selectBounds?.height ?? 1,
   });
 
+  // Code-nav cursor: map the RAW identifier offsets to the rendered-text span
+  // the row paints (through the same tab/control transform), and follow the
+  // cursor's line into view. Geometry reuses selectGeometry (same measure
+  // cache as select mode) so a file view measured once serves both. All three
+  // steps are MEMOIZED on (file, cursor): MainPane re-renders every coalesced
+  // scroll frame (~16ms, useScrollViewport), and renderedIdentSpan rebuilds the
+  // whole file's new-side line array while selectableRowForLine linearly scans
+  // every row — uncached, that reintroduces per-frame full-file work on the
+  // scroll hot path (the select-mode counterpart is O(1) via rowBounds[cursor]).
+  const navTarget = useMemo(() => (codeNav ? selectTargetOf(content) : null), [codeNav, content]);
+  const navGeo = useMemo(
+    () =>
+      navTarget
+        ? selectGeometry(
+            navTarget.file,
+            diffTheme,
+            contentWidth,
+            wrap === true,
+            navTarget.fileViewStyle,
+          )
+        : null,
+    [navTarget, diffTheme, contentWidth, wrap],
+  );
+  const identSpan = useMemo(
+    () => (codeNav && navTarget ? renderedIdentSpan(navTarget.file, codeNav) : null),
+    [codeNav, navTarget],
+  );
+  // cursorBg is the theme's selection/emphasis tint — distinct from the
+  // search-match backgrounds, and code-nav never coexists with select mode.
+  const identCursorProp = identSpan ? { ...identSpan, bg: theme.cursorBg } : undefined;
+  const navRow = useMemo(
+    () => (navGeo && codeNav ? selectableRowForLine(navGeo, codeNav.line) : -1),
+    [navGeo, codeNav],
+  );
+  const navBounds = navRow >= 0 ? navGeo?.rowBounds[navRow] : undefined;
+  useScrollRowIntoView(scrollRef, (navTarget?.offsetRows ?? 0) + (navBounds?.top ?? 0), {
+    enabled: identCursorProp !== undefined && navRow >= 0,
+    height: navBounds?.height ?? 1,
+  });
+
   // In-view search: the current match's absolute scroll row, resolved through
   // the SAME geometry the controller measured (ui/lib/mainSearch), so the jump
   // and the match list cannot disagree. Keyed on the match identity so unrelated
@@ -483,6 +534,7 @@ function MainPaneComponent({
                   contentOffset={streamOffsets[index] ?? 0}
                   fileViewStyle={fileViewStyle}
                   lineCursor={index === 0 ? lineCursor : undefined}
+                  identCursor={index === 0 ? identCursorProp : undefined}
                   searchOverlay={
                     searchQuery !== ""
                       ? {

@@ -292,7 +292,7 @@ function conflictSectionLabel(labels?: { ours: string; theirs: string }) {
  * conflicted files through the full-file conflict lens; a file with no
  * text diff (mode-only change, unborn HEAD) falls back to plain content.
  */
-async function buildFileViewContent(
+export async function buildFileViewContent(
   root: string,
   entry: StatusEntry,
   style: "hints" | "inplace",

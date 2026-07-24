@@ -23,7 +23,8 @@
     "@opentui/core": "^0.4.2",
     "@opentui/react": "^0.4.2",
     "@pierre/diffs": "^1.2.12",
-    "react": "^19.2.7"
+    "react": "^19.2.7",
+    "vscode-jsonrpc": "^8.2.0"
   },
   "devDependencies": {
     "@kitlangton/terminal-control": "^0.3.1",

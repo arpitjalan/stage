@@ -75,6 +75,19 @@ export interface HunkDiffBodyProps {
   // (two-tier, no row band — bands mean cursors, occurrence bg means matches).
   // Coexists with focusLine (separate props). Stack rows only.
   searchOverlay?: SearchOverlay;
+  // STAGE: the code-nav cursor — paint ONE new-side line's identifier span with
+  // `bg`. Matched in the mount loop by row.cell.newLineNumber === line (exactly
+  // like focusLine); start/end are RENDERED-text offsets (the host mapped raw→
+  // rendered). Applied after search overlays so the cursor wins. Stack rows only.
+  identCursor?: IdentCursor;
+}
+
+// STAGE: shared code-nav cursor span (see HunkDiffBodyProps.identCursor).
+export interface IdentCursor {
+  line: number;
+  start: number;
+  end: number;
+  bg: string;
 }
 
 // STAGE: shared select-mode cursor shape (see HunkDiffBodyProps.lineCursor).
@@ -138,6 +151,8 @@ export interface HunkReviewStreamProps {
   // STAGE: the main-pane select mode's cursor/range (single-file streams
   // only — file views guarantee exactly one file; ignored otherwise).
   lineCursor?: LineCursor;
+  // STAGE: the code-nav cursor's identifier span (single-file streams only).
+  identCursor?: IdentCursor;
   // STAGE: in-view content search. The highlight query paints on every file's
   // rows; the current match's strong tier is scoped by fileIndex to that one
   // file's body.

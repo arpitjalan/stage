@@ -1,0 +1,126 @@
+// Geometry glue for the main-pane CODE-NAV cursor (w/W/g over a file view):
+// the new-side LINE SPACE the identifier cursor walks, and the raw→rendered
+// offset mapping MainPane needs to paint the cursor token. Consumed by BOTH
+// useCodeNav (movement, activation) and MainPane (highlight, scroll-follow),
+// so the two ends can never derive a different line map from the same file —
+// the mainSelectView idiom.
+//
+// The cursor addresses the NEW-SIDE line space, not the row stream: context
+// and addition rows both live in metadata.additionLines (deletion rows have no
+// new line number), so this walks the hunks exactly like buildStackRows and
+// keeps the (fileLine ↔ raw text) pairs that have a new-side number.
+
+import type { DiffSectionGeometry, HunkDiffFile } from "../../hunkdiff/opentui";
+import { rawOffsetToRendered, tokenizeIdentifiers, type Identifier } from "./identifiers";
+
+/** One new-side line the cursor can rest on: its 1-based file line and raw text. */
+export interface NewSideLine {
+  line: number;
+  text: string;
+}
+
+/**
+ * Every new-side (context + addition) line of a file view, ascending by file
+ * line. Mirrors buildStackRows' index/number advancement (pierre.ts): within a
+ * hunk, additionLineIndex and additionLineNumber advance together across
+ * context and addition segments; deletions advance neither.
+ */
+export function newSideLines(file: HunkDiffFile): NewSideLine[] {
+  const lines: NewSideLine[] = [];
+  const additionLines = file.metadata.additionLines;
+  for (const hunk of file.metadata.hunks) {
+    let additionLineIndex = hunk.additionLineIndex;
+    let additionLineNumber = hunk.additionStart;
+    for (const content of hunk.hunkContent) {
+      if (content.type === "context") {
+        for (let offset = 0; offset < content.lines; offset += 1) {
+          lines.push({
+            line: additionLineNumber + offset,
+            text: additionLines[additionLineIndex + offset] ?? "",
+          });
+        }
+        additionLineIndex += content.lines;
+        additionLineNumber += content.lines;
+        continue;
+      }
+      // Deletions carry no new-side line; only the additions advance here.
+      for (let offset = 0; offset < content.additions; offset += 1) {
+        lines.push({
+          line: additionLineNumber + offset,
+          text: additionLines[additionLineIndex + offset] ?? "",
+        });
+      }
+      additionLineIndex += content.additions;
+      additionLineNumber += content.additions;
+    }
+  }
+  return lines;
+}
+
+/** The identifiers on one new-side line, or [] when the line isn't present. */
+export function identifiersOnLine(lines: NewSideLine[], line: number): Identifier[] {
+  const found = lines.find((entry) => entry.line === line);
+  return found ? tokenizeIdentifiers(found.text) : [];
+}
+
+/** The cursor state carried by useCodeNav: a new-side file line + RAW offsets. */
+export interface CodeNavCursor {
+  line: number;
+  start: number;
+  end: number;
+}
+
+/**
+ * The cursor's rendered span for MainPane's identCursor prop: the raw offsets
+ * mapped through the tab/control transform onto the rendered row text. Returns
+ * null when the cursor line is no longer in the file (dismiss silently).
+ */
+export function renderedIdentSpan(
+  file: HunkDiffFile,
+  cursor: CodeNavCursor,
+): { line: number; start: number; end: number } | null {
+  const entry = newSideLines(file).find((line) => line.line === cursor.line);
+  if (!entry) {
+    return null;
+  }
+  return {
+    line: cursor.line,
+    start: rawOffsetToRendered(entry.text, cursor.start),
+    end: rawOffsetToRendered(entry.text, cursor.end),
+  };
+}
+
+/**
+ * The topmost visible new-side line number at a body-local visual offset —
+ * where the cursor materializes on activation (the top VISIBLE line, not line
+ * 1). Scans planned rows forward from the first row at/after `bodyRow` for one
+ * carrying a new-side line number; null when none follows.
+ */
+export function topVisibleNewLine(geometry: DiffSectionGeometry, bodyRow: number): number | null {
+  const bounds = geometry.rowBounds;
+  let low = 0;
+  let high = bounds.length - 1;
+  let candidate = bounds.length;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const entry = bounds[mid]!;
+    if (entry.top + entry.height > bodyRow) {
+      candidate = mid;
+      high = mid - 1;
+    } else {
+      low = mid + 1;
+    }
+  }
+  for (let index = Math.max(0, candidate); index < geometry.plannedRows.length; index += 1) {
+    const planned = geometry.plannedRows[index];
+    const rowBounds = bounds[index];
+    if (!planned || !rowBounds || rowBounds.height <= 0 || planned.row.type !== "stack-line") {
+      continue;
+    }
+    const newLineNumber = planned.row.cell.newLineNumber;
+    if (newLineNumber !== undefined) {
+      return newLineNumber;
+    }
+  }
+  return null;
+}

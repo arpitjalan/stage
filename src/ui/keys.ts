@@ -566,6 +566,29 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         footer: false,
       },
       { id: "main.prevMatch", keys: [sh("n")], label: "prev match", footer: false, help: false },
+      // Code navigation (LSP go-to-definition) over an eligible worktree file
+      // view — no new mode (the view IS the nav surface), so the keys live
+      // here in `main`, reusing the prefix so keys.test needs no regex edit.
+      // All footer:false — they only work on eligible views (the footer must
+      // not lie); the help modal carries discoverability. w mirrors the
+      // table's own n/N idiom; ctrl+o is vim's jump-list back (o is not
+      // CTRL_ALIASED).
+      {
+        id: "main.identNext",
+        keys: [ch("w")],
+        label: "next identifier",
+        display: "w/W",
+        footer: false,
+      },
+      {
+        id: "main.identPrev",
+        keys: [sh("w")],
+        label: "prev identifier",
+        footer: false,
+        help: false,
+      },
+      { id: "main.gotoDef", keys: [ch("g")], label: "go to definition", footer: false },
+      { id: "main.jumpBack", keys: [ctrl("o")], label: "jump back", footer: false },
     ],
 
     // The main pane's select mode (v in a file view): a line cursor over the

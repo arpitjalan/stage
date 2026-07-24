@@ -1,3 +1,4 @@
+import nodePath from "node:path";
 import type { KeyEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import {
@@ -70,6 +71,7 @@ import {
 } from "../core/config";
 import { type RefreshCause, watchRepo } from "../core/watcher";
 import { activeSearchClient, destroySearchClients, getSearchClient } from "../search/fffClient";
+import { destroyLspClients } from "../lsp/lspClient";
 import { clampIndex } from "../lib/list";
 import { copyToClipboard } from "./lib/clipboard";
 import type { PatchRow } from "./lib/patchLayout";
@@ -107,6 +109,7 @@ import { ModalHost } from "./components/ModalHost";
 import { Sidebar } from "./components/Sidebar";
 import type { ActiveModal, ControllerContext } from "./controllers/context";
 import {
+  buildFileViewContent,
   buildMainContent,
   cacheMainContent,
   diffTerminalsForPanel,
@@ -140,6 +143,7 @@ import { useSearchController } from "./controllers/useSearchController";
 import { useResolveController } from "./controllers/useResolveController";
 import { useMainSelect } from "./controllers/useMainSelect";
 import { useMainSearch } from "./controllers/useMainSearch";
+import { useCodeNav } from "./controllers/useCodeNav";
 import { searchEligible } from "./lib/mainSearch";
 import { useSelectionCopy } from "./controllers/useSelectionCopy";
 import { mainSelectContentWidth, mainSelectionCopyText } from "./lib/mainSelectView";
@@ -455,6 +459,25 @@ export function App({
   // selection/source change, so it applies to the view the user asked to
   // expand, never globally. Never cached (a full build is rare and huge).
   const [fullBudget, setFullBudget] = useState(false);
+  // Code navigation (LSP go-to-definition) jump chain. `lspJump` masks the
+  // panel-derived content with an inplace worktree file view of the jumped-to
+  // path (the search-palette landing shape); `jumpStack` holds the FROM
+  // positions ctrl+o walks back through. Both cleared when the user navigates
+  // away (the invalidation effect); a refresh legitimately rebuilds the jump
+  // view through the cache key.
+  const [lspJump, setLspJump] = useState<{ path: string; line: number } | null>(null);
+  const lspJumpRef = useRef(lspJump);
+  lspJumpRef.current = lspJump;
+  const [jumpStack, setJumpStack] = useState<
+    Array<{ path: string; line: number; character: number }>
+  >([]);
+  const jumpStackRef = useRef(jumpStack);
+  jumpStackRef.current = jumpStack;
+  // One-shot focus override: when ctrl+o pops back to the origin, the panel
+  // content re-derives WITHOUT the FROM line baked in — the content effect
+  // spreads this focusLine onto the served/rebuilt content (never caching the
+  // spread copy) so the reader lands where they left.
+  const pendingFocusRef = useRef<{ line: number; character: number } | null>(null);
   // Cursor inside the branch-log main view (cherry-pick target). See
   // LogCursor: reads resolve against the current content, so there is no
   // reset effect to keep in sync. The ref mirrors the state (settings-cycle
@@ -910,6 +933,14 @@ export function App({
   // never answers for the next repo.
   useEffect(() => {
     return () => destroySearchClients(repo.root);
+  }, [repo.root]);
+  // Language servers (code navigation) tear down on repo switch too — a server
+  // spawned against the old worktree must not linger. Fire-and-forget: the
+  // shutdown/exit grace runs async, but the Session remount does not wait.
+  useEffect(() => {
+    return () => {
+      void destroyLspClients(repo.root);
+    };
   }, [repo.root]);
   // The ignored channel's own refresh: re-list the layer (the children walk
   // cascades off the listing state); never the full seven-load batch.
@@ -1488,6 +1519,89 @@ export function App({
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
   });
 
+  // Code navigation (LSP go-to-definition) over a worktree file view. No new
+  // mode — the file view IS the nav surface (w/W/g live in the `main` context)
+  // — so the controller only owns the identifier cursor and the LSP request;
+  // the shell owns the jump stack + landing (applyDefinition below).
+  const codeNavRef = useRef<ReturnType<typeof useCodeNav> | null>(null);
+  // The repo-relative path of the file the code-nav cursor operates on: the
+  // jump view's path while a chain is active, else the focused panel's file.
+  const codeNavPath = (): string | null => {
+    if (lspJumpRef.current) {
+      return lspJumpRef.current.path;
+    }
+    if (contentSource === "files") {
+      return selectedFile?.path ?? null;
+    }
+    if (contentSource === "explorer") {
+      return explorerRev ? null : (selectedExplorerFile?.path ?? null);
+    }
+    if (contentSource === "search") {
+      return selectedSearchHit?.path ?? null;
+    }
+    return null;
+  };
+  // Ineligible under a rev lens (the server reads disk, not the pinned rev) or
+  // on a conflicted file (the conflict lens synthesizes marker-laden content);
+  // selectTargetOf handles the "must be a file view" half.
+  const codeNavEligible = (): boolean => {
+    if (lspJumpRef.current) {
+      return true;
+    }
+    if (explorerRev) {
+      return false;
+    }
+    if (contentSource === "files" && selectedFile?.isUnmerged) {
+      return false;
+    }
+    if (contentSource === "explorer" && selectedExplorerFile?.isUnmerged) {
+      return false;
+    }
+    return true;
+  };
+  // Apply a resolved definition: push the FROM onto the jump stack, then either
+  // move the cursor (same file) or mask the pane with the jump view (cross
+  // file). A target outside the repo root is refused (readWorktreeFile is
+  // root-relative); node_modules INSIDE the root is fine.
+  const applyDefinition = (
+    from: { path: string; line: number; character: number },
+    to: { absPath: string; line: number; character: number },
+  ) => {
+    const rel = nodePath.relative(repo.root, to.absPath);
+    if (rel === "" || rel.startsWith("..") || nodePath.isAbsolute(rel)) {
+      showNotice("definition outside repository");
+      return;
+    }
+    const relPath = rel.split(nodePath.sep).join("/");
+    const nextStack = [...jumpStackRef.current, from];
+    jumpStackRef.current = nextStack;
+    setJumpStack(nextStack);
+    if (relPath === from.path) {
+      // Same file: do NOT set lspJump (it would flip a hints origin to inplace
+      // and rebuild for nothing) — move the cursor; scroll-follow does the rest.
+      codeNavRef.current?.placeCursor(relPath, to.line, to.character);
+      showNotice(`jumped to line ${to.line}`);
+    } else {
+      const jump = { path: relPath, line: to.line };
+      lspJumpRef.current = jump;
+      setLspJump(jump);
+      codeNavRef.current?.placeCursor(relPath, to.line, to.character);
+      showNotice(`jumped to ${relPath}:${to.line}`);
+    }
+  };
+  const codeNav = useCodeNav(ctx, {
+    content: mainContent,
+    scrollTop: () => mainScrollRef.current?.scrollTop ?? 0,
+    paneWidth: () => mainWidth,
+    wrap: () => settings.wrap.ref.current,
+    diffTheme: () =>
+      resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
+    eligible: codeNavEligible,
+    viewedPath: codeNavPath,
+    onDefinition: applyDefinition,
+  });
+  codeNavRef.current = codeNav;
+
   const resolveCtl = useResolveController(ctx, {
     onEnter: () => setFocus("main"),
     onExit: () => setFocus("files"),
@@ -1841,11 +1955,38 @@ export function App({
     // the Session remount that a worktree switch performs — two worktrees'
     // identically-named dirty files must never collide on a key (the commit
     // fast path skips freshness safely: patches are content-addressed).
-    const cacheKey = mainContentCacheKey(
-      contentSource,
-      inputs,
-      `${repo.root}#${refreshToken}.${explorerVersion}`,
-    );
+    // A code-nav jump masks the panel-derived content with an inplace worktree
+    // file view of the jumped-to path (scrolled to the target line). Its cache
+    // key folds in `freshness` so a refresh legitimately rebuilds it through
+    // the cache, matching every non-commit view.
+    const jump = lspJump;
+    const freshness = `${repo.root}#${refreshToken}.${explorerVersion}`;
+    const cacheKey = jump
+      ? `lspjump:${jump.path}:${jump.line}:${freshness}`
+      : mainContentCacheKey(contentSource, inputs, freshness);
+    const buildJumpView = async (
+      target: { path: string; line: number },
+      signal?: AbortSignal,
+    ): Promise<MainContent> => {
+      const content = await buildFileViewContent(
+        repo.root,
+        { path: target.path, index: ".", worktree: ".", isUntracked: false, isUnmerged: false },
+        "inplace",
+        signal,
+      );
+      return content.kind === "diff" ? { ...content, focusLine: target.line } : content;
+    };
+    // The one-shot focus override (ctrl+o back to the origin): spread the FROM
+    // line onto the served/rebuilt content, WITHOUT writing the spread copy
+    // back into the LRU cache — the panel-derived origin keeps its own key.
+    const applyFocusOverride = (content: MainContent): MainContent => {
+      const pending = pendingFocusRef.current;
+      if (pending && content.kind === "diff") {
+        pendingFocusRef.current = null;
+        return { ...content, focusLine: pending.line, focusQuery: undefined };
+      }
+      return content;
+    };
     // The full-budget build BYPASSES the cache in BOTH directions: it is never
     // served a budgeted entry (the key doesn't encode the budget), and its own
     // huge result is never stored (it's rare, and caching a 100k-row build
@@ -1855,7 +1996,7 @@ export function App({
     if (cached) {
       // A cache hit is free (no spawn): serve it instantly, never debounced —
       // scrolling back to a visited row must feel immediate.
-      setMainContent(cached);
+      setMainContent(applyFocusOverride(cached));
       return;
     }
 
@@ -1865,17 +2006,14 @@ export function App({
       buildAbortRef.current = controller;
       void (async () => {
         try {
-          const content = await buildMainContent(
-            repo.root,
-            contentSource,
-            inputs,
-            controller.signal,
-          );
+          const content = jump
+            ? await buildJumpView(jump, controller.signal)
+            : await buildMainContent(repo.root, contentSource, inputs, controller.signal);
           if (contentRequestRef.current === requestId) {
             if (!fullBudget) {
               cacheMainContent(cacheKey, content);
             }
-            setMainContent(content);
+            setMainContent(applyFocusOverride(content));
           }
         } catch (error) {
           // A superseded/cleanup abort rejects quietly — the staleness guard
@@ -1966,6 +2104,9 @@ export function App({
     // The ignored channel: an open ignored file's content re-reads when its
     // path was in a relevant burst (the gate bumps this).
     explorerVersion,
+    // A code-nav jump masks the panel content with the jumped-to file view;
+    // clearing it (esc / ctrl+o to the origin) rebuilds the panel content.
+    lspJump,
   ]);
 
   // The full-diff hatch is view-scoped: drop back to the budgeted build on any
@@ -1990,6 +2131,47 @@ export function App({
     selectedExplorerFile?.path,
     selectedExplorerFile?.index,
     selectedExplorerFile?.worktree,
+    selectedExplorerDir?.path,
+    explorerViewMode,
+    explorerRev?.rev,
+    explorerRev?.base,
+    selectedBranch?.name,
+    selectedRemoteRow && PANEL_DEFS.remotes.itemKey(selectedRemoteRow),
+    selectedTag?.name,
+    selectedWorktree?.path,
+    selectedWorktree?.branch,
+    selectedCommit?.hash,
+    selectedReflogEntry?.key,
+    selectedStash?.ref,
+    diffCtl.diffing?.ref,
+    diffCtl.diffing?.reverse,
+  ]);
+
+  // A code-nav jump chain clears when the user navigates away — any
+  // contentSource / panel-selection change, INCLUDING view-mode cycling (v),
+  // which is in the clear set so those keys never look dead behind the jump
+  // mask. Refresh signals (refreshToken, explorerVersion) are deliberately NOT
+  // deps: a refresh legitimately rebuilds the jump view through the cache key.
+  // The origin file's STATUS chars (index/worktree) are excluded for the same
+  // reason — a background stage/unstage of the origin file (external `git add`,
+  // a formatter) is a refresh, not a navigation, and must not yank the user out
+  // of an active chain; the cache key rebuilds the masked view correctly.
+  useEffect(() => {
+    if (lspJumpRef.current !== null || jumpStackRef.current.length > 0) {
+      lspJumpRef.current = null;
+      setLspJump(null);
+      jumpStackRef.current = [];
+      setJumpStack([]);
+    }
+  }, [
+    contentSource,
+    selectedFile?.path,
+    filesViewMode,
+    selectedDir?.path,
+    selectedSearchHit?.path,
+    selectedSearchHit?.line,
+    panelFilters.search,
+    selectedExplorerFile?.path,
     selectedExplorerDir?.path,
     explorerViewMode,
     explorerRev?.rev,
@@ -2374,10 +2556,16 @@ export function App({
     ...pathFilterCtl.handlers,
     ...mainSelectCtl.handlers,
     ...mainSearchCtl.handlers,
+    ...codeNav.handlers,
 
     // Cross-domain wiring the shell owns. v opens select mode ON the current
     // search match when one is committed (else the top visible line).
-    "main.select": () => mainSelectCtl.enter(mainSearchCtl.currentAnchorLine()),
+    "main.select": () => {
+      // Select mode replaces the code-nav cursor (one cursor on screen at a
+      // time — MainPane assumes the two never coexist).
+      codeNav.dismiss();
+      mainSelectCtl.enter(mainSearchCtl.currentAnchorLine());
+    },
     // ctrl+s on a files row: scope the commits log to that row's path (a dir
     // row filters by its directory) and jump to the commits panel — the prompt
     // step is skipped because the path is already the selection. Cross-domain
@@ -2767,13 +2955,50 @@ export function App({
     // Through focusPanel, not a bare setFocus: leaving must forget the cursor.
     "log.back": () => focusPanel(contentSource),
 
-    // esc peels a committed search first (the list.clearFilter idiom); with
-    // none, the pane hands focus back to its source panel.
+    // esc peels the chain one layer at a time: an active code-nav cursor, then
+    // a committed search, then an active jump view (leaving the chain), then
+    // focus back to the source panel. ctrl+o is the only walk-back through the
+    // jump chain hop by hop.
     "main.back": () => {
+      if (codeNav.peel()) {
+        return;
+      }
       if (mainSearchCtl.peelBack()) {
         return;
       }
+      if (lspJumpRef.current || jumpStackRef.current.length > 0) {
+        lspJumpRef.current = null;
+        setLspJump(null);
+        jumpStackRef.current = [];
+        setJumpStack([]);
+        return;
+      }
       setFocus(contentSource);
+    },
+    // ctrl+o: walk back one hop through the jump chain (vim's jump list). The
+    // pop that empties the stack drops the jump view — the origin re-derives
+    // from the unchanged panel selection — and restores the FROM line via the
+    // one-shot focus override.
+    "main.jumpBack": () => {
+      const stack = jumpStackRef.current;
+      const from = stack[stack.length - 1];
+      if (!from) {
+        showNotice("no jump to go back to");
+        return;
+      }
+      const nextStack = stack.slice(0, -1);
+      jumpStackRef.current = nextStack;
+      setJumpStack(nextStack);
+      if (nextStack.length === 0) {
+        pendingFocusRef.current = { line: from.line, character: from.character };
+        lspJumpRef.current = null;
+        setLspJump(null);
+      } else {
+        const jump = { path: from.path, line: from.line };
+        lspJumpRef.current = jump;
+        setLspJump(jump);
+      }
+      codeNavRef.current?.placeCursor(from.path, from.line, from.character);
     },
     "main.down": () => mainScrollBy(scrollSpeed),
     "main.up": () => mainScrollBy(-scrollSpeed),
@@ -3606,6 +3831,7 @@ export function App({
               focused={focus === "main"}
               scrollRef={mainScrollRef}
               select={mainSelectCtl.select}
+              codeNav={codeNav.cursor}
               mainSearch={mainSearchCtl.view}
               theme={theme}
               width={mainWidth}
