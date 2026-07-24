@@ -1,0 +1,24 @@
+/*
+ * Docs theme overrides — loaded via starlight({ customCss }) AFTER lucode's
+ * CSS, so anything here wins without a component override.
+ *
+ * lucode is shadcn-token based; hook into its tokens so light/dark both track:
+ *   --background --foreground --muted --muted-foreground --border --primary --radius
+ */
+
+/* ⌘K modal: use lucode's own popover surface instead of Starlight's flat
+ * gray-6. --popover-background is what the theme's dropdowns use, so the modal
+ * now matches them (white in light, elevated gray in dark). */
+site-search dialog {
+  background-color: var(--popover-background);
+}
+
+/* ⌘K modal: kill the browser's blue focus glow on the search input.
+ * Pagefind sets `outline: revert` on the input, which falls back to the UA's
+ * blue focus ring. Replace it with a neutral ring that tracks the theme. */
+site-search .pagefind-ui__search-input:focus,
+site-search .pagefind-ui__search-input:focus-visible {
+  outline: none;
+  border-color: var(--border);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--border) 55%, transparent);
+}
