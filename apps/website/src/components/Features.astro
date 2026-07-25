@@ -1,13 +1,6 @@
 ---
 // Each cell shows the feature as a miniature of the real UI instead of
 // describing it. Visual language matches the hero mockup (same tokens).
-const themes = [
-  { name: "catppuccin", colors: ["#cba6f7", "#f38ba8", "#89b4fa"] },
-  { name: "dracula", colors: ["#bd93f9", "#50fa7b", "#ff79c6"] },
-  { name: "nord", colors: ["#81a1c1", "#88c0d0", "#a3be8c"] },
-  { name: "gruvbox", colors: ["#fe8019", "#fabd2f", "#b8bb26"] },
-  { name: "tokyo-night", colors: ["#7aa2f7", "#bb9af7", "#9ece6a"] },
-];
 ---
 
 <section class="features container" id="features">
@@ -71,25 +64,22 @@ const themes = [
         <div class="vrow hit dim"><code><em>watc</em>hdog.md</code></div>
       </div>
       <h3>Typos still match</h3>
-      <p>Fuzzy search, live grep, LSP. The whole repo, one keystroke.</p>
+      <p>Fuzzy search, live grep. The whole repo, one keystroke.</p>
     </div>
 
-    <!-- themes -->
+    <!-- LSP code nav (g/s/r/K in the read view) -->
     <div class="cell">
-      <div class="vis swatches">
-        {
-          themes.map((t) => (
-            <span class="swatch">
-              {t.colors.map((c) => (
-                <i style={`background:${c}`} />
-              ))}
-              {t.name}
-            </span>
-          ))
-        }
+      <div class="vis">
+        <div class="vrow ctx"><i>22</i><b>&nbsp;</b><code>  plan.<span class="fn">push</span>(split(h));</code></div>
+        <div class="vrow ctx idcur"><i>23</i><b>&nbsp;</b><code>  <span class="kw">return</span> <span class="id">buildPatch</span>(hunks, keep);</code></div>
+        <div class="hover">
+          <p class="hover-sig"><span class="kw">function</span> <span class="fn">buildPatch</span>(…): Patch</p>
+          <p class="hover-src">src/core/patch.ts:18</p>
+        </div>
+        <div class="vis-foot"><kbd>g</kbd> def · <kbd>s</kbd> symbol · <kbd>r</kbd> refs · <kbd>K</kbd> hover</div>
       </div>
-      <h3>~60 themes, end to end</h3>
-      <p>The chrome derives from the diff theme, so they always match.</p>
+      <h3>Jump through the code</h3>
+      <p>Definition, symbols, references, hover. Real LSP in the read view.</p>
     </div>
 
     <!-- lazygit parity -->
@@ -304,29 +294,34 @@ const themes = [
     font-family: var(--sans);
   }
 
-  /* themes */
-  .vis.swatches {
-    display: flex;
-    flex-wrap: wrap;
-    align-content: center;
-    gap: 8px;
-    padding: 14px;
+  /* LSP hover strip + identifier cursor */
+  .vrow.idcur {
+    background: var(--accent-soft);
   }
-  .swatch {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 11px;
+  .vrow.idcur i {
+    color: var(--accent);
+  }
+  .id {
+    color: var(--tok-fn);
+    box-shadow: 0 1px 0 var(--accent);
+  }
+  .hover {
+    margin: 4px 12px 8px 40px;
+    padding: 4px 12px 6px;
     border: 1px solid var(--border);
-    border-radius: 999px;
+    border-radius: 8px;
     background: var(--surface-2);
-    font-size: 11.5px;
-    color: var(--muted);
   }
-  .swatch i {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
+  .hover p {
+    margin: 0;
+  }
+  .hover-sig {
+    font-size: 12px;
+    color: var(--text);
+  }
+  .hover-src {
+    font-size: 10.5px;
+    color: var(--faint);
   }
 
   /* explorer tree */

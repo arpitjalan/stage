@@ -1,17 +1,16 @@
 ---
+import Brand from "./Brand.astro";
+
 const repo = "https://github.com/nikok6/stage";
 const installCmd = "curl -fsSL https://raw.githubusercontent.com/nikok6/stage/main/install.sh | sh";
 ---
 
 <header class="top container">
-  <a class="brand" href="/">
-    <span class="mark" aria-hidden="true"><span class="mark-inner"></span></span>
-    stage
-  </a>
+  <Brand href="/" />
   <nav class="top-nav">
     <a href="#features">Features</a>
     <a href="#install">Install</a>
-    <a href="https://github.com/nikok6/stage#readme">Docs</a>
+    <a href="/getting-started/">Docs</a>
     <a class="gh" href={repo}>GitHub ↗</a>
   </nav>
 </header>
@@ -51,30 +50,6 @@ const installCmd = "curl -fsSL https://raw.githubusercontent.com/nikok6/stage/ma
     padding-bottom: 20px;
     position: relative;
     z-index: 2;
-  }
-  .brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 9px;
-    font-weight: 650;
-    letter-spacing: -0.01em;
-    font-size: 16.5px;
-    text-decoration: none;
-  }
-  .mark {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
-    background: var(--accent);
-  }
-  .mark-inner {
-    width: 8px;
-    height: 8px;
-    border-radius: 2px;
-    background: var(--on-accent);
   }
   .top-nav {
     display: flex;

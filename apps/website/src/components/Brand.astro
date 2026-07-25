@@ -1,0 +1,64 @@
+---
+/** Mark + wordmark. Landing header; docs chrome uses the CSS twin in docs-overrides. */
+interface Props {
+  href?: string;
+  label?: string;
+  class?: string;
+}
+const { href = "/", label = "stage", class: className } = Astro.props;
+---
+
+<a class:list={["brand", className]} href={href}>
+  <span class="mark" aria-hidden="true"><span class="mark-inner"></span></span>
+  {label}
+</a>
+
+<style>
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    font-size: 16.5px;
+    text-decoration: none;
+    color: inherit;
+  }
+  .mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: #4f46e5;
+  }
+  .mark-inner {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: #ffffff;
+  }
+
+  /* prefers-color-scheme for landing; data-theme for Starlight toggle */
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme="light"])) .mark {
+      background: #8b8bf5;
+    }
+    :global(:root:not([data-theme="light"])) .mark-inner {
+      background: #0c0c0f;
+    }
+  }
+  :global(:root[data-theme="dark"]) .mark {
+    background: #8b8bf5;
+  }
+  :global(:root[data-theme="dark"]) .mark-inner {
+    background: #0c0c0f;
+  }
+  :global(:root[data-theme="light"]) .mark {
+    background: #4f46e5;
+  }
+  :global(:root[data-theme="light"]) .mark-inner {
+    background: #ffffff;
+  }
+</style>
