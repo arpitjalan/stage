@@ -57,35 +57,41 @@
     0 24px 64px rgba(24, 24, 27, 0.06);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0c0c0f;
-    --surface: #131318;
-    --surface-2: #1a1a21;
-    --text: #f0f0f2;
-    --muted: #9d9daa;
-    --faint: #62626e;
-    --border: #24242c;
-    --border-strong: #32323c;
-    --accent: #8b8bf5;
-    --accent-soft: #1d1d33;
-    --on-accent: #0c0c0f;
+/* Dark palette. Keyed off an explicit attribute, not `prefers-color-scheme`, so
+   the toggle and the system default share one code path — the inline script in
+   the page head sets data-theme before first paint. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0c0c0f;
+  --surface: #131318;
+  --surface-2: #1a1a21;
+  --text: #f0f0f2;
+  --muted: #9d9daa;
+  --faint: #62626e;
+  --border: #24242c;
+  --border-strong: #32323c;
+  --accent: #8b8bf5;
+  --accent-soft: #1d1d33;
+  --on-accent: #0c0c0f;
 
-    --add-bg: rgba(70, 190, 110, 0.13);
-    --add-word: rgba(70, 190, 110, 0.32);
-    --add-fg: #6fd696;
-    --del-bg: rgba(240, 90, 110, 0.12);
-    --del-word: rgba(240, 90, 110, 0.3);
-    --del-fg: #f19aa8;
+  --add-bg: rgba(70, 190, 110, 0.13);
+  --add-word: rgba(70, 190, 110, 0.32);
+  --add-fg: #6fd696;
+  --del-bg: rgba(240, 90, 110, 0.12);
+  --del-word: rgba(240, 90, 110, 0.3);
+  --del-fg: #f19aa8;
 
-    --tok-kw: #b8a5f7;
-    --tok-str: #7dd3e8;
-    --tok-fn: #93b8f8;
-    --tok-num: #e8b573;
+  --tok-kw: #b8a5f7;
+  --tok-str: #7dd3e8;
+  --tok-fn: #93b8f8;
+  --tok-num: #e8b573;
 
-    --shadow:
-      0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45), 0 24px 64px rgba(0, 0, 0, 0.4);
-  }
+  --shadow:
+    0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45), 0 24px 64px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 * {

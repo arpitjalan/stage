@@ -1,0 +1,252 @@
+---
+/**
+ * Renders a mockup captured from the real TUI by
+ * `apps/website/scripts/mockups/capture.ts`.
+ *
+ * Nothing here describes the interface — the fragments under src/generated are
+ * terminal cells dumped from the running binary, so the only way to change what
+ * a mockup shows is to change the app (or the keys the capture drives).
+ *
+ * Both theme captures are emitted; CSS picks the one matching the page theme,
+ * so the mockup is the product's own github-light/github-dark palette rather
+ * than an approximation in site tokens.
+ */
+
+const fragments = import.meta.glob<string>("../generated/mockups/*.html", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+
+type Props = {
+  /** Shot id, e.g. "hero" — matches src/generated/mockups/<id>.<theme>.html */
+  shot: string;
+  /** Accessible description; the grid itself is decorative to screen readers. */
+  label: string;
+  /**
+   * Dress the frame as a window: rounded corners and macOS traffic lights over
+   * the terminal surface, no titlebar strip — Ghostty with the titlebar hidden.
+   * For the hero, where the point is "this is an app". The feature vignettes are
+   * crops of a pane, not windows, so they stay plain.
+   */
+  chrome?: boolean;
+  class?: string;
+};
+
+const { shot, label, chrome = false, class: className } = Astro.props;
+
+function fragment(theme: string) {
+  const key = `../generated/mockups/${shot}.${theme}.html`;
+  const html = fragments[key];
+  if (!html) {
+    throw new Error(
+      `missing mockup capture ${shot}.${theme}. Run: bun run --cwd apps/website mockups`,
+    );
+  }
+  return html;
+}
+
+---
+
+<div
+  class:list={["tm-wrap", className, { "tm-wrap--chrome": chrome }]}
+  data-shot={shot}
+  role="img"
+  aria-label={label}
+>
+  <div class="tm-scale">
+    <div class="tm-theme tm-theme--light" aria-hidden="true" set:html={fragment("light")} />
+    <div class="tm-theme tm-theme--dark" aria-hidden="true" set:html={fragment("dark")} />
+  </div>
+  {
+    chrome && (
+      <span class="tm-lights" aria-hidden="true">
+        <span /><span /><span />
+      </span>
+    )
+  }
+</div>
+
+<style>
+  .tm-wrap {
+    /* --tm-fs is measured against the real font by the script below; the 0.6
+       advance ratio is only the pre-hydration guess. */
+    --tm-ratio: 0.6;
+    --tm-lh: 1.25;
+    /* Room for the traffic lights above the grid, so they float over the
+       terminal's own surface without covering a row of it. */
+    --tm-chrome: 0px;
+    position: relative;
+    container-type: inline-size;
+  }
+  .tm-wrap--chrome {
+    --tm-chrome: 34px;
+  }
+  .tm-scale {
+    position: relative;
+    border: 1px solid var(--border);
+    /* A cropped pane sits flat inside its bento cell: rounded to match the card
+       it lives in, and no shadow — it is not floating above the page. The hero
+       opts into window corners and a window shadow via `chrome`. */
+    border-radius: 9px;
+    /* Scrolls only when the fit hits the legibility floor below — on a phone a
+       132-column grid would otherwise render at ~5px, which is a picture of a
+       terminal rather than a readable one. */
+    overflow: auto hidden;
+    scrollbar-width: thin;
+  }
+  .tm-wrap--chrome .tm-scale {
+    border-radius: 11px;
+    /* A window casts a heavier shadow than a card sitting on the page. */
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 0.08),
+      0 12px 32px -8px rgb(0 0 0 / 0.22);
+  }
+
+  /* macOS window controls, over the terminal surface rather than on a titlebar —
+     the app has no titlebar of its own, so neither does the mockup. */
+  .tm-lights {
+    position: absolute;
+    top: 13px;
+    left: 14px;
+    display: flex;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .tm-lights > span {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    /* The inset keeps the dots from looking flat against a light terminal. */
+    box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.12);
+  }
+  .tm-lights > span:nth-child(1) {
+    background: #ff5f57;
+  }
+  .tm-lights > span:nth-child(2) {
+    background: #febc2e;
+  }
+  .tm-lights > span:nth-child(3) {
+    background: #28c840;
+  }
+
+  /* The captured grid. Each .tm sets --tm-cols/--tm-rows/--tm-bg/--tm-fg. */
+  .tm-theme :global(.tm) {
+    position: relative;
+    font-family: var(--mono);
+    font-size: var(--tm-fs, min(13px, calc(100cqw / (var(--tm-cols) * var(--tm-ratio)))));
+    line-height: var(--tm-lh);
+    background: var(--tm-bg);
+    color: var(--tm-fg);
+    height: calc(var(--tm-rows) * var(--tm-lh) * 1em);
+    /* content-box, so the grid keeps its exact height and the chrome space is
+       added above it in the terminal's own background colour */
+    padding-top: var(--tm-chrome);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  .tm-theme :global(.tm-row) {
+    white-space: pre;
+    height: calc(var(--tm-lh) * 1em);
+    /* Terminal cells never kern or ligate. */
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+    letter-spacing: 0;
+  }
+  /* Every run is a full-height cell box. As plain inline text, a span's
+     background covers only the font's content area, so row backgrounds would
+     show hairline seams between rows — and a drawn shape would not reach the
+     cell edges at all. */
+  .tm-theme :global(.tm-row > span) {
+    display: inline-block;
+    height: calc(var(--tm-lh) * 1em);
+    vertical-align: top;
+  }
+
+  /* Box-drawing and block-element cells, drawn as geometry instead of glyphs —
+     the renderer replaced the character with a space of the same width (see the
+     GEOMETRY table in scripts/mockups/render.ts). currentColor is the cell's own
+     foreground, so a focused panel's accent rule stays accent-coloured. */
+
+  /* U+258C LEFT HALF BLOCK — the hunk / selection marker column. Tiled per cell
+     so a run of them stays one-half-per-cell rather than one half per run. */
+  .tm-theme :global(.tm-g-lhalf) {
+    background-image: linear-gradient(to right, currentColor 0 50%, transparent 50%);
+    background-size: 1ch 100%;
+    background-repeat: repeat;
+  }
+  /* U+2500 LIGHT HORIZONTAL — deliberately NOT tiled: one gradient across the
+     whole run cannot develop the per-cell thickness variation the glyphs had. */
+  .tm-theme :global(.tm-g-hline) {
+    background-image: linear-gradient(
+      to bottom,
+      transparent 0 calc(50% - 0.5px),
+      currentColor calc(50% - 0.5px) calc(50% + 0.5px),
+      transparent calc(50% + 0.5px) 100%
+    );
+  }
+
+  /* One capture per theme; the page's data-theme chooses. Keyed off the same
+     attribute as the palette, so the toggle switches the captures too. */
+  .tm-theme--dark {
+    display: none;
+  }
+  :global(:root[data-theme="dark"]) .tm-theme--light {
+    display: none;
+  }
+  :global(:root[data-theme="dark"]) .tm-theme--dark {
+    display: block;
+  }
+
+  /* A fade at the right edge is the only affordance that a scrolled frame has
+     more to its right — the grid has no scrollbar until touched. */
+  .tm-wrap[data-scrolls] .tm-scale {
+    mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
+  }
+
+</style>
+
+<script>
+  // Fit the grid to its container by measuring the font's real advance width.
+  // A hardcoded ratio would clip the right edge whenever the visitor falls back
+  // to a monospace font other than the first one in --mono.
+  const PROBE_SIZE = 100;
+  const MAX_FS = 13.5;
+  /** Below this the grid stops being readable; the frame scrolls instead. */
+  const MIN_FS = 9;
+
+  function measureRatio(sample: HTMLElement) {
+    const probe = document.createElement("span");
+    probe.textContent = "0".repeat(50);
+    probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font-size:${PROBE_SIZE}px`;
+    probe.style.fontFamily = getComputedStyle(sample).fontFamily;
+    document.body.append(probe);
+    const ratio = probe.getBoundingClientRect().width / 50 / PROBE_SIZE;
+    probe.remove();
+    return ratio;
+  }
+
+  function fit(wrap: HTMLElement) {
+    const grid = wrap.querySelector<HTMLElement>(".tm-theme:not([style*='none']) .tm, .tm");
+    if (!grid) return;
+    const cols = Number(getComputedStyle(grid).getPropertyValue("--tm-cols")) || 80;
+    const ratio = measureRatio(grid);
+    const available = wrap.getBoundingClientRect().width;
+    const fitted = available / (cols * ratio);
+    wrap.style.setProperty("--tm-fs", `${Math.min(MAX_FS, Math.max(MIN_FS, fitted))}px`);
+    // Rows are `white-space: pre`, so at the floor they exceed the wrapper and
+    // .tm-scale's overflow takes over — mark it so the caption can say so.
+    wrap.toggleAttribute("data-scrolls", fitted < MIN_FS);
+  }
+
+  const wraps = Array.from(document.querySelectorAll<HTMLElement>(".tm-wrap"));
+  for (const wrap of wraps) {
+    fit(wrap);
+    new ResizeObserver(() => fit(wrap)).observe(wrap);
+  }
+  // Web fonts land after first paint and change the advance width.
+  document.fonts?.ready.then(() => wraps.forEach(fit));
+
+
+</script>

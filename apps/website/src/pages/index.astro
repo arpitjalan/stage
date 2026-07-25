@@ -1,7 +1,7 @@
 ---
 import "../styles/global.css";
 import Hero from "../components/Hero.astro";
-import Mockup from "../components/Mockup.astro";
+import TermMockup from "../components/TermMockup.astro";
 import Features from "../components/Features.astro";
 import Install from "../components/Install.astro";
 import Footer from "../components/Footer.astro";
@@ -21,11 +21,32 @@ import Footer from "../components/Footer.astro";
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Crect x='10.5' y='10.5' width='11' height='11' rx='3' fill='white'/%3E%3C/svg%3E"
     />
+    {/* Before first paint, so the page never flashes the wrong palette. The key
+        is Starlight's own, so a choice made here carries into the docs. */}
+    <script is:inline>
+      (() => {
+        const stored = (() => {
+          try {
+            return localStorage.getItem("starlight-theme");
+          } catch {
+            return null;
+          }
+        })();
+        const dark =
+          stored === "dark" ||
+          (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      })();
+    </script>
   </head>
   <body>
     <Hero />
     <div class="container mockup-slot">
-      <Mockup />
+      <TermMockup
+        shot="hero"
+        chrome={true}
+        label="stage running in a terminal: the Files panel lists four changed files, and the main pane shows src/core/patch.ts as a side-by-side diff"
+      />
     </div>
     <Features />
     <Install />

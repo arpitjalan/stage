@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "mockups": "bun scripts/mockups/capture.ts",
+    "mockups:preview": "bun scripts/mockups/preview.ts"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.41",

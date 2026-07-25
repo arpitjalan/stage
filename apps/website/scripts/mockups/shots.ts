@@ -1,0 +1,167 @@
+/**
+ * What to capture. Every shot boots the real binary in the fixture repo, drives
+ * real keys, and dumps the resulting screen — so a shot can only show what the
+ * app actually renders. Adding a feature to the landing page means adding the
+ * keys that reach it, not drawing it.
+ */
+
+import type { Crop } from "./render";
+
+export type Step = {
+  /** Key atoms in termctrl notation: "text:v", "down", "enter", "escape". */
+  keys: string[];
+  /** Visible text that must appear before the frame is dumped. */
+  waitFor?: string;
+  /** Extra settle time, for results with no predictable text to wait on. */
+  settleMs?: number;
+  /** What this step is for. Never rendered — it documents the key sequence for
+   *  whoever edits it next, which is the hardest part of these specs to read. */
+  label: string;
+};
+
+export type Shot = {
+  id: string;
+  cols: number;
+  rows: number;
+  /** Config written to XDG_CONFIG_HOME/stage/config.json before boot. */
+  config: Record<string, unknown>;
+  /** Keys driven (and awaited) before the first frame. */
+  setup?: Step[];
+  /** The step whose screen is captured. Exactly one; renderShot enforces it. */
+  steps?: Step[];
+  crop?: Crop;
+  /** Language-server ids to pre-trust (lsp/servers.ts), e.g. ["typescript"]. */
+  trustServers?: string[];
+  note: string;
+};
+
+/** Hero and feature vignettes share these preferences: the layout Niko wants
+ *  on the landing page (flat file list, side-by-side diff), both of which are
+ *  real config options (core/config.ts: fileTree, diffLayout). */
+/**
+ * Every one-third bento cell renders the same grid, so the vignettes are the
+ * same height on the page. Crops with different row counts scale to different
+ * heights and the row of cells looks ragged.
+ */
+const NARROW_COLS = 40;
+const NARROW_ROWS = 16;
+/** A span-2 cell is wider, so its columns are narrower and its rows shorter —
+ *  17 of them render the same pixel height as 16 narrow ones (measured). */
+const WIDE_ROWS = 17;
+
+const LANDING_CONFIG = {
+  fileTree: false,
+  diffLayout: "split",
+  autoFetch: false,
+  confirmOnQuit: false,
+};
+
+export const SHOTS: Shot[] = [
+  {
+    id: "hero",
+    cols: 132,
+    // 30 rows keeps the frame's aspect close to a real window without leaving a
+    // band of empty pane under the diff.
+    rows: 30,
+    config: LANDING_CONFIG,
+    // The opening screen, untouched: four changed files, the cursor on
+    // src/core/patch.ts, its diff side by side, and the real footer hints.
+    steps: [{ keys: [], waitFor: "Files", label: "reviewing src/core/patch.ts" }],
+    note: "Files panel flat (fileTree:false), diff side-by-side (diffLayout:split).",
+  },
+  {
+    id: "staging",
+    cols: 132,
+    rows: 34,
+    config: LANDING_CONFIG,
+    // One key per step. Keys batched into a single send arrive faster than the
+    // staging pane re-lays its row stream, and the extras get dropped — the
+    // capture then silently shows a bare cursor where a selection was intended.
+    setup: [
+      { keys: ["enter"], waitFor: "Staging:", label: "open the staging editor" },
+      // Five rows down is the first ADDED line; v then three more covers the
+      // whole four-line addition and stops before the following context row.
+      ...Array.from({ length: 5 }, () => ({ keys: ["text:j"], settleMs: 220, label: "down" })),
+      { keys: ["text:v"], settleMs: 320, label: "start the line selection" },
+      ...Array.from({ length: 3 }, () => ({ keys: ["text:j"], settleMs: 220, label: "extend" })),
+    ],
+    steps: [{ keys: [], label: "line selection in the staging editor" }],
+    // x=40 keeps the hunk-marker column that sits at the pane's left edge.
+    crop: { x: 40, y: 0, cols: 92, rows: WIDE_ROWS },
+    note: "The real staging editor: enter on a file, v to select lines.",
+  },
+  {
+    id: "explorer",
+    cols: 132,
+    rows: 34,
+    config: LANDING_CONFIG,
+    // Each expand is its own step: keys inside one `send` arrive faster than the
+    // panel remounts its rows, and a swallowed `down` silently expands the wrong
+    // directory (the capture would still succeed, just showing the wrong tree).
+    setup: [
+      { keys: ["text:6"], waitFor: "Explorer", label: "jump to the explorer" },
+      { keys: ["down"], label: "cursor to src/" },
+      { keys: ["enter"], waitFor: "core/", label: "expand src/" },
+      { keys: ["down"], label: "cursor to src/core/" },
+      { keys: ["enter"], waitFor: "gitRunner.ts", label: "expand src/core/" },
+    ],
+    steps: [{ keys: ["down", "down", "down"], label: "browsing the whole working tree" }],
+    crop: { x: 0, y: 0, cols: 40, rows: NARROW_ROWS },
+    note: "Panel 6, the working-tree explorer.",
+  },
+  {
+    id: "filter",
+    cols: 132,
+    rows: 34,
+    config: LANDING_CONFIG,
+    setup: [
+      { keys: ["text:6"], waitFor: "Explorer", label: "jump to the explorer" },
+      // The input must be focused before the query is typed, or the letters
+      // dispatch as global keys (a stray "c" opens the commit modal).
+      { keys: ["text:/"], waitFor: "esc clear", label: "focus the filter input" },
+    ],
+    steps: [{ keys: ["text:patchts"], label: "fuzzy filter: patchts still matches patch.ts" }],
+    crop: { x: 0, y: 0, cols: 40, rows: NARROW_ROWS },
+    note: "The inline / filter, subsequence-matched by fff.",
+  },
+  {
+    id: "codenav",
+    // Narrow on purpose: this vignette sits in a one-third bento cell, and a
+    // 90-column crop would scale to ~6px there. 70 is the app's own minimum
+    // width (MIN_TERMINAL_WIDTH); the sidebar floors at 30 columns, leaving a
+    // 39-column main pane that stays legible at cell size — and the hover strip
+    // character-wraps its signature exactly as the app does at this width.
+    // 71 wide because the sidebar floors at 30 columns and the divider takes 1,
+    // which leaves the main pane at exactly NARROW_COLS.
+    cols: 71,
+    // One row taller than the crop so the full-width footer falls outside it —
+    // an x-offset crop would slice it mid-word.
+    rows: NARROW_ROWS + 1,
+    // wrap defaults to TRUE (main.tsx), which in a 39-column pane breaks every
+    // import across two rows. Clipping reads as a viewport into wider code,
+    // which is what this vignette wants.
+    config: { ...LANDING_CONFIG, wrap: false },
+    trustServers: ["typescript"],
+    setup: [
+      { keys: ["text:6"], waitFor: "Explorer", label: "jump to the explorer" },
+      { keys: ["text:/"], waitFor: "esc clear", label: "focus the filter" },
+      { keys: ["text:patchts"], waitFor: "patch.ts", label: "find patch.ts" },
+      { keys: ["enter"], label: "open it" },
+      { keys: ["text:v"], waitFor: "(file)", label: "cycle to the whole-file view" },
+      { keys: ["text:l"], settleMs: 2500, label: "focus the read view" },
+      // s opens the symbol picker and a bare enter takes the first symbol —
+      // which lands the cursor on the declaration, so K resolves to the
+      // function's own signature rather than an import alias.
+      { keys: ["text:s"], settleMs: 2500, label: "s — symbol picker" },
+      { keys: ["enter"], settleMs: 1500, label: "jump to buildSelection" },
+    ],
+    steps: [{ keys: ["text:K"], settleMs: 4000, label: "K — hover from the language server" }],
+    crop: { x: 31, y: 0, cols: NARROW_COLS, rows: NARROW_ROWS },
+    note: "Real LSP hover (typescript-language-server) in the read view.",
+  },
+];
+
+export const THEMES = [
+  { id: "dark", theme: "github-dark-default" },
+  { id: "light", theme: "github-light-default" },
+];

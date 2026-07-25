@@ -13,6 +13,12 @@ Root `package.json` is a thin orchestrator (scripts + husky). Each app has its o
 deps and lockfile. Prefer root scripts (`bun start`, `bun run test`) so paths stay
 stable; work inside `apps/tui` when editing the product.
 
+The website's terminal screenshots are **generated, never hand-written**:
+`apps/website/scripts/mockups` boots the real binary in a seeded fixture repo,
+drives keys, and dumps the terminal cells as HTML (committed under
+`apps/website/src/generated/mockups/`). A mockup can only show a state the app
+actually produced — never edit those fragments, re-capture them.
+
 ## Commands
 
 ```bash
@@ -29,6 +35,9 @@ bun run test               # all tests, sharded across 5 processes;
                            # breaks opentui/fff native init (see script)
 bun run website:dev        # Astro site
 bun run website:build
+bun run website:mockups    # re-capture the landing-page terminal screenshots
+                           # from the REAL binary, ~70s (needs apps/tui deps);
+                           # see apps/website/scripts/mockups/README.md
 
 # equivalent from apps/tui/
 bun test                   # bun's builtin runner (sequential)

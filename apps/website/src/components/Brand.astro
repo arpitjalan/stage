@@ -31,34 +31,17 @@ const { href = "/", label = "stage", class: className } = Astro.props;
     width: 22px;
     height: 22px;
     border-radius: 6px;
-    background: #4f46e5;
+    background: var(--accent);
   }
+  /* --accent / --on-accent come from global.css, which only the landing page
+     imports. docs-overrides.css redefines --accent as a pale BACKGROUND for the
+     Starlight slots, so this component must not be reused in the docs without
+     switching to explicit colours. */
   .mark-inner {
     width: 8px;
     height: 8px;
     border-radius: 2px;
-    background: #ffffff;
+    background: var(--on-accent);
   }
 
-  /* prefers-color-scheme for landing; data-theme for Starlight toggle */
-  @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme="light"])) .mark {
-      background: #8b8bf5;
-    }
-    :global(:root:not([data-theme="light"])) .mark-inner {
-      background: #0c0c0f;
-    }
-  }
-  :global(:root[data-theme="dark"]) .mark {
-    background: #8b8bf5;
-  }
-  :global(:root[data-theme="dark"]) .mark-inner {
-    background: #0c0c0f;
-  }
-  :global(:root[data-theme="light"]) .mark {
-    background: #4f46e5;
-  }
-  :global(:root[data-theme="light"]) .mark-inner {
-    background: #ffffff;
-  }
 </style>

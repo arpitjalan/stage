@@ -1,6 +1,13 @@
 ---
-// Each cell shows the feature as a miniature of the real UI instead of
-// describing it. Visual language matches the hero mockup (same tokens).
+// Each cell shows the feature as a crop of the REAL UI instead of describing it:
+// the vignettes come from apps/website/scripts/mockups, which drives the actual
+// binary and dumps the terminal cells it paints. Regenerate with
+// `bun run --cwd apps/website mockups`.
+//
+// The crop widths are chosen per column span — a 90-column crop in a one-third
+// cell would render at ~6px. Wide (span-2) cells take main-pane crops; narrow
+// cells take the 40-column sidebar.
+import TermMockup from "./TermMockup.astro";
 ---
 
 <section class="features container" id="features">
@@ -12,15 +19,11 @@
   <div class="bento">
     <!-- staging editor -->
     <div class="cell wide">
-      <div class="vis">
-        <div class="vis-bar"><span class="vis-title">staging · src/core/patch.ts</span><span class="vis-pos">3/41</span></div>
-        <div class="vrow ctx"><i>18</i><b>&nbsp;</b><code><span class="kw">const</span> plan = [];</code></div>
-        <div class="vrow add sel cur"><i>19</i><b>+</b><code><span class="kw">for</span> (<span class="kw">const</span> h <span class="kw">of</span> hunks) &#123;</code></div>
-        <div class="vrow add sel"><i>20</i><b>+</b><code>  plan.<span class="fn">push</span>(<span class="fn">split</span>(h));</code></div>
-        <div class="vrow add"><i>21</i><b>+</b><code>&#125;</code></div>
-        <div class="vrow ctx"><i>22</i><b>&nbsp;</b><code><span class="kw">return</span> plan;</code></div>
-        <div class="vis-foot"><kbd>v</kbd> select · <kbd>space</kbd> stage selection · <kbd>d</kbd> discard</div>
-      </div>
+      <TermMockup
+        shot="staging"
+        class="cell-vis"
+        label="the staging editor open on src/core/patch.ts, with a range of added lines selected"
+      />
       <h3>Stage exactly what you mean</h3>
       <p>Files, hunks, or single lines, with a vim cursor and range select.</p>
     </div>
@@ -41,43 +44,33 @@
 
     <!-- working-tree explorer -->
     <div class="cell">
-      <div class="vis">
-        <div class="vis-bar"><span class="vis-title">explorer</span><span class="vis-pos">214 files</span></div>
-        <div class="vrow tree"><code><span class="dir">▾ src/</span></code></div>
-        <div class="vrow tree"><code>  <span class="dir">▾ core/</span></code></div>
-        <div class="vrow tree sel"><code>      patch.ts</code></div>
-        <div class="vrow tree"><code>      rebase.ts</code></div>
-        <div class="vrow tree"><code>  <span class="dir">▸ ui/</span></code></div>
-        <div class="vrow tree dim"><code>  README.md</code></div>
-        <div class="vis-foot"><kbd>enter</kbd> view file · <kbd>/</kbd> filter</div>
-      </div>
+      <TermMockup
+        shot="explorer"
+        class="cell-vis"
+        label="the explorer panel showing the working tree expanded three levels deep, with changed files marked"
+      />
       <h3>The whole tree, not just the diff</h3>
       <p>Browse and read any file in the working tree. Viewer built in.</p>
     </div>
 
     <!-- fuzzy search -->
     <div class="cell">
-      <div class="vis">
-        <div class="vis-input"><span class="prompt">›</span> wathcer<span class="caret"></span></div>
-        <div class="vrow hit sel"><code><em>w</em><em>a</em><em>t</em><em>c</em><em>h</em><em>e</em><em>r</em>.ts</code></div>
-        <div class="vrow hit"><code>src/core/<em>wa</em>tcher.test.ts</code></div>
-        <div class="vrow hit dim"><code><em>watc</em>hdog.md</code></div>
-      </div>
+      <TermMockup
+        shot="filter"
+        class="cell-vis"
+        label="the explorer's filter input holding the query patchts, matching src/core/patch.ts"
+      />
       <h3>Typos still match</h3>
       <p>Fuzzy search, live grep. The whole repo, one keystroke.</p>
     </div>
 
     <!-- LSP code nav (g/s/r/K in the read view) -->
     <div class="cell">
-      <div class="vis">
-        <div class="vrow ctx"><i>22</i><b>&nbsp;</b><code>  plan.<span class="fn">push</span>(split(h));</code></div>
-        <div class="vrow ctx idcur"><i>23</i><b>&nbsp;</b><code>  <span class="kw">return</span> <span class="id">buildPatch</span>(hunks, keep);</code></div>
-        <div class="hover">
-          <p class="hover-sig"><span class="kw">function</span> <span class="fn">buildPatch</span>(…): Patch</p>
-          <p class="hover-src">src/core/patch.ts:18</p>
-        </div>
-        <div class="vis-foot"><kbd>g</kbd> def · <kbd>s</kbd> symbol · <kbd>r</kbd> refs · <kbd>K</kbd> hover</div>
-      </div>
+      <TermMockup
+        shot="codenav"
+        class="cell-vis"
+        label="the read view with a language-server hover showing buildSelection's signature and doc comment"
+      />
       <h3>Jump through the code</h3>
       <p>Definition, symbols, references, hover. Real LSP in the read view.</p>
     </div>
@@ -132,6 +125,8 @@
     padding: 16px 16px 20px;
     display: flex;
     flex-direction: column;
+    /* so a hand-drawn vignette can size itself the way a captured one does */
+    container-type: inline-size;
   }
   .cell.wide {
     grid-column: span 2;
@@ -148,9 +143,19 @@
     color: var(--muted);
   }
 
-  /* the vignette frame — same visual language as the hero mockup */
+  /* Captured vignettes carry their own frame (TermMockup); the cell only needs
+     to stop them stretching when a taller sibling sets the row height. */
+  .cell-vis {
+    align-self: stretch;
+  }
+
+  /* The hand-drawn vignette. Its height is computed the same way a captured grid
+     computes its own — rows x line-height x (cell width / columns / advance
+     ratio) — so it matches its neighbours at any viewport instead of stretching
+     to fill whatever space its caption leaves. */
   .vis {
-    flex: 1;
+    flex: none;
+    height: calc(16 * 1.25 * 100cqw / (40 * 0.6));
     border: 1px solid var(--border);
     border-radius: 9px;
     background: var(--surface);
@@ -160,15 +165,7 @@
     line-height: 1.9;
     color: var(--text);
   }
-  .vis-bar {
-    display: flex;
-    justify-content: space-between;
-    padding: 2px 12px;
-    border-bottom: 1px solid var(--border);
-    color: var(--muted);
-    font-size: 11px;
-  }
-  .vis-foot {
+    .vis-foot {
     padding: 2px 12px;
     border-top: 1px solid var(--border);
     background: var(--surface-2);
@@ -203,73 +200,11 @@
   .vrow.add {
     background: var(--add-bg);
   }
-  .vrow.add i,
-  .vrow.add b {
-    color: var(--add-fg);
-  }
-  .vrow.sel {
-    box-shadow: inset 3px 0 0 var(--accent);
-  }
-  .vrow.cur {
-    background: var(--accent-soft);
-  }
-  .vrow.cur i {
-    color: var(--accent);
-  }
-  .kw {
+          .kw {
     color: var(--tok-kw);
   }
   .fn {
     color: var(--tok-fn);
-  }
-
-  /* fuzzy search */
-  .vis-input {
-    padding: 2px 12px;
-    border-bottom: 1px solid var(--border);
-    color: var(--text);
-  }
-  .vis-input .prompt {
-    color: var(--accent);
-    margin-right: 7px;
-  }
-  .caret {
-    display: inline-block;
-    width: 7px;
-    height: 13px;
-    margin-left: 1px;
-    background: var(--accent);
-    vertical-align: -2px;
-    animation: blink 1.1s steps(1) infinite;
-  }
-  @keyframes blink {
-    50% {
-      opacity: 0;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .caret {
-      animation: none;
-    }
-  }
-  .vrow.hit {
-    padding-left: 12px;
-    color: var(--muted);
-  }
-  .vrow.hit em {
-    font-style: normal;
-    font-weight: 600;
-    color: var(--accent);
-  }
-  .vrow.hit.sel {
-    background: var(--accent-soft);
-    color: var(--text);
-  }
-  .vrow.dim {
-    color: var(--faint);
-  }
-  .vrow.dim em {
-    color: var(--muted);
   }
 
   /* review comment card */
@@ -294,51 +229,6 @@
     font-family: var(--sans);
   }
 
-  /* LSP hover strip + identifier cursor */
-  .vrow.idcur {
-    background: var(--accent-soft);
-  }
-  .vrow.idcur i {
-    color: var(--accent);
-  }
-  .id {
-    color: var(--tok-fn);
-    box-shadow: 0 1px 0 var(--accent);
-  }
-  .hover {
-    margin: 4px 12px 8px 40px;
-    padding: 4px 12px 6px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface-2);
-  }
-  .hover p {
-    margin: 0;
-  }
-  .hover-sig {
-    font-size: 12px;
-    color: var(--text);
-  }
-  .hover-src {
-    font-size: 10.5px;
-    color: var(--faint);
-  }
-
-  /* explorer tree */
-  .vrow.tree {
-    padding-left: 12px;
-    color: var(--text);
-  }
-  .vrow.tree .dir {
-    color: var(--accent);
-  }
-  .vrow.tree.sel {
-    background: var(--accent-soft);
-  }
-  .vrow.tree.dim {
-    color: var(--muted);
-  }
-
   /* keycaps band */
   .cell.band {
     grid-column: 1 / -1;
@@ -357,6 +247,8 @@
     margin: 0;
   }
   .vis.keysrow {
+    /* Not a vignette — no grid to match, so it keeps its content height. */
+    height: auto;
     display: flex;
     align-items: center;
     justify-content: center;
