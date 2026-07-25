@@ -10,6 +10,7 @@ import {
   type SearchMatch,
 } from "../lib/mainSearch";
 import type { MainContent } from "./mainContent";
+import type { SelectOpenAt } from "./useMainSelect";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /** The current-match overlay + strip data MainPane renders (see useMainSearch). */
@@ -190,9 +191,16 @@ export function useMainSearch(
     return false;
   };
 
-  /** The new-side line the current match sits on — where `v` opens select mode. */
-  const currentAnchorLine = (): number | undefined =>
-    draft === null && clampedIndex >= 0 ? committedMatches[clampedIndex]?.newAnchor : undefined;
+  /** Where `v` opens select mode: the new-side line the current match sits on,
+   *  WITH the match's own file coordinates — a line number alone does not
+   *  identify a file in a multi-file diff, and select mode would otherwise open
+   *  on the first file that happens to carry that line (review-caught). */
+  const currentAnchor = (): SelectOpenAt | undefined => {
+    const match = draft === null && clampedIndex >= 0 ? committedMatches[clampedIndex] : undefined;
+    return match
+      ? { line: match.newAnchor, sectionIndex: match.sectionIndex, fileIndex: match.fileIndex }
+      : undefined;
+  };
 
   const handlers: BindingHandlers = {
     "main.search": () => beginSearch(),
@@ -219,5 +227,5 @@ export function useMainSearch(
       }
     : null;
 
-  return { editing, active, view, handlers, peelBack, currentAnchorLine, reset };
+  return { editing, active, view, handlers, peelBack, currentAnchor, reset };
 }

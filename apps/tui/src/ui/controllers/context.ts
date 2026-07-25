@@ -49,6 +49,17 @@ export type ActiveModal =
       onCapture?: (message: string) => void;
     }
   | {
+      kind: "comment";
+      /** "comment on src/core/patch.ts:42-44" — honest about what it attaches
+       *  to, since the anchor is captured before the body is typed. */
+      title: string;
+      /** "" when creating, the existing body when editing. */
+      initial: string;
+      /** An empty body cancels (the modal component's onEmpty), so this only
+       *  ever receives real text. */
+      onSubmit: (body: string) => void;
+    }
+  | {
       kind: "input";
       title: string;
       placeholder: string;

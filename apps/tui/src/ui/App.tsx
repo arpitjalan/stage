@@ -103,6 +103,7 @@ import { Footer } from "./components/Footer";
 import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
 import { ReferencesPane } from "./components/ReferencesPane";
+import { ReviewPane } from "./components/ReviewPane";
 import { RebasePlanPane } from "./components/RebasePlanPane";
 import { ResolvePane } from "./components/ResolvePane";
 import { StagingPane } from "./components/StagingPane";
@@ -144,11 +145,16 @@ import { useRebasePlanController } from "./controllers/useRebasePlanController";
 import { useSearchController } from "./controllers/useSearchController";
 import { useResolveController } from "./controllers/useResolveController";
 import { useMainSelect } from "./controllers/useMainSelect";
+import { useReviewController } from "./controllers/useReviewController";
 import { useMainSearch } from "./controllers/useMainSearch";
 import { useCodeNav } from "./controllers/useCodeNav";
 import { searchEligible } from "./lib/mainSearch";
 import { useSelectionCopy } from "./controllers/useSelectionCopy";
-import { mainSelectContentWidth, mainSelectionCopyText } from "./lib/mainSelectView";
+import {
+  mainSelectContentWidth,
+  mainSelectionCopyText,
+  selectLayoutEligible,
+} from "./lib/mainSelectView";
 import { descendsFrom } from "./lib/mouseDrag";
 import { useStagingController } from "./controllers/useStagingController";
 import {
@@ -1546,6 +1552,43 @@ export function App({
     );
   });
 
+  /**
+   * Whether the CURRENT main view describes the worktree — i.e. whether
+   * opening the file on disk at a commented line still means the same thing.
+   * review.pick refuses anything else: buildJumpView reads the worktree at
+   * `.`/`.`, so a comment made on a stash or a historical commit would
+   * silently open today's file at a line that may say something different.
+   */
+  const reviewOrigin = (): "worktree" | "other" => {
+    if (lspJumpRef.current) {
+      return "worktree"; // the jump view IS an inplace worktree file view
+    }
+    if (diffCtl.diffing) {
+      return "other";
+    }
+    if (contentSource === "explorer") {
+      return explorerRev ? "other" : "worktree";
+    }
+    return contentSource === "status" || contentSource === "files" || contentSource === "search"
+      ? "worktree"
+      : "other";
+  };
+
+  // The reviewer's comment list (#) and the comment verbs. No git: the arc's
+  // only output is the clipboard, so the controller owns pure state and the
+  // shell only renders the mask and routes the jump.
+  const reviewCtl = useReviewController(ctx, {
+    onOpen: () => setFocus("main"),
+    // review.pick reuses the code-nav jump mask (an inplace worktree file view
+    // scrolled to the line) but does NOT push the jump stack: a list view has
+    // no meaningful "from" to walk back to.
+    onJump: (comment) => {
+      const jump = { path: comment.path, line: comment.start };
+      lspJumpRef.current = jump;
+      setLspJump(jump);
+    },
+  });
+
   // Select mode: the read view's line cursor + yank (v in a file view).
   // Reuses staging's deps shape; scroll state comes from the same scrollbox
   // the mode's cursor follows.
@@ -1557,6 +1600,16 @@ export function App({
     wrap: () => settings.wrap.ref.current,
     diffTheme: () =>
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
+    // The render-time formula, resolved the same width-based way (in-view
+    // search's precedent).
+    diffLayout: () =>
+      diffLayoutMode === "auto"
+        ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
+          ? "split"
+          : "stack"
+        : diffLayoutMode,
+    origin: reviewOrigin,
+    onComment: (draft) => reviewCtl.beginComment(draft),
   });
 
   // In-view content search (/ n N): reads MainContent, drives the scroll +
@@ -2072,6 +2125,20 @@ export function App({
     if (staging.staging || filterEditing !== null) {
       return;
     }
+    // The review list masks the pane from anywhere and — alone among the
+    // masks — SURVIVES navigation: a review belongs to the session, not to the
+    // current selection, so it is absent from the invalidation effect below.
+    // Imperative and never cached, so it short-circuits before the cache path;
+    // every mutation hands over a new array, which is what makes edit/delete
+    // repaint (and resets PaneErrorBoundary's identity-keyed resetKey).
+    if (reviewCtl.open) {
+      setMainContent({
+        kind: "review",
+        title: reviewCtl.title,
+        comments: reviewCtl.comments,
+      });
+      return;
+    }
     // References results are computed by the controller (not a panel selection)
     // and are NEVER cached (unlike the lspJump view, which IS): build the view
     // here, before the cache path, and short-circuit. refsView is in this
@@ -2275,6 +2342,15 @@ export function App({
     // References results mask the pane with their own list (built above,
     // uncached); clearing refsView rebuilds the panel content.
     refsView,
+    // The review mask and its contents: the array identity changes on every
+    // add/edit/delete, which is what re-renders the list under the mask. Fed in
+    // ONLY while the mask is open — a comment left with `c` from select mode
+    // changes the same array with the mask CLOSED, and the full-diff hatch
+    // bypasses the content cache in both directions, so an ungated dependency
+    // re-spawned a 100k-line diff build per comment (review-caught).
+    reviewCtl.open,
+    reviewCtl.open ? reviewCtl.comments : null,
+    reviewCtl.open ? reviewCtl.title : null,
   ]);
 
   // The full-diff hatch is view-scoped: drop back to the budgeted build on any
@@ -2639,6 +2715,7 @@ export function App({
 
   const mainIsLog = mainContent.kind === "log";
   const mainIsReferences = mainContent.kind === "references";
+  const mainIsReview = mainContent.kind === "review";
   const inConflict = activity !== "normal";
 
   /** This render's cursor row; LogPane highlights it, log.pick targets it. */
@@ -2762,6 +2839,7 @@ export function App({
     ...diffCtl.handlers,
     ...pathFilterCtl.handlers,
     ...mainSelectCtl.handlers,
+    ...reviewCtl.handlers,
     ...mainSearchCtl.handlers,
     ...codeNav.handlers,
 
@@ -2771,7 +2849,7 @@ export function App({
       // Select mode replaces the code-nav cursor (one cursor on screen at a
       // time — MainPane assumes the two never coexist).
       codeNav.dismiss();
-      mainSelectCtl.enter(mainSearchCtl.currentAnchorLine());
+      mainSelectCtl.enter(mainSearchCtl.currentAnchor());
     },
     // ctrl+s on a files row: scope the commits log to that row's path (a dir
     // row filters by its directory) and jump to the commits panel — the prompt
@@ -3559,6 +3637,7 @@ export function App({
           return;
         }
         case "commit":
+        case "comment":
         case "input":
         case "typeahead":
         case "tag":
@@ -3628,6 +3707,15 @@ export function App({
           }
           return;
         }
+        default: {
+          // A modal kind with no case here would fall THROUGH to the binding
+          // dispatch below: every key typed into its input would also fire an
+          // app verb. The switch has no runtime guard, so this makes the
+          // omission a compile error instead.
+          const unhandled: never = gateModal;
+          void unhandled;
+          return;
+        }
       }
     }
 
@@ -3638,6 +3726,7 @@ export function App({
       focus,
       mainIsLog,
       mainIsReferences,
+      mainIsReview,
       inConflict,
       filterEditing: filterEditing !== null,
       mainSearchEditing: mainSearchCtl.editing,
@@ -3723,6 +3812,18 @@ export function App({
       mainSearchCtl.reset();
     }
   }, [mainSearchEligible, mainSearchCtl.reset]);
+  // Select mode has the SAME layout dependency for the same reason: its row map
+  // is stack-only (walkContentFiles measures stack), so a flip to split would
+  // paint the cursor on rows the reader is not looking at and anchor comments to
+  // lines nothing highlighted. enter() refuses at open time; this exits the mode
+  // the moment the resolved layout makes it ineligible (file views stay eligible
+  // in any layout — they force stack).
+  const mainSelectEligible = selectLayoutEligible(mainContent, diffLayout);
+  useLayoutEffect(() => {
+    if (!mainSelectEligible) {
+      mainSelectCtl.exit();
+    }
+  }, [mainSelectEligible, mainSelectCtl.exit]);
   // Hints come from the same table + context chain that dispatches keys, so the
   // footer always describes exactly what the keys do right now. Memoized on
   // exactly the chain's inputs: staging cursor moves and data refreshes
@@ -3743,6 +3844,7 @@ export function App({
       focus,
       mainIsLog,
       mainIsReferences,
+      mainIsReview,
       inConflict,
       filterEditing: filterOpen,
       mainSearchEditing: mainSearchEditingOpen,
@@ -3815,6 +3917,7 @@ export function App({
     focus,
     mainIsLog,
     mainIsReferences,
+    mainIsReview,
     inConflict,
     filesViewMode,
     explorerViewMode,
@@ -4051,6 +4154,17 @@ export function App({
               diffTheme={diffTheme}
               width={mainWidth}
             />
+          ) : mainContent.kind === "review" ? (
+            <ReviewPane
+              comments={mainContent.comments}
+              cursor={reviewCtl.cursor}
+              focused={focus === "main"}
+              scrollRef={mainScrollRef}
+              theme={theme}
+              title={mainContent.title}
+              width={mainWidth}
+              onFocus={focusMain}
+            />
           ) : mainContent.kind === "references" ? (
             <ReferencesPane
               hits={mainContent.hits}
@@ -4083,6 +4197,7 @@ export function App({
               focused={focus === "main"}
               scrollRef={mainScrollRef}
               select={mainSelectCtl.select}
+              reviewComments={reviewCtl.comments}
               codeNav={codeNav.cursor}
               onPlaceCursorFromClick={codeNav.placeCursorAtRendered}
               codeNavDiagnostics={codeNav.diagnostics}

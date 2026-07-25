@@ -52,6 +52,9 @@ export interface AppHarness {
   clickText: (needle: string, offset?: { dx?: number; dy?: number }) => Promise<void>;
   /** Mouse wheel over a cell. */
   scroll: (x: number, y: number, direction: "up" | "down") => Promise<void>;
+  /** Resize the terminal — the auto diff layout resolves off the pane width,
+   *  so modes that depend on it must be driven across the threshold. */
+  resize: (width: number, height?: number) => Promise<void>;
   /** Wait until the frame contains `needle` (throws after maxPasses). */
   waitForText: (needle: string, maxPasses?: number) => Promise<string>;
   /** Wait until the frame no longer contains `needle`. */
@@ -236,6 +239,12 @@ export async function launchApp(
     type: async (text) => {
       await runAct(async () => {
         await setup.mockInput.typeText(text);
+      });
+      await settle();
+    },
+    resize: async (width, height = options.height ?? 34) => {
+      await runAct(async () => {
+        setup.resize(width, height);
       });
       await settle();
     },

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { PANEL_DEFS } from "../panels";
+import type { ReviewComment } from "../lib/reviewText";
 import type { HunkDiffFile } from "../../hunkdiff/opentui";
 import { readBlobAt, readWorktreeFile } from "../../core/blob";
 import { isGitAbortError } from "../../core/gitRunner";
@@ -88,7 +89,11 @@ export type MainContent =
   | { kind: "log"; title: string; commits: Commit[] }
   // Produced IMPERATIVELY by useCodeNav (not a panel selection) and NEVER
   // cached: renders in ReferencesPane with its own cursor, like log.
-  | { kind: "references"; title: string; symbol: string; hits: RefHit[] };
+  | { kind: "references"; title: string; symbol: string; hits: RefHit[] }
+  // The reviewer's own comment list (#), owned by useReviewController. Like
+  // references it is imperative and uncached — but UNLIKE every other mask it
+  // survives navigation: a review is about the session, not the selection.
+  | { kind: "review"; title: string; comments: ReviewComment[] };
 
 /** Cap synthesized untracked-file patches in the whole-tree overview. */
 const MAX_UNTRACKED_OVERVIEW_FILES = 50;

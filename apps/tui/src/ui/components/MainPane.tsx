@@ -16,9 +16,10 @@ import {
   navTargetOf,
   rowAtBodyOffset,
   selectGeometry,
-  selectTargetOf,
   selectableRowForLine,
+  streamFiles,
 } from "../lib/mainSelectView";
+import { markedLinesByFile, type ReviewComment } from "../lib/reviewText";
 import { selectionDragged } from "../lib/mouseDrag";
 import { renderedDiagnosticSpans, renderedIdentSpan } from "../lib/codeNavView";
 import { matchScrollRow } from "../lib/mainSearch";
@@ -73,11 +74,14 @@ function TruncationBanner({
 }
 
 /**
- * The content variants MainPane itself renders. The log and references variants
- * are excluded at the type level: each carries an interactive cursor and renders
- * in its own pane (LogPane / ReferencesPane).
+ * The content variants MainPane itself renders. The log, references and review
+ * variants are excluded at the type level: each carries an interactive cursor
+ * and renders in its own pane (LogPane / ReferencesPane / ReviewPane).
  */
-type BrowseContent = Exclude<MainContent, { kind: "log" } | { kind: "references" }>;
+type BrowseContent = Exclude<
+  MainContent,
+  { kind: "log" } | { kind: "references" } | { kind: "review" }
+>;
 
 function contentStats(content: BrowseContent) {
   const files =
@@ -233,6 +237,7 @@ function MainPaneComponent({
   focused,
   scrollRef,
   select,
+  reviewComments,
   codeNav,
   onPlaceCursorFromClick,
   codeNavDiagnostics,
@@ -251,9 +256,21 @@ function MainPaneComponent({
   diffTheme: AppTheme;
   focused: boolean;
   scrollRef: RefObject<ScrollBoxRenderable | null>;
-  /** Select mode's cursor/anchor (useMainSelect); null = mode off. Only
-   *  meaningful for file-view content — the mode is unenterable otherwise. */
-  select?: { cursor: number; anchor: number | null } | null;
+  /** Select mode's cursor/anchor and its ACTIVE FILE (useMainSelect); null =
+   *  mode off. Rows are file-local, so the file must come with them. */
+  select?: {
+    cursor: number;
+    anchor: number | null;
+    file: number;
+    fileId: string;
+    path: string;
+    /** Scopes the path fallback below (see useMainSelect's activeFile). */
+    sectionIndex: number;
+  } | null;
+  /** Every review comment in the session; the per-file line sets are derived
+   *  here (a fresh prop object per App render would defeat this pane's memo,
+   *  and this is the most expensive subtree in the app). */
+  reviewComments?: readonly ReviewComment[];
   /** Code-nav cursor (useCodeNav): a new-side file line + RAW identifier
    *  offsets. MainPane maps those to rendered offsets and follows the cursor;
    *  null = inactive. Only meaningful for file-view content. */
@@ -436,40 +453,78 @@ function MainPaneComponent({
     return offsets;
   }, [content, effectiveLayout, fileView, fileViewStyle, note, contentWidth, diffTheme, wrap]);
 
-  // Select mode: the cursor addresses the file view's own planned rows —
-  // the same measured geometry HunkDiffBody windows against (one cache
-  // entry: toInternalDiffFile caches per normalized file). Eligibility and
-  // the body's scroll offset come from selectTargetOf — the SAME resolver
-  // the controller measured against, so the mapping's two ends cannot drift.
-  const selectTarget = select ? selectTargetOf(content) : null;
-  const selectGeo = selectTarget
-    ? selectGeometry(
-        selectTarget.file,
-        diffTheme,
-        contentWidth,
-        wrap === true,
-        selectTarget.fileViewStyle,
-      )
-    : null;
+  // Select mode: the cursor addresses ONE file's planned rows — the same
+  // measured geometry HunkDiffBody windows against (one cache entry:
+  // toInternalDiffFile caches per normalized file). streamFiles is the SAME
+  // walk the controller measured against, so the mapping's two ends cannot
+  // drift, and it is measured with THIS content's fileViewStyle so file views
+  // and compact diffs each get the geometry they actually render.
+  const selectActive = select != null;
+  const selectStream = useMemo(
+    () =>
+      selectActive && (content.kind === "diff" || content.kind === "commit")
+        ? streamFiles(content, contentWidth, wrap === true, diffTheme, fileViewStyle)
+        : null,
+    [selectActive, content, contentWidth, diffTheme, wrap, fileViewStyle],
+  );
+  // By id, never by index: a refresh that stages a file moves it between
+  // sections and shifts every index. Path then index are the fallbacks for
+  // the single frame between a rebuild and the controller's re-anchor — the
+  // path one scoped to the SAME section, exactly as the controller's
+  // activeFile: the working-tree overview renders a partially-staged path
+  // twice, and the two copies address different line spaces.
+  const selectFile =
+    select && selectStream
+      ? (selectStream.find((entry) => entry.fileId === select.fileId) ??
+        selectStream.find(
+          (entry) => entry.path === select.path && entry.sectionIndex === select.sectionIndex,
+        ) ??
+        selectStream[select.file])
+      : undefined;
+  const selectGeo = selectFile?.geometry;
   const selectCursor =
     select && selectGeo ? Math.min(select.cursor, selectGeo.rowBounds.length - 1) : -1;
   const selectBounds = selectGeo?.rowBounds[selectCursor];
   const lineCursor =
-    select && selectGeo && selectBounds
+    select && selectFile && selectBounds
       ? {
           index: selectCursor,
           rangeStart: select.anchor === null ? selectCursor : Math.min(select.anchor, selectCursor),
           rangeEnd: select.anchor === null ? selectCursor : Math.max(select.anchor, selectCursor),
           cursorColor: theme.accent,
           rangeBg: theme.cursorBg,
+          fileId: selectFile.fileId,
         }
       : undefined;
-  // Follow the cursor with minimal scroll (the staging/sidebar behavior),
-  // in content coordinates: body-local top + the pre-body chrome rows.
-  useScrollRowIntoView(scrollRef, (selectTarget?.offsetRows ?? 0) + (selectBounds?.top ?? 0), {
+  // Follow the cursor with minimal scroll (the staging/sidebar behavior).
+  // bodyTop is ABSOLUTE — banner, note, section label and the commit meta box
+  // are already counted, so nothing else may be added here.
+  useScrollRowIntoView(scrollRef, (selectFile?.bodyTop ?? 0) + (selectBounds?.top ?? 0), {
     enabled: lineCursor !== undefined,
     height: selectBounds?.height ?? 1,
   });
+
+  // Review marks: one line set per RENDERED file id (NOT per path — the
+  // working-tree overview renders the same path in both the unstaged and
+  // staged sections, and the staged copy's new-side numbers are index-side).
+  // markedLinesByFile owns the whole rule (including the path fallback for a
+  // renumbered id) and is unit-tested; this only supplies the rendered files.
+  const renderedFiles = useMemo(() => {
+    const files =
+      content.kind === "commit"
+        ? content.files
+        : content.kind === "diff"
+          ? content.sections.flatMap((section) => section.files)
+          : [];
+    return files.map((file) => ({ id: file.id, path: file.path ?? file.id }));
+  }, [content]);
+  const markedLines = useMemo(() => {
+    if (!reviewComments || reviewComments.length === 0) {
+      return undefined;
+    }
+    const byFileId = markedLinesByFile(reviewComments, renderedFiles);
+    return byFileId.size === 0 ? undefined : { byFileId, bg: theme.markedBg };
+  }, [reviewComments, renderedFiles, theme.markedBg]);
 
   // Code-nav cursor: map the RAW identifier offsets to the rendered-text span
   // the row paints (through the same tab/control transform), and follow the
@@ -724,7 +779,10 @@ function MainPaneComponent({
                   viewport={viewport}
                   contentOffset={streamOffsets[index] ?? 0}
                   fileViewStyle={fileViewStyle}
-                  lineCursor={index === 0 ? lineCursor : undefined}
+                  // The cursor lives in ONE file; the stream routes it to that
+                  // body by id, so only its own section may receive it.
+                  lineCursor={index === selectFile?.sectionIndex ? lineCursor : undefined}
+                  markedLines={markedLines}
                   identCursor={index === 0 ? identCursorProp : undefined}
                   diagnostics={index === 0 ? diagnosticSpans : undefined}
                   onCodeClick={index === 0 ? handleCodeClick : undefined}
@@ -788,6 +846,8 @@ function MainPaneComponent({
               wrapLines={wrap}
               viewport={viewport}
               contentOffset={streamOffsets[0] ?? 0}
+              lineCursor={lineCursor}
+              markedLines={markedLines}
               searchOverlay={
                 searchQuery !== ""
                   ? {

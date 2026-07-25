@@ -1,0 +1,176 @@
+// The reviewer arc's data model and its handoff text. Pure: no git, no
+// renderer, no React — the clipboard is unobservable through the TUI harness
+// (OSC 52 → stdout, a no-op without a TTY), so the exact bytes are pinned by
+// unit tests here and the TUI tests only assert the notice.
+
+/** One anchor line, stored STRUCTURED so serializeReview does all formatting
+ *  (the gutter is right-aligned per comment, which pre-rendered strings could
+ *  not express). */
+export interface AnchorLine {
+  /** The line number to print. New-side when the row has one, else old-side. */
+  line: number;
+  /** Which side `line` came from — a mixed +/- range has both. */
+  side: "new" | "old";
+  /** "+", "-", or " ". */
+  sign: string;
+  /** Rendered code, no gutter. */
+  code: string;
+}
+
+export interface ReviewComment {
+  /** Monotonic; the React key and the edit/delete handle. */
+  id: number;
+  /** Repo-relative, for display and the handoff text. */
+  path: string;
+  /**
+   * HunkDiffFile.id — `${sourceId}:${index}:${path}`. THE routing key for the
+   * in-diff tint: the working-tree overview renders the SAME path twice
+   * (unstaged and staged sections) with different ids, and the staged copy's
+   * new-side numbers are index-side, so a path-routed mark would land on the
+   * wrong lines there.
+   */
+  fileId: string;
+  /** Where the diff came from, so review.pick knows whether the worktree file
+   *  is the right thing to open. */
+  origin: "worktree" | "other";
+  /** 1-based inclusive, addressing `side`. */
+  start: number;
+  end: number;
+  /** "old" ONLY when the selection held nothing but deletion rows (no new-side
+   *  numbers exist there). */
+  side: "new" | "old";
+  /** Verbatim, may be multi-line. */
+  body: string;
+  /** Captured AT COMMENT TIME so the handoff stays self-contained if the agent
+   *  edits the file underneath. Capped at ANCHOR_MAX_LINES. */
+  anchor: AnchorLine[];
+  /**
+   * Anchor rows the cap dropped. Recorded rather than derived: `end - start +
+   * 1` counts LINE NUMBERS, and a selection is not always one row per number —
+   * a range spanning a collapsed gap skips numbers, and a mixed +/- range has
+   * deletion rows that contribute no new-side number at all. Deriving it would
+   * overstate the hidden count in exactly the prompt an agent reads.
+   */
+  hidden: number;
+}
+
+/** How many anchor rows a comment carries; the rest become a "… (N more)" row. */
+export const ANCHOR_MAX_LINES = 10;
+
+/** `path:42` / `path:42-44`, with the old-side selections named as such. */
+export function reviewLocation(comment: ReviewComment): string {
+  const range =
+    comment.start === comment.end ? `${comment.start}` : `${comment.start}-${comment.end}`;
+  return `${comment.path}:${range}${comment.side === "old" ? " (deleted lines)" : ""}`;
+}
+
+/**
+ * Comments grouped for display and serialization: files in FIRST-COMMENTED
+ * order (append order is the reviewer's reading order), ascending `start`
+ * within a file. Grouping keys on `path`, not `fileId` — the handoff text
+ * addresses files, and the working tree's staged/unstaged copies of one path
+ * are one file to the agent reading it.
+ */
+export function groupReviewComments(
+  comments: readonly ReviewComment[],
+): Array<{ path: string; comments: ReviewComment[] }> {
+  const groups: Array<{ path: string; comments: ReviewComment[] }> = [];
+  const byPath = new Map<string, { path: string; comments: ReviewComment[] }>();
+  for (const comment of comments) {
+    let group = byPath.get(comment.path);
+    if (!group) {
+      group = { path: comment.path, comments: [] };
+      byPath.set(comment.path, group);
+      groups.push(group);
+    }
+    group.comments.push(comment);
+  }
+  for (const group of groups) {
+    // Stable: equal starts keep append order (two comments on one line).
+    group.comments.sort((a, b) => a.start - b.start);
+  }
+  return groups;
+}
+
+/**
+ * The in-diff tint's routing table: the NEW-side lines each RENDERED file body
+ * should paint, keyed by that body's current HunkDiffFile.id (MainPane's
+ * markedLines; the stream forwards per body, never broadcasts).
+ *
+ * Routing is by `fileId` with a path fallback. The id is load-bearing (the
+ * working-tree overview renders one path in BOTH sections and the staged copy's
+ * new-side numbers are index-side), but it embeds the file's ORDINAL in its
+ * bulk patch — `${sourceId}:${index}:${path}` — so an unrelated file turning
+ * dirty renumbers it and the comment's frozen id names a file that no longer
+ * exists. The fallback restores the mark, and applies ONLY when the stream
+ * renders that path exactly once (select mode's re-anchor rule): with two
+ * copies on screen, tinting the wrong one is worse than tinting neither.
+ * Old-side comments paint nothing — the mark's line space is the new side.
+ */
+export function markedLinesByFile(
+  comments: readonly ReviewComment[],
+  files: readonly { id: string; path: string }[],
+): Map<string, number[]> {
+  const rendered = new Set(files.map((file) => file.id));
+  // path → its only id, or null when the path is rendered more than once.
+  const uniqueByPath = new Map<string, string | null>();
+  for (const file of files) {
+    uniqueByPath.set(file.path, uniqueByPath.has(file.path) ? null : file.id);
+  }
+  const byFileId = new Map<string, number[]>();
+  for (const comment of comments) {
+    if (comment.side !== "new") {
+      continue;
+    }
+    const fileId = rendered.has(comment.fileId)
+      ? comment.fileId
+      : (uniqueByPath.get(comment.path) ?? null);
+    if (fileId === null) {
+      continue;
+    }
+    const lines = byFileId.get(fileId) ?? [];
+    for (let line = comment.start; line <= comment.end; line += 1) {
+      lines.push(line);
+    }
+    byFileId.set(fileId, lines);
+  }
+  return byFileId;
+}
+
+/** One comment as its location/body/anchor block (no trailing newline). */
+function renderComment(comment: ReviewComment): string {
+  const bodyLines = comment.body.split("\n");
+  const lines = [`${reviewLocation(comment)} — ${bodyLines[0] ?? ""}`.trimEnd()];
+  for (const continuation of bodyLines.slice(1)) {
+    lines.push(`  ${continuation}`.trimEnd());
+  }
+  const gutter = comment.anchor.reduce(
+    (widest, entry) => Math.max(widest, String(entry.line).length),
+    1,
+  );
+  for (const entry of comment.anchor) {
+    lines.push(`    ${String(entry.line).padStart(gutter)} ${entry.sign} ${entry.code}`.trimEnd());
+  }
+  if (comment.hidden > 0) {
+    lines.push(`    … (${comment.hidden} more line${comment.hidden === 1 ? "" : "s"})`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The handoff text an agent is meant to act on: a one-line brief, then every
+ * comment as `path:lines — body` over the code it was anchored to. Empty input
+ * yields "" (the caller refuses to copy nothing).
+ */
+export function serializeReview(comments: readonly ReviewComment[]): string {
+  if (comments.length === 0) {
+    return "";
+  }
+  const groups = groupReviewComments(comments);
+  const fileCount = groups.length;
+  const header =
+    `Code review of ${fileCount} file${fileCount === 1 ? "" : "s"}, ` +
+    `${comments.length} comment${comments.length === 1 ? "" : "s"}. Address each.`;
+  const blocks = groups.flatMap((group) => group.comments.map(renderComment));
+  return [header, ...blocks].join("\n\n");
+}

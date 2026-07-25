@@ -11,6 +11,7 @@ import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
 import { overlayDiagnosticSpans, overlayMatchSpans, overlayOffsetSpan } from "./matchOverlay";
 import { resolveHighlightSides } from "./highlightSides";
+import { resolveLineRangeBg } from "./rowBackground";
 import type { HunkDiffBodyProps } from "./types";
 
 /** Render one diff file body without owning navigation, app chrome, or global shortcuts. */
@@ -33,6 +34,7 @@ export function HunkDiffBody({
   fileViewStyle,
   focusLine,
   lineCursor,
+  markedLines,
   searchOverlay,
   identCursor,
   diagnostics,
@@ -68,6 +70,13 @@ export function HunkDiffBody({
   const lineNumberDigits = useMemo(
     () => String(internalFile ? findMaxLineNumber(internalFile) : 1).length,
     [internalFile],
+  );
+  // STAGE: review marks are tested once per mounted row — a Set keeps that
+  // O(1), and its identity survives re-renders because the caller hands over a
+  // memoized array (MainPane derives one per file id).
+  const markedLineSet = useMemo(
+    () => (markedLines ? new Set(markedLines.lines) : null),
+    [markedLines?.lines],
   );
 
   // STAGE: row windowing. The geometry measures EXACTLY what DiffRowView
@@ -212,6 +221,15 @@ export function HunkDiffBody({
           // (bands mean cursors here; a search match is not one). Old-side
           // lines (deletions) can be current, so the tier keys on side, not
           // just the new line number.
+          // STAGE: a review comment's new-side lines, matched exactly like
+          // focusLine. A comment made on a pure-deletion selection addresses
+          // OLD-side numbers and deliberately paints nothing — the mark's line
+          // space is the new side, and no row carries both meanings.
+          const marked =
+            markedLineSet !== null &&
+            row.type === "stack-line" &&
+            row.cell.newLineNumber !== undefined &&
+            markedLineSet.has(row.cell.newLineNumber);
           const searchCurrent =
             searchOverlay?.current !== undefined &&
             row.type === "stack-line" &&
@@ -280,13 +298,15 @@ export function HunkDiffBody({
                     ? lineCursor.cursorColor
                     : undefined
                 }
-                lineRangeBg={
-                  lineCursor &&
-                  absoluteIndex >= lineCursor.rangeStart &&
-                  absoluteIndex <= lineCursor.rangeEnd
-                    ? lineCursor.rangeBg
-                    : undefined
-                }
+                // STAGE: one background slot, cursor over mark (rowBackground).
+                lineRangeBg={resolveLineRangeBg(
+                  lineCursor !== undefined &&
+                    absoluteIndex >= lineCursor.rangeStart &&
+                    absoluteIndex <= lineCursor.rangeEnd,
+                  lineCursor?.rangeBg,
+                  marked,
+                  markedLines?.bg,
+                )}
               />
             </box>
           );

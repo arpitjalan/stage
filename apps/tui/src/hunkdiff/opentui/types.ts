@@ -71,6 +71,11 @@ export interface HunkDiffBodyProps {
   // cursorColor. Also mounts a second window slice around the cursor so
   // far jumps land on real rows, not spacers.
   lineCursor?: LineCursor;
+  // STAGE: review comments — paint the row background of every NEW-side line
+  // in `lines`. Matched in the mount loop by row.cell.newLineNumber, like
+  // focusLine. Resolved into lineRangeBg, which is a SINGLE slot, so the
+  // cursor range always wins (see resolveLineRangeBg). Stack rows only.
+  markedLines?: MarkedLines;
   // STAGE: in-view content search — every mounted row's occurrences of `query`
   // paint matchBg; the CURRENT match's occurrences paint current.bg instead
   // (two-tier, no row band — bands mean cursors, occurrence bg means matches).
@@ -110,6 +115,21 @@ export interface IdentCursor {
   bg: string;
 }
 
+// STAGE: one body's commented new-side lines (see HunkDiffBodyProps.markedLines).
+export interface MarkedLines {
+  lines: readonly number[];
+  bg: string;
+}
+
+// STAGE: a multi-file stream's marks, keyed by HunkDiffFile.id. Routing by id
+// (not path) is load-bearing: one stream can render the same path twice — the
+// working tree's unstaged and staged sections — whose new-side line numbers
+// address different blobs.
+export interface MarkedLinesByFile {
+  byFileId: ReadonlyMap<string, readonly number[]>;
+  bg: string;
+}
+
 // STAGE: shared select-mode cursor shape (see HunkDiffBodyProps.lineCursor).
 export interface LineCursor {
   index: number;
@@ -117,6 +137,10 @@ export interface LineCursor {
   rangeEnd: number;
   cursorColor: string;
   rangeBg: string;
+  // STAGE: which file body this descriptor addresses, for multi-file streams.
+  // Ranges are file-local, so exactly one body ever receives it. Absent keeps
+  // the pre-existing single-file behavior.
+  fileId?: string;
 }
 
 // STAGE: the main-search overlay for one file body — a highlight query and,
@@ -168,14 +192,18 @@ export interface HunkReviewStreamProps {
   // STAGE: paint one NEW-side line's row with this background (the search
   // preview's focus line). Stack rows only — file views always stack.
   focusLine?: { line: number; query: string; bg: string };
-  // STAGE: the main-pane select mode's cursor/range (single-file streams
-  // only — file views guarantee exactly one file; ignored otherwise).
+  // STAGE: the main-pane select mode's cursor/range. Routed to the body whose
+  // file.id matches lineCursor.fileId; without one, only a single-file stream
+  // receives it (the pre-existing rule).
   lineCursor?: LineCursor;
   // STAGE: the code-nav cursor's identifier span (single-file streams only).
   identCursor?: IdentCursor;
   // STAGE: LSP diagnostic underlines (single-file streams only — the marks
   // address ONE file's new-side line space).
   diagnostics?: DiagnosticSpan[];
+  // STAGE: review comments across the whole stream, forwarded PER BODY by
+  // file.id (unlike focusLine, which hands one value to every body).
+  markedLines?: MarkedLinesByFile;
   // STAGE: a diff-body click (single-file streams only — the resolver needs one
   // navTarget). Forwarded raw to the stage layer; see HunkDiffBodyProps.
   onCodeClick?: (event: MouseEvent) => void;

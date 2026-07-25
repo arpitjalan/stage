@@ -86,6 +86,7 @@ export type KeyContext =
   | "pbedit"
   | "log"
   | "references"
+  | "review"
   | "main"
   | "mainSelect"
   | "mainSearch"
@@ -557,6 +558,21 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "references.back", keys: BACK, label: "back", display: "esc" },
     ],
 
+    // The review-comment list (# anywhere): the reviewer's own notes, not a
+    // git view. Cloned from references, plus the verbs a note needs — copy the
+    // whole review out, edit or delete one.
+    review: [
+      { id: "review.pick", keys: [sp("enter")], label: "go to line", display: "enter" },
+      { id: "review.copy", keys: [ch("y")], label: "copy review" },
+      { id: "review.edit", keys: [ch("e")], label: "edit" },
+      { id: "review.delete", keys: [ch("d")], label: "delete" },
+      { id: "review.down", keys: DOWN, label: "move", display: "j/k" },
+      { id: "review.up", keys: UP, label: "up", footer: false, help: false },
+      { id: "review.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
+      { id: "review.last", keys: LAST, label: "last", footer: false, help: false },
+      { id: "review.back", keys: BACK, label: "back", display: "esc" },
+    ],
+
     main: [
       { id: "main.back", keys: BACK, label: "back", display: "esc" },
       { id: "main.down", keys: DOWN, label: "scroll", display: "j/k" },
@@ -652,6 +668,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "mainSelect.back", keys: [...BACK, ch("q")], label: "back", display: "esc" },
       { id: "mainSelect.select", keys: [ch("v")], label: "anchor" },
       { id: "mainSelect.yank", keys: [ch("y")], label: "yank" },
+      // c is free here: mainSelect is isolated, so global's c (commit) never
+      // reaches it.
+      { id: "mainSelect.comment", keys: [ch("c")], label: "comment" },
       { id: "mainSelect.down", keys: DOWN, label: "move", display: "j/k" },
       { id: "mainSelect.up", keys: UP, label: "up", footer: false, help: false },
       {
@@ -1061,6 +1080,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.commandLog", keys: [ch("@")], label: "command log", footer: false },
       // Live content grep (fff-backed; no fallback — honest absence).
       { id: "global.grep", keys: [sh("f")], label: "grep", footer: false },
+      // The review-comment list. Punctuation matches on key.sequence, and #
+      // is otherwise unused in every context.
+      { id: "global.review", keys: [ch("#")], label: "review comments", footer: false },
       // The custom-patch options menu, reachable while a patch is ACTIVE
       // (the commits-panel row above starts one; this one operates on it).
       { id: "global.patchOptions", keys: [ctrl("p")], label: "patch options", footer: false },
@@ -1506,6 +1528,7 @@ export function contextChain(state: {
   focus: FocusArea;
   mainIsLog: boolean;
   mainIsReferences: boolean;
+  mainIsReview: boolean;
   inConflict: boolean;
   filterEditing?: boolean;
   mainSearchEditing?: boolean;
@@ -1566,7 +1589,15 @@ export function contextChain(state: {
     chain.push("conflict");
   }
   if (state.focus === "main") {
-    chain.push(state.mainIsReferences ? "references" : state.mainIsLog ? "log" : "main");
+    chain.push(
+      state.mainIsReview
+        ? "review"
+        : state.mainIsReferences
+          ? "references"
+          : state.mainIsLog
+            ? "log"
+            : "main",
+    );
   } else {
     if (state.focus !== "status") {
       chain.push(state.focus);
@@ -1639,11 +1670,14 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Reflog panel (] from commits)", context: "reflog" },
   { title: "Branch log (enter on a branch)", context: "log" },
   { title: "References (r on an identifier)", context: "references" },
+  // The mask is opened from the `global` context, so select mode must be left
+  // (esc) before # reaches it — mainSelect isolates the chain.
+  { title: "Review comments (# — esc select mode first)", context: "review" },
   { title: "Stash panel", context: "stash" },
   { title: "During conflicts", context: "conflict" },
   { title: "Diff view", context: "main" },
   { title: "Search in view (/ in the diff)", context: "mainSearch" },
-  { title: "Select lines (v in a file view)", context: "mainSelect" },
+  { title: "Select lines (v in a diff)", context: "mainSelect" },
   { title: "Command log (@)", context: "cmdlog" },
   { title: "Custom patch: files (ctrl+p on a commit)", context: "pbfiles" },
   { title: "Custom patch: lines (enter on a file)", context: "pbedit" },

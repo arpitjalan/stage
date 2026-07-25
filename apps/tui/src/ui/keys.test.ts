@@ -57,7 +57,7 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
   const handlerIds = new Set(
     [
       ...(appSource + controllerSources).matchAll(
-        /"((?:staging|resolve|plan|filter|cmdlog|pbfiles|pbedit|files|worktrees|submodules|branches|remotes|tags|commits|reflog|stash|explorer|search|list|mainSelect|mainSearch|references|main|log|global|op|diff)\.[a-zA-Z]+)":/g,
+        /"((?:staging|resolve|plan|filter|cmdlog|pbfiles|pbedit|files|worktrees|submodules|branches|remotes|tags|commits|reflog|stash|explorer|search|list|mainSelect|mainSearch|references|review|main|log|global|op|diff)\.[a-zA-Z]+)":/g,
       ),
     ].map((match) => match[1]!),
   );
@@ -202,6 +202,7 @@ describe("setKeyOverrides", () => {
     focus: "files",
     mainIsLog: false,
     mainIsReferences: false,
+    mainIsReview: false,
     inConflict: false,
   });
 
@@ -276,6 +277,7 @@ describe("contextChain", () => {
         focus: "main",
         mainIsLog: false,
         mainIsReferences: false,
+        mainIsReview: false,
         inConflict: false,
       }),
     ).toEqual(["staging"]);
@@ -285,6 +287,7 @@ describe("contextChain", () => {
         focus: "main",
         mainIsLog: false,
         mainIsReferences: false,
+        mainIsReview: false,
         inConflict: true,
       }),
     ).toEqual(["conflict", "staging"]);
@@ -297,6 +300,7 @@ describe("contextChain", () => {
         focus: "files",
         mainIsLog: false,
         mainIsReferences: false,
+        mainIsReview: false,
         inConflict: false,
       }),
     ).toEqual(["files", "list", "global"]);
@@ -306,6 +310,7 @@ describe("contextChain", () => {
         focus: "status",
         mainIsLog: false,
         mainIsReferences: false,
+        mainIsReview: false,
         inConflict: false,
       }),
     ).toEqual(["list", "global"]);
@@ -318,6 +323,7 @@ describe("contextChain", () => {
         focus: "main",
         mainIsLog: true,
         mainIsReferences: false,
+        mainIsReview: false,
         inConflict: false,
       }),
     ).toEqual(["log", "global"]);
@@ -330,6 +336,7 @@ describe("contextChain", () => {
         focus: "main",
         mainIsLog: false,
         mainIsReferences: true,
+        mainIsReview: false,
         inConflict: false,
       }),
     ).toEqual(["references", "global"]);
@@ -341,6 +348,7 @@ describe("contextChain", () => {
       focus: "files",
       mainIsLog: false,
       mainIsReferences: false,
+      mainIsReview: false,
       inConflict: false,
       filterEditing: true,
     });
@@ -358,6 +366,7 @@ describe("footerHints (the footer can never lie)", () => {
         focus: "main",
         mainIsLog: false,
         mainIsReferences: false,
+        mainIsReview: false,
         inConflict: false,
       }),
     );
@@ -373,6 +382,7 @@ describe("footerHints (the footer can never lie)", () => {
         focus: "commits",
         mainIsLog: false,
         mainIsReferences: false,
+        mainIsReview: false,
         inConflict: true,
       }),
     );
@@ -389,6 +399,7 @@ describe("footerHints (the footer can never lie)", () => {
         focus: "files",
         mainIsLog: false,
         mainIsReferences: false,
+        mainIsReview: false,
         inConflict: false,
       }),
     );
@@ -405,6 +416,7 @@ describe("footerHints (the footer can never lie)", () => {
         focus: "files",
         mainIsLog: false,
         mainIsReferences: false,
+        mainIsReview: false,
         inConflict: false,
       }),
     );

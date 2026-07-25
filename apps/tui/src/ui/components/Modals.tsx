@@ -711,9 +711,19 @@ export function IdentityModal({
   );
 }
 
-export function CommitModal({
+/**
+ * The shared ctrl+s textarea modal (commit messages, review comments): title,
+ * focused multi-line body, ctrl+s to submit, esc to cancel. `onEmpty` is the
+ * one place the two callers disagree — a commit REFUSES an empty message with
+ * the modal still open (there is nothing to write), while a comment reads it
+ * as "never mind" and cancels.
+ */
+function TextareaModal({
   ctaLabel,
-  initialMessage,
+  height,
+  initialValue,
+  onEmpty,
+  placeholder,
   terminalHeight,
   terminalWidth,
   theme,
@@ -722,17 +732,24 @@ export function CommitModal({
   onSubmit,
 }: ModalProps & {
   ctaLabel: string;
-  initialMessage: string;
+  height: number;
+  initialValue: string;
+  onEmpty: "cancel" | "ignore";
+  placeholder: string;
   title: string;
-  onSubmit: (message: string) => void;
+  onSubmit: (text: string) => void;
 }) {
   const textareaRef = useRef<TextareaRenderable | null>(null);
   const textWidth = modalTextWidth(72, terminalWidth);
 
   const submit = () => {
-    const message = (textareaRef.current?.plainText ?? "").trim();
-    if (message.length > 0) {
-      onSubmit(message);
+    const text = (textareaRef.current?.plainText ?? "").trim();
+    if (text.length > 0) {
+      onSubmit(text);
+      return;
+    }
+    if (onEmpty === "cancel") {
+      onCancel();
     }
   };
 
@@ -740,7 +757,7 @@ export function CommitModal({
     <ModalFrame
       borderColor={theme.accent}
       width={72}
-      height={14}
+      height={height}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -759,8 +776,8 @@ export function CommitModal({
         <textarea
           ref={textareaRef}
           style={{ width: "100%", height: "100%" }}
-          initialValue={initialMessage}
-          placeholder="Commit message (first line becomes the subject)"
+          initialValue={initialValue}
+          placeholder={placeholder}
           focused={true}
           backgroundColor={theme.panelAlt}
           textColor={theme.text}
@@ -788,5 +805,69 @@ export function CommitModal({
         <span fg={theme.muted}> cancel</span>
       </text>
     </ModalFrame>
+  );
+}
+
+export function CommitModal({
+  ctaLabel,
+  initialMessage,
+  terminalHeight,
+  terminalWidth,
+  theme,
+  title,
+  onCancel,
+  onSubmit,
+}: ModalProps & {
+  ctaLabel: string;
+  initialMessage: string;
+  title: string;
+  onSubmit: (message: string) => void;
+}) {
+  return (
+    <TextareaModal
+      ctaLabel={ctaLabel}
+      height={14}
+      initialValue={initialMessage}
+      onEmpty="ignore"
+      placeholder="Commit message (first line becomes the subject)"
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      title={title}
+      onCancel={onCancel}
+      onSubmit={onSubmit}
+    />
+  );
+}
+
+/** The review-comment editor: shorter than the commit modal (a comment is a
+ *  remark, not a message body), and an empty body means "never mind". */
+export function CommentModal({
+  initialBody,
+  terminalHeight,
+  terminalWidth,
+  theme,
+  title,
+  onCancel,
+  onSubmit,
+}: ModalProps & {
+  initialBody: string;
+  title: string;
+  onSubmit: (body: string) => void;
+}) {
+  return (
+    <TextareaModal
+      ctaLabel="save comment"
+      height={9}
+      initialValue={initialBody}
+      onEmpty="cancel"
+      placeholder="what should the agent change here?"
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      title={title}
+      onCancel={onCancel}
+      onSubmit={onSubmit}
+    />
   );
 }

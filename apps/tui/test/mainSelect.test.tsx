@@ -7,14 +7,18 @@
  */
 
 import { afterEach, expect, test } from "bun:test";
-import { newDiffViewBudget, fileContentToDiffFiles } from "../src/core/diffs";
+import { newDiffViewBudget, fileContentToDiffFiles, patchToDiffFiles } from "../src/core/diffs";
 import { resolveTheme } from "../src/hunkdiff/opentui";
 import {
+  clampSelectableRow,
   firstSelectableRow,
+  lastSelectableRow,
   selectGeometry,
+  selectLayoutEligible,
   selectRangeText,
   selectableRowAtOffset,
   stepSelectableRow,
+  strideSelectableRow,
 } from "../src/ui/lib/mainSelectView";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
@@ -192,9 +196,10 @@ test("esc and q exit the mode without leaving the view or quitting", async () =>
   expect(harness.screen()).toContain("zz.txt (file)");
 });
 
-test("v on a non-file view (commit) notices instead of entering", async () => {
+test("v on a commit view enters the mode (the cursor spans every diff)", async () => {
   const repo = seedFileViewRepo();
-  harness = await launchApp(repo, { width: 170 });
+  // Default width: the resolved layout is STACK, which the row map requires.
+  harness = await launchApp(repo);
   await harness.waitForText("[2] Files");
 
   await harness.press("4");
@@ -202,9 +207,97 @@ test("v on a non-file view (commit) notices instead of entering", async () => {
   await harness.press("RETURN"); // focus the commit view
   await harness.waitForText("Author:");
   await harness.press("v");
-  await harness.waitForText("select works in file views");
-  // No mode entered: the main context still owns the footer.
+  const footer = await harness.waitForText("v anchor");
+  expect(footer).toContain("c comment");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("v anchor");
+});
+
+test("v refuses a split-layout diff and names the file-view escape hatch", async () => {
+  const repo = seedFileViewRepo();
+  // Wide enough that "auto" resolves to split; the row map is stack-only.
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("4");
+  await harness.waitForText("add zz");
+  await harness.press("RETURN");
+  await harness.waitForText("Author:");
+  await harness.press("v");
+  await harness.waitForText("select needs stack layout");
   expect(harness.screen()).not.toContain("v anchor");
+});
+
+test("a file dirty in BOTH sections keeps the mode across an unrelated refresh", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("aa.txt", "aa 1\naa 2\naa 3\n");
+  repo.write("mm.txt", ["mm 1", "mm 2", "mm 3", "mm 4", "mm 5", "mm 6"].join("\n") + "\n");
+  repo.git("add aa.txt mm.txt");
+  repo.git('commit -qm "add aa and mm"');
+  // mm.txt dirty in BOTH sections: the overview renders its path twice.
+  repo.write("mm.txt", ["mm one", "mm 2", "mm 3", "mm 4", "mm 5", "mm 6"].join("\n") + "\n");
+  repo.git("add mm.txt");
+  repo.write("mm.txt", ["mm one", "mm 2", "mm 3", "mm 4", "mm 5", "mm six"].join("\n") + "\n");
+
+  harness = await launchApp(repo);
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("mm six");
+  await harness.press("RETURN");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+
+  // An unrelated file turns dirty. It sorts before mm.txt in the unstaged
+  // patch, so mm.txt's POSITIONAL HunkDiffFile id shifts and the stored id
+  // misses — the path fallback has to answer, and it can only do that scoped
+  // to the section (the path matches twice across the whole stream). This is
+  // the arc's own use case: reviewing while an agent keeps writing.
+  repo.write("aa.txt", "aa one\naa 2\naa 3\n");
+  await harness.waitForText("aa one");
+  expect(harness.screen()).toContain("v anchor");
+});
+
+test("widening the terminal into split layout exits an open mode", async () => {
+  const repo = seedFileViewRepo();
+  // Narrow enough that "auto" resolves to stack, so v is accepted.
+  harness = await launchApp(repo, { width: 120 });
+  await harness.waitForText("[2] Files");
+  await harness.press("4");
+  await harness.waitForText("add zz");
+  await harness.press("RETURN");
+  await harness.waitForText("Author:");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+
+  // The row map is measured STACK; past SPLIT_LAYOUT_MIN_WIDTH the pane
+  // renders split rows, so a surviving cursor would paint on rows nobody is
+  // looking at and c/y would answer for lines nothing highlighted. enter()
+  // only refuses at open time — the App must exit the mode on the flip.
+  await harness.resize(170);
+  await harness.waitForGone("v anchor");
+  // Still on the commit view, just out of the mode.
+  expect(harness.screen()).toContain("Author:");
+});
+
+test("j at a file boundary clamps with a notice while a range is anchored", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("README.md", "# fixture changed\n");
+  repo.write("src/app.ts", "const alpha = 2;\n");
+  harness = await launchApp(repo);
+  await harness.waitForText("[2] Files");
+  await harness.press("1"); // status: the whole working tree, several files
+  await harness.waitForText("# fixture changed");
+  await harness.press("RETURN"); // focus the diff — v lives in the main context
+
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.press("v"); // anchor the range in the first file
+  await harness.waitForText("v clear anchor");
+  // Past the first file's last row: a comment anchors ONE path:start-end, so
+  // the range clamps instead of silently losing the anchor.
+  await harness.type("jjjjjj");
+  await harness.waitForText("ranges stay within one file");
 });
 
 // ── unit: the yank text is what the screen shows (blank lines preserved) ──
@@ -230,4 +323,75 @@ test("selectRangeText yields the rendered lines, preserving blanks", () => {
 
   // Movement skips the hidden header: stepping up from the first line stays.
   expect(stepSelectableRow(geometry, first, -1)).toBe(first);
+});
+
+// ── unit: page strides rest where the cursor is allowed to rest ──────────────
+
+/** A compact TWO-HUNK diff: `@@` headers and a `···` collapsed gap between the
+ *  content rows — the rows a stride must travel over but never land on. */
+function compactTwoHunkGeometry() {
+  const theme = resolveTheme("github-dark-default", null);
+  const patch = [
+    "diff --git a/t.ts b/t.ts",
+    "--- a/t.ts",
+    "+++ b/t.ts",
+    "@@ -1,5 +1,5 @@",
+    " a1",
+    " a2",
+    "-a3",
+    "+b3",
+    " a4",
+    " a5",
+    "@@ -40,5 +40,5 @@",
+    " c1",
+    " c2",
+    "-c3",
+    "+d3",
+    " c4",
+    " c5",
+    "",
+  ].join("\n");
+  const file = patchToDiffFiles(patch, "unit", newDiffViewBudget())[0]!;
+  // fileViewStyle undefined = the compact render, hunk headers shown.
+  return { geometry: selectGeometry(file, theme, 80, false, undefined), theme };
+}
+
+test("strideSelectableRow lands only on rows the cursor may rest on", () => {
+  const { geometry } = compactTwoHunkGeometry();
+  // The view really does contain the dead rows this is about.
+  const types = geometry.plannedRows.map((planned) => planned.row.type);
+  expect(types).toContain("hunk-header");
+  expect(types).toContain("collapsed");
+
+  // ctrl+d/ctrl+u/pgdn/pgup pass ANY stride height here. Every landing must be
+  // a row clampSelectableRow agrees with: when it does not, the cursor band
+  // paints on the gap while c/y silently act on the next content line
+  // (review-caught — the painted range and the recorded range disagreed).
+  const first = firstSelectableRow(geometry);
+  const last = lastSelectableRow(geometry);
+  for (let cells = 1; cells <= geometry.rowBounds.length + 2; cells += 1) {
+    for (const [from, direction] of [
+      [first, 1],
+      [last, -1],
+      [first + 2, 1],
+      [last - 2, -1],
+    ] as Array<[number, 1 | -1]>) {
+      const landed = strideSelectableRow(geometry, from, direction, cells);
+      expect(geometry.plannedRows[landed]!.row.type).toBe("stack-line");
+      expect(clampSelectableRow(geometry, landed)).toBe(landed);
+      // A stride never yanks nothing: the landing row has real text.
+      expect(
+        selectRangeText(geometry, landed, landed, 80, resolveTheme("github-dark-default", null)),
+      ).not.toBe("");
+    }
+  }
+});
+
+test("selectLayoutEligible refuses split for compact diffs, never for file views", () => {
+  expect(selectLayoutEligible({ kind: "diff" }, "split")).toBe(false);
+  expect(selectLayoutEligible({ kind: "diff" }, "stack")).toBe(true);
+  expect(selectLayoutEligible({ kind: "diff", fileView: "hints" }, "split")).toBe(true);
+  expect(selectLayoutEligible({ kind: "commit" }, "split")).toBe(false);
+  expect(selectLayoutEligible({ kind: "commit" }, "stack")).toBe(true);
+  expect(selectLayoutEligible({ kind: "log" }, "stack")).toBe(false);
 });

@@ -1,0 +1,222 @@
+import { useRef, useState } from "react";
+import { clampIndex } from "../../lib/list";
+import { copyToClipboard } from "../lib/clipboard";
+import {
+  groupReviewComments,
+  reviewLocation,
+  serializeReview,
+  type AnchorLine,
+  type ReviewComment,
+} from "../lib/reviewText";
+import type { BindingHandlers, ControllerContext } from "./context";
+
+/** Everything the select-mode cursor knows about a comment before its body is
+ *  typed: where it attaches, and the code it attached to. */
+export interface ReviewDraft {
+  path: string;
+  fileId: string;
+  origin: "worktree" | "other";
+  start: number;
+  end: number;
+  side: "new" | "old";
+  anchor: AnchorLine[];
+  hidden: number;
+}
+
+/** Display order: files first-commented first, ascending line within a file —
+ *  the same order ReviewPane renders and serializeReview writes. */
+function orderedComments(comments: readonly ReviewComment[]): ReviewComment[] {
+  return groupReviewComments(comments).flatMap((group) => group.comments);
+}
+
+/**
+ * Owns the reviewer's comments: the list itself, the main-pane mask that shows
+ * it (#), and the verbs over one comment (edit, delete, jump) or the whole
+ * review (copy). No git — v1's only output is the clipboard. The shell renders
+ * the mask and routes `review` keys here; useMainSelect hands over a draft.
+ */
+export function useReviewController(
+  ctx: ControllerContext,
+  deps: {
+    /** Opening the mask focuses the main pane (the list is what you act on). */
+    onOpen: () => void;
+    /** review.pick: open the commented file at the comment's first line. */
+    onJump: (comment: ReviewComment) => void;
+  },
+) {
+  const [comments, setComments] = useState<ReviewComment[]>([]);
+  // The ref-mirror rule (useMainSelect's header): keys coalescing into one
+  // tick must each see the previous key's result. State exists to re-render.
+  const commentsRef = useRef<ReviewComment[]>(comments);
+  const applyComments = (next: ReviewComment[]) => {
+    commentsRef.current = next;
+    setComments(next);
+  };
+  const [open, setOpen] = useState(false);
+  const openRef = useRef(open);
+  const applyOpen = (next: boolean) => {
+    openRef.current = next;
+    setOpen(next);
+  };
+  // Anchored by comment id so an insert above the cursor doesn't shift it;
+  // the index is the fallback once that comment is gone (RefCursor's idiom).
+  const cursorRef = useRef<{ id: number | null; index: number }>({ id: null, index: 0 });
+  const [cursorIndex, setCursorIndex] = useState(0);
+  const nextIdRef = useRef(1);
+
+  const resolveCursor = (list: readonly ReviewComment[]) => {
+    const ordered = orderedComments(list);
+    const byId =
+      cursorRef.current.id !== null
+        ? ordered.findIndex((comment) => comment.id === cursorRef.current.id)
+        : -1;
+    return byId >= 0 ? byId : clampIndex(cursorRef.current.index, ordered.length);
+  };
+  const applyCursor = (list: readonly ReviewComment[], index: number) => {
+    const ordered = orderedComments(list);
+    const clamped = clampIndex(index, ordered.length);
+    cursorRef.current = { id: ordered[clamped]?.id ?? null, index: clamped };
+    setCursorIndex(clamped);
+  };
+  const currentComment = (): ReviewComment | null =>
+    orderedComments(commentsRef.current)[resolveCursor(commentsRef.current)] ?? null;
+
+  const moveCursor = (move: number | "first" | "last") => {
+    const list = commentsRef.current;
+    const count = list.length;
+    const current = resolveCursor(list);
+    const target = move === "first" ? 0 : move === "last" ? count - 1 : current + move;
+    applyCursor(list, target);
+  };
+
+  /** Ask for a body, then record the comment. The mode that produced the draft
+   *  stays open behind the modal — a reviewer leaves several. */
+  const beginComment = (draft: ReviewDraft) => {
+    ctx.openModal({
+      kind: "comment",
+      title: `comment on ${draft.path}:${
+        draft.start === draft.end ? draft.start : `${draft.start}-${draft.end}`
+      }`,
+      initial: "",
+      onSubmit: (body) => {
+        ctx.closeModal();
+        const comment: ReviewComment = { id: (nextIdRef.current += 1), body, ...draft };
+        const next = [...commentsRef.current, comment];
+        applyComments(next);
+        applyCursor(
+          next,
+          orderedComments(next).findIndex((entry) => entry.id === comment.id),
+        );
+        ctx.showNotice(
+          `commented ${draft.path}:${
+            draft.start === draft.end ? draft.start : `${draft.start}-${draft.end}`
+          } (${next.length} total)`,
+        );
+      },
+    });
+  };
+
+  const copyReview = () => {
+    const list = commentsRef.current;
+    if (list.length === 0) {
+      ctx.showNotice("no review comments to copy");
+      return;
+    }
+    if (!copyToClipboard(serializeReview(list))) {
+      ctx.showNotice(`review too large to copy (${list.length} comments)`);
+      return;
+    }
+    const files = groupReviewComments(list).length;
+    ctx.showNotice(
+      `copied review — ${list.length} comment${list.length === 1 ? "" : "s"} in ${files} file${
+        files === 1 ? "" : "s"
+      }`,
+    );
+  };
+
+  const editComment = () => {
+    const comment = currentComment();
+    if (!comment) {
+      return;
+    }
+    ctx.openModal({
+      kind: "comment",
+      title: `edit comment on ${reviewLocation(comment)}`,
+      initial: comment.body,
+      onSubmit: (body) => {
+        ctx.closeModal();
+        // A NEW array and a new comment object: the shell's content effect and
+        // PaneErrorBoundary's resetKey both compare mainContent by identity.
+        applyComments(
+          commentsRef.current.map((entry) =>
+            entry.id === comment.id ? { ...entry, body } : entry,
+          ),
+        );
+        ctx.showNotice("updated comment");
+      },
+    });
+  };
+
+  const deleteComment = () => {
+    const comment = currentComment();
+    if (!comment) {
+      return;
+    }
+    // A typed comment is work: it goes through the confirm modal like any
+    // other loss.
+    ctx.confirm("Delete comment?", reviewLocation(comment), () => {
+      const next = commentsRef.current.filter((entry) => entry.id !== comment.id);
+      applyComments(next);
+      applyCursor(next, cursorRef.current.index);
+      ctx.showNotice(`deleted comment (${next.length} left)`);
+    });
+  };
+
+  const pickComment = () => {
+    const comment = currentComment();
+    if (!comment) {
+      return;
+    }
+    // The jump reads the WORKTREE file at that line; a comment left on a stash
+    // or a historical commit would silently open a different file's line 42.
+    if (comment.origin !== "worktree") {
+      ctx.showNotice("comment was made on a non-worktree diff");
+      return;
+    }
+    applyOpen(false);
+    deps.onJump(comment);
+  };
+
+  const handlers: BindingHandlers = {
+    // The mask is global: # opens it from anywhere, and # under it closes it
+    // (`global` is last in the chain, so the review context never claims #).
+    "global.review": () => {
+      if (openRef.current) {
+        applyOpen(false);
+        return;
+      }
+      applyCursor(commentsRef.current, resolveCursor(commentsRef.current));
+      applyOpen(true);
+      deps.onOpen();
+    },
+    "review.pick": () => pickComment(),
+    "review.copy": () => copyReview(),
+    "review.edit": () => editComment(),
+    "review.delete": () => deleteComment(),
+    "review.down": () => moveCursor(1),
+    "review.up": () => moveCursor(-1),
+    "review.first": () => moveCursor("first"),
+    "review.last": () => moveCursor("last"),
+    "review.back": () => applyOpen(false),
+  };
+
+  return {
+    comments,
+    /** Index into the DISPLAY order (ReviewPane derives the same order). */
+    cursor: Math.min(cursorIndex, Math.max(0, comments.length - 1)),
+    open,
+    title: `review comments (${comments.length})`,
+    beginComment,
+    handlers,
+  };
+}

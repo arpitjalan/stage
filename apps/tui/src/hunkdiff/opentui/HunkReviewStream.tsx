@@ -43,6 +43,7 @@ export function HunkReviewStream({
   fileViewStyle,
   focusLine,
   lineCursor,
+  markedLines,
   searchOverlay,
   identCursor,
   diagnostics,
@@ -120,6 +121,13 @@ export function HunkReviewStream({
         const section = streamGeometry?.sections[index];
         const visibleBodyBounds =
           viewport && section ? visibleBodyBoundsBySection?.[index] : undefined;
+        // STAGE: review marks are routed by file.id, NOT broadcast like
+        // focusLine — one stream can render the same path twice (the working
+        // tree's unstaged and staged sections), and the two address different
+        // new-side line spaces.
+        const marks = markedLines?.byFileId.get(file.id);
+        const fileMarkedLines =
+          marks && markedLines ? { lines: marks, bg: markedLines.bg } : undefined;
         const nearViewport =
           !viewport ||
           !section ||
@@ -164,9 +172,22 @@ export function HunkReviewStream({
               visibleBodyBounds={visibleBodyBounds}
               fileViewStyle={fileViewStyle}
               focusLine={focusLine}
-              // STAGE: select-mode cursor — single-file streams only; a
-              // multi-file stream would need per-file index translation.
-              lineCursor={files.length === 1 ? lineCursor : undefined}
+              // STAGE: select-mode cursor — addressed by file.id in a
+              // multi-file stream (the cursor's row indexes are file-local, so
+              // exactly one body may receive them). A descriptor without an id
+              // keeps the original single-file rule.
+              lineCursor={
+                lineCursor === undefined
+                  ? undefined
+                  : lineCursor.fileId === undefined
+                    ? files.length === 1
+                      ? lineCursor
+                      : undefined
+                    : lineCursor.fileId === file.id
+                      ? lineCursor
+                      : undefined
+              }
+              markedLines={fileMarkedLines}
               // STAGE: code-nav cursor — single-file streams only (file views
               // guarantee exactly one file).
               identCursor={files.length === 1 ? identCursor : undefined}

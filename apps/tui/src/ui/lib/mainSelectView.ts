@@ -17,6 +17,7 @@ import {
   type HunkDiffFile,
 } from "../../hunkdiff/opentui";
 import { wrapText } from "../../lib/text";
+import type { AnchorLine } from "./reviewText";
 
 /** The file-view presentation select mode operates over (mainContent.fileView). */
 export type SelectFileViewStyle = "hints" | "inplace";
@@ -29,6 +30,25 @@ export interface SelectableContent {
   sections?: Array<{ label?: string; files: HunkDiffFile[] }>;
   truncation?: unknown;
   note?: string;
+}
+
+/**
+ * Whether select mode's row map describes what the pane actually RENDERS: the
+ * map is stack-only, and file views force stack in any setting, so every other
+ * diff/commit content is eligible exactly while the RESOLVED layout is stack.
+ * Checked at enter() AND on every render (App re-checks and exits, the in-view
+ * search precedent): an auto-layout flip mid-mode — the terminal widening past
+ * SPLIT_LAYOUT_MIN_WIDTH — would otherwise leave the cursor addressing stack
+ * rows over a split render, so c/y would answer for lines nothing highlighted.
+ */
+export function selectLayoutEligible(
+  content: SelectableContent,
+  diffLayout: "split" | "stack",
+): boolean {
+  if (content.kind === "diff") {
+    return content.fileView !== undefined || diffLayout === "stack";
+  }
+  return content.kind === "commit" && diffLayout === "stack";
 }
 
 /** The content select mode can operate on, plus its scroll-offset context. */
@@ -152,10 +172,22 @@ export function selectGeometry(
   );
 }
 
-/** True for rows the cursor may rest on (visible rows; hidden headers are 0-high). */
+/**
+ * True for rows the cursor may rest on: visible CONTENT lines only. Both of
+ * the mode's outputs — yank and the review anchor — read stack rows and skip
+ * everything else, so resting on a hunk header or a collapsed gap is a dead
+ * position that answers "nothing to yank"/"nothing to comment on". File views
+ * are unaffected (their headers are already 0-high and they have no gaps); the
+ * rule earns its keep on compact and multi-file diffs, where the FIRST row of
+ * the stream is a `@@` header and would otherwise be where the cursor opens.
+ */
 function selectable(geometry: DiffSectionGeometry, index: number) {
   const bounds = geometry.rowBounds[index];
-  return bounds !== undefined && bounds.height > 0;
+  return (
+    bounds !== undefined &&
+    bounds.height > 0 &&
+    geometry.plannedRows[index]?.row.type === "stack-line"
+  );
 }
 
 /** First selectable row index, or -1 when the view has none. */
@@ -263,7 +295,11 @@ export function stepSelectableRow(geometry: DiffSectionGeometry, from: number, d
 /**
  * The selectable row ~`cells` of VISUAL height away — page strides stay one
  * screenful when wrapped rows are taller than one cell (staging's stride
- * semantics). Hidden rows contribute no height and are skipped at the end.
+ * semantics). Every row's height counts toward the distance travelled (a
+ * collapsed gap or a `@@` header occupies the screen), but only SELECTABLE
+ * rows are landed on: a stride that ends on a dead row would paint the cursor
+ * where clampSelectableRow does not read it, and c/y would silently act on
+ * the next content line instead (review-caught).
  */
 export function strideSelectableRow(
   geometry: DiffSectionGeometry,
@@ -281,7 +317,7 @@ export function strideSelectableRow(
       break;
     }
     travelled += bounds.height;
-    if (bounds.height > 0) {
+    if (selectable(geometry, index)) {
       landed = index;
     }
   }
@@ -543,6 +579,89 @@ export function selectRangeText(
   return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
 }
 
+/**
+ * A review comment's anchor for an inclusive planned-row range: the line
+ * numbers it addresses, plus up to `maxLines` captured code rows (captured
+ * here, at comment time, so the handoff text survives the agent editing the
+ * file underneath). NEW-side numbers win — a mixed +/- range is addressed by
+ * its new lines, and only a pure-deletion selection falls back to the old side,
+ * which is the sole case where no new-side number exists. Each anchor ROW still
+ * prints its own side, so a deletion inside a mixed range reads correctly.
+ * Returns null when the range holds no numbered content row (a collapsed gap,
+ * a hunk header) — there is nothing to anchor to.
+ */
+export function selectRangeAnchor(
+  geometry: DiffSectionGeometry,
+  start: number,
+  end: number,
+  contentWidth: number,
+  theme: AppTheme,
+  maxLines: number,
+): {
+  start: number;
+  end: number;
+  side: "new" | "old";
+  anchor: AnchorLine[];
+  hidden: number;
+} | null {
+  const options = {
+    width: contentWidth,
+    lineNumberDigits: geometry.lineNumberDigits,
+    showLineNumbers: true,
+    showHunkHeaders: false,
+    // Unwrapped: the anchor wants the logical line once (and with wrapLines
+    // false the renderer returns the code text verbatim).
+    wrapLines: false,
+    codeHorizontalOffset: 0,
+    theme,
+  };
+  const anchor: AnchorLine[] = [];
+  // Rows that could have been captured, so the dropped count is exact rather
+  // than derived from the line-number span (see ReviewComment.hidden).
+  let numbered = 0;
+  let newLow = Number.MAX_SAFE_INTEGER;
+  let newHigh = -1;
+  let oldLow = Number.MAX_SAFE_INTEGER;
+  let oldHigh = -1;
+  const first = Math.max(0, Math.min(start, end));
+  const last = Math.min(geometry.plannedRows.length - 1, Math.max(start, end));
+  for (let index = first; index <= last; index += 1) {
+    const planned = geometry.plannedRows[index]!;
+    if (planned.row.type !== "stack-line" || !selectable(geometry, index)) {
+      continue;
+    }
+    const cell = planned.row.cell;
+    if (cell.newLineNumber !== undefined) {
+      newLow = Math.min(newLow, cell.newLineNumber);
+      newHigh = Math.max(newHigh, cell.newLineNumber);
+    }
+    if (cell.oldLineNumber !== undefined) {
+      oldLow = Math.min(oldLow, cell.oldLineNumber);
+      oldHigh = Math.max(oldHigh, cell.oldLineNumber);
+    }
+    const line = cell.newLineNumber ?? cell.oldLineNumber;
+    if (line !== undefined) {
+      numbered += 1;
+    }
+    if (line !== undefined && anchor.length < maxLines) {
+      anchor.push({
+        line,
+        side: cell.newLineNumber !== undefined ? "new" : "old",
+        sign: cell.sign === "+" || cell.sign === "-" ? cell.sign : " ",
+        code: renderCodeOnlyPlannedRowText(planned, options)[0] ?? "",
+      });
+    }
+  }
+  const hidden = numbered - anchor.length;
+  if (newHigh >= 0) {
+    return { start: newLow, end: newHigh, side: "new", anchor, hidden };
+  }
+  if (oldHigh >= 0) {
+    return { start: oldLow, end: oldHigh, side: "old", anchor, hidden };
+  }
+  return null;
+}
+
 // ── diff-view mouse copies: the whole-content row map ───────────────────────
 //
 // File views resolve through selectTargetOf/paintedSelectionText above (one
@@ -578,16 +697,28 @@ interface MappedChromeRow {
   text: string;
 }
 
-interface MappedFile {
+/** One rendered file within a stack-layout main content, absolutely placed. */
+export interface StreamFile {
   file: HunkDiffFile;
+  /** Repo-relative path (falls back to the id for pathless synthetic files). */
+  path: string;
+  /** HunkDiffFile.id — the stable identity across a rebuild, and the routing
+   *  key for the per-body cursor/mark props. */
+  fileId: string;
   geometry: DiffSectionGeometry;
+  /** Which content section this file belongs to (commit content = section 0). */
+  sectionIndex: number;
+  /** Position WITHIN that section — the search match's own file coordinate
+   *  (SearchMatch.fileIndex), so `v` can open on the match's file instead of
+   *  the first file that happens to hold the same line number. */
+  fileIndex: number;
   /** Absolute content row where this file's BODY starts. */
   bodyTop: number;
   bodyHeight: number;
 }
 
 interface ContentCopyMap {
-  files: MappedFile[];
+  files: StreamFile[];
   /** Section labels + file headers, by absolute content row. */
   chrome: MappedChromeRow[];
   /** First/last absolute rows the map can interpret (headers included). */
@@ -595,26 +726,39 @@ interface ContentCopyMap {
   bottom: number;
 }
 
-/** Build the absolute row map for stack-layout diff/commit content. */
-function contentCopyMap(
+/**
+ * The absolute row map for stack-layout diff/commit content: every file's
+ * placement plus the chrome rows between them, in the SAME coordinates
+ * MainPane renders with. The option bag is parameterized by `fileViewStyle`
+ * because a file view renders the opposite chrome from a compact diff
+ * (headers hidden, hints transform applied) — measuring it with the compact
+ * options would put every body one row low. Shared by the mouse-copy map
+ * (compact only) and the select-mode cursor (both), so the two row models
+ * cannot drift.
+ */
+function walkContentFiles(
   content: CopyableMainContent,
   contentWidth: number,
   wrap: boolean,
   theme: AppTheme,
-): ContentCopyMap | null {
+  fileViewStyle: SelectFileViewStyle | undefined,
+): { files: StreamFile[]; chrome: MappedChromeRow[] } {
   const sections =
     content.kind === "commit"
       ? [{ label: undefined as string | undefined, files: content.files ?? [] }]
       : (content.sections ?? []);
+  // File views hide diff chrome; MainPane's own showFileHeaders/showHunkHeaders.
+  const showChrome = fileViewStyle === undefined;
   const options = {
     layout: "stack" as const,
     width: contentWidth,
     theme,
     wrapLines: wrap,
-    showFileHeaders: true,
+    showFileHeaders: showChrome,
     showFileSeparators: true,
     showLineNumbers: true,
-    showHunkHeaders: true,
+    showHunkHeaders: showChrome,
+    fileViewStyle,
   };
   let cursor = content.truncation !== undefined ? 1 : 0;
   if (content.note !== undefined) {
@@ -625,9 +769,9 @@ function contentCopyMap(
     // MainPane's own streamOffsets formula, sharing commitBodyLines.
     cursor += 4 + commitBodyLines(content.details?.body ?? "", wrap, contentWidth).length + 1;
   }
-  const files: MappedFile[] = [];
+  const files: StreamFile[] = [];
   const chrome: MappedChromeRow[] = [];
-  for (const section of sections) {
+  sections.forEach((section, sectionIndex) => {
     if (section.label) {
       chrome.push({ row: cursor, text: section.label.toUpperCase() });
       cursor += 1;
@@ -638,25 +782,51 @@ function contentCopyMap(
       if (!file) {
         return;
       }
-      // [separator?][header][body]: the header row is the body's neighbor.
-      chrome.push({ row: cursor + placed.bodyTop - 1, text: file.path ?? file.id });
+      if (showChrome) {
+        // [separator?][header][body]: the header row is the body's neighbor.
+        chrome.push({ row: cursor + placed.bodyTop - 1, text: file.path ?? file.id });
+      }
       files.push({
         file,
-        geometry: measureDiffSectionGeometry(
-          toInternalDiffFile(file),
-          "stack",
-          true,
-          theme,
-          contentWidth,
-          true,
-          wrap,
-        ),
+        path: file.path ?? file.id,
+        fileId: file.id,
+        geometry: selectGeometry(file, theme, contentWidth, wrap, fileViewStyle),
+        sectionIndex,
+        fileIndex: index,
         bodyTop: cursor + placed.bodyTop,
         bodyHeight: placed.bodyHeight,
       });
     });
     cursor += stream.totalHeight;
-  }
+  });
+  return { files, chrome };
+}
+
+/**
+ * Every file the given content renders, in reading order, absolutely placed —
+ * the select-mode cursor's file axis. `fileViewStyle` must be the content's own
+ * (`content.fileView`), or the geometry describes a render that never happens.
+ */
+export function streamFiles(
+  content: CopyableMainContent,
+  contentWidth: number,
+  wrap: boolean,
+  theme: AppTheme,
+  fileViewStyle: SelectFileViewStyle | undefined,
+): StreamFile[] {
+  return walkContentFiles(content, contentWidth, wrap, theme, fileViewStyle).files;
+}
+
+/** Build the absolute row map for stack-layout diff/commit content. */
+function contentCopyMap(
+  content: CopyableMainContent,
+  contentWidth: number,
+  wrap: boolean,
+  theme: AppTheme,
+): ContentCopyMap | null {
+  // Compact options ALWAYS: mainSelectionCopyText routes file views to
+  // paintedSelectionText before this is ever reached.
+  const { files, chrome } = walkContentFiles(content, contentWidth, wrap, theme, undefined);
   const first = files[0];
   const last = files[files.length - 1];
   if (!first || !last) {

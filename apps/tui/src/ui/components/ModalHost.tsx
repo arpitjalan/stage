@@ -8,6 +8,7 @@ import type { StageTheme } from "../theme";
 import { PaneErrorBoundary } from "./ErrorBoundary";
 import { HelpModal } from "./HelpModal";
 import {
+  CommentModal,
   CommitModal,
   ConfirmModal,
   IdentityModal,
@@ -137,6 +138,19 @@ export function ModalHost({
           theme={theme}
           onCancel={onClose}
           onSubmit={(value) => void modal.onSubmit(value)}
+        />
+      ) : null}
+
+      {modal?.kind === "comment" ? (
+        <CommentModal
+          key={modalSeq} // same remount rule as InputModal (stateful textarea)
+          title={modal.title}
+          initialBody={modal.initial}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onCancel={onClose}
+          onSubmit={modal.onSubmit}
         />
       ) : null}
 
