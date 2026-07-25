@@ -27,6 +27,9 @@ jobs:
             target: linux-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/tui
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -46,7 +49,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: stage-${{ matrix.target }}
-          path: dist/stage-${{ matrix.target }}
+          path: apps/tui/dist/stage-${{ matrix.target }}
           if-no-files-found: error
 
   publish:

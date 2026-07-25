@@ -2,24 +2,42 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Layout
+
+```
+apps/tui/       # the stage TUI (Bun + OpenTUI) — primary product
+apps/website/   # marketing + Starlight docs (Astro)
+```
+
+Root `package.json` is a thin orchestrator (scripts + husky). Each app has its own
+deps and lockfile. Prefer root scripts (`bun start`, `bun run test`) so paths stay
+stable; work inside `apps/tui` when editing the product.
+
 ## Commands
 
 ```bash
+# from repo root (preferred)
+bun install                # root: husky/lint-staged only
+bun install --cwd apps/tui # TUI deps (required for start/test/lint)
 bun start                  # run the TUI (must be inside a git repository)
 bun run dev                # watch mode
 bun run lint               # oxlint: lint rules + full type checking (replaces tsc --noEmit)
-bun run build              # standalone binary → dist/stage
-bun run fmt                # oxfmt --write (fmt:check to verify; config in .oxfmtrc.json)
+bun run build              # standalone binary → apps/tui/dist/stage
+bun run fmt                # oxfmt --write (fmt:check to verify; config in apps/tui/.oxfmtrc.json)
 bun run test               # all tests, sharded across 5 processes;
                            # NOT `bun test --parallel` — its isolate mode
                            # breaks opentui/fff native init (see script)
+bun run website:dev        # Astro site
+bun run website:build
+
+# equivalent from apps/tui/
 bun test                   # bun's builtin runner (sequential)
 # git commit runs .husky/pre-commit: lint (incl. type check) + oxfmt on staged files
-bun test src/core/patch.test.ts                    # one file
+bun test src/core/patch.test.ts                    # one file (cwd apps/tui)
 bun test --test-name-pattern "whole hunk"          # one test by name
 ```
 
-Tests are real-thing tests, never mocks:
+Tests are real-thing tests, never mocks (all under `apps/tui/`):
 - `src/core/*.test.ts` — **golden tests against real git**: throwaway repos under the
   OS temp dir, engine output run through actual `git apply`/`git rebase`, assertions
   on the resulting index/worktree. New patch-engine or rebase behavior needs one.
@@ -42,6 +60,8 @@ Tests are real-thing tests, never mocks:
   needing another review pass.
 
 ## Architecture
+
+TUI lives under `apps/tui/`. Paths below are relative to that package.
 
 Three layers; the boundary rules matter more than the file list:
 

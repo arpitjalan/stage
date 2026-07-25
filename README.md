@@ -49,10 +49,11 @@ syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
 
 ## Install & run
 
-Requires [Bun](https://bun.sh) and git.
+Requires [Bun](https://bun.sh) and git. The TUI lives in `apps/tui/`; root scripts
+forward there.
 
 ```bash
-bun install
+bun install --cwd apps/tui
 bun start                                # inside any git repository
 bun start -- --theme catppuccin-mocha    # one-off theme override
 ```
@@ -139,15 +140,18 @@ Modal-local keys (`y`/`n` confirms, `esc`, `ctrl+c`) are deliberately fixed.
 ## Architecture
 
 ```
-src/core   git plumbing: spawn runner, porcelain-v2/log/for-each-ref parsers,
-           diff loaders, the staging patch engine, serialized mutations,
-           rebase todo planner, fs watcher, config
-src/ui     App orchestrator, keymap table, theme derivation, panels,
-           staging editor, modals — all on @opentui/react
-src/lib    color math and terminal-cell text helpers
+apps/tui/          the stage TUI
+  src/core         git plumbing: spawn runner, porcelain-v2/log/for-each-ref parsers,
+                   diff loaders, the staging patch engine, serialized mutations,
+                   rebase todo planner, fs watcher, config
+  src/ui           App orchestrator, keymap table, theme derivation, panels,
+                   staging editor, modals — all on @opentui/react
+  src/lib          color math and terminal-cell text helpers
+  src/hunkdiff     vendored hunk renderer (MIT)
+apps/website/      marketing site + docs (Astro / Starlight)
 ```
 
-Diff rendering is hunk's, vendored into `src/hunkdiff` (MIT, attribution in
+Diff rendering is hunk's, vendored into `apps/tui/src/hunkdiff` (MIT, attribution in
 file headers) so stage can extend it — first use: full background transparency.
 Everything that *mutates* a repo shells out to the git binary through one serialized
 queue; partial staging works by building minimal unified diffs and piping them to
@@ -156,9 +160,11 @@ queue; partial staging works by building minimal unified diffs and piping them t
 ## Development
 
 ```bash
+bun install --cwd apps/tui
 bun run lint      # oxlint: lint rules + full type checking
-bun test          # golden tests against real git, TUI suites, PTY smoke tests
+bun run test      # golden tests against real git, TUI suites, PTY smoke tests
 bun run dev       # watch mode
+bun run website:dev
 ```
 
 ## Credits
