@@ -1559,7 +1559,14 @@ export function App({
    * `.`/`.`, so a comment made on a stash or a historical commit would
    * silently open today's file at a line that may say something different.
    */
-  const reviewOrigin = (): "worktree" | "other" => {
+  const reviewOrigin = (fileId: string): "worktree" | "index" | "other" => {
+    // Per FILE, because one view mixes blobs: the working-tree overview renders
+    // a path in BOTH sections, and the staged copy is HEAD→index, so its
+    // new-side numbers are index-side. patchToDiffFiles stamps that into the
+    // id's sourceId, which is the only place the distinction survives.
+    if (fileId.startsWith("worktree:staged:")) {
+      return "index";
+    }
     if (lspJumpRef.current) {
       return "worktree"; // the jump view IS an inplace worktree file view
     }
@@ -1583,7 +1590,9 @@ export function App({
     // scrolled to the line) but does NOT push the jump stack: a list view has
     // no meaningful "from" to walk back to.
     onJump: (comment) => {
-      const jump = { path: comment.path, line: comment.start };
+      // jumpLine, never start: a deletion comment's start is an OLD-side number
+      // (pickComment refuses when there is no new-side line to offer).
+      const jump = { path: comment.path, line: comment.jumpLine ?? comment.start };
       lspJumpRef.current = jump;
       setLspJump(jump);
     },

@@ -91,7 +91,9 @@ export function useMainSelect(
     diffLayout: () => "split" | "stack";
     /** Whether the viewed diff describes the worktree, so a comment knows
      *  later whether opening the file on disk means the same lines. */
-    origin: () => "worktree" | "other";
+    /** Which blob THIS file's new-side numbers address — per file, because one
+     *  view mixes them (a path appears in both working-tree sections). */
+    origin: (fileId: string) => "worktree" | "index" | "other";
     /** Hand a finished comment anchor to the review controller. */
     onComment: (draft: ReviewDraft) => void;
   },
@@ -490,7 +492,7 @@ export function useMainSelect(
     deps.onComment({
       path: range.entry.path,
       fileId: range.entry.fileId,
-      origin: deps.origin(),
+      origin: deps.origin(range.entry.fileId),
       ...anchored,
     });
     // Unlike yank, the mode STAYS OPEN with the anchor cleared: a reviewer

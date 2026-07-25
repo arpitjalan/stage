@@ -71,13 +71,6 @@ export function HunkDiffBody({
     () => String(internalFile ? findMaxLineNumber(internalFile) : 1).length,
     [internalFile],
   );
-  // STAGE: review marks are tested once per mounted row — a Set keeps that
-  // O(1), and its identity survives re-renders because the caller hands over a
-  // memoized array (MainPane derives one per file id).
-  const markedLineSet = useMemo(
-    () => (markedLines ? new Set(markedLines.lines) : null),
-    [markedLines?.lines],
-  );
 
   // STAGE: row windowing. The geometry measures EXACTLY what DiffRowView
   // mounts (same inputs feed both), and its rowBounds align positionally
@@ -225,11 +218,11 @@ export function HunkDiffBody({
           // focusLine. A comment made on a pure-deletion selection addresses
           // OLD-side numbers and deliberately paints nothing — the mark's line
           // space is the new side, and no row carries both meanings.
+          const markedLine = row.type === "stack-line" ? row.cell.newLineNumber : undefined;
           const marked =
-            markedLineSet !== null &&
-            row.type === "stack-line" &&
-            row.cell.newLineNumber !== undefined &&
-            markedLineSet.has(row.cell.newLineNumber);
+            markedLine !== undefined &&
+            markedLines !== undefined &&
+            markedLines.ranges.some(([start, end]) => markedLine >= start && markedLine <= end);
           const searchCurrent =
             searchOverlay?.current !== undefined &&
             row.type === "stack-line" &&

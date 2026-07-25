@@ -665,12 +665,25 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     // read view, staging's v/j/k/y muscle memory, yank as the only verb.
     // Isolated like staging; help and force-quit reach through.
     mainSelect: [
-      { id: "mainSelect.back", keys: [...BACK, ch("q")], label: "back", display: "esc" },
+      // Deliberately NOT `q`, unlike staging.back: this mode's product is
+      // UNSAVED in-memory review comments, and `q` quits everywhere else in
+      // the app. One keystroke outside the mode it would throw the review
+      // away, so the two meanings must not sit next to each other. `q` is
+      // simply inert here — the isolated chain means global.quit (ctrl+c
+      // only, below) can't claim it either.
+      { id: "mainSelect.back", keys: BACK, label: "back", display: "esc" },
       { id: "mainSelect.select", keys: [ch("v")], label: "anchor" },
       { id: "mainSelect.yank", keys: [ch("y")], label: "yank" },
       // c is free here: mainSelect is isolated, so global's c (commit) never
       // reaches it.
       { id: "mainSelect.comment", keys: [ch("c")], label: "comment" },
+      // The review list, reachable WITHOUT leaving the mode: the isolated
+      // chain means the global row can't reach here, so it is repeated (the
+      // global.help idiom). Opening the mask replaces the main content, which
+      // force-exits the mode by design — the cursor has nothing to point at
+      // while the list covers the pane, and closing the list restores the
+      // scroll position so `v` lands back where you were reading.
+      { id: "global.review", keys: [ch("#")], label: "review comments", footer: false },
       { id: "mainSelect.down", keys: DOWN, label: "move", display: "j/k" },
       { id: "mainSelect.up", keys: UP, label: "up", footer: false, help: false },
       {
@@ -1670,9 +1683,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Reflog panel (] from commits)", context: "reflog" },
   { title: "Branch log (enter on a branch)", context: "log" },
   { title: "References (r on an identifier)", context: "references" },
-  // The mask is opened from the `global` context, so select mode must be left
-  // (esc) before # reaches it — mainSelect isolates the chain.
-  { title: "Review comments (# — esc select mode first)", context: "review" },
+  { title: "Review comments (#)", context: "review" },
   { title: "Stash panel", context: "stash" },
   { title: "During conflicts", context: "conflict" },
   { title: "Diff view", context: "main" },

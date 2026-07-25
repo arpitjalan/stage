@@ -96,12 +96,40 @@ test("c on a file view records a comment against that file's line", async () => 
   await leaveComment(harness, "and this");
   await harness.waitForText("commented zz.txt:3 (2 total)");
 
-  await harness.press("q"); // NOT esc: it merges with the next key's sequence
+  // # reaches the list from INSIDE select mode: mainSelect isolates the key
+  // chain, so the row is repeated there rather than left to `global`.
   await harness.type("#");
   await harness.waitForText("review comments (2)");
   const list = harness.screen();
   expect(list).toContain("zz.txt  (2)");
   expect(list).toContain("rename this");
+});
+
+test("# opens the list from select mode, and closing it returns to the diff", async () => {
+  const repo = seedTwoDirtyFiles();
+  harness = await launchApp(repo);
+  await openCombinedSelect(harness, "# fixture changed");
+  // leaveComment's `c` only reaches the comment modal from INSIDE select mode
+  // (outside, c is global.commit), so getting here proves the mode is open —
+  // the footer can't: it shows the notice, not the hints, right after a save.
+  await leaveComment(harness, "from inside the mode");
+  await harness.waitForText("(1 total)");
+
+  await harness.type("#");
+  await harness.waitForText("review comments (1)");
+
+  // # again closes it and the DIFF comes back (not an empty pane), so reviewing
+  // resumes. Proved by BEHAVIOUR, not the footer: once a notice has fired it
+  // owns the footer line for the rest of the run, so hint text says nothing
+  // about the live context. `c` reaching the comment modal can only happen in
+  // select mode — outside it, c is global.commit.
+  await harness.type("#");
+  await harness.waitForGone("review comments (1)");
+  await harness.waitForText("# fixture changed");
+  await harness.press("v");
+  await harness.press("c");
+  const resumed = await harness.waitForText("ctrl+s save comment");
+  expect(resumed).toContain("comment on ");
 });
 
 test("j crosses into the next file and the comment names THAT file", async () => {
@@ -114,7 +142,6 @@ test("j crosses into the next file and the comment names THAT file", async () =>
   await harness.type("jjjjj");
   await leaveComment(harness, "second file");
   await harness.waitForText("commented src/app.ts:");
-  await harness.press("q"); // NOT esc: it merges with the next key's sequence
   await harness.type("#");
   await harness.waitForText("review comments (1)");
   expect(harness.screen()).toContain("src/app.ts  (1)");
@@ -132,7 +159,6 @@ test("an anchored range records start-end and the list shows it", async () => {
   await harness.press("j");
   await leaveComment(harness, "spans two lines");
   await harness.waitForText("(1 total)");
-  await harness.press("q"); // NOT esc: it merges with the next key's sequence
   await harness.type("#");
   await harness.waitForText("review comments (1)");
   // A range renders as start-end in the gutter, never a bare line.
@@ -145,8 +171,6 @@ test("y copies the whole review and names the counts", async () => {
   await openCombinedSelect(harness, "# fixture changed");
   await leaveComment(harness, "first note");
   await harness.waitForText("(1 total)");
-  await harness.press("q"); // NOT esc: it merges with the next key's sequence
-
   await harness.type("#");
   await harness.waitForText("review comments (1)");
   await harness.press("y");
@@ -161,8 +185,6 @@ test("e edits a comment's body in place", async () => {
   await openCombinedSelect(harness, "# fixture changed");
   await leaveComment(harness, "original");
   await harness.waitForText("(1 total)");
-  await harness.press("q"); // NOT esc: it merges with the next key's sequence
-
   await harness.type("#");
   await harness.waitForText("review comments (1)");
   await harness.press("e");
@@ -175,14 +197,47 @@ test("e edits a comment's body in place", async () => {
   expect(harness.screen()).toContain("EXTRA");
 });
 
+test("enter refuses a comment left on the STAGED copy of a path", async () => {
+  // One path in BOTH working-tree sections: staged is HEAD→index, so its
+  // new-side numbers are index-side and the unstaged edit above them means
+  // they no longer name the same lines on disk.
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("src/app.ts", "const staged = 1;\nconst tail = 1;\n");
+  repo.git("add src/app.ts");
+  repo.write("src/app.ts", "const added = 0;\nconst staged = 1;\nconst tail = 1;\n");
+  harness = await launchApp(repo);
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("STAGED CHANGES");
+  await harness.press("RETURN");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+
+  // Walk down into the STAGED section (it renders after the unstaged one).
+  await harness.type("jjjjjjjj");
+  // Body deliberately shares no words with the notice: otherwise the list row
+  // itself would satisfy the assertion and the test would pass vacuously.
+  await leaveComment(harness, "look at this");
+  await harness.waitForText("(1 total)");
+
+  await harness.type("#");
+  await harness.waitForText("review comments (1)");
+  await harness.press("RETURN");
+  // Refused, not silently opened at an index-side line. This only fires for
+  // origin === "index", so it also proves the comment landed in the STAGED
+  // section — had it landed in the unstaged one, enter would have jumped.
+  await harness.waitForText("its lines are index-side");
+  // Still on the list: the mask only closes on a jump that actually happens.
+  expect(harness.screen()).toContain("review comments (1)");
+});
+
 test("d confirms before deleting, and the last deletion shows the empty state", async () => {
   const repo = seedTwoDirtyFiles();
   harness = await launchApp(repo);
   await openCombinedSelect(harness, "# fixture changed");
   await leaveComment(harness, "doomed");
   await harness.waitForText("(1 total)");
-  await harness.press("q"); // NOT esc: it merges with the next key's sequence
-
   await harness.type("#");
   await harness.waitForText("review comments (1)");
   await harness.press("d");
@@ -200,7 +255,10 @@ test("comments survive a refresh that restages the file they sit on", async () =
   await openCombinedSelect(harness, "# fixture changed");
   await leaveComment(harness, "still here");
   await harness.waitForText("(1 total)");
-  await harness.press("q");
+  // `h`, not esc: BACK is [esc, h, ←], and back-to-back with the next key
+  // the harness delivers esc as ONE sequence (esc+2 reads as alt+2), which
+  // swallows the jump. Not `q` either — that is inert in this mode by design.
+  await harness.press("h");
 
   // Stage README.md: the status view rebuilds with the file in a different
   // section, which is a REFRESH, not a reason to lose the review.
@@ -220,8 +278,6 @@ test("enter on a worktree comment opens the file; a commit comment is refused", 
   await openCombinedSelect(harness, "# fixture changed");
   await leaveComment(harness, "worktree note");
   await harness.waitForText("(1 total)");
-  await harness.press("q"); // NOT esc: it merges with the next key's sequence
-
   await harness.type("#");
   await harness.waitForText("review comments (1)");
   await harness.press("RETURN");
@@ -242,7 +298,6 @@ test("enter on a worktree comment opens the file; a commit comment is refused", 
   await harness.press("j");
   await leaveComment(harness, "history note");
   await harness.waitForText("(2 total)");
-  await harness.press("q"); // NOT esc: it merges with the next key's sequence
   await harness.type("#");
   await harness.waitForText("review comments (2)");
   await harness.press(">"); // the commit comment sorts last (src/app.ts)
@@ -403,6 +458,7 @@ function comment(
     body,
     anchor,
     hidden: 0,
+    jumpLine: start,
     ...extra,
   };
 }
@@ -577,6 +633,51 @@ test("a pure-deletion range falls back to the old side and says so", () => {
   expect(
     serializeReview([comment("t.txt", 1, 2, "why?", anchored.anchor, { side: "old" })]),
   ).toContain("t.txt:1-2 (deleted lines) — why?");
+  // start/end are OLD-side, so the jump must NOT use them: line 1 on disk is
+  // "three" now. jumpLine is the nearest surviving new-side line instead.
+  expect(anchored.jumpLine).toBe(1);
+});
+
+test("an old-side jumpLine prefers the line ABOVE the deletion", () => {
+  const geometry = geometryFor(
+    [
+      "diff --git a/t.txt b/t.txt",
+      "--- a/t.txt",
+      "+++ b/t.txt",
+      "@@ -1,5 +1,3 @@",
+      " one",
+      " two",
+      "-three",
+      "-four",
+      " five",
+      "",
+    ].join("\n"),
+  );
+  // Row 0 is the `@@` header, so rows 3-4 are the deletions. The reader should
+  // land on "two" (new line 2), the line the deleted code used to follow — not
+  // on whatever shifted up into its old number.
+  const anchored = selectRangeAnchor(geometry, 3, 4, 80, theme, 10)!;
+  expect(anchored.side).toBe("old");
+  expect(anchored.start).toBe(3);
+  expect(anchored.jumpLine).toBe(2);
+});
+
+test("a wholly deleted file offers no jumpLine at all", () => {
+  const geometry = geometryFor(
+    [
+      "diff --git a/gone.txt b/gone.txt",
+      "--- a/gone.txt",
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-one",
+      "-two",
+      "",
+    ].join("\n"),
+  );
+  const anchored = selectRangeAnchor(geometry, 1, 2, 80, theme, 10)!;
+  expect(anchored.side).toBe("old");
+  // Nothing survives on the new side, so review.pick refuses rather than guess.
+  expect(anchored.jumpLine).toBeNull();
 });
 
 test("a range past ANCHOR_MAX_LINES keeps the first ten and counts the rest", () => {
@@ -681,7 +782,7 @@ test("markedLinesByFile routes by file id, falls back to a UNIQUE path", () => {
         { id: "worktree:unstaged:1:other.ts", path: "other.ts" },
       ],
     ),
-  ).toEqual(new Map([["worktree:unstaged:0:src/z.ts", [42, 43]]]));
+  ).toEqual(new Map([["worktree:unstaged:0:src/z.ts", [[42, 43]]]]));
 
   // A HunkDiffFile id embeds the file's ordinal in its bulk patch, so an
   // unrelated file turning dirty renumbers it. The tint must follow the file
@@ -694,7 +795,7 @@ test("markedLinesByFile routes by file id, falls back to a UNIQUE path", () => {
         { id: "worktree:unstaged:1:src/z.ts", path: "src/z.ts" },
       ],
     ),
-  ).toEqual(new Map([["worktree:unstaged:1:src/z.ts", [42, 43]]]));
+  ).toEqual(new Map([["worktree:unstaged:1:src/z.ts", [[42, 43]]]]));
 
   // …but never when the stream renders that path TWICE: the working tree's
   // staged copy has index-side line numbers, so no tint beats a wrong one.

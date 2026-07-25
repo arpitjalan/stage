@@ -115,9 +115,14 @@ export interface IdentCursor {
   bg: string;
 }
 
-// STAGE: one body's commented new-side lines (see HunkDiffBodyProps.markedLines).
+// STAGE: one body's commented new-side lines, as inclusive [start, end] RANGES
+// (see HunkDiffBodyProps.markedLines). Ranges, not a line list: a comment may
+// legitimately span a whole file (anchor + `>`), and materializing one integer
+// per line would allocate per line AND rebuild on every unrelated comment edit.
+// Row testing is O(comments), which is a handful, against O(1) with no
+// allocation at all.
 export interface MarkedLines {
-  lines: readonly number[];
+  ranges: readonly (readonly [number, number])[];
   bg: string;
 }
 
@@ -126,7 +131,7 @@ export interface MarkedLines {
 // working tree's unstaged and staged sections — whose new-side line numbers
 // address different blobs.
 export interface MarkedLinesByFile {
-  byFileId: ReadonlyMap<string, readonly number[]>;
+  byFileId: ReadonlyMap<string, readonly (readonly [number, number])[]>;
   bg: string;
 }
 

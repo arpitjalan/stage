@@ -15,12 +15,13 @@ import type { BindingHandlers, ControllerContext } from "./context";
 export interface ReviewDraft {
   path: string;
   fileId: string;
-  origin: "worktree" | "other";
+  origin: "worktree" | "index" | "other";
   start: number;
   end: number;
   side: "new" | "old";
   anchor: AnchorLine[];
   hidden: number;
+  jumpLine: number | null;
 }
 
 /** Display order: files first-commented first, ascending line within a file —
@@ -177,10 +178,21 @@ export function useReviewController(
     if (!comment) {
       return;
     }
-    // The jump reads the WORKTREE file at that line; a comment left on a stash
-    // or a historical commit would silently open a different file's line 42.
+    // The jump reads the WORKTREE file. Refuse anything whose line numbers
+    // address a different blob rather than open the wrong line silently: a
+    // stash or historical diff, the STAGED copy of a path (index-side numbers,
+    // which unstaged edits above them shift), or a deletion with nothing left
+    // on the new side to land on.
+    if (comment.origin === "index") {
+      ctx.showNotice("comment is on the staged copy — its lines are index-side");
+      return;
+    }
     if (comment.origin !== "worktree") {
       ctx.showNotice("comment was made on a non-worktree diff");
+      return;
+    }
+    if (comment.jumpLine === null) {
+      ctx.showNotice("no line left in the working file to open");
       return;
     }
     applyOpen(false);
@@ -188,8 +200,9 @@ export function useReviewController(
   };
 
   const handlers: BindingHandlers = {
-    // The mask is global: # opens it from anywhere, and # under it closes it
-    // (`global` is last in the chain, so the review context never claims #).
+    // The mask is global: # opens it from anywhere — including select mode,
+    // whose isolated chain gets its own copy of the row — and # under it
+    // closes it (`global` is last in the chain, so `review` never claims #).
     "global.review": () => {
       if (openRef.current) {
         applyOpen(false);

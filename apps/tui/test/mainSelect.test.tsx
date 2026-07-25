@@ -188,11 +188,14 @@ test("esc and q exit the mode without leaving the view or quitting", async () =>
   // Still the focused file view — esc exited the MODE, not the pane.
   expect(harness.screen()).toContain("zz.txt (file)");
 
+  // q is INERT in select mode — deliberately not a back key (staging.back
+  // takes q; this mode does not, because its product is unsaved comments and
+  // q quits everywhere else). It must not quit, and must not exit either.
   await harness.press("v");
   await harness.waitForText("v anchor");
   await harness.press("q");
-  await harness.waitForGone("v anchor");
   expect(harness.quitCalled()).toBe(false);
+  expect(harness.screen()).toContain("v anchor");
   expect(harness.screen()).toContain("zz.txt (file)");
 });
 

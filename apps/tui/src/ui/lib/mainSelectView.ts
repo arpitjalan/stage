@@ -590,6 +590,33 @@ export function selectRangeText(
  * Returns null when the range holds no numbered content row (a collapsed gap,
  * a hunk header) — there is nothing to anchor to.
  */
+/**
+ * The new-side line nearest an all-deletion row range: scanning UP from its
+ * top first (the line the deleted code used to follow — where a reader expects
+ * to land), then DOWN from its bottom. -1 → null: the file has no new side.
+ */
+function nearestNewLine(geometry: DiffSectionGeometry, first: number, last: number): number | null {
+  const newLineAt = (index: number) => {
+    const planned = geometry.plannedRows[index];
+    return planned && planned.row.type === "stack-line"
+      ? planned.row.cell.newLineNumber
+      : undefined;
+  };
+  for (let index = first - 1; index >= 0; index -= 1) {
+    const line = newLineAt(index);
+    if (line !== undefined) {
+      return line;
+    }
+  }
+  for (let index = last + 1; index < geometry.plannedRows.length; index += 1) {
+    const line = newLineAt(index);
+    if (line !== undefined) {
+      return line;
+    }
+  }
+  return null;
+}
+
 export function selectRangeAnchor(
   geometry: DiffSectionGeometry,
   start: number,
@@ -603,6 +630,7 @@ export function selectRangeAnchor(
   side: "new" | "old";
   anchor: AnchorLine[];
   hidden: number;
+  jumpLine: number | null;
 } | null {
   const options = {
     width: contentWidth,
@@ -654,10 +682,21 @@ export function selectRangeAnchor(
   }
   const hidden = numbered - anchor.length;
   if (newHigh >= 0) {
-    return { start: newLow, end: newHigh, side: "new", anchor, hidden };
+    return { start: newLow, end: newHigh, side: "new", anchor, hidden, jumpLine: newLow };
   }
   if (oldHigh >= 0) {
-    return { start: oldLow, end: oldHigh, side: "old", anchor, hidden };
+    // A pure-deletion selection: its numbers are OLD-side, so they name nothing
+    // on disk. Walk OUT of the range for the nearest surviving new-side line —
+    // backwards first, which puts the reader on the line the deleted code used
+    // to follow. null when the file has no new side at all (wholly deleted).
+    return {
+      start: oldLow,
+      end: oldHigh,
+      side: "old",
+      anchor,
+      hidden,
+      jumpLine: nearestNewLine(geometry, first, last),
+    };
   }
   return null;
 }

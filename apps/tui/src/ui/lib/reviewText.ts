@@ -30,9 +30,22 @@ export interface ReviewComment {
    * wrong lines there.
    */
   fileId: string;
-  /** Where the diff came from, so review.pick knows whether the worktree file
-   *  is the right thing to open. */
-  origin: "worktree" | "other";
+  /**
+   * Which BLOB the comment's line numbers address, so review.pick knows whether
+   * opening the file on disk means the same lines. Per FILE, not per view: the
+   * working-tree overview shows one path in both sections, and its "Staged
+   * changes" copy is HEAD→index, whose new-side numbers are index-side and can
+   * differ from disk by every unstaged edit above them.
+   */
+  origin: "worktree" | "index" | "other";
+  /**
+   * The new-side line review.pick should open, or null when the file on disk
+   * has none to offer. Recorded at comment time because it cannot be recovered
+   * later: a pure-deletion comment's start/end are OLD-side numbers, so jumping
+   * to `start` would land off by the size of the deletion. For those this holds
+   * the nearest surviving new-side line — where the deleted code used to be.
+   */
+  jumpLine: number | null;
   /** 1-based inclusive, addressing `side`. */
   start: number;
   end: number;
@@ -110,14 +123,14 @@ export function groupReviewComments(
 export function markedLinesByFile(
   comments: readonly ReviewComment[],
   files: readonly { id: string; path: string }[],
-): Map<string, number[]> {
+): Map<string, Array<readonly [number, number]>> {
   const rendered = new Set(files.map((file) => file.id));
   // path → its only id, or null when the path is rendered more than once.
   const uniqueByPath = new Map<string, string | null>();
   for (const file of files) {
     uniqueByPath.set(file.path, uniqueByPath.has(file.path) ? null : file.id);
   }
-  const byFileId = new Map<string, number[]>();
+  const byFileId = new Map<string, Array<readonly [number, number]>>();
   for (const comment of comments) {
     if (comment.side !== "new") {
       continue;
@@ -128,11 +141,9 @@ export function markedLinesByFile(
     if (fileId === null) {
       continue;
     }
-    const lines = byFileId.get(fileId) ?? [];
-    for (let line = comment.start; line <= comment.end; line += 1) {
-      lines.push(line);
-    }
-    byFileId.set(fileId, lines);
+    const ranges = byFileId.get(fileId) ?? [];
+    ranges.push([comment.start, comment.end] as const);
+    byFileId.set(fileId, ranges);
   }
   return byFileId;
 }

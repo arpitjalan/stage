@@ -127,7 +127,7 @@ export function HunkReviewStream({
         // new-side line spaces.
         const marks = markedLines?.byFileId.get(file.id);
         const fileMarkedLines =
-          marks && markedLines ? { lines: marks, bg: markedLines.bg } : undefined;
+          marks && markedLines ? { ranges: marks, bg: markedLines.bg } : undefined;
         const nearViewport =
           !viewport ||
           !section ||
