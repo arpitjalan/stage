@@ -11,7 +11,6 @@ import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
 import { overlayDiagnosticSpans, overlayMatchSpans, overlayOffsetSpan } from "./matchOverlay";
 import { resolveHighlightSides } from "./highlightSides";
-import { resolveLineRangeBg } from "./rowBackground";
 import type { HunkDiffBodyProps } from "./types";
 
 /** Render one diff file body without owning navigation, app chrome, or global shortcuts. */
@@ -34,7 +33,7 @@ export function HunkDiffBody({
   fileViewStyle,
   focusLine,
   lineCursor,
-  markedLines,
+  notes,
   searchOverlay,
   identCursor,
   diagnostics,
@@ -63,9 +62,9 @@ export function HunkDiffBody({
       internalFile
         ? layout === "split"
           ? buildSplitRows(internalFile, resolvedHighlighted, resolvedTheme)
-          : buildStackRows(internalFile, resolvedHighlighted, resolvedTheme, fileViewStyle)
+          : buildStackRows(internalFile, resolvedHighlighted, resolvedTheme, fileViewStyle, notes)
         : [],
-    [internalFile, layout, resolvedHighlighted, resolvedTheme, fileViewStyle],
+    [internalFile, layout, resolvedHighlighted, resolvedTheme, fileViewStyle, notes],
   );
   const lineNumberDigits = useMemo(
     () => String(internalFile ? findMaxLineNumber(internalFile) : 1).length,
@@ -99,6 +98,9 @@ export function HunkDiffBody({
       undefined,
       undefined,
       fileViewStyle,
+      // STAGE: cards are ROWS — the geometry must count them, or every row
+      // below a card windows and scrolls at the wrong offset.
+      notes,
     );
     // The cursor slice is only safe when rows↔geometry align: on a count
     // mismatch the windower falls back to ALL rows per slice, and two such
@@ -149,6 +151,7 @@ export function HunkDiffBody({
     wrapLines,
     rows,
     fileViewStyle,
+    notes,
     lineCursor?.index,
   ]);
 
@@ -214,15 +217,6 @@ export function HunkDiffBody({
           // (bands mean cursors here; a search match is not one). Old-side
           // lines (deletions) can be current, so the tier keys on side, not
           // just the new line number.
-          // STAGE: a review comment's new-side lines, matched exactly like
-          // focusLine. A comment made on a pure-deletion selection addresses
-          // OLD-side numbers and deliberately paints nothing — the mark's line
-          // space is the new side, and no row carries both meanings.
-          const markedLine = row.type === "stack-line" ? row.cell.newLineNumber : undefined;
-          const marked =
-            markedLine !== undefined &&
-            markedLines !== undefined &&
-            markedLines.ranges.some(([start, end]) => markedLine >= start && markedLine <= end);
           const searchCurrent =
             searchOverlay?.current !== undefined &&
             row.type === "stack-line" &&
@@ -291,15 +285,13 @@ export function HunkDiffBody({
                     ? lineCursor.cursorColor
                     : undefined
                 }
-                // STAGE: one background slot, cursor over mark (rowBackground).
-                lineRangeBg={resolveLineRangeBg(
+                lineRangeBg={
                   lineCursor !== undefined &&
-                    absoluteIndex >= lineCursor.rangeStart &&
-                    absoluteIndex <= lineCursor.rangeEnd,
-                  lineCursor?.rangeBg,
-                  marked,
-                  markedLines?.bg,
-                )}
+                  absoluteIndex >= lineCursor.rangeStart &&
+                  absoluteIndex <= lineCursor.rangeEnd
+                    ? lineCursor.rangeBg
+                    : undefined
+                }
               />
             </box>
           );

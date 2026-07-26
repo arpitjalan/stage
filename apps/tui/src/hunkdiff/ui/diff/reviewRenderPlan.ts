@@ -51,6 +51,14 @@ function contextLineStableKey(hunkIndex: number, oldLineNumber?: number, newLine
 
 /** Resolve the stable anchor keys for one rendered diff row across split and stack layouts. */
 function diffRowStableKeys(row: DiffRow) {
+  // STAGE: inline review cards anchor on `meta:`, matching the collapsed /
+  // hunk-header convention. It must NOT be `line:`-prefixed: rowBoundsByStableKey
+  // is first-write-wins and three consumers suffix-scan `line:…:new:<n>` to
+  // locate a line's row, which would then resolve to the card below it.
+  if (row.type === "note") {
+    return [`meta:note:${row.noteId}`];
+  }
+
   if (row.type === "collapsed") {
     return [`meta:collapsed:${row.position}:${row.hunkIndex}`];
   }
@@ -107,7 +115,9 @@ function rowCanAnchorHunk(row: DiffRow, showHunkHeaders: boolean) {
     return row.type === "hunk-header";
   }
 
-  if (row.type === "collapsed" || row.type === "hunk-header") {
+  // STAGE: a review card is not code; anchoring hunk navigation on one would
+  // scroll to the comment instead of the changed line it sits under.
+  if (row.type === "collapsed" || row.type === "hunk-header" || row.type === "note") {
     return false;
   }
 

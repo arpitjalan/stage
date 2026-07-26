@@ -1,6 +1,6 @@
 import path from "node:path";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AppTheme } from "../../hunkdiff/opentui";
+import type { AppTheme, InlineNotesByFile } from "../../hunkdiff/opentui";
 import {
   activeClientForFile,
   diagnosticsFor,
@@ -76,6 +76,10 @@ export function useCodeNav(
     paneWidth: () => number;
     wrap: () => boolean;
     diffTheme: () => AppTheme;
+    /** The inline review cards the pane is currently rendering — they are ROWS,
+     *  so the measured geometry must include them or every lookup below a card
+     *  lands one card-height off. */
+    notes: () => InlineNotesByFile | undefined;
     /** False under a rev lens or on a conflicted file — the server analyzes
      *  disk, so a pinned rev / synthetic conflict content computes garbage. */
     eligible: () => boolean;
@@ -256,6 +260,9 @@ export function useCodeNav(
           mainSelectContentWidth(deps.paneWidth()),
           deps.wrap(),
           target.fileViewStyle,
+          // Cards are rows: activate()'s top-visible-line and the scroll-follow
+          // both address indexes that shift by every card above them.
+          deps.notes(),
         )
       : null;
 

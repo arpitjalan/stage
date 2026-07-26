@@ -9,6 +9,7 @@ import {
   buildStackRows,
   type FileViewStyle,
   type HighlightedDiffCode,
+  type InlineNote,
   type RenderSpan,
 } from "./pierre";
 import { buildReviewRenderPlan, type PlannedReviewRow } from "./reviewRenderPlan";
@@ -32,6 +33,11 @@ export interface BuildDiffSectionRowPlanOptions {
   theme: AppTheme;
   // STAGE: stage's file-view presentation (single gutter / gutter hints).
   fileViewStyle?: FileViewStyle;
+  // STAGE: this file's inline review cards. The plumbing geometry reaches
+  // buildStackRows through here — measureDiffSectionGeometry never calls the
+  // builder directly, so a note that stops at this boundary would leave the
+  // measured rows one short of the rendered ones.
+  notes?: readonly InlineNote[];
 }
 
 /** Build Pierre rows for one file using the selected terminal diff layout. */
@@ -42,10 +48,12 @@ function buildBaseRows(
   theme: AppTheme,
   // STAGE: stack-only — file views force the stack layout.
   fileViewStyle?: FileViewStyle,
+  // STAGE: stack-only for the same reason — split rows never carry cards.
+  notes?: readonly InlineNote[],
 ) {
   return layout === "split"
     ? buildSplitRows(file, highlightedDiff ?? null, theme)
-    : buildStackRows(file, highlightedDiff ?? null, theme, fileViewStyle);
+    : buildStackRows(file, highlightedDiff ?? null, theme, fileViewStyle, notes);
 }
 
 /** Build the shared file-level diff plan consumed by rendering and geometry measurement. */
@@ -59,6 +67,7 @@ export function buildDiffSectionRowPlan({
   sourceStatus,
   theme,
   fileViewStyle,
+  notes,
 }: BuildDiffSectionRowPlanOptions): DiffSectionRowPlan {
   if (!file) {
     return {
@@ -67,7 +76,7 @@ export function buildDiffSectionRowPlan({
     };
   }
 
-  const baseRows = buildBaseRows(file, layout, highlightedDiff, theme, fileViewStyle);
+  const baseRows = buildBaseRows(file, layout, highlightedDiff, theme, fileViewStyle, notes);
   const expansionSide = file.metadata.type === "deleted" ? "old" : "new";
   const rows = expandCollapsedRows(baseRows, {
     layout,

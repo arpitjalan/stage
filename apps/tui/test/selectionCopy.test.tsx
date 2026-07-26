@@ -175,7 +175,7 @@ const CODE_X = 6;
 function cleanFixture(text: string, wrap = false, contentWidth = CLEAN_WIDTH) {
   const file = fileContentToDiffFiles("t.ts", text, newDiffViewBudget())[0]!;
   const target: SelectTarget = { file, fileViewStyle: "hints", offsetRows: 0 };
-  const geometry = selectGeometry(file, CLEAN_THEME, contentWidth, wrap, "hints");
+  const geometry = selectGeometry(file, CLEAN_THEME, contentWidth, wrap, "hints", undefined);
   const pane = { x: 0, y: 0, width: contentWidth, height: 40, scrollTop: 0 };
   const clean = (anchor: { x: number; y: number }, focus: { x: number; y: number }) =>
     paintedSelectionText(geometry, target, pane, anchor, focus, contentWidth, wrap, CLEAN_THEME);
@@ -214,7 +214,7 @@ test("clean copy: a scrolled pane maps rows through scrollTop", () => {
   const lines = Array.from({ length: 20 }, (_, i) => `row${String(i + 1).padStart(2, "0")}`);
   const file = fileContentToDiffFiles("t.ts", lines.join("\n") + "\n", newDiffViewBudget())[0]!;
   const target: SelectTarget = { file, fileViewStyle: "hints", offsetRows: 0 };
-  const geometry = selectGeometry(file, CLEAN_THEME, CLEAN_WIDTH, false, "hints");
+  const geometry = selectGeometry(file, CLEAN_THEME, CLEAN_WIDTH, false, "hints", undefined);
   const pane = { x: 0, y: 0, width: CLEAN_WIDTH, height: 10, scrollTop: 5 };
   // Two-digit line numbers: code starts at rail(1) + gutter(2+4) = 7.
   const codeX = 7;
@@ -232,6 +232,31 @@ test("clean copy: a scrolled pane maps rows through scrollTop", () => {
   expect(text).toBe("row06\nrow");
 });
 
+test("clean copy: a drag STARTING on a review card yields code, not the card", () => {
+  const file = fileContentToDiffFiles("t.ts", "alpha\nbravo\nomega\n", newDiffViewBudget())[0]!;
+  const target: SelectTarget = { file, fileViewStyle: "hints", offsetRows: 0 };
+  // A card under line 1, so body rows are: alpha, card, bravo, omega.
+  const notes = new Map([[file.id, [{ id: 1, line: 1, label: "1", body: "off-by-one" }] as const]]);
+  const geometry = selectGeometry(file, CLEAN_THEME, CLEAN_WIDTH, false, "hints", notes);
+  const pane = { x: 0, y: 0, width: CLEAN_WIDTH, height: 40, scrollTop: 0 };
+  const clean = (anchor: { x: number; y: number }, focus: { x: number; y: number }) =>
+    paintedSelectionText(geometry, target, pane, anchor, focus, CLEAN_WIDTH, false, CLEAN_THEME);
+
+  // The hunk header is planned at height 0, so the card is planned row 2 and
+  // VISUAL body row 1.
+  expect(geometry.plannedRows[2]!.row.type).toBe("note");
+  // Pressing ON the card and releasing two rows down: the top endpoint
+  // advances to the next CODE row rather than bailing to the painted cells,
+  // which would have copied the ▎ rail and "off-by-one".
+  const text = clean({ x: CODE_X + 2, y: 1 }, { x: CODE_X + 3, y: 3 });
+  expect(text).toBe("bravo\nome");
+  expect(text).not.toContain("off-by-one");
+  expect(text).not.toContain("▎");
+
+  // A drag wholly inside the card copies nothing rather than its own text.
+  expect(clean({ x: CODE_X, y: 1 }, { x: CODE_X + 4, y: 1 })).toBe("");
+});
+
 test("clean copy: a wandering focus clamps instead of bailing", () => {
   const { clean } = cleanFixture("alpha\nomega\n");
   // Below the pane (footer) → boundary-complete far row…
@@ -247,7 +272,7 @@ test("clean copy: the content-tracked anchor resolves through the release scroll
   const lines = Array.from({ length: 30 }, (_, i) => `row${String(i + 1).padStart(2, "0")}`);
   const file = fileContentToDiffFiles("t.ts", lines.join("\n") + "\n", newDiffViewBudget())[0]!;
   const target: SelectTarget = { file, fileViewStyle: "hints", offsetRows: 0 };
-  const geometry = selectGeometry(file, CLEAN_THEME, CLEAN_WIDTH, false, "hints");
+  const geometry = selectGeometry(file, CLEAN_THEME, CLEAN_WIDTH, false, "hints", undefined);
   const codeX = 7; // two-digit gutter
   // Auto-scroll down: the native selection moved the anchor WITH its
   // content, so it now sits ABOVE the pane (negative y, PTY-observed).
@@ -338,6 +363,7 @@ test("diff copy: signs stay, numbers go; release column honored", () => {
     CLEAN_WIDTH,
     false,
     CLEAN_THEME,
+    undefined,
   );
   expect(text).toBe(" context1\n-removed line\n+add");
 });
@@ -353,6 +379,7 @@ test("diff copy: a drag from the hunk header includes the @@ line", () => {
     CLEAN_WIDTH,
     false,
     CLEAN_THEME,
+    undefined,
   );
   expect(text).toBe("@@ -1,2 +1,2 @@\n context1");
 });
@@ -370,6 +397,7 @@ test("diff copy: cross-file drags include the crossed file header", () => {
     CLEAN_WIDTH,
     false,
     CLEAN_THEME,
+    undefined,
   );
   expect(text).toBe("+added line\nb.ts\n@@ -1,2 +1,2 @@\n context1");
 });
@@ -393,6 +421,7 @@ test("diff copy: section labels crossed by the drag are included", () => {
     CLEAN_WIDTH,
     false,
     CLEAN_THEME,
+    undefined,
   );
   expect(text).toBe("+added line\nSTAGED\nb.ts\n@@ -1,2 +1,2 @@\n context1");
 });
@@ -413,6 +442,7 @@ test("diff copy: commit views offset past the meta box; meta drags stay painted"
     CLEAN_WIDTH,
     false,
     CLEAN_THEME,
+    undefined,
   );
   expect(text).toBe(" context1\n-removed line");
   // A drag anchored in the meta text is not the map's to interpret.
@@ -425,6 +455,7 @@ test("diff copy: commit views offset past the meta box; meta drags stay painted"
       CLEAN_WIDTH,
       false,
       CLEAN_THEME,
+      undefined,
     ),
   ).toBeNull();
 });
@@ -442,6 +473,7 @@ test("diff copy: split layout falls back to painted; file views ignore diffLayou
       CLEAN_WIDTH,
       false,
       CLEAN_THEME,
+      undefined,
     ),
   ).toBeNull();
   // A file view forces stack rendering, so split diffLayout is irrelevant.
@@ -457,6 +489,7 @@ test("diff copy: split layout falls back to painted; file views ignore diffLayou
       CLEAN_WIDTH,
       false,
       CLEAN_THEME,
+      undefined,
     ),
   ).toBe("alpha");
 });
@@ -465,7 +498,7 @@ test("diff copy: same-row drags are [press, release) in both directions", () => 
   const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
   const content = { kind: "diff", sections: [{ files: [file] }] };
   const run = (a: { x: number; y: number }, f: { x: number; y: number }) =>
-    diffSelectionText(content, DIFF_PANE, a, f, CLEAN_WIDTH, false, CLEAN_THEME);
+    diffSelectionText(content, DIFF_PANE, a, f, CLEAN_WIDTH, false, CLEAN_THEME, undefined);
   // " context1" — code cols [2,5) → "nte", sign dropped (mid-code start).
   expect(run({ x: DIFF_CODE_X + 2, y: 2 }, { x: DIFF_CODE_X + 5, y: 2 })).toBe("nte");
   // Leftward drag normalizes to the same range (review-caught: it copied
@@ -487,6 +520,7 @@ test("diff copy: upward multi-row drags trim both endpoint rows", () => {
     CLEAN_WIDTH,
     false,
     CLEAN_THEME,
+    undefined,
   );
   expect(text).toBe("ntext1\n-removed line\n+added");
 });
@@ -508,6 +542,7 @@ test("diff copy: a 0-hunk file (rename) in the span emits its header once", () =
     CLEAN_WIDTH,
     false,
     CLEAN_THEME,
+    undefined,
   );
   const headerCount = (text ?? "").split("\n").filter((l) => l.includes("new.ts")).length;
   expect(headerCount).toBe(1); // review-caught: the stale watermark doubled it
@@ -526,6 +561,7 @@ test("diff copy: a drag anchored on the first section label is interpretable", (
     CLEAN_WIDTH,
     false,
     CLEAN_THEME,
+    undefined,
   );
   expect(text).toBe("UNSTAGED\na.ts\n@@ -1,2 +1,2 @@");
 });

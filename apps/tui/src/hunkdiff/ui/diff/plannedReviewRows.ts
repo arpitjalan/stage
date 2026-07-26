@@ -1,6 +1,7 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { LayoutMode } from "../../core/types";
-// STAGE: inline-note height helper import excised (agent notes feature removed)
+// STAGE: the inline review card's height helper — shared with renderRows.
+import { noteCardLines } from "./noteCard";
 import type { SectionGeometry, VerticalBounds } from "../lib/diffSpatial";
 import { reviewRowId } from "../lib/ids";
 import type { PlannedReviewRow } from "./reviewRenderPlan";
@@ -27,7 +28,12 @@ export type PlannedSectionGeometry = SectionGeometry<PlannedHunkBounds>;
 
 /** Return whether this planned row should count toward a hunk's own visible extent. */
 export function plannedReviewRowContributesToHunkBounds(row: PlannedReviewRow) {
-  // STAGE: inline-note early return excised (agent notes feature removed)
+  // STAGE: a review card is chrome the reviewer added, not diff content —
+  // counting it would inflate the hunk's height and its navigation bounds.
+  if (row.row.type === "note") {
+    return false;
+  }
+
   // Collapsed gap rows sit outside hunk bodies, so they affect total section height but not a
   // hunk's own visible extent. Expanded rows share that property: they fill a gap, not a hunk.
   if (row.row.type === "collapsed") {
@@ -47,10 +53,15 @@ export function plannedReviewRowContributesToHunkBounds(row: PlannedReviewRow) {
 /** Measure how many terminal rows one planned review row will occupy once rendered. */
 export function plannedReviewRowHeight(
   row: PlannedReviewRow,
-  // STAGE: layout/width only fed the excised inline-note measurement; kept in the options type
-  { showHunkHeaders }: PlannedReviewRowLayoutOptions,
+  { showHunkHeaders, width }: PlannedReviewRowLayoutOptions,
 ) {
-  // STAGE: inline-note height branch excised (agent notes feature removed)
+  // STAGE: a review card wraps, so its height is never 1. This walk is only
+  // reached by measurePlannedSectionGeometry (the live path measures through
+  // renderRows), but the two must not disagree — both call noteCardLines.
+  if (row.row.type === "note") {
+    return noteCardLines(row.row.label, row.row.body, width).length;
+  }
+
   if (row.row.type === "hunk-header") {
     return showHunkHeaders ? 1 : 0;
   }

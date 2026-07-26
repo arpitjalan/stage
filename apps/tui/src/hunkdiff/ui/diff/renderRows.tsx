@@ -11,6 +11,7 @@ import {
   resolveStackCellGeometry,
 } from "./codeColumns";
 import { gapKey } from "./expandCollapsedRows";
+import { NOTE_CARD_PREFIX, NOTE_CARD_PREFIX_WIDTH, noteCardLines } from "./noteCard";
 import type { DiffRow, RenderSpan, SplitLineCell, StackLineCell } from "./pierre";
 import {
   diffRailMarker,
@@ -1054,6 +1055,14 @@ export function measureRenderedRowHeight(
     return 1;
   }
 
+  // STAGE: an inline review card. BEFORE the per-type `!wrapLines → 1`
+  // short-circuits below: a comment is prose, not code, and clipping it to one
+  // row would hide it. noteCardLines is the single source — renderRow maps the
+  // same array 1:1, so the two can never disagree.
+  if (row.type === "note") {
+    return noteCardLines(row.label, row.body, width).length;
+  }
+
   if (row.type === "split-line") {
     if (!wrapLines) {
       return 1;
@@ -1121,7 +1130,34 @@ function renderRow(
 ) {
   let baseRow: ReactNode;
 
-  if (row.type === "collapsed") {
+  if (row.type === "note") {
+    // STAGE: an inline review card — a gutter rail, no box. One <box> per
+    // wrapped line, mapped 1:1 off noteCardLines (the measurer counts the same
+    // array). codeHorizontalOffset is deliberately ignored: h/l scroll CODE,
+    // and the card is not code.
+    const lines = noteCardLines(row.label, row.body, width);
+    const rowBg = lineRangeBg ?? theme.noteBackground;
+    baseRow = (
+      <box id={anchorId} style={{ width: "100%", flexDirection: "column" }}>
+        {lines.map((line, index) => (
+          <box
+            key={`${row.key}:card:${index}`}
+            style={{ width: "100%", height: 1, backgroundColor: rowBg }}
+            onMouseMove={() => onHoverRow?.(row.key)}
+          >
+            <text>
+              <span fg={lineCursorColor ?? theme.noteBorder} bg={rowBg}>
+                {NOTE_CARD_PREFIX}
+              </span>
+              <span fg={theme.muted} bg={rowBg}>
+                {padTextByWidth(line, Math.max(0, width - NOTE_CARD_PREFIX_WIDTH))}
+              </span>
+            </text>
+          </box>
+        ))}
+      </box>
+    );
+  } else if (row.type === "collapsed") {
     baseRow = renderHeaderRow(
       row,
       width,

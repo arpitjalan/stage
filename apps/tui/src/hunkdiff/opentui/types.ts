@@ -1,7 +1,7 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import type { MouseEvent } from "@opentui/core"; // STAGE: onCodeClick event type
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { FileViewStyle } from "../ui/diff/pierre";
+import type { FileViewStyle, InlineNote, InlineNotesByFile } from "../ui/diff/pierre";
 import type { HunkDiffThemeName } from "./themes";
 // STAGE: theme props also accept a pre-resolved AppTheme (transparency etc.).
 import type { AppTheme } from "../ui/themes/types";
@@ -71,11 +71,11 @@ export interface HunkDiffBodyProps {
   // cursorColor. Also mounts a second window slice around the cursor so
   // far jumps land on real rows, not spacers.
   lineCursor?: LineCursor;
-  // STAGE: review comments — paint the row background of every NEW-side line
-  // in `lines`. Matched in the mount loop by row.cell.newLineNumber, like
-  // focusLine. Resolved into lineRangeBg, which is a SINGLE slot, so the
-  // cursor range always wins (see resolveLineRangeBg). Stack rows only.
-  markedLines?: MarkedLines;
+  // STAGE: this file's inline review cards — rendered as extra ROWS inside the
+  // stream (buildStackRows inserts them, the geometry measures them), not as a
+  // decoration on an existing row. New-side anchors only; stack rows only
+  // (split builds its own row array, which never receives them).
+  notes?: readonly InlineNote[];
   // STAGE: in-view content search — every mounted row's occurrences of `query`
   // paint matchBg; the CURRENT match's occurrences paint current.bg instead
   // (two-tier, no row band — bands mean cursors, occurrence bg means matches).
@@ -112,26 +112,6 @@ export interface IdentCursor {
   line: number;
   start: number;
   end: number;
-  bg: string;
-}
-
-// STAGE: one body's commented new-side lines, as inclusive [start, end] RANGES
-// (see HunkDiffBodyProps.markedLines). Ranges, not a line list: a comment may
-// legitimately span a whole file (anchor + `>`), and materializing one integer
-// per line would allocate per line AND rebuild on every unrelated comment edit.
-// Row testing is O(comments), which is a handful, against O(1) with no
-// allocation at all.
-export interface MarkedLines {
-  ranges: readonly (readonly [number, number])[];
-  bg: string;
-}
-
-// STAGE: a multi-file stream's marks, keyed by HunkDiffFile.id. Routing by id
-// (not path) is load-bearing: one stream can render the same path twice — the
-// working tree's unstaged and staged sections — whose new-side line numbers
-// address different blobs.
-export interface MarkedLinesByFile {
-  byFileId: ReadonlyMap<string, readonly (readonly [number, number])[]>;
   bg: string;
 }
 
@@ -206,9 +186,12 @@ export interface HunkReviewStreamProps {
   // STAGE: LSP diagnostic underlines (single-file streams only — the marks
   // address ONE file's new-side line space).
   diagnostics?: DiagnosticSpan[];
-  // STAGE: review comments across the whole stream, forwarded PER BODY by
-  // file.id (unlike focusLine, which hands one value to every body).
-  markedLines?: MarkedLinesByFile;
+  // STAGE: inline review cards across the whole stream, forwarded PER BODY by
+  // file.id (unlike focusLine, which hands one value to every body). The map's
+  // arrays are handed on BY REFERENCE — DiffRowView's comparator is reference
+  // equality on `row`, and a fresh wrapper per render would rebuild every
+  // mounted row on every coalesced scroll frame.
+  notes?: InlineNotesByFile;
   // STAGE: a diff-body click (single-file streams only — the resolver needs one
   // navTarget). Forwarded raw to the stage layer; see HunkDiffBodyProps.
   onCodeClick?: (event: MouseEvent) => void;

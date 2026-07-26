@@ -3,7 +3,7 @@
 // arithmetic lives in exactly one place. Geometry calls hit the shared
 // measure cache, making repeated calls per render cheap.
 import { measureDiffSectionGeometry } from "../ui/diff/diffSectionGeometry";
-import type { FileViewStyle } from "../ui/diff/pierre";
+import type { FileViewStyle, InlineNotesByFile } from "../ui/diff/pierre";
 import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
 import type { AppTheme } from "../ui/themes";
@@ -27,6 +27,9 @@ export interface StreamGeometryOptions {
   layout?: HunkDiffLayout;
   /** STAGE: stage's file-view presentation (changes row heights). */
   fileViewStyle?: FileViewStyle;
+  /** STAGE: inline review cards, keyed by HunkDiffFile.id — they add rows, so
+   *  every section AFTER a commented one shifts down by their height. */
+  notes?: InlineNotesByFile;
   width: number;
   theme?: HunkDiffThemeName | AppTheme;
   showFileHeaders?: boolean;
@@ -54,6 +57,7 @@ export function measureReviewStreamGeometry(
     showHunkHeaders = true,
     wrapLines = false,
     fileViewStyle,
+    notes,
   }: StreamGeometryOptions,
 ): StreamGeometry {
   const resolvedTheme = resolveTheme(theme, null);
@@ -88,6 +92,7 @@ export function measureReviewStreamGeometry(
             undefined,
             undefined,
             fileViewStyle,
+            notes?.get(file.id),
           ).bodyHeight;
     cursor += bodyHeight;
     sections.push({ top, bodyTop, bodyHeight });
@@ -125,6 +130,7 @@ export function measureFocusLineTop(
     undefined,
     undefined,
     options.fileViewStyle,
+    options.notes?.get(file.id),
   );
   const suffix = `:new:${focusLine}`;
   for (const [key, bounds] of geometry.rowBoundsByStableKey) {

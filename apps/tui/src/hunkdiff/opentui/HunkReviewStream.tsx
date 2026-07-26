@@ -43,7 +43,7 @@ export function HunkReviewStream({
   fileViewStyle,
   focusLine,
   lineCursor,
-  markedLines,
+  notes,
   searchOverlay,
   identCursor,
   diagnostics,
@@ -67,6 +67,7 @@ export function HunkReviewStream({
             showHunkHeaders,
             wrapLines,
             fileViewStyle,
+            notes,
           })
         : null,
     [
@@ -81,6 +82,7 @@ export function HunkReviewStream({
       showHunkHeaders,
       wrapLines,
       fileViewStyle,
+      notes,
     ],
   );
 
@@ -121,13 +123,6 @@ export function HunkReviewStream({
         const section = streamGeometry?.sections[index];
         const visibleBodyBounds =
           viewport && section ? visibleBodyBoundsBySection?.[index] : undefined;
-        // STAGE: review marks are routed by file.id, NOT broadcast like
-        // focusLine — one stream can render the same path twice (the working
-        // tree's unstaged and staged sections), and the two address different
-        // new-side line spaces.
-        const marks = markedLines?.byFileId.get(file.id);
-        const fileMarkedLines =
-          marks && markedLines ? { ranges: marks, bg: markedLines.bg } : undefined;
         const nearViewport =
           !viewport ||
           !section ||
@@ -187,7 +182,14 @@ export function HunkReviewStream({
                       ? lineCursor
                       : undefined
               }
-              markedLines={fileMarkedLines}
+              // STAGE: cards are routed by file.id, NOT broadcast like
+              // focusLine — one stream can render the same path twice (the
+              // working tree's unstaged and staged sections), and the two
+              // address different new-side line spaces. The array is forwarded
+              // BY REFERENCE (no wrapper object): DiffRowView compares `row` by
+              // reference, so a fresh object per render would re-render every
+              // mounted row on every coalesced scroll frame.
+              notes={notes?.get(file.id)}
               // STAGE: code-nav cursor — single-file streams only (file views
               // guarantee exactly one file).
               identCursor={files.length === 1 ? identCursor : undefined}

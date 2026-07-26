@@ -309,7 +309,7 @@ test("selectRangeText yields the rendered lines, preserving blanks", () => {
   const theme = resolveTheme("github-dark-default", null);
   const budget = newDiffViewBudget();
   const file = fileContentToDiffFiles("t.ts", "alpha\n\n\tindented\nomega\n", budget)[0]!;
-  const geometry = selectGeometry(file, theme, 80, false, "hints");
+  const geometry = selectGeometry(file, theme, 80, false, "hints", undefined);
 
   const first = firstSelectableRow(geometry);
   expect(first).toBeGreaterThanOrEqual(0);
@@ -356,7 +356,7 @@ function compactTwoHunkGeometry() {
   ].join("\n");
   const file = patchToDiffFiles(patch, "unit", newDiffViewBudget())[0]!;
   // fileViewStyle undefined = the compact render, hunk headers shown.
-  return { geometry: selectGeometry(file, theme, 80, false, undefined), theme };
+  return { geometry: selectGeometry(file, theme, 80, false, undefined, undefined), theme };
 }
 
 test("strideSelectableRow lands only on rows the cursor may rest on", () => {

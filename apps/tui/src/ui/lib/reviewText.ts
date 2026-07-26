@@ -3,6 +3,11 @@
 // (OSC 52 → stdout, a no-op without a TTY), so the exact bytes are pinned by
 // unit tests here and the TUI tests only assert the notice.
 
+// The one renderer dependency is a TYPE: InlineNote is the diff stream's
+// projection of a comment, and notesByFile below is the only place the two
+// models meet.
+import type { InlineNote } from "../../hunkdiff/opentui";
+
 /** One anchor line, stored STRUCTURED so serializeReview does all formatting
  *  (the gutter is right-aligned per comment, which pre-rendered strings could
  *  not express). */
@@ -24,9 +29,9 @@ export interface ReviewComment {
   path: string;
   /**
    * HunkDiffFile.id — `${sourceId}:${index}:${path}`. THE routing key for the
-   * in-diff tint: the working-tree overview renders the SAME path twice
+   * inline card: the working-tree overview renders the SAME path twice
    * (unstaged and staged sections) with different ids, and the staged copy's
-   * new-side numbers are index-side, so a path-routed mark would land on the
+   * new-side numbers are index-side, so a path-routed card would land on the
    * wrong lines there.
    */
   fileId: string;
@@ -70,11 +75,15 @@ export interface ReviewComment {
 /** How many anchor rows a comment carries; the rest become a "… (N more)" row. */
 export const ANCHOR_MAX_LINES = 10;
 
+/** `42` / `42-44` — the lines a comment addresses. The inline card's header,
+ *  the notice's suffix, and half of reviewLocation, all from one place. */
+export function reviewRange(comment: Pick<ReviewComment, "start" | "end">): string {
+  return comment.start === comment.end ? `${comment.start}` : `${comment.start}-${comment.end}`;
+}
+
 /** `path:42` / `path:42-44`, with the old-side selections named as such. */
 export function reviewLocation(comment: ReviewComment): string {
-  const range =
-    comment.start === comment.end ? `${comment.start}` : `${comment.start}-${comment.end}`;
-  return `${comment.path}:${range}${comment.side === "old" ? " (deleted lines)" : ""}`;
+  return `${comment.path}:${reviewRange(comment)}${comment.side === "old" ? " (deleted lines)" : ""}`;
 }
 
 /**
@@ -106,31 +115,40 @@ export function groupReviewComments(
 }
 
 /**
- * The in-diff tint's routing table: the NEW-side lines each RENDERED file body
- * should paint, keyed by that body's current HunkDiffFile.id (MainPane's
- * markedLines; the stream forwards per body, never broadcasts).
+ * The inline cards' routing table: the notes each RENDERED file body should
+ * draw, keyed by that body's current HunkDiffFile.id (MainPane's `notes`; the
+ * stream forwards per body, never broadcasts).
  *
  * Routing is by `fileId` with a path fallback. The id is load-bearing (the
  * working-tree overview renders one path in BOTH sections and the staged copy's
  * new-side numbers are index-side), but it embeds the file's ORDINAL in its
  * bulk patch — `${sourceId}:${index}:${path}` — so an unrelated file turning
  * dirty renumbers it and the comment's frozen id names a file that no longer
- * exists. The fallback restores the mark, and applies ONLY when the stream
+ * exists. The fallback restores the card, and applies ONLY when the stream
  * renders that path exactly once (select mode's re-anchor rule): with two
- * copies on screen, tinting the wrong one is worse than tinting neither.
- * Old-side comments paint nothing — the mark's line space is the new side.
+ * copies on screen, drawing on the wrong one is worse than drawing on neither.
+ *
+ * Old-side comments render NO CARD — a comment made on a pure-deletion
+ * selection addresses old-side numbers, and the default file view has dropped
+ * those rows entirely; there is nothing to anchor a card to. It stays in the
+ * `#` list.
+ *
+ * The arrays are the map's own and are handed out BY REFERENCE (HunkReviewStream
+ * forwards `.get(id)` with no wrapper): DiffRowView's memo compares rows by
+ * reference, so a per-render wrapper would rebuild every mounted row on every
+ * coalesced scroll frame.
  */
-export function markedLinesByFile(
+export function notesByFile(
   comments: readonly ReviewComment[],
   files: readonly { id: string; path: string }[],
-): Map<string, Array<readonly [number, number]>> {
+): Map<string, readonly InlineNote[]> {
   const rendered = new Set(files.map((file) => file.id));
   // path → its only id, or null when the path is rendered more than once.
   const uniqueByPath = new Map<string, string | null>();
   for (const file of files) {
     uniqueByPath.set(file.path, uniqueByPath.has(file.path) ? null : file.id);
   }
-  const byFileId = new Map<string, Array<readonly [number, number]>>();
+  const byFileId = new Map<string, InlineNote[]>();
   for (const comment of comments) {
     if (comment.side !== "new") {
       continue;
@@ -141,11 +159,35 @@ export function markedLinesByFile(
     if (fileId === null) {
       continue;
     }
-    const ranges = byFileId.get(fileId) ?? [];
-    ranges.push([comment.start, comment.end] as const);
-    byFileId.set(fileId, ranges);
+    const notes = byFileId.get(fileId) ?? [];
+    notes.push({
+      id: comment.id,
+      // The card sits under the LAST line of the range, so the reader has read
+      // the code the comment is about before reaching it.
+      line: comment.end,
+      label: reviewRange(comment),
+      body: comment.body,
+    });
+    byFileId.set(fileId, notes);
   }
   return byFileId;
+}
+
+/** The rendered-file list notesByFile routes on: every diff/commit file the
+ *  main pane draws, in reading order. Structural, so MainPane and the
+ *  controllers derive it identically. */
+export function renderedReviewFiles(content: {
+  kind: string;
+  files?: readonly { id: string; path?: string }[];
+  sections?: readonly { files: readonly { id: string; path?: string }[] }[];
+}): Array<{ id: string; path: string }> {
+  const files =
+    content.kind === "commit"
+      ? (content.files ?? [])
+      : content.kind === "diff"
+        ? (content.sections ?? []).flatMap((section) => section.files)
+        : [];
+  return files.map((file) => ({ id: file.id, path: file.path ?? file.id }));
 }
 
 /** One comment as its location/body/anchor block (no trailing newline). */

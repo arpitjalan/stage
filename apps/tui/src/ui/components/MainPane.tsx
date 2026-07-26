@@ -3,7 +3,6 @@ import { useRenderer } from "@opentui/react";
 import {
   HunkReviewStream,
   measureFocusLineTop,
-  measureReviewStreamGeometry,
   stackRowCodeOffsetAt,
   type AppTheme,
 } from "../../hunkdiff/opentui";
@@ -15,11 +14,12 @@ import {
   commitBodyLines,
   navTargetOf,
   rowAtBodyOffset,
+  sectionPlacements,
   selectGeometry,
   selectableRowForLine,
   streamFiles,
 } from "../lib/mainSelectView";
-import { markedLinesByFile, type ReviewComment } from "../lib/reviewText";
+import { notesByFile, renderedReviewFiles, type ReviewComment } from "../lib/reviewText";
 import { selectionDragged } from "../lib/mouseDrag";
 import { renderedDiagnosticSpans, renderedIdentSpan } from "../lib/codeNavView";
 import { matchScrollRow } from "../lib/mainSearch";
@@ -327,6 +327,24 @@ function MainPaneComponent({
   const effectiveLayout = fileView ? "stack" : diffLayout;
   const note = content.kind === "diff" ? content.note : undefined;
 
+  // Inline review cards: one note list per RENDERED file id (NOT per path —
+  // the working-tree overview renders the same path in both the unstaged and
+  // staged sections, and the staged copy's new-side numbers are index-side).
+  // notesByFile owns the whole routing rule (including the path fallback for a
+  // renumbered id) and is unit-tested; this only supplies the rendered files.
+  // Memoized because the arrays are handed to the renderer BY REFERENCE: a
+  // fresh array per render would re-render every mounted diff row on every
+  // coalesced scroll frame. Declared before every geometry site below — cards
+  // are ROWS, so each of them must measure with the same notes the body renders.
+  const renderedFiles = useMemo(() => renderedReviewFiles(content), [content]);
+  const notes = useMemo(() => {
+    if (!reviewComments || reviewComments.length === 0) {
+      return undefined;
+    }
+    const byFileId = notesByFile(reviewComments, renderedFiles);
+    return byFileId.size === 0 ? undefined : byFileId;
+  }, [reviewComments, renderedFiles]);
+
   // Every context switch starts reading from the top, like opening a fresh
   // review — unless the content carries a FOCUS LINE (the search panel's
   // preview-at-line): center that instead. File views render one row per
@@ -355,6 +373,7 @@ function MainPaneComponent({
         showFileHeaders: !fileView,
         showHunkHeaders: !fileView,
         fileViewStyle,
+        notes,
       },
       content.focusLine,
     );
@@ -362,7 +381,7 @@ function MainPaneComponent({
       return offset + (content.sections[0]?.label ? 1 : 0) + measured;
     }
     return offset + content.focusLine - 1; // fallback: the row≈line guess
-  }, [content, effectiveLayout, contentWidth, diffTheme, wrap, fileView, fileViewStyle]);
+  }, [content, effectiveLayout, contentWidth, diffTheme, wrap, fileView, fileViewStyle, notes]);
   useEffect(() => {
     const scrollBox = scrollRef.current;
     if (!scrollBox) {
@@ -420,38 +439,36 @@ function MainPaneComponent({
   );
   const viewport =
     scrollViewport.height > 0 ? scrollViewport : { top: 0, height: ASSUMED_FIRST_VIEWPORT_ROWS };
-  const streamOffsets = useMemo(() => {
-    if (content.kind !== "diff" && content.kind !== "commit") {
-      return [];
-    }
-    const options = {
+  // ONE object for the measurement AND the mount below: streamOffsets windows
+  // exactly what HunkReviewStream renders, so a field that describes one and
+  // not the other is a desync waiting to happen. Spread into both — dropping
+  // `notes` here takes the cards off the SCREEN too, instead of quietly
+  // leaving the arithmetic a card-height short of the paint.
+  const streamRenderOptions = useMemo(
+    () => ({
       layout: effectiveLayout,
       width: contentWidth,
       theme: diffTheme,
       wrapLines: wrap,
       showFileHeaders: !fileView,
+      showFileSeparators: true,
+      showLineNumbers: true,
       showHunkHeaders: !fileView,
       fileViewStyle,
-    };
-    let cursor = content.truncation !== undefined ? 1 : 0; // banner row
-    if (note !== undefined) {
-      cursor += 1;
-    }
-    if (content.kind === "commit") {
-      // Meta box: 3 header lines + 1 blank + body lines + its bottom padding.
-      cursor += 4 + commitBodyLines(content.details.body, wrap === true, contentWidth).length + 1;
-      return [cursor];
-    }
-    const offsets: number[] = [];
-    for (const section of content.sections) {
-      if (section.label) {
-        cursor += 1;
-      }
-      offsets.push(cursor);
-      cursor += measureReviewStreamGeometry(section.files, options).totalHeight;
-    }
-    return offsets;
-  }, [content, effectiveLayout, fileView, fileViewStyle, note, contentWidth, diffTheme, wrap]);
+      notes,
+    }),
+    [effectiveLayout, contentWidth, diffTheme, wrap, fileView, fileViewStyle, notes],
+  );
+  // Placed by the SHARED section walk (mainSelectView.sectionPlacements) — the
+  // same one select mode, the mouse-copy map and mainSearch measure against,
+  // so windowing and the cursor cannot disagree about where a section starts.
+  const streamOffsets = useMemo(
+    () =>
+      content.kind === "diff" || content.kind === "commit"
+        ? sectionPlacements(content, streamRenderOptions).map((placement) => placement.top)
+        : [],
+    [content, streamRenderOptions],
+  );
 
   // Select mode: the cursor addresses ONE file's planned rows — the same
   // measured geometry HunkDiffBody windows against (one cache entry:
@@ -463,9 +480,9 @@ function MainPaneComponent({
   const selectStream = useMemo(
     () =>
       selectActive && (content.kind === "diff" || content.kind === "commit")
-        ? streamFiles(content, contentWidth, wrap === true, diffTheme, fileViewStyle)
+        ? streamFiles(content, contentWidth, wrap === true, diffTheme, fileViewStyle, notes)
         : null,
-    [selectActive, content, contentWidth, diffTheme, wrap, fileViewStyle],
+    [selectActive, content, contentWidth, diffTheme, wrap, fileViewStyle, notes],
   );
   // By id, never by index: a refresh that stages a file moves it between
   // sections and shifts every index. Path then index are the fallbacks for
@@ -504,28 +521,6 @@ function MainPaneComponent({
     height: selectBounds?.height ?? 1,
   });
 
-  // Review marks: one line set per RENDERED file id (NOT per path — the
-  // working-tree overview renders the same path in both the unstaged and
-  // staged sections, and the staged copy's new-side numbers are index-side).
-  // markedLinesByFile owns the whole rule (including the path fallback for a
-  // renumbered id) and is unit-tested; this only supplies the rendered files.
-  const renderedFiles = useMemo(() => {
-    const files =
-      content.kind === "commit"
-        ? content.files
-        : content.kind === "diff"
-          ? content.sections.flatMap((section) => section.files)
-          : [];
-    return files.map((file) => ({ id: file.id, path: file.path ?? file.id }));
-  }, [content]);
-  const markedLines = useMemo(() => {
-    if (!reviewComments || reviewComments.length === 0) {
-      return undefined;
-    }
-    const byFileId = markedLinesByFile(reviewComments, renderedFiles);
-    return byFileId.size === 0 ? undefined : { byFileId, bg: theme.markedBg };
-  }, [reviewComments, renderedFiles, theme.markedBg]);
-
   // Code-nav cursor: map the RAW identifier offsets to the rendered-text span
   // the row paints (through the same tab/control transform), and follow the
   // cursor's line into view. Geometry reuses selectGeometry (same measure
@@ -554,9 +549,10 @@ function MainPaneComponent({
             contentWidth,
             wrap === true,
             navTarget.fileViewStyle,
+            notes,
           )
         : null,
-    [codeNav, navTarget, diffTheme, contentWidth, wrap],
+    [codeNav, navTarget, diffTheme, contentWidth, wrap, notes],
   );
   const identSpan = useMemo(
     () => (codeNav && navTarget ? renderedIdentSpan(navTarget.file, codeNav) : null),
@@ -596,6 +592,7 @@ function MainPaneComponent({
         contentWidth,
         wrap === true,
         navTarget.fileViewStyle,
+        notes,
       );
     const bodyRow = event.y - box.y + box.scrollTop - navTarget.offsetRows;
     const hit = rowAtBodyOffset(geo, bodyRow);
@@ -663,6 +660,7 @@ function MainPaneComponent({
       theme: diffTheme,
       wrap: wrap === true,
       diffLayout,
+      notes,
     });
     return row === null
       ? null
@@ -670,7 +668,7 @@ function MainPaneComponent({
           row,
           key: `${current.sectionIndex}:${current.fileIndex}:${current.side}:${current.line}`,
         };
-  }, [mainSearch?.current, content, contentWidth, diffTheme, wrap, diffLayout]);
+  }, [mainSearch?.current, content, contentWidth, diffTheme, wrap, diffLayout, notes]);
   useEffect(() => {
     if (!searchTarget) {
       return;
@@ -768,21 +766,12 @@ function MainPaneComponent({
                         }
                       : undefined
                   }
-                  layout={effectiveLayout}
-                  width={contentWidth}
-                  theme={diffTheme}
-                  showFileHeaders={!fileView}
-                  showFileSeparators={true}
-                  showLineNumbers={true}
-                  showHunkHeaders={!fileView}
-                  wrapLines={wrap}
+                  {...streamRenderOptions}
                   viewport={viewport}
                   contentOffset={streamOffsets[index] ?? 0}
-                  fileViewStyle={fileViewStyle}
                   // The cursor lives in ONE file; the stream routes it to that
                   // body by id, so only its own section may receive it.
                   lineCursor={index === selectFile?.sectionIndex ? lineCursor : undefined}
-                  markedLines={markedLines}
                   identCursor={index === 0 ? identCursorProp : undefined}
                   diagnostics={index === 0 ? diagnosticSpans : undefined}
                   onCodeClick={index === 0 ? handleCodeClick : undefined}
@@ -836,18 +825,13 @@ function MainPaneComponent({
             </box>
             <HunkReviewStream
               files={content.files}
-              layout={diffLayout}
-              width={contentWidth}
-              theme={diffTheme}
-              showFileHeaders={true}
-              showFileSeparators={true}
-              showLineNumbers={true}
-              showHunkHeaders={true}
-              wrapLines={wrap}
+              // Commit content has no fileView, so these resolve to the
+              // commit branch's own former literals (layout=diffLayout,
+              // headers on) — the same measured render, one object.
+              {...streamRenderOptions}
               viewport={viewport}
               contentOffset={streamOffsets[0] ?? 0}
               lineCursor={lineCursor}
-              markedLines={markedLines}
               searchOverlay={
                 searchQuery !== ""
                   ? {

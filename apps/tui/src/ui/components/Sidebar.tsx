@@ -52,6 +52,7 @@ export function Sidebar({
   onRemotesSelect,
   searchEmptyText,
   explorerStats,
+  reviewCounts,
   explorerTitle,
   explorerLoading,
   status,
@@ -89,6 +90,8 @@ export function Sidebar({
   onRemotesSelect: (index: number) => void;
   searchEmptyText: string | undefined;
   explorerStats: ReadonlyMap<string, FileStats> | undefined;
+  /** Review comments per path — the files/explorer rows' `(N)` badge. */
+  reviewCounts: ReadonlyMap<string, number> | undefined;
   explorerTitle: string | undefined;
   explorerLoading: boolean;
   status: StatusModel | null;
@@ -142,6 +145,7 @@ export function Sidebar({
             range={rangeOf("explorer")}
             onFilterInput={onFilterInput.explorer}
             statsByPath={explorerStats}
+            countsByPath={reviewCounts}
             title={explorerTitle}
             loading={explorerLoading}
             theme={theme}
@@ -206,6 +210,7 @@ export function Sidebar({
                 range={rangeOf("files")}
                 onFilterInput={onFilterInput.files}
                 status={status}
+                countsByPath={reviewCounts}
                 theme={theme}
                 width={width}
                 onFocus={panelCallbacks.files.onFocus}

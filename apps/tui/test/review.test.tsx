@@ -5,23 +5,56 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { newDiffViewBudget, patchToDiffFiles } from "../src/core/diffs";
-import { resolveTheme } from "../src/hunkdiff/opentui";
+import { measureFocusLineTop, resolveTheme } from "../src/hunkdiff/opentui";
+import { buildMatches, matchScrollRow } from "../src/ui/lib/mainSearch";
 import {
+  sectionPlacements,
   selectGeometry,
   selectRangeAnchor,
   selectTargetOf,
+  selectableRowForLine,
   streamFiles,
 } from "../src/ui/lib/mainSelectView";
 import {
   ANCHOR_MAX_LINES,
   groupReviewComments,
-  markedLinesByFile,
+  notesByFile,
+  renderedReviewFiles,
   serializeReview,
   type AnchorLine,
   type ReviewComment,
 } from "../src/ui/lib/reviewText";
 import { resolveStageTheme } from "../src/ui/theme";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
+
+const CURSOR_BG = resolveStageTheme("github-dark-default").cursorBg;
+
+function sameColor(bg: { toInts(): number[] }, hex: string): boolean {
+  const [r = 0, g = 0, b = 0] = bg.toInts();
+  const parsed = hex.replace("#", "");
+  return (
+    Math.abs(r - parseInt(parsed.slice(0, 2), 16)) <= 2 &&
+    Math.abs(g - parseInt(parsed.slice(2, 4), 16)) <= 2 &&
+    Math.abs(b - parseInt(parsed.slice(4, 6), 16)) <= 2
+  );
+}
+
+/** The text of the select-mode cursor band — the cursorBg run MainPane paints
+ *  from ITS geometry, which is the only witness to where the reader is
+ *  actually looking (the codeNav.test.tsx idiom). */
+function bandText(app: AppHarness): string {
+  for (const line of app.setup.captureSpans().lines) {
+    const painted = line.spans
+      .filter((span) => sameColor(span.bg, CURSOR_BG))
+      .map((span) => span.text)
+      .join("")
+      .trim();
+    if (painted !== "") {
+      return painted;
+    }
+  }
+  return "";
+}
 
 let harness: AppHarness | null = null;
 
@@ -327,32 +360,18 @@ test("the cursor reaches the last file of a large combined diff", async () => {
   await harness.waitForText("commented f23.txt:1 (1 total)");
 });
 
-/** Every span the frame paints with the review-mark background — the in-diff
- *  tint, read as the actual painted colour (a char frame cannot see it). */
-function markedText(app: AppHarness): string {
-  const hex = resolveStageTheme("github-dark-default").markedBg.replace("#", "");
-  const parts: string[] = [];
-  for (const line of app.setup.captureSpans().lines) {
-    for (const span of line.spans) {
-      const channels = span.bg.toInts();
-      const marked = [0, 1, 2].every(
-        (index) =>
-          Math.abs((channels[index] ?? 0) - parseInt(hex.slice(index * 2, index * 2 + 2), 16)) <= 2,
-      );
-      if (marked) {
-        parts.push(span.text);
-      }
-    }
-  }
-  return parts.join("").trim();
+/** The frame's rows, so a card can be asserted to sit under its ANCHOR row
+ *  rather than merely somewhere on screen. */
+function rows(screen: string): string[] {
+  return screen.split("\n");
 }
 
-test("the in-diff mark tints the commented file's line, not another file's", async () => {
+test("the inline card renders under the commented line, in that file only", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
   // Two dirty files whose NEW-side line numbers overlap 1..5, with distinct
-  // text per line: a mark routed by line number alone (or broadcast to every
-  // body instead of forwarded by file id) tints the wrong file visibly.
+  // text per line: a card routed by line number alone (or broadcast to every
+  // body instead of forwarded by file id) appears under the wrong file too.
   repo.write(
     "README.md",
     ["readme A", "readme B", "readme C", "readme D", "readme E"].join("\n") + "\n",
@@ -366,13 +385,138 @@ test("the in-diff mark tints the commented file's line, not another file's", asy
   await harness.waitForText("app E");
   await leaveComment(harness, "the last line");
   await harness.waitForText("commented src/app.ts:5 (1 total)");
-  // Off the commented row: the cursor band owns the single row-background
-  // slot, so the mark is only observable once the cursor moves away.
-  await harness.press("k");
 
-  const tinted = markedText(harness);
-  expect(tinted).toContain("app E");
-  expect(tinted).not.toContain("readme E");
+  const screen = await harness.waitForText("5 · the last line");
+  const lines = rows(screen);
+  // Directly UNDER its anchor — the card is a row inserted after it, not a
+  // decoration floating elsewhere in the stream.
+  const anchor = lines.findIndex((line) => line.includes("app E"));
+  expect(anchor).toBeGreaterThan(-1);
+  expect(lines[anchor + 1]).toContain("5 · the last line");
+  // README.md also renders a new-side line 5; nothing follows it.
+  const other = lines.findIndex((line) => line.includes("readme E"));
+  expect(lines[other + 1] ?? "").not.toContain("the last line");
+});
+
+test("cards render in both files of a combined diff, and the files panel badges them", async () => {
+  const repo = seedTwoDirtyFiles();
+  harness = await launchApp(repo);
+  await openCombinedSelect(harness, "# fixture changed");
+
+  // < is the first content row of the stream (README.md), > the last
+  // (src/app.ts) — one comment in each file.
+  await harness.press(">");
+  await leaveComment(harness, "tail note");
+  await harness.waitForText("(1 total)");
+  // < lands on README.md's DELETION row, which anchors no card (old-side
+  // numbers); one more step reaches its addition.
+  await harness.press("<");
+  await harness.press("j");
+  await leaveComment(harness, "head note");
+  await harness.waitForText("(2 total)");
+
+  const screen = await harness.waitForText("· head note");
+  expect(screen).toContain("· tail note");
+
+  // The sidebar badges both commented paths.
+  const sidebar = screen.split("\n").map((line) => line.slice(0, 36));
+  expect(sidebar.find((line) => line.includes("README.md"))!).toContain("(1)");
+  expect(sidebar.find((line) => line.includes("src/app.ts"))!).toContain("(1)");
+});
+
+test("the files panel reserves the badge's width, so +/- stays right-aligned", async () => {
+  // ONE commented file and one uncommented one — the badge must join the
+  // statsWidth measurement or statsSection under-reserves and the +/- column
+  // goes ragged. Badging BOTH rows cannot show this: an under-reservation
+  // shifts the two equally and every comparison between them stays true.
+  const repo = seedTwoDirtyFiles();
+  harness = await launchApp(repo);
+  await openCombinedSelect(harness, "# fixture changed");
+
+  // < is README.md's deletion row (old-side, anchors no card); one step down
+  // reaches its addition. src/app.ts is left uncommented.
+  await harness.press("<");
+  await harness.press("j");
+  await leaveComment(harness, "head note");
+  const screen = await harness.waitForText("(1 total)");
+
+  const sidebar = screen.split("\n").map((line) => line.slice(0, 36));
+  const readme = sidebar.find((line) => line.includes("README.md"))!;
+  const app = sidebar.find((line) => line.includes("src/app.ts"))!;
+  expect(app).not.toContain("(");
+  // Both rows keep their FULL +/- text: under-reservation clips the badged
+  // row's stats out of the panel entirely.
+  expect(readme.trimEnd()).toMatch(/\(1\) \+\d+ -\d+$/);
+  expect(app.trimEnd()).toMatch(/[^)] \+\d+ -\d+$/);
+  // …and the column is right-aligned across the two, badge or no badge.
+  expect(readme.trimEnd().length).toBe(app.trimEnd().length);
+});
+
+test("two comments on one line render two cards, and deleting one removes it", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("src/app.ts", ["app A", "app B", "app C"].join("\n") + "\n");
+  harness = await launchApp(repo);
+  await openCombinedSelect(harness, "app A");
+
+  await harness.press(">"); // last row: src/app.ts new-side line 3
+  await harness.waitForText("app C");
+  await leaveComment(harness, "first card");
+  await harness.waitForText("(1 total)");
+  await leaveComment(harness, "second card");
+  await harness.waitForText("(2 total)");
+
+  const both = await harness.waitForText("3 · second card");
+  const lines = rows(both);
+  const anchor = lines.findIndex((line) => line.includes("app C"));
+  // Append order, both under the one anchor row.
+  expect(lines[anchor + 1]).toContain("3 · first card");
+  expect(lines[anchor + 2]).toContain("3 · second card");
+
+  // Delete the one under the list cursor (the newest): its card goes, the
+  // other stays — the stream re-renders from the surviving comment alone.
+  await harness.type("#");
+  await harness.waitForText("review comments (2)");
+  await harness.press("d");
+  await harness.waitForText("Delete comment?");
+  await harness.press("y");
+  await harness.waitForText("deleted comment (1 left)");
+  await harness.type("#"); // back to the diff
+  await harness.waitForGone("second card");
+  expect(harness.screen()).toContain("3 · first card");
+});
+
+test("the select cursor steps OVER a card, and a yank across one omits its text", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("zz.txt", ["alpha", "bravo", "charlie"].join("\n") + "\n");
+  repo.git("add zz.txt");
+  repo.git('commit -qm "add zz"');
+  harness = await launchApp(repo);
+  await harness.waitForText("[2] Files");
+  await harness.press("6");
+  await harness.waitForText("▸  src/");
+  await harness.press(">");
+  await harness.waitForText("zz.txt (file)");
+  await harness.waitForText("alpha");
+  await harness.press("RETURN");
+
+  // A file view, so the cursor opens on new-side line 1 and the card lands
+  // BETWEEN the rows the range below spans.
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await leaveComment(harness, "leading note");
+  await harness.waitForText("commented zz.txt:1 (1 total)");
+  await harness.waitForText("1 · leading note");
+
+  // v anchors on line 1; two j steps must land on "bravo" then "charlie" —
+  // the card between them is not a selectable row, so the cursor skips it.
+  // A card the cursor could rest on would make this yank two lines.
+  await harness.press("v");
+  await harness.press("j");
+  await harness.press("j");
+  await harness.press("y");
+  await harness.waitForText("yanked 3 lines");
 });
 
 test("v after a search opens on the MATCH's file, not the first with that line", async () => {
@@ -402,6 +546,70 @@ test("v after a search opens on the MATCH's file, not the first with that line",
   await harness.waitForText("v anchor");
   await leaveComment(harness, "on the match");
   await harness.waitForText("commented src/app.ts:3 (1 total)");
+});
+
+test("the painted cursor band and the recorded line agree ACROSS a card", async () => {
+  // Design §6 RISK #1, end to end and by the only evidence that settles it:
+  // what the reader SEES highlighted (captureSpans — a char frame cannot see
+  // the band) against what c records. The controller strides its own measured
+  // row plan; MainPane paints rowBounds[cursor] against a geometry IT
+  // measures. A card is a planned row, so a side measured without notes
+  // indexes a different space, and every row below the card resolves one
+  // card-height off — the band sits on "bravo" while c answers for "charlie",
+  // and no count-based assertion can tell, because each side stays internally
+  // consistent.
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("zz.txt", "alpha\nbravo\ncharlie\n");
+  repo.git("add zz.txt");
+  repo.git('commit -qm "add zz"');
+  harness = await launchApp(repo);
+  await harness.waitForText("[2] Files");
+  await harness.press("6");
+  await harness.waitForText("▸  src/");
+  await harness.press(">");
+  await harness.waitForText("zz.txt (file)");
+  await harness.waitForText("alpha");
+  await harness.press("RETURN");
+
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  // A card under line 1 — every row below it shifts by the card's height.
+  await leaveComment(harness, "note on the first line");
+  await harness.waitForText("commented zz.txt:1 (1 total)");
+  await harness.waitForText("1 · note on the first line");
+
+  // Two steps DOWN THROUGH the card: line 1 → 2 → 3.
+  await harness.press("j");
+  await harness.press("j");
+  // The band carries its own gutter line number, so this pins BOTH ends of
+  // the mapping: row 3 of the render, painting "charlie".
+  expect(bandText(harness)).toMatch(/\b3\b\s+charlie$/);
+  // …and the controller answers for the same line the band is on.
+  await leaveComment(harness, "and the third");
+  await harness.waitForText("commented zz.txt:3 (2 total)");
+});
+
+test("a collapsed explorer dir badges the comments underneath it", async () => {
+  // The dir aggregate is a LOOKUP (the controller credits every ancestor of a
+  // commented path), not a scan of the row's descendant items — the explorer
+  // lists the whole repo, and a per-dir-row scan there is the quadratic shape
+  // fileTree's single build pass was written to remove.
+  const repo = seedTwoDirtyFiles();
+  harness = await launchApp(repo);
+  await openCombinedSelect(harness, "# fixture changed");
+  await harness.press(">"); // last row of the last file: src/app.ts
+  await leaveComment(harness, "under a directory");
+  await harness.waitForText("(1 total)");
+
+  await harness.press("h"); // leave select mode — it isolates the key chain
+  await harness.waitForGone("v anchor");
+  await harness.press("6");
+  const explorer = await harness.waitForText("▸  src/");
+  const row = explorer.split("\n").find((line) => line.includes("▸  src/"))!;
+  expect(row).toContain("(1)");
+  // README.md is a sibling FILE with no comment — no phantom badge.
+  expect(explorer.split("\n").find((line) => line.includes("README.md"))!).not.toContain("(1)");
 });
 
 test("# opens the review list and closes back to the previous content", async () => {
@@ -583,7 +791,7 @@ const theme = resolveTheme("github-dark-default", null);
 /** One measured compact-diff geometry for a hand-written patch. */
 function geometryFor(patch: string) {
   const file = patchToDiffFiles(patch, "t", newDiffViewBudget())[0]!;
-  return selectGeometry(file, theme, 80, false, undefined);
+  return selectGeometry(file, theme, 80, false, undefined, undefined);
 }
 
 test("selectRangeAnchor addresses the NEW side and captures the rendered code", () => {
@@ -739,7 +947,7 @@ test("streamFiles places bodies where the file-view offset resolver does", () =>
     note: "a note",
     sections: [{ label: undefined, files: [files[0]!] }],
   };
-  const viewed = streamFiles(fileView, 80, false, theme, "hints");
+  const viewed = streamFiles(fileView, 80, false, theme, "hints", undefined);
   expect(viewed).toHaveLength(1);
   expect(viewed[0]!.bodyTop).toBe(selectTargetOf(fileView)!.offsetRows);
 
@@ -750,7 +958,7 @@ test("streamFiles places bodies where the file-view offset resolver does", () =>
     title: "Working tree",
     sections: [{ label: "unstaged changes", files }],
   };
-  const stream = streamFiles(combined, 80, false, theme, undefined);
+  const stream = streamFiles(combined, 80, false, theme, undefined, undefined);
   expect(stream.map((entry) => entry.path)).toEqual(["one.txt", "two.txt"]);
   expect(stream.map((entry) => entry.sectionIndex)).toEqual([0, 0]);
   // label(1) + header(1) = 2 for the first body.
@@ -766,41 +974,42 @@ test("streamFiles places bodies where the file-view offset resolver does", () =>
   expect(viewed[0]!.geometry.rowBounds[0]!.height).toBe(0);
 });
 
-// ── unit: the in-diff mark's routing table ──────────────────────────────────
+// ── unit: the inline card's routing table ───────────────────────────────────
 
-test("markedLinesByFile routes by file id, falls back to a UNIQUE path", () => {
+test("notesByFile routes by file id, falls back to a UNIQUE path", () => {
   const zed = comment("src/z.ts", 42, 43, "note", [], {
     fileId: "worktree:unstaged:0:src/z.ts",
   });
+  const card = { id: zed.id, line: 43, label: "42-43", body: "note" };
 
-  // The exact id: the marks reach that body and no other.
+  // The exact id: the card reaches that body and no other.
   expect(
-    markedLinesByFile(
+    notesByFile(
       [zed],
       [
         { id: "worktree:unstaged:0:src/z.ts", path: "src/z.ts" },
         { id: "worktree:unstaged:1:other.ts", path: "other.ts" },
       ],
     ),
-  ).toEqual(new Map([["worktree:unstaged:0:src/z.ts", [[42, 43]]]]));
+  ).toEqual(new Map([["worktree:unstaged:0:src/z.ts", [card]]]));
 
   // A HunkDiffFile id embeds the file's ordinal in its bulk patch, so an
-  // unrelated file turning dirty renumbers it. The tint must follow the file
+  // unrelated file turning dirty renumbers it. The card must follow the file
   // it was left on, whose content and line numbers never changed.
   expect(
-    markedLinesByFile(
+    notesByFile(
       [zed],
       [
         { id: "worktree:unstaged:0:aa.ts", path: "aa.ts" },
         { id: "worktree:unstaged:1:src/z.ts", path: "src/z.ts" },
       ],
     ),
-  ).toEqual(new Map([["worktree:unstaged:1:src/z.ts", [[42, 43]]]]));
+  ).toEqual(new Map([["worktree:unstaged:1:src/z.ts", [card]]]));
 
   // …but never when the stream renders that path TWICE: the working tree's
-  // staged copy has index-side line numbers, so no tint beats a wrong one.
+  // staged copy has index-side line numbers, so no card beats a wrong one.
   expect(
-    markedLinesByFile(
+    notesByFile(
       [zed],
       [
         { id: "worktree:unstaged:1:src/z.ts", path: "src/z.ts" },
@@ -809,12 +1018,167 @@ test("markedLinesByFile routes by file id, falls back to a UNIQUE path", () => {
     ).size,
   ).toBe(0);
 
-  // Old-side comments paint nothing — the mark's line space is the new side.
+  // Old-side comments render no card — a pure-deletion selection addresses
+  // old-side numbers, and the default file view drops those rows entirely.
   const deleted = comment("src/z.ts", 7, 7, "gone", [], {
     fileId: "worktree:unstaged:0:src/z.ts",
     side: "old",
   });
   expect(
-    markedLinesByFile([deleted], [{ id: "worktree:unstaged:0:src/z.ts", path: "src/z.ts" }]).size,
+    notesByFile([deleted], [{ id: "worktree:unstaged:0:src/z.ts", path: "src/z.ts" }]).size,
   ).toBe(0);
+});
+
+test("notesByFile anchors a card on the range's LAST line and hands arrays out by reference", () => {
+  const files = [{ id: "f:0:a.ts", path: "a.ts" }];
+  const first = comment("a.ts", 4, 4, "single", [], { fileId: "f:0:a.ts" });
+  const span = comment("a.ts", 10, 14, "ranged", [], { fileId: "f:0:a.ts" });
+  const byFile = notesByFile([first, span], files);
+  expect(byFile.get("f:0:a.ts")).toEqual([
+    { id: first.id, line: 4, label: "4", body: "single" },
+    // Under the LAST line, and the header carries the whole range.
+    { id: span.id, line: 14, label: "10-14", body: "ranged" },
+  ]);
+  // One array per file, handed out unwrapped: HunkReviewStream forwards this
+  // reference straight to the body, and DiffRowView memoizes on it.
+  const notes = byFile.get("f:0:a.ts");
+  expect(byFile.get("f:0:a.ts")).toBe(notes!);
+  expect(Array.isArray(notes)).toBe(true);
+});
+
+test("measureFocusLineTop still lands on the anchor row, not the card under it", () => {
+  const file = patchToDiffFiles(
+    [
+      "diff --git a/one.txt b/one.txt",
+      "--- a/one.txt",
+      "+++ b/one.txt",
+      "@@ -1,3 +1,3 @@",
+      "-a",
+      "+A",
+      " two",
+      " three",
+      "",
+    ].join("\n"),
+    "t",
+    newDiffViewBudget(),
+  )[0]!;
+  const notes = new Map([[file.id, [{ id: 1, line: 1, label: "1", body: "note" }] as const]]);
+  const options = {
+    layout: "stack" as const,
+    width: 60,
+    theme,
+    showFileHeaders: false,
+    showHunkHeaders: false,
+    fileViewStyle: "hints" as const,
+    notes,
+  };
+  // Line 1's card sits below line 1; the focus target must be the CODE row,
+  // and line 3 must be pushed down by exactly the card's height.
+  expect(measureFocusLineTop([file], options, 1)).toBe(
+    measureFocusLineTop([file], { ...options, notes: undefined }, 1),
+  );
+  expect(measureFocusLineTop([file], options, 3)!).toBe(
+    measureFocusLineTop([file], { ...options, notes: undefined }, 3)! + 1,
+  );
+});
+
+// ── invariant guard: every offset producer counts the cards ─────────────────
+
+test("walkContentFiles, MainPane's streamOffsets and mainSearch's walk agree", () => {
+  // Two sections, cards in section 0: three INDEPENDENT copies of the same
+  // section walk must place section 1's body at the same absolute row.
+  const [one, two] = patchToDiffFiles(
+    [
+      "diff --git a/one.txt b/one.txt",
+      "--- a/one.txt",
+      "+++ b/one.txt",
+      "@@ -1,2 +1,2 @@",
+      "-a",
+      "+A",
+      " tail",
+      "diff --git a/two.txt b/two.txt",
+      "--- a/two.txt",
+      "+++ b/two.txt",
+      "@@ -1,1 +1,1 @@",
+      "-b",
+      "+NEEDLE",
+      "",
+    ].join("\n"),
+    "t",
+    newDiffViewBudget(),
+  );
+  const content = {
+    kind: "diff" as const,
+    title: "Working tree",
+    sections: [
+      { label: "unstaged changes", files: [one!] },
+      { label: "staged changes", files: [two!] },
+    ],
+  };
+  // A card tall enough to wrap, so a walk that ignored notes is off by more
+  // than one row.
+  const notes = notesByFile(
+    [
+      comment("one.txt", 1, 1, "a long enough comment body that it wraps onto a second line", [], {
+        fileId: one!.id,
+      }),
+    ],
+    renderedReviewFiles(content),
+  );
+  expect(notes.size).toBe(1);
+
+  const options = {
+    layout: "stack" as const,
+    width: 40,
+    theme,
+    wrapLines: false,
+    showFileHeaders: true,
+    showFileSeparators: true,
+    showLineNumbers: true,
+    showHunkHeaders: true,
+    notes,
+  };
+
+  // 1. walkContentFiles (select mode's file axis, the mouse-copy row map).
+  const walked = streamFiles(content, 40, false, theme, undefined, notes);
+  expect(walked).toHaveLength(2);
+
+  // 2. MainPane's streamOffsets — the REAL function it calls, not a copy of
+  //    its arithmetic. (It used to be re-derived here, which could only ever
+  //    fail if the test's own copy was wrong; MainPane could drop `notes`
+  //    entirely and this stayed green.)
+  const placements = sectionPlacements(content, options);
+  expect(placements).toHaveLength(2);
+  const placed = placements[1]!.stream.sections[0]!;
+  expect(placements[1]!.top + placed.bodyTop).toBe(walked[1]!.bodyTop);
+
+  // 3. mainSearch's walk, via the row it scrolls a match in section 1 to.
+  const matches = buildMatches(content, "NEEDLE");
+  expect(matches).toHaveLength(1);
+  const row = matchScrollRow(content, matches[0]!, {
+    contentWidth: 40,
+    theme,
+    wrap: false,
+    diffLayout: "stack",
+    notes,
+  })!;
+  const geometry = walked[1]!.geometry;
+  const matchRow = geometry.rowBounds[selectableRowForLine(geometry, 1)]!;
+  expect(row).toBe(walked[1]!.bodyTop + matchRow.top);
+
+  // …and dropping the notes moves every one of them, so the agreement above
+  // is not vacuous.
+  const withoutNotes = streamFiles(content, 40, false, theme, undefined, undefined);
+  expect(withoutNotes[1]!.bodyTop).toBeLessThan(walked[1]!.bodyTop);
+  const placedWithout = sectionPlacements(content, { ...options, notes: undefined });
+  expect(placedWithout[1]!.top).toBeLessThan(placements[1]!.top);
+  expect(
+    matchScrollRow(content, matches[0]!, {
+      contentWidth: 40,
+      theme,
+      wrap: false,
+      diffLayout: "stack",
+      notes: undefined,
+    })!,
+  ).toBeLessThan(row);
 });

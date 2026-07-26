@@ -163,7 +163,8 @@ import {
   reclaimHighlighterMemory,
 } from "../hunkdiff/ui/diff/useHighlightedDiff";
 import { resolveHighlightSides } from "../hunkdiff/opentui/highlightSides";
-import { toInternalDiffFile } from "../hunkdiff/opentui";
+import { toInternalDiffFile, type InlineNotesByFile } from "../hunkdiff/opentui";
+import { notesByFile, renderedReviewFiles } from "./lib/reviewText";
 import { createThemePreviewSession } from "./lib/themePreviewSession";
 import {
   KEY_BINDINGS,
@@ -749,6 +750,18 @@ export function App({
   // committed spans live in React state (see reclaimHighlighterMemory).
   const mainContentRef = useRef(mainContent);
   mainContentRef.current = mainContent;
+  /**
+   * The inline review cards the main pane is currently rendering, routed by
+   * HunkDiffFile.id. Cards are ROWS, so every geometry consumer (select mode,
+   * code nav, in-view search, the mouse-copy map) must measure with them or it
+   * addresses a render that never happened.
+   *
+   * A REF, filled below once reviewCtl exists: the mouse-copy resolver is
+   * created above the controller and would otherwise read it in TDZ. The
+   * getters below all run on an event, long after render.
+   */
+  const reviewNotesRef = useRef<InlineNotesByFile | undefined>(undefined);
+  const reviewNotes = () => reviewNotesRef.current;
   const themePreviewSessionRef = useRef(createThemePreviewSession());
   const settingsWasOpenRef = useRef(false);
   const settingsModalOpen = activeModal?.kind === "settings";
@@ -1549,6 +1562,7 @@ export function App({
       contentWidth,
       wrap_,
       theme_,
+      reviewNotes(),
     );
   });
 
@@ -1597,6 +1611,16 @@ export function App({
       setLspJump(jump);
     },
   });
+  // The cards MainPane derives, mirrored for the controllers below (and for
+  // the mouse-copy resolver above). Same inputs, same routing rule, so the
+  // measured geometry and the rendered one are the same geometry.
+  reviewNotesRef.current = useMemo(() => {
+    if (reviewCtl.comments.length === 0) {
+      return undefined;
+    }
+    const byFileId = notesByFile(reviewCtl.comments, renderedReviewFiles(mainContent));
+    return byFileId.size === 0 ? undefined : byFileId;
+  }, [reviewCtl.comments, mainContent]);
 
   // Select mode: the read view's line cursor + yank (v in a file view).
   // Reuses staging's deps shape; scroll state comes from the same scrollbox
@@ -1619,6 +1643,7 @@ export function App({
         : diffLayoutMode,
     origin: reviewOrigin,
     onComment: (draft) => reviewCtl.beginComment(draft),
+    notes: reviewNotes,
   });
 
   // In-view content search (/ n N): reads MainContent, drives the scroll +
@@ -1638,6 +1663,7 @@ export function App({
     wrap: () => settings.wrap.ref.current,
     diffTheme: () =>
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
+    notes: reviewNotes,
   });
 
   // Code navigation (LSP go-to-definition) over a worktree file view. No new
@@ -1805,6 +1831,7 @@ export function App({
     wrap: () => settings.wrap.ref.current,
     diffTheme: () =>
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
+    notes: reviewNotes,
     eligible: codeNavEligible,
     viewedPath: codeNavPath,
     codeNavEnabled: () => settings.codeNav.ref.current,
@@ -4038,6 +4065,7 @@ export function App({
                 : undefined
           }
           explorerStats={explorerCtl.stats}
+          reviewCounts={reviewCtl.countsByPath}
           explorerTitle={explorerRev ? `Explorer @ ${explorerRev.label}` : undefined}
           explorerLoading={explorerRev !== null && explorerCtl.activeRevListing === null}
           status={status}

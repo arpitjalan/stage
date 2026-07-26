@@ -143,6 +143,23 @@ export interface StackLineCell {
 
 export type CollapsedGapPosition = "before" | "trailing";
 
+// STAGE: one review comment as the diff stream sees it. The stage layer owns
+// the comment model (ui/lib/reviewText); this is the flattened, renderer-facing
+// projection of it — a new-side anchor line and the text of the card.
+export interface InlineNote {
+  /** ReviewComment.id — two comments may share one anchor row. */
+  id: number;
+  /** The NEW-side line the card is placed under. */
+  line: number;
+  /** Card header, e.g. "42-45". */
+  label: string;
+  /** Raw body; wrapped at measure/render time. */
+  body: string;
+}
+
+/** STAGE: one file's notes, and a whole stream's, keyed by HunkDiffFile.id. */
+export type InlineNotesByFile = ReadonlyMap<string, readonly InlineNote[]>;
+
 export type DiffRow =
   | {
       type: "collapsed";
@@ -184,6 +201,22 @@ export type DiffRow =
       hunkIndex: number;
       cell: StackLineCell;
       isExpansionRow?: true;
+    }
+  // STAGE: an inline review note. Emitted by buildStackRows ONLY when notes are
+  // supplied and ONLY as the final step (after applyHintTransform, which
+  // deletes the deletion rows a card must never be orphaned from). Variable
+  // height: see noteCardLines, which BOTH the measurer and the renderer call.
+  | {
+      type: "note";
+      /** Includes noteId — two comments may share an anchor row. */
+      key: string;
+      fileId: string;
+      hunkIndex: number;
+      noteId: number;
+      /** Card header, e.g. "42-45". */
+      label: string;
+      /** Raw body; wrapped at measure/render time (buildStackRows has no width). */
+      body: string;
     };
 
 /** Replace tabs with fixed spaces so terminal cell widths stay predictable. */
@@ -992,12 +1025,65 @@ function applyHintTransform(rows: DiffRow[]): DiffRow[] {
   return out;
 }
 
+/**
+ * STAGE: place a card under each note's anchor row. Runs LAST, after the hints
+ * transform: a note inserted before it would survive while its anchor row was
+ * deleted, leaving a card floating between unrelated lines.
+ *
+ * NEW-SIDE ONLY. A comment made on a pure-deletion selection addresses old-side
+ * numbers and has no surviving row to attach to in the default file view, so it
+ * renders no card and lives in the `#` list alone — the same rule as the tint
+ * this replaced. A note whose anchor line is not rendered at all (inside a
+ * collapsed gap) is skipped for the same reason: never guess a position.
+ *
+ * Two comments on one anchor row render two cards in append order.
+ */
+function insertNoteRows(rows: DiffRow[], notes: readonly InlineNote[]): DiffRow[] {
+  const byLine = new Map<number, InlineNote[]>();
+  for (const note of notes) {
+    const anchored = byLine.get(note.line);
+    if (anchored) {
+      anchored.push(note);
+    } else {
+      byLine.set(note.line, [note]);
+    }
+  }
+
+  const out: DiffRow[] = [];
+  for (const row of rows) {
+    out.push(row);
+    if (row.type !== "stack-line" || row.cell.newLineNumber === undefined) {
+      continue;
+    }
+    const anchored = byLine.get(row.cell.newLineNumber);
+    if (!anchored) {
+      continue;
+    }
+    for (const note of anchored) {
+      out.push({
+        type: "note",
+        key: `${row.fileId}:note:${note.id}`,
+        fileId: row.fileId,
+        hunkIndex: row.hunkIndex,
+        noteId: note.id,
+        label: note.label,
+        body: note.body,
+      });
+    }
+  }
+  return out;
+}
+
 export function buildStackRows(
   file: DiffFile,
   highlighted: HighlightedDiffCode | null,
   theme: AppTheme,
   // STAGE: see FileViewStyle above.
   fileViewStyle?: FileViewStyle,
+  // STAGE: inline review cards for THIS file (see insertNoteRows). Omitted by
+  // staging and conflict resolution, which is what makes them provably
+  // unaffected by the feature.
+  notes?: readonly InlineNote[],
 ): DiffRow[] {
   const rows: DiffRow[] = [];
   const deletionLines = highlighted?.deletionLines ?? [];
@@ -1114,14 +1200,16 @@ export function buildStackRows(
 
   // STAGE: file-view presentation — stamp the single gutter on every cell
   // (render/measure sites read the CELL), then apply the hints rewrite.
+  let presented = rows;
   if (fileViewStyle) {
     const stamped = rows.map((row) =>
       row.type === "stack-line"
         ? { ...row, cell: { ...row.cell, singleGutter: true as const } }
         : row,
     );
-    return fileViewStyle === "hints" ? applyHintTransform(stamped) : stamped;
+    presented = fileViewStyle === "hints" ? applyHintTransform(stamped) : stamped;
   }
 
-  return rows;
+  // STAGE: cards LAST — after the hints transform has dropped its rows.
+  return notes && notes.length > 0 ? insertNoteRows(presented, notes) : presented;
 }

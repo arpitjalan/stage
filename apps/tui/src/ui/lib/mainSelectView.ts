@@ -15,6 +15,9 @@ import {
   type AppTheme,
   type DiffSectionGeometry,
   type HunkDiffFile,
+  type InlineNotesByFile,
+  type StreamGeometry,
+  type StreamGeometryOptions,
 } from "../../hunkdiff/opentui";
 import { wrapText } from "../../lib/text";
 import type { AnchorLine } from "./reviewText";
@@ -152,6 +155,11 @@ export function selectGeometry(
   contentWidth: number,
   wrap: boolean,
   fileViewStyle: SelectFileViewStyle | undefined,
+  // Inline review cards for the WHOLE stream; this file's are looked up by id.
+  // REQUIRED (not optional): a caller that forgets them measures a render that
+  // never happens, and every row below a card resolves one card-height wrong.
+  // Pass undefined only where no card can exist.
+  notes: InlineNotesByFile | undefined,
 ): DiffSectionGeometry {
   // A compact diff (fileViewStyle undefined) renders WITH hunk headers; file
   // views hide them (MainPane: showHunkHeaders={!fileView}). The geometry MUST
@@ -169,6 +177,7 @@ export function selectGeometry(
     undefined,
     undefined,
     fileViewStyle,
+    notes?.get(file.id),
   );
 }
 
@@ -350,6 +359,21 @@ function rowCodeText(
   );
 }
 
+/** The first row at or after `from` that carries code text; -1 when none. */
+function nextContentRow(
+  geometry: DiffSectionGeometry,
+  from: number,
+  contentWidth: number,
+  theme: AppTheme,
+) {
+  for (let index = Math.max(0, from); index < geometry.plannedRows.length; index += 1) {
+    if (rowCodeText(geometry, index, contentWidth, theme) !== null) {
+      return index;
+    }
+  }
+  return -1;
+}
+
 /** A finished mouse selection's endpoint, in absolute screen cells. */
 export interface SelectionEndpoint {
   x: number;
@@ -474,7 +498,22 @@ export function paintedSelectionText(
     RangePoint,
     RangePoint,
   ];
-  const [top, bottom] = points;
+  const [rawTop, bottom] = points;
+  // A drag that STARTS on a non-content row — an inline review card, by far the
+  // most likely one — would otherwise bail to the raw painted cells, copying
+  // the card's ▎ rail and its comment text. Advance the top endpoint to the
+  // next real code row instead, taken from its start: nothing above it was code.
+  const advancedIndex =
+    rowCodeText(geometry, rawTop.at.index, contentWidth, theme) === null
+      ? nextContentRow(geometry, rawTop.at.index, contentWidth, theme)
+      : rawTop.at.index;
+  if (advancedIndex === -1 || advancedIndex > bottom.at.index) {
+    return ""; // the selection covers no code at all
+  }
+  const advancedTop = advancedIndex !== rawTop.at.index;
+  const top: RangePoint = advancedTop
+    ? { at: { index: advancedIndex, subRow: 0 }, x: pane.x, isFocus: rawTop.isFocus }
+    : rawTop;
 
   const offsetOptions = {
     width: contentWidth,
@@ -497,8 +536,9 @@ export function paintedSelectionText(
     return null; // top point on a non-content row: fall back to painted
   }
   // A y-clamped focus that sorted to the TOP (upward auto-scroll) has no
-  // meaningful column: its row starts from the line beginning.
-  const startOffset = top.isFocus && focusOffContent ? 0 : offsetAt(top);
+  // meaningful column: its row starts from the line beginning. So does an
+  // endpoint advanced off a card.
+  const startOffset = advancedTop || (top.isFocus && focusOffContent) ? 0 : offsetAt(top);
   if (startOffset === null) {
     return null;
   }
@@ -765,6 +805,66 @@ interface ContentCopyMap {
   bottom: number;
 }
 
+/** One content section, absolutely placed within the scroll content. */
+export interface SectionPlacement {
+  /** The section's own label, when it renders one. */
+  label: string | undefined;
+  /** Absolute row of that label, or null when the section has none. */
+  labelRow: number | null;
+  /** Absolute row where the section's STREAM starts (label already counted). */
+  top: number;
+  /** The measured stream — bodyTop/bodyHeight are relative to `top`. */
+  stream: StreamGeometry;
+}
+
+/**
+ * Absolutely place every section of diff/commit content: the rows MainPane
+ * renders above the first stream (truncation banner, inline note strip, the
+ * commit meta box), then each section's label row and stream height in turn.
+ *
+ * THE single implementation of that walk. It had three — MainPane's windowing
+ * offsets, the mouse-copy/select map, and mainSearch's scroll target — and
+ * they agreed only by inspection; the moment inline review cards started
+ * changing a section's height, every copy became a place to forget `notes`
+ * and land the reader one card-height off. Callers get the offsets from here
+ * or they do not get them.
+ *
+ * `options` must be the render's own (layout, chrome flags, fileViewStyle AND
+ * notes): this measures what the pane actually mounts, not a plausible
+ * neighbour of it.
+ */
+export function sectionPlacements(
+  content: CopyableMainContent,
+  options: StreamGeometryOptions,
+): SectionPlacement[] {
+  const sections =
+    content.kind === "commit"
+      ? [{ label: undefined as string | undefined, files: content.files ?? [] }]
+      : (content.sections ?? []);
+  let cursor = content.truncation !== undefined ? 1 : 0; // banner row
+  if (content.note !== undefined) {
+    cursor += 1;
+  }
+  if (content.kind === "commit") {
+    // Meta box: 3 header lines + 1 blank + body lines + its bottom padding.
+    cursor +=
+      4 +
+      commitBodyLines(content.details?.body ?? "", options.wrapLines === true, options.width)
+        .length +
+      1;
+  }
+  return sections.map((section) => {
+    const labelRow = section.label ? cursor : null;
+    if (section.label) {
+      cursor += 1;
+    }
+    const top = cursor;
+    const stream = measureReviewStreamGeometry(section.files, options);
+    cursor += stream.totalHeight;
+    return { label: section.label, labelRow, top, stream };
+  });
+}
+
 /**
  * The absolute row map for stack-layout diff/commit content: every file's
  * placement plus the chrome rows between them, in the SAME coordinates
@@ -781,6 +881,7 @@ function walkContentFiles(
   wrap: boolean,
   theme: AppTheme,
   fileViewStyle: SelectFileViewStyle | undefined,
+  notes: InlineNotesByFile | undefined,
 ): { files: StreamFile[]; chrome: MappedChromeRow[] } {
   const sections =
     content.kind === "commit"
@@ -798,45 +899,35 @@ function walkContentFiles(
     showLineNumbers: true,
     showHunkHeaders: showChrome,
     fileViewStyle,
+    // Cards add rows, so every file AFTER a commented one starts lower.
+    notes,
   };
-  let cursor = content.truncation !== undefined ? 1 : 0;
-  if (content.note !== undefined) {
-    cursor += 1;
-  }
-  if (content.kind === "commit") {
-    // Meta box: 3 header lines + 1 blank + body lines + bottom padding —
-    // MainPane's own streamOffsets formula, sharing commitBodyLines.
-    cursor += 4 + commitBodyLines(content.details?.body ?? "", wrap, contentWidth).length + 1;
-  }
   const files: StreamFile[] = [];
   const chrome: MappedChromeRow[] = [];
-  sections.forEach((section, sectionIndex) => {
-    if (section.label) {
-      chrome.push({ row: cursor, text: section.label.toUpperCase() });
-      cursor += 1;
+  sectionPlacements(content, options).forEach((placement, sectionIndex) => {
+    if (placement.label !== undefined && placement.labelRow !== null) {
+      chrome.push({ row: placement.labelRow, text: placement.label.toUpperCase() });
     }
-    const stream = measureReviewStreamGeometry(section.files, options);
-    stream.sections.forEach((placed, index) => {
-      const file = section.files[index];
+    placement.stream.sections.forEach((placed, index) => {
+      const file = sections[sectionIndex]?.files[index];
       if (!file) {
         return;
       }
       if (showChrome) {
         // [separator?][header][body]: the header row is the body's neighbor.
-        chrome.push({ row: cursor + placed.bodyTop - 1, text: file.path ?? file.id });
+        chrome.push({ row: placement.top + placed.bodyTop - 1, text: file.path ?? file.id });
       }
       files.push({
         file,
         path: file.path ?? file.id,
         fileId: file.id,
-        geometry: selectGeometry(file, theme, contentWidth, wrap, fileViewStyle),
+        geometry: selectGeometry(file, theme, contentWidth, wrap, fileViewStyle, notes),
         sectionIndex,
         fileIndex: index,
-        bodyTop: cursor + placed.bodyTop,
+        bodyTop: placement.top + placed.bodyTop,
         bodyHeight: placed.bodyHeight,
       });
     });
-    cursor += stream.totalHeight;
   });
   return { files, chrome };
 }
@@ -852,8 +943,9 @@ export function streamFiles(
   wrap: boolean,
   theme: AppTheme,
   fileViewStyle: SelectFileViewStyle | undefined,
+  notes: InlineNotesByFile | undefined,
 ): StreamFile[] {
-  return walkContentFiles(content, contentWidth, wrap, theme, fileViewStyle).files;
+  return walkContentFiles(content, contentWidth, wrap, theme, fileViewStyle, notes).files;
 }
 
 /** Build the absolute row map for stack-layout diff/commit content. */
@@ -862,10 +954,12 @@ function contentCopyMap(
   contentWidth: number,
   wrap: boolean,
   theme: AppTheme,
+  notes: InlineNotesByFile | undefined,
 ): ContentCopyMap | null {
   // Compact options ALWAYS: mainSelectionCopyText routes file views to
-  // paintedSelectionText before this is ever reached.
-  const { files, chrome } = walkContentFiles(content, contentWidth, wrap, theme, undefined);
+  // paintedSelectionText before this is ever reached. Cards still render on a
+  // compact diff, so they participate in the row map.
+  const { files, chrome } = walkContentFiles(content, contentWidth, wrap, theme, undefined, notes);
   const first = files[0];
   const last = files[files.length - 1];
   if (!first || !last) {
@@ -934,11 +1028,12 @@ export function diffSelectionText(
   contentWidth: number,
   wrap: boolean,
   theme: AppTheme,
+  notes: InlineNotesByFile | undefined,
 ): string | null {
   if (anchor.x === focus.x && anchor.y === focus.y) {
     return "";
   }
-  const map = contentCopyMap(content, contentWidth, wrap, theme);
+  const map = contentCopyMap(content, contentWidth, wrap, theme, notes);
   if (!map) {
     return null;
   }
@@ -1084,11 +1179,12 @@ export function mainSelectionCopyText(
   contentWidth: number,
   wrap: boolean,
   theme: AppTheme,
+  notes: InlineNotesByFile | undefined,
 ): string | null {
   const target = selectTargetOf(content);
   if (target) {
     return paintedSelectionText(
-      selectGeometry(target.file, theme, contentWidth, wrap, target.fileViewStyle),
+      selectGeometry(target.file, theme, contentWidth, wrap, target.fileViewStyle, notes),
       target,
       pane,
       anchor,
@@ -1104,5 +1200,5 @@ export function mainSelectionCopyText(
   if (diffLayout !== "stack") {
     return null; // split: which SIDE a selection copies is undecided (TODO)
   }
-  return diffSelectionText(content, pane, anchor, focus, contentWidth, wrap, theme);
+  return diffSelectionText(content, pane, anchor, focus, contentWidth, wrap, theme, notes);
 }

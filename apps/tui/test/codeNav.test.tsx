@@ -167,6 +167,64 @@ test("clicking an identifier places the cursor on it", async () => {
   expect(cursorToken(harness)).toBe("name");
 });
 
+test("clicking an identifier BELOW an inline review card lands on it", async () => {
+  writeLspConfig(["bun", SERVER]);
+  // Click-to-place resolves screen y → body row → line through MainPane's own
+  // measured geometry. A review card is a ROW: measure without it and every
+  // click below one resolves a card-height too high — the reader clicks tok9
+  // and the cursor appears on tok6. The card is deliberately TALL (a wrapping
+  // body) so an off-by-the-card-height cannot land on the intended token by
+  // accident.
+  const repo = createFixtureRepo();
+  repo.write("tsconfig.json", "{}\n");
+  // Tall enough to scroll: the w re-anchor below reads the TOP VISIBLE line,
+  // which is a second, independent consumer of the same carded geometry.
+  const body = Array.from({ length: 60 }, (_, i) => `const tok${i} = ${i};`).join("\n") + "\n";
+  repo.write("main.ts", body);
+  repo.git("add -A");
+  repo.git('commit -qm "seed"');
+  repo.write("main.ts", body + "const extra = 1;\n");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("6");
+  await harness.waitForText("main.ts (file)");
+  await harness.waitForText("const tok0 = 0;");
+  await harness.press("RETURN");
+
+  // A card under line 1, several rows tall.
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.press("c");
+  await harness.waitForText("ctrl+s save comment");
+  await harness.type(
+    "this body is long enough that it wraps onto several rendered rows, which is the point: " +
+      "a click below a card that was measured away misses by the card's whole height, not by one row",
+  );
+  await harness.press("s", { ctrl: true });
+  await harness.waitForText("commented main.ts:1 (1 total)");
+  await harness.press("h"); // leave select mode (it isolates the key chain)
+  await harness.waitForGone("v anchor");
+
+  await harness.clickText("tok9");
+  expect(cursorToken(harness)).toBe("tok9");
+  // The SECOND click takes the other geometry path: with a cursor live,
+  // handleCodeClick reuses the render geometry (navGeo) instead of measuring
+  // on demand. Both must count the card.
+  await harness.clickText("tok3");
+  expect(cursorToken(harness)).toBe("tok3");
+
+  // Re-anchor: > scrolls the cursor off, w activates on the first identifier
+  // of the new TOP VISIBLE line — a scrollTop → row → line resolution the
+  // controller does against ITS geometry. Off by the card's height there and
+  // w lands on a token that is not the one at the top of the screen.
+  await harness.press(">");
+  expect(cursorToken(harness)).toBe("");
+  await harness.press("w");
+  const topVisible = harness.screen().match(/tok\d+/)?.[0] ?? "";
+  expect(topVisible).not.toBe("tok0"); // really scrolled
+  expect(cursorToken(harness)).toBe(topVisible);
+});
+
 test("clicking a tab-indented identifier maps the rendered column back through tab expansion", async () => {
   writeLspConfig(["bun", SERVER]);
   // A tab-indented line is the whole point: the click lands at a RENDERED column
@@ -1043,7 +1101,7 @@ test("compact-diff nav geometry: hunk headers shown, file-header row counted", (
   // Reverting selectGeometry's showHunkHeaders to a hard-coded false collapses
   // the compact case to 0-height and fails the first expect.
   const hunkHeaderHeights = (style: "hints" | undefined) => {
-    const geometry = selectGeometry(file, theme, 80, false, style);
+    const geometry = selectGeometry(file, theme, 80, false, style, undefined);
     return geometry.plannedRows
       .map((planned, index) => ({
         type: planned.row.type,

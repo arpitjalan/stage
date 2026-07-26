@@ -8,12 +8,12 @@
 
 import {
   measureDiffSectionGeometry,
-  measureReviewStreamGeometry,
   toInternalDiffFile,
   type AppTheme,
   type HunkDiffFile,
+  type InlineNotesByFile,
 } from "../../hunkdiff/opentui";
-import { commitBodyLines } from "./mainSelectView";
+import { sectionPlacements } from "./mainSelectView";
 
 /** The MainContent fields search reads (structural: ui/lib must not import
  *  controller types; MainContent satisfies this shape — the SelectableContent
@@ -52,6 +52,11 @@ export interface SearchGeometryParams {
   wrap: boolean;
   /** The resolved diff layout; search is refused unless stack (see eligible). */
   diffLayout: "split" | "stack";
+  /** Inline review cards, by HunkDiffFile.id. Cards are ROWS: every match
+   *  below one sits that much lower. Placement itself is not re-derived here —
+   *  it goes through the shared sectionPlacements walk — but these options
+   *  must still describe the render, cards included. */
+  notes: InlineNotesByFile | undefined;
 }
 
 /** Smart-case literal, mirroring overlayMatchSpans exactly: an all-lowercase
@@ -195,7 +200,6 @@ export function matchScrollRow(
 ): number | null {
   const fileView = content.kind === "diff" ? content.fileView : undefined;
   const effectiveLayout = fileView ? "stack" : params.diffLayout;
-  const isCommit = content.kind === "commit";
   const showChrome = !fileView; // file views hide file + hunk headers
   const streamOptions = {
     layout: effectiveLayout,
@@ -206,42 +210,25 @@ export function matchScrollRow(
     showFileSeparators: true,
     showLineNumbers: true,
     showHunkHeaders: showChrome,
+    fileViewStyle: fileView,
+    notes: params.notes,
   };
   const sections =
     content.kind === "commit"
       ? [{ label: undefined as string | undefined, files: content.files ?? [] }]
       : (content.sections ?? []);
 
-  let cursor = content.truncation !== undefined ? 1 : 0;
-  if (content.note !== undefined) {
-    cursor += 1;
-  }
-  if (isCommit) {
-    // Meta box: 3 header lines + 1 blank + body lines + bottom padding —
-    // MainPane's streamOffsets formula, sharing commitBodyLines.
-    cursor +=
-      4 + commitBodyLines(content.details?.body ?? "", params.wrap, params.contentWidth).length + 1;
-  }
-  for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
-    const section = sections[sectionIndex]!;
-    if (section.label) {
-      cursor += 1;
-    }
-    if (sectionIndex !== match.sectionIndex) {
-      cursor += measureReviewStreamGeometry(section.files, streamOptions).totalHeight;
-      continue;
-    }
-    const file = section.files[match.fileIndex];
-    if (!file) {
-      return null;
-    }
-    const placed = measureReviewStreamGeometry(section.files, streamOptions).sections[
-      match.fileIndex
-    ];
+  // Placement comes from the shared walk, NOT a local copy of the arithmetic:
+  // banner, note strip, commit meta box, section labels and card heights are
+  // counted once, in mainSelectView, for every consumer of these coordinates.
+  const placement = sectionPlacements(content, streamOptions)[match.sectionIndex];
+  const file = sections[match.sectionIndex]?.files[match.fileIndex];
+  if (placement && file) {
+    const placed = placement.stream.sections[match.fileIndex];
     if (!placed) {
       return null;
     }
-    const bodyTop = cursor + placed.bodyTop;
+    const bodyTop = placement.top + placed.bodyTop;
     const geometry = measureDiffSectionGeometry(
       toInternalDiffFile(file),
       effectiveLayout === "split" ? "split" : "stack",
@@ -253,6 +240,7 @@ export function matchScrollRow(
       undefined,
       undefined,
       fileView,
+      params.notes?.get(file.id),
     );
     const rowTop = rowTopForMatch(geometry, match);
     return rowTop === null ? bodyTop : bodyTop + rowTop;

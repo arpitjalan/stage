@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { AppTheme } from "../../hunkdiff/opentui";
+import type { AppTheme, InlineNotesByFile } from "../../hunkdiff/opentui";
 import { copyToClipboard } from "../lib/clipboard";
 import {
   clampSelectableRow,
@@ -96,6 +96,10 @@ export function useMainSelect(
     origin: (fileId: string) => "worktree" | "index" | "other";
     /** Hand a finished comment anchor to the review controller. */
     onComment: (draft: ReviewDraft) => void;
+    /** The inline review cards the pane is currently rendering. Cards are ROWS,
+     *  so the cursor's index space and every row's top shift with them — the
+     *  walk must measure the geometry the reader is actually looking at. */
+    notes: () => InlineNotesByFile | undefined;
   },
 ) {
   const [select, setSelect] = useState<MainSelectState | null>(null);
@@ -170,6 +174,7 @@ export function useMainSelect(
           deps.wrap(),
           deps.diffTheme(),
           content.kind === "diff" ? content.fileView : undefined,
+          deps.notes(),
         )
       : [];
 

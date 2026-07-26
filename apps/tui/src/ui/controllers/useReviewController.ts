@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { clampIndex } from "../../lib/list";
 import { copyToClipboard } from "../lib/clipboard";
 import {
   groupReviewComments,
   reviewLocation,
+  reviewRange,
   serializeReview,
   type AnchorLine,
   type ReviewComment,
@@ -95,9 +96,7 @@ export function useReviewController(
   const beginComment = (draft: ReviewDraft) => {
     ctx.openModal({
       kind: "comment",
-      title: `comment on ${draft.path}:${
-        draft.start === draft.end ? draft.start : `${draft.start}-${draft.end}`
-      }`,
+      title: `comment on ${draft.path}:${reviewRange(draft)}`,
       initial: "",
       onSubmit: (body) => {
         ctx.closeModal();
@@ -108,11 +107,7 @@ export function useReviewController(
           next,
           orderedComments(next).findIndex((entry) => entry.id === comment.id),
         );
-        ctx.showNotice(
-          `commented ${draft.path}:${
-            draft.start === draft.end ? draft.start : `${draft.start}-${draft.end}`
-          } (${next.length} total)`,
-        );
+        ctx.showNotice(`commented ${draft.path}:${reviewRange(draft)} (${next.length} total)`);
       },
     });
   };
@@ -199,6 +194,36 @@ export function useReviewController(
     deps.onJump(comment);
   };
 
+  // The files/explorer badge: comments per PATH, not per fileId — the sidebar
+  // lists paths, and the working tree's staged and unstaged copies of one path
+  // are one row there.
+  //
+  // ANCESTOR DIRECTORIES ARE IN THE MAP TOO, pre-aggregated here: a dir row's
+  // badge is then one O(1) lookup by row.path instead of a scan of its
+  // descendant items. The scan is what fileTree's own build pass exists to
+  // avoid ("replacing a per-dir-row scan of the whole item list that turned
+  // quadratic on big trees") — reintroducing it for the badge would walk every
+  // descendant of every emitted dir row on each explorer refresh, ~N lookups
+  // of guaranteed-zero work in a 50k-file repo with no comments at all. This
+  // pass is O(comments·depth) and does nothing when there are none. Dir and
+  // file keys cannot collide: one path is never both in a tree.
+  //
+  // A dir total therefore counts every comment UNDER that path, not just the
+  // ones whose file the panel currently lists — the review outlives a commit
+  // that drops a path out of Files, exactly as the review list itself does.
+  const countsByPath = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const comment of comments) {
+      const segments = comment.path.split("/");
+      let prefix = "";
+      for (const [index, segment] of segments.entries()) {
+        prefix = index === 0 ? segment : `${prefix}/${segment}`;
+        counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [comments]);
+
   const handlers: BindingHandlers = {
     // The mask is global: # opens it from anywhere — including select mode,
     // whose isolated chain gets its own copy of the row — and # under it
@@ -225,6 +250,7 @@ export function useReviewController(
 
   return {
     comments,
+    countsByPath,
     /** Index into the DISPLAY order (ReviewPane derives the same order). */
     cursor: Math.min(cursorIndex, Math.max(0, comments.length - 1)),
     open,

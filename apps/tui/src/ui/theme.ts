@@ -69,11 +69,6 @@ export interface StageTheme {
   removedBg: string;
   /** Cursor / range-selection row tint in the patch editor. */
   cursorBg: string;
-  /** Row tint for a line carrying a review comment. Derived from a DIFFERENT
-   *  hue than cursorBg: the two share the single row-background slot, and the
-   *  reader must still tell "commented" from "under the cursor" when the
-   *  cursor moves off a marked line. */
-  markedBg: string;
   /** The in-view search highlight pair: every match's occurrence bg (dim) and
    *  the current match's (strong). The two must differ visibly even on tinted
    *  diff rows (addedBg/removedBg compress the delta), hence the wide spread. */
@@ -180,10 +175,6 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
     text,
     isLight ? 0.18 : 0.28,
   );
-  // The review mark tints the merged-PR purple: the three diff colors are all
-  // spoken for (added/removed row tints, modified for cursor + search), so a
-  // fourth hue is the only way the mark reads as its own state.
-  const markedBg = readableTintedBackground(prMerged, background, text, isLight ? 0.14 : 0.2);
   const searchMatchBg = readableTintedBackground(
     diffColors?.modified ?? fallback.modified,
     background,
@@ -214,7 +205,6 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
     addedBg,
     removedBg,
     cursorBg,
-    markedBg,
     searchMatchBg,
     searchCurrentBg,
   };

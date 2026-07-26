@@ -8,7 +8,7 @@ import { reviewRowId } from "../lib/ids";
 import type { AppTheme } from "../themes";
 import { findMaxLineNumber } from "./codeColumns";
 import { buildDiffSectionRowPlan, type DiffSectionRowPlan } from "./diffSectionRowPlan";
-import type { FileViewStyle } from "./pierre";
+import type { FileViewStyle, InlineNote } from "./pierre";
 import { type FileSourceStatus } from "./expandCollapsedRows";
 import {
   plannedReviewRowContributesToHunkBounds,
@@ -70,6 +70,27 @@ function expansionCacheKey(
         ? `loaded:${sourceTextFingerprint(sourceStatus.text)}`
         : sourceStatus.kind;
   return `:${sortedKeys}:${statusKey}`;
+}
+
+/**
+ * Stable suffix that captures this file's inline review cards. Content, not
+ * identity: the notes map is rebuilt on every content change, and a card's
+ * height depends on its label and body text. There is deliberately NO second
+ * cache slot for a with/without-notes pair — every read-path measurement is
+ * threaded with notes, and staging/resolve build their own file objects at
+ * their own widths, so the two never alternate on one key.
+ */
+function notesCacheKey(notes: readonly InlineNote[] | undefined) {
+  if (!notes || notes.length === 0) {
+    return "";
+  }
+
+  return `:${notes
+    .map(
+      (note) =>
+        `${note.id}@${note.line}#${sourceTextFingerprint(`${note.label}\u0000${note.body}`)}`,
+    )
+    .join(",")}`;
 }
 
 interface SectionGeometryCacheEntry {
@@ -178,6 +199,9 @@ export function measureDiffSectionGeometry(
   // stage's file-view presentation; participates in the cache key
   // (it changes row COUNT and gutter width, both height-relevant).
   fileViewStyle?: FileViewStyle,
+  // stage's inline review cards for this file; participates in the cache key
+  // (they change row COUNT and each card's own wrapped height).
+  notes?: readonly InlineNote[],
 ): DiffSectionGeometry {
   if (file.metadata.hunks.length === 0) {
     return {
@@ -206,7 +230,7 @@ export function measureDiffSectionGeometry(
     theme.lineNumberBg,
     theme.lineNumberFg,
   ].join(":");
-  const cacheKey = `${file.id}:${layout}:${showHunkHeaders ? 1 : 0}:${themeCacheKey}:${width}:${showLineNumbers ? 1 : 0}:${wrapLines ? 1 : 0}:${fileViewStyle ?? "diff"}${expansionCacheKey(expandedKeys, sourceStatus)}`;
+  const cacheKey = `${file.id}:${layout}:${showHunkHeaders ? 1 : 0}:${themeCacheKey}:${width}:${showLineNumbers ? 1 : 0}:${wrapLines ? 1 : 0}:${fileViewStyle ?? "diff"}${expansionCacheKey(expandedKeys, sourceStatus)}${notesCacheKey(notes)}`;
   const cacheSlot = "base";
   const cached = getCachedSectionGeometry(file, cacheSlot, cacheKey);
   if (cached) {
@@ -221,6 +245,7 @@ export function measureDiffSectionGeometry(
     sourceStatus,
     theme,
     fileViewStyle,
+    notes,
   });
   const { plannedRows } = sectionRowPlan;
   const hunkAnchorRows = new Map<number, number>();

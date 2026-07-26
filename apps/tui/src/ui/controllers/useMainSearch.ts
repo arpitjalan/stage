@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AppTheme } from "../../hunkdiff/opentui";
+import type { AppTheme, InlineNotesByFile } from "../../hunkdiff/opentui";
 import { mainSelectContentWidth } from "../lib/mainSelectView";
 import {
   buildMatches,
@@ -52,6 +52,9 @@ export function useMainSearch(
     paneWidth: () => number;
     wrap: () => boolean;
     diffTheme: () => AppTheme;
+    /** The inline review cards the pane renders — they are ROWS, so a match
+     *  below one scrolls that much lower. */
+    notes: () => InlineNotesByFile | undefined;
   },
 ) {
   const { content } = deps;
@@ -75,6 +78,7 @@ export function useMainSearch(
       theme: deps.diffTheme(),
       wrap: deps.wrap(),
       diffLayout: deps.diffLayout(),
+      notes: deps.notes(),
     }),
     [deps],
   );

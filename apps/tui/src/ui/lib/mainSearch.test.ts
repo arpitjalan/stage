@@ -42,6 +42,7 @@ const params: SearchGeometryParams = {
   theme,
   wrap: false,
   diffLayout: "stack",
+  notes: undefined,
 };
 
 describe("lineMatchesQuery (smart case, mirrors overlayMatchSpans)", () => {

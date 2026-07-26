@@ -308,33 +308,45 @@ function useFileRowRenderer(
   statsByPath: ReadonlyMap<string, { additions: number; deletions: number }> | undefined,
   theme: StageTheme,
   width: number,
+  /** Review comments per path (useReviewController). Rendered as an `(N)`
+   *  badge left of the +/- column. Directory paths are pre-aggregated INTO
+   *  this map by the controller, so a dir row is a plain lookup — never a
+   *  scan of row.items, which is the per-dir-row walk fileTree's build pass
+   *  was written to avoid. Zero-comment rows render nothing. */
+  countsByPath: ReadonlyMap<string, number> | undefined,
 ) {
   const textWidth = Math.max(1, width - 2);
   const { statsTexts, statsWidth } = useMemo(() => {
     const texts = items.map((row) => {
       const stats = row.kind === "dir" ? row.stats : statsByPath?.get(row.path);
+      const count = countsByPath?.get(row.path) ?? 0;
+      const notes = count > 0 ? `(${count})` : "";
       if (!stats || (stats.additions === 0 && stats.deletions === 0)) {
-        return { plus: "", minus: "" };
+        return { plus: "", minus: "", notes };
       }
       return {
         plus: stats.additions > 0 ? `+${stats.additions}` : "",
         minus: stats.deletions > 0 ? `-${stats.deletions}` : "",
+        notes,
       };
     });
     // NOT named `width`: shadowing the panel-width prop here is a trap for
-    // the next edit that needs it inside this memo.
+    // the next edit that needs it inside this memo. The badge is measured
+    // here too — leaving it out under-reserves statsSection and the +/-
+    // column goes ragged.
     const widest = Math.max(
       0,
-      ...texts.map(({ plus, minus }) =>
-        plus || minus ? plus.length + (plus && minus ? 1 : 0) + minus.length : 0,
-      ),
+      ...texts.map(({ plus, minus, notes }) => {
+        const stats = plus || minus ? plus.length + (plus && minus ? 1 : 0) + minus.length : 0;
+        return stats + (notes ? notes.length + (stats ? 1 : 0) : 0);
+      }),
     );
     return { statsTexts: texts, statsWidth: widest };
-  }, [items, statsByPath]);
+  }, [items, statsByPath, countsByPath]);
 
   return useCallback(
     (row: FileRow, _selected: boolean, index: number) => {
-      const stats = statsTexts[index] ?? { plus: "", minus: "" };
+      const stats = statsTexts[index] ?? { plus: "", minus: "", notes: "" };
       const statsSection = statsWidth > 0 ? statsWidth + GAP_W : 0;
       // Tree depth indents the WHOLE row — status codes travel with their
       // file, lazygit-style, instead of floating in a fixed left gutter.
@@ -354,6 +366,9 @@ function useFileRowRenderer(
             }}
           >
             <text>
+              {/* The review hue — prMerged, the same purple the arc uses. */}
+              {stats.notes ? <span fg={theme.prMerged}>{stats.notes}</span> : null}
+              {stats.notes && (stats.plus || stats.minus) ? <span> </span> : null}
               {stats.plus ? <span fg={theme.added}>{stats.plus}</span> : null}
               {stats.plus && stats.minus ? <span> </span> : null}
               {stats.minus ? <span fg={theme.removed}>{stats.minus}</span> : null}
@@ -408,13 +423,20 @@ function useFileRowRenderer(
  *  hunk-style +/- stats; dir rows show the aggregate of their descendants. */
 function FilesPanelComponent({
   status,
+  countsByPath,
   ...props
-}: ListPanelProps<FileRow> & { status: StatusModel | null }) {
+}: ListPanelProps<FileRow> & {
+  status: StatusModel | null;
+  countsByPath: ReadonlyMap<string, number> | undefined;
+}) {
+  // Files derives its stats INTERNALLY from status; Explorer takes them as a
+  // prop. The comment counts are threaded identically to both regardless.
   const renderFileRow = useFileRowRenderer(
     props.items,
     status?.statsByPath,
     props.theme,
     props.width,
+    countsByPath,
   );
   return (
     <ListPanel
@@ -506,16 +528,24 @@ function SubmodulesPanelComponent(props: ListPanelProps<Submodule>) {
  *  plain. A pinned revision lens retitles the panel and swaps decorations. */
 function ExplorerPanelComponent({
   statsByPath,
+  countsByPath,
   title,
   loading,
   ...props
 }: ListPanelProps<FileRow> & {
   statsByPath: ReadonlyMap<string, { additions: number; deletions: number }> | undefined;
+  countsByPath: ReadonlyMap<string, number> | undefined;
   /** Lens title ("Explorer @ abc1234"); undefined = the registry default. */
   title?: string;
   loading?: boolean;
 }) {
-  const renderFileRow = useFileRowRenderer(props.items, statsByPath, props.theme, props.width);
+  const renderFileRow = useFileRowRenderer(
+    props.items,
+    statsByPath,
+    props.theme,
+    props.width,
+    countsByPath,
+  );
   return (
     <ListPanel
       {...props}

@@ -11,7 +11,12 @@ export { HunkDiffView } from "./HunkDiffView";
 export { HunkFileNav } from "./HunkFileNav";
 export { HunkReviewStream } from "./HunkReviewStream";
 // STAGE: row-windowing surface (stream offsets for the shell's scroll math).
-export { measureFocusLineTop, measureReviewStreamGeometry } from "./streamGeometry";
+export {
+  measureFocusLineTop,
+  measureReviewStreamGeometry,
+  type StreamGeometry,
+  type StreamGeometryOptions,
+} from "./streamGeometry";
 export type { DiffViewportBounds } from "./types";
 export { countHunkDiffStats, createHunkDiffFile, createHunkDiffFilesFromPatch } from "./model";
 // STAGE: staging surface — stage's staging editor renders through the row primitives
@@ -28,8 +33,15 @@ export {
   buildStackRows,
   type DiffRow,
   type HighlightedDiffCode,
+  // STAGE: the inline review card's data shape — the stage layer projects its
+  // comment model onto this and routes it per HunkDiffFile.id.
+  type InlineNote,
+  type InlineNotesByFile,
   type StackLineCell,
 } from "../ui/diff/pierre";
+// STAGE: the card's rendered lines, exported so the invariant guard can pin
+// measure and render to the same array.
+export { NOTE_CARD_PREFIX, noteCardLines } from "../ui/diff/noteCard";
 export { useHighlightedDiff } from "../ui/diff/useHighlightedDiff";
 export {
   measureDiffSectionGeometry,
