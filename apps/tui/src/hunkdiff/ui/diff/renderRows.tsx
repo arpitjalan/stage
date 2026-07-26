@@ -206,6 +206,11 @@ function sliceSpansWindow(spans: RenderSpan[], offset: number, width: number) {
 
 const marker = diffRailMarker;
 
+// STAGE: the split view's right-hand rail glyph. Named because the code-offset
+// mapping below has to reproduce the rail width the render path reserves, and
+// a second literal is a silent way for the two to drift apart.
+const SPLIT_RIGHT_RAIL = "▌";
+
 /** Render a fixed-width inline span sequence for one diff cell. */
 // overrideBg added — staging range highlight must flatten every cell background,
 // including word-diff emphasis spans that carry their own bg.
@@ -567,7 +572,7 @@ export function renderDecoratedPlannedRowText(
 
   if (preparedRow.type === "split-line") {
     const leftPrefix = marker();
-    const rightPrefix = "▌";
+    const rightPrefix = SPLIT_RIGHT_RAIL;
     const { leftWidth, rightWidth } = resolveSplitPaneWidths(width);
     const rightRenderWidth = rightWidth;
 
@@ -777,21 +782,71 @@ export function renderCodeOnlyPlannedRowText(
   return lines;
 }
 
-// STAGE: map a painted cell position inside one stack row to an offset in its
-// code-only text (the mouse selection's clean re-render). `rowColumn` is
-// relative to the ROW's left edge; `subRow` is the visual line within a
-// wrapped row. Both the gutter math and the wrap layout come from the exact
-// functions the renderer paints with, so the mapping cannot drift from what
-// is on screen. Returns null for non-stack rows (headers/collapsed carry no
-// code). A position inside the rail/gutter clamps to code column 0.
-export function stackRowCodeOffsetAt(
+/** STAGE: the pane width and rail width the split render path reserves for one
+ *  side — the two numbers the code-offset mapping must reproduce exactly. */
+function splitPaneMetrics(width: number, side: "left" | "right") {
+  const { leftWidth, rightWidth } = resolveSplitPaneWidths(width);
+  return side === "left"
+    ? { paneWidth: leftWidth, prefixWidth: marker().length }
+    : { paneWidth: rightWidth, prefixWidth: SPLIT_RIGHT_RAIL.length };
+}
+
+// STAGE: map a painted cell position inside one diff row to an offset in that
+// row's code-only text (the mouse selection's clean re-render, and the
+// code-nav click). `subRow` is the visual line within a wrapped row; both the
+// gutter math and the wrap layout come from the exact functions the renderer
+// paints with, so the mapping cannot drift from what is on screen. A position
+// inside the rail/gutter clamps to code column 0.
+//
+// `rowColumn` is relative to the addressed PANE's left edge. For a stack row
+// the pane IS the row; for a split row the caller must subtract the left
+// pane's width before asking about the right one, so a negative value means
+// the click landed in the OTHER column and resolves to nothing rather than to
+// this column's first character. `side` picks the split column and is ignored
+// by stack rows (one cell, one line); a split row addressed WITHOUT a side
+// returns null — that caller has no column model, which is the pre-existing
+// behaviour for every non-stack row.
+export function rowCodeOffsetAt(
   row: PlannedReviewRow,
   options: PlannedRowTextOptions,
   subRow: number,
   rowColumn: number,
+  side?: "left" | "right",
 ): number | null {
   const preparedRow = row.row;
-  if (preparedRow.type !== "stack-line" || options.width <= 0) {
+  if (options.width <= 0) {
+    return null;
+  }
+  if (preparedRow.type === "split-line") {
+    if (side === undefined || rowColumn < 0) {
+      return null;
+    }
+    const cell = side === "left" ? preparedRow.left : preparedRow.right;
+    if (cell.kind === "empty") {
+      return null; // a filler holds no code to address
+    }
+    const { paneWidth, prefixWidth } = splitPaneMetrics(options.width, side);
+    const { gutterWidth } = resolveSplitCellGeometry(
+      paneWidth,
+      options.lineNumberDigits,
+      options.showLineNumbers,
+      prefixWidth,
+    );
+    const codeColumn = Math.max(0, rowColumn - prefixWidth - gutterWidth);
+    if (!options.wrapLines) {
+      return sliceTextByWidth(spansText(cell.spans), 0, codeColumn).text.length;
+    }
+    const lines = buildWrappedSplitCell(
+      cell,
+      paneWidth,
+      options.lineNumberDigits,
+      options.showLineNumbers,
+      prefixWidth,
+      options.theme,
+    ).lines;
+    return wrappedCodeOffsetAt(lines, subRow, codeColumn);
+  }
+  if (preparedRow.type !== "stack-line") {
     return null;
   }
   const prefixWidth = marker().length;
@@ -815,7 +870,18 @@ export function stackRowCodeOffsetAt(
     prefixWidth,
     options.theme,
   );
-  const lines = layout.lines;
+  return wrappedCodeOffsetAt(layout.lines, subRow, codeColumn);
+}
+
+/** STAGE: the offset of a code column on one visual line of a WRAPPED cell —
+ *  the preceding sub-rows' text counts toward it, because the code-only text
+ *  the offset indexes is the whole logical line. A split row is as tall as its
+ *  taller column, so a subRow past this cell's own wrap height clamps. */
+function wrappedCodeOffsetAt(
+  lines: { spans: RenderSpan[] }[],
+  subRow: number,
+  codeColumn: number,
+): number {
   const clampedSubRow = Math.max(0, Math.min(subRow, lines.length - 1));
   let offset = 0;
   for (let index = 0; index < clampedSubRow; index += 1) {
@@ -831,6 +897,8 @@ function resolvePlainContentWidth(totalWidth: number, prefixWidth: number, gutte
 }
 
 /** Render one split-view cell as prefix + gutter + content spans. */
+// overrideBg added — a column-scoped select range repaints ONE pane's gutter +
+// content backgrounds (mirrors renderStackCell, which repaints the whole row)
 function renderSplitCell(
   cell: SplitLineCell,
   width: number,
@@ -844,6 +912,7 @@ function renderSplitCell(
     fg: string;
     bg: string;
   },
+  overrideBg?: string,
 ) {
   const palette = splitCellPalette(cell.kind, theme, cell.moveKind);
   const prefixWidth = prefix?.text.length ?? 0;
@@ -862,7 +931,11 @@ function renderSplitCell(
           {prefix.text}
         </span>
       ) : null}
-      <span key={`${keyPrefix}:gutter`} fg={palette.numberColor} bg={palette.gutterBg}>
+      <span
+        key={`${keyPrefix}:gutter`}
+        fg={palette.numberColor}
+        bg={overrideBg ?? palette.gutterBg}
+      >
         {gutterText}
       </span>
       {renderInlineSpans(
@@ -872,6 +945,7 @@ function renderSplitCell(
         palette.contentBg,
         `${keyPrefix}:content`,
         contentOffset,
+        overrideBg,
       )}
     </>
   );
@@ -952,6 +1026,8 @@ function renderStackCell(
 }
 
 /** Render one already-wrapped split cell line with its persistent rail/separator prefix. */
+// overrideBg added — a column-scoped select range covers wrapped continuation
+// lines too (mirrors renderWrappedStackCellLine)
 function renderWrappedSplitCellLine(
   line: WrappedCellLine,
   palette: ReturnType<typeof splitCellPalette>,
@@ -963,13 +1039,18 @@ function renderWrappedSplitCellLine(
     fg: string;
     bg: string;
   },
+  overrideBg?: string,
 ) {
   return (
     <>
       <span key={`${keyPrefix}:prefix`} fg={prefix.fg} bg={prefix.bg}>
         {prefix.text}
       </span>
-      <span key={`${keyPrefix}:gutter`} fg={palette.numberColor} bg={palette.gutterBg}>
+      <span
+        key={`${keyPrefix}:gutter`}
+        fg={palette.numberColor}
+        bg={overrideBg ?? palette.gutterBg}
+      >
         {line.gutterText}
       </span>
       {renderInlineSpans(
@@ -979,6 +1060,7 @@ function renderWrappedSplitCellLine(
         palette.contentBg,
         `${keyPrefix}:content`,
         0,
+        overrideBg,
       )}
     </>
   );
@@ -1199,8 +1281,9 @@ export function measureRenderedRowHeight(
 }
 
 /** Render one diff row. */
-// lineCursorColor/lineRangeBg added for the staging cursor (stack + header rows;
-// split rows deliberately ignore them — staging renders the stack layout only)
+// lineCursorColor/lineRangeBg added for the cursor + range paint. Without
+// cursorSide they cover the whole row (the staging cursor's stack + header
+// rows); with it they are scoped to ONE split column.
 function renderRow(
   row: DiffRow,
   width: number,
@@ -1216,6 +1299,9 @@ function renderRow(
   onToggleGap?: (gapKey: string) => void,
   lineCursorColor?: string,
   lineRangeBg?: string,
+  // STAGE: which split column the cursor addresses; undefined means the
+  // caller has no column model and the paint covers the row.
+  cursorSide?: "left" | "right",
   // STAGE: present only while THIS row is the composing card.
   draft?: NoteDraftHandlers,
 ) {
@@ -1240,7 +1326,12 @@ function renderRow(
         />
       );
     }
-    const rowBg = lineRangeBg ?? theme.noteBackground;
+    // STAGE: a column-scoped range never bands a card. The band is full width
+    // (the left pad span below included) while a split card docks under the
+    // right pane, so painting it would stripe both columns over content that
+    // is not code — and the band exists to show selected code.
+    const cardRangeBg = cursorSide === undefined ? lineRangeBg : undefined;
+    const rowBg = cardRangeBg ?? theme.noteBackground;
     // The card's own tint covers the CARD, not the row: a docked card that
     // painted full width would read as a band across both panes rather than a
     // note over the side it is about. A select range crossing the card is the
@@ -1251,11 +1342,11 @@ function renderRow(
         {lines.map((line, index) => (
           <box
             key={`${row.key}:card:${index}`}
-            style={{ width: "100%", height: 1, backgroundColor: lineRangeBg }}
+            style={{ width: "100%", height: 1, backgroundColor: cardRangeBg }}
             onMouseMove={() => onHoverRow?.(row.key)}
           >
             <text>
-              {left > 0 ? <span bg={lineRangeBg}>{" ".repeat(left)}</span> : null}
+              {left > 0 ? <span bg={cardRangeBg}>{" ".repeat(left)}</span> : null}
               <span fg={lineCursorColor ?? theme.noteBorder} bg={rowBg}>
                 {prefix}
               </span>
@@ -1295,15 +1386,25 @@ function renderRow(
       : null;
   } else if (row.type === "split-line") {
     const { leftWidth, rightWidth } = resolveSplitPaneWidths(width);
+    // STAGE: the cursor addresses ONE column, so its rail and range band land
+    // on that column alone. Both are undefined without a cursorSide — a caller
+    // with no column model (the staging editor, the resolve lens) never paints
+    // a split row, which is the pre-existing behavior.
+    const leftCursorColor = cursorSide === "left" ? lineCursorColor : undefined;
+    const rightCursorColor = cursorSide === "right" ? lineCursorColor : undefined;
+    // The band paints through an `empty` filler so a range crossing a deletion
+    // block reads as one continuous selection rather than a dashed one.
+    const leftRangeBg = cursorSide === "left" ? lineRangeBg : undefined;
+    const rightRangeBg = cursorSide === "right" ? lineRangeBg : undefined;
     const leftPrefix = {
       text: marker(),
-      fg: splitLeftRailColor(row.left.kind, theme, selected),
-      bg: theme.panel,
+      fg: leftCursorColor ?? splitLeftRailColor(row.left.kind, theme, selected),
+      bg: leftRangeBg ?? theme.panel,
     };
     const rightPrefix = {
-      text: "▌",
-      fg: splitRightRailColor(row.right.kind, theme, selected),
-      bg: theme.panel,
+      text: SPLIT_RIGHT_RAIL,
+      fg: rightCursorColor ?? splitRightRailColor(row.right.kind, theme, selected),
+      bg: rightRangeBg ?? theme.panel,
     };
 
     if (!wrapLines) {
@@ -1324,6 +1425,7 @@ function renderRow(
                 `${row.key}:left`,
                 codeHorizontalOffset,
                 leftPrefix,
+                leftRangeBg,
               )}
               {renderSplitCell(
                 row.right,
@@ -1334,6 +1436,7 @@ function renderRow(
                 `${row.key}:right`,
                 codeHorizontalOffset,
                 rightPrefix,
+                rightRangeBg,
               )}
             </text>
           </box>
@@ -1393,6 +1496,8 @@ function renderRow(
                       theme,
                       `${row.key}:left:${index}`,
                       leftPrefix,
+                      // cursor rail + range bg span the column's full wrapped height
+                      leftRangeBg,
                     )}
                     {renderWrappedSplitCellLine(
                       rightLine,
@@ -1401,6 +1506,7 @@ function renderRow(
                       theme,
                       `${row.key}:right:${index}`,
                       rightPrefix,
+                      rightRangeBg,
                     )}
                   </text>
                 </box>
@@ -1496,7 +1602,8 @@ function renderRow(
   return baseRow;
 }
 
-// lineCursorColor/lineRangeBg added — per-row staging cursor rail and range background
+// lineCursorColor/lineRangeBg/cursorSide added — per-row cursor rail and range
+// background, optionally scoped to one split column
 export interface DiffRowViewProps {
   row: DiffRow;
   width: number;
@@ -1510,12 +1617,19 @@ export interface DiffRowViewProps {
   anchorId?: string;
   onHoverRow?: (rowKey: string) => void;
   onToggleGap?: (gapKey: string) => void;
-  /** when set, this row is the staging cursor row — the leading rail cell is painted
-   *  in this color across the row's full (possibly wrapped) height. Stack + header rows only. */
+  /** when set, this row is the cursor row — the leading rail cell is painted
+   *  in this color across the row's full (possibly wrapped) height. Scoped to one
+   *  column when cursorSide is set. */
   lineCursorColor?: string;
   /** when set, overrides the row's background — all cells including the line-number
-   *  gutter and wrapped continuation lines. Stack + header rows only. */
+   *  gutter and wrapped continuation lines. Scoped to one column when cursorSide is
+   *  set, where a `note` row is excluded (its band would stripe both panes). */
   lineRangeBg?: string;
+  /** STAGE: which SPLIT column lineCursorColor/lineRangeBg address. Undefined
+   *  means the caller has no column model, and the paint covers the whole row —
+   *  the staging editor and the resolve lens both mount this component that way,
+   *  and both render stack rows only. */
+  cursorSide?: "left" | "right";
   /** STAGE: set only on the review card being COMPOSED, turning it into a
    *  focused textarea. Must be identity-stable (see the comparator). */
   draft?: NoteDraftHandlers;
@@ -1544,6 +1658,7 @@ export const DiffRowView = memo(
     onToggleGap,
     lineCursorColor,
     lineRangeBg,
+    cursorSide,
     draft,
   }: DiffRowViewProps) {
     return renderRow(
@@ -1561,6 +1676,7 @@ export const DiffRowView = memo(
       onToggleGap,
       lineCursorColor,
       lineRangeBg,
+      cursorSide,
       draft,
     );
   },
@@ -1582,7 +1698,8 @@ export const DiffRowView = memo(
       // comparator's contract above, so this never forces a re-render on its own.
       previous.draft === next.draft &&
       previous.lineCursorColor === next.lineCursorColor &&
-      previous.lineRangeBg === next.lineRangeBg
+      previous.lineRangeBg === next.lineRangeBg &&
+      previous.cursorSide === next.cursorSide
     );
   },
 );

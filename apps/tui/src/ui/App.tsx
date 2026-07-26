@@ -1,15 +1,7 @@
 import nodePath from "node:path";
 import type { KeyEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { branchCommitHashes, loadBranches } from "../core/branches";
 import {
   getEntries as getCmdlogEntries,
@@ -147,13 +139,8 @@ import { useMainSelect } from "./controllers/useMainSelect";
 import { useReviewController } from "./controllers/useReviewController";
 import { useMainSearch } from "./controllers/useMainSearch";
 import { useCodeNav } from "./controllers/useCodeNav";
-import { searchEligible } from "./lib/mainSearch";
 import { useSelectionCopy } from "./controllers/useSelectionCopy";
-import {
-  mainSelectContentWidth,
-  mainSelectionCopyText,
-  selectLayoutEligible,
-} from "./lib/mainSelectView";
+import { mainSelectContentWidth, mainSelectionCopyText } from "./lib/mainSelectView";
 import { descendsFrom } from "./lib/mouseDrag";
 import { useStagingController } from "./controllers/useStagingController";
 import {
@@ -719,6 +706,23 @@ export function App({
     [baseTheme.id, settings.transparentBackground.value],
   );
   const diffLayoutMode = settings.diffLayout.value;
+  // Pane geometry, resolved ONCE and early: the diff layout is not only what
+  // the render paints with, it is an input to the select cursor's row map, the
+  // search's match ORDER and code nav's column mapping — three controllers
+  // created below that each need the value the pane will actually use. Three
+  // copies of this width formula used to sit in their dep bags, agreeing only
+  // by inspection.
+  // The floor keeps panel chrome (badges, filter rows) intact on small
+  // terminals; the configured fraction otherwise wins — no upper cap, the
+  // setting would silently lie on wide terminals.
+  const sidebarWidth = Math.max(30, Math.floor(terminal.width * settings.sidebarWidth.value));
+  const mainWidth = terminal.width - sidebarWidth - 1;
+  const diffLayout =
+    diffLayoutMode === "auto"
+      ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
+        ? "split"
+        : "stack"
+      : diffLayoutMode;
   const wrapLines = settings.wrap.value;
   const diffContext = settings.diffContext.value;
   const scrollSpeed = settings.scrollSpeed.value;
@@ -1636,31 +1640,17 @@ export function App({
     wrap: () => settings.wrap.ref.current,
     diffTheme: () =>
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
-    // The render-time formula, resolved the same width-based way (in-view
-    // search's precedent).
-    diffLayout: () =>
-      diffLayoutMode === "auto"
-        ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
-          ? "split"
-          : "stack"
-        : diffLayoutMode,
+    diffLayout,
     origin: reviewOrigin,
     onComment: (draft) => reviewCtl.beginComment(draft),
     notes: reviewNotes,
   });
 
   // In-view content search (/ n N): reads MainContent, drives the scroll +
-  // highlight through the shared ui/lib/mainSearch geometry (no git). The
-  // diffLayout getter mirrors the render-time formula (search is refused unless
-  // stack — the split-copy precedent).
+  // highlight through the shared ui/lib/mainSearch geometry (no git).
   const mainSearchCtl = useMainSearch(ctx, {
     content: mainContent,
-    diffLayout: () =>
-      diffLayoutMode === "auto"
-        ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
-          ? "split"
-          : "stack"
-        : diffLayoutMode,
+    diffLayout,
     scrollTop: () => mainScrollRef.current?.scrollTop ?? 0,
     paneWidth: () => mainWidth,
     wrap: () => settings.wrap.ref.current,
@@ -1708,24 +1698,9 @@ export function App({
     if (contentSource === "explorer" && selectedExplorerFile?.isUnmerged) {
       return false;
     }
-    // A compact diff honors the diffLayout setting, but the code-nav geometry
-    // only measures STACK — under split layout the cursor would map onto the
-    // wrong column and g/K would act on the wrong identifier. File views force
-    // stack (always safe). Refuse a split-effective compact diff; `v` (a file
-    // view) is the fix the notice names. Mirrors in-view search's stack-only
-    // rule, resolving "auto" the same width-based way.
-    const content = mainContentRef.current;
-    if (content.kind === "diff" && content.fileView === undefined) {
-      const effectiveLayout =
-        diffLayoutMode === "auto"
-          ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
-            ? "split"
-            : "stack"
-          : diffLayoutMode;
-      if (effectiveLayout !== "stack") {
-        return false;
-      }
-    }
+    // The layout is NOT part of this question any more: useCodeNav measures the
+    // resolved layout and the click mapping is pane-local, so a split-rendered
+    // compact diff is as navigable as a stack one.
     return true;
   };
   // Apply a resolved definition: push the FROM onto the jump stack, then either
@@ -1834,6 +1809,7 @@ export function App({
     wrap: () => settings.wrap.ref.current,
     diffTheme: () =>
       resolveDiffTheme(settings.theme.ref.current.id, settings.transparentBackground.ref.current),
+    diffLayout: () => diffLayout,
     notes: reviewNotes,
     eligible: codeNavEligible,
     viewedPath: codeNavPath,
@@ -3827,11 +3803,6 @@ export function App({
     );
   }
 
-  // The floor keeps panel chrome (badges, filter rows) intact on small
-  // terminals; the configured fraction otherwise wins — no upper cap, the
-  // setting would silently lie on wide terminals.
-  const sidebarWidth = Math.max(30, Math.floor(terminal.width * settings.sidebarWidth.value));
-  const mainWidth = terminal.width - sidebarWidth - 1;
   // Derived, not an effect: appears whenever the last status parse dropped
   // records (files may be missing from the sidebar) and clears on the next
   // clean refresh.
@@ -3839,36 +3810,11 @@ export function App({
     status && status.droppedRecords > 0
       ? `⚠ ${status.droppedRecords} unreadable status record${status.droppedRecords === 1 ? "" : "s"} — some files may be missing`
       : (watchWarning ?? undefined);
-  const diffLayout =
-    diffLayoutMode === "auto"
-      ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
-        ? "split"
-        : "stack"
-      : diffLayoutMode;
-  // An auto-layout flip can turn a searchable stack view into a split one
-  // (mainWidth crossing SPLIT_LAYOUT_MIN_WIDTH) while a query is committed — the
-  // overlay and current-match paint render nothing in split, so a surviving
-  // search would silently lie (count + n/N with no highlight). beginSearch only
-  // refuses at open time; this clears any active search the moment the resolved
-  // layout makes it ineligible (file views stay eligible in any layout).
-  const mainSearchEligible = searchEligible(mainContent, diffLayout);
-  useLayoutEffect(() => {
-    if (!mainSearchEligible) {
-      mainSearchCtl.reset();
-    }
-  }, [mainSearchEligible, mainSearchCtl.reset]);
-  // Select mode has the SAME layout dependency for the same reason: its row map
-  // is stack-only (walkContentFiles measures stack), so a flip to split would
-  // paint the cursor on rows the reader is not looking at and anchor comments to
-  // lines nothing highlighted. enter() refuses at open time; this exits the mode
-  // the moment the resolved layout makes it ineligible (file views stay eligible
-  // in any layout — they force stack).
-  const mainSelectEligible = selectLayoutEligible(mainContent, diffLayout);
-  useLayoutEffect(() => {
-    if (!mainSelectEligible) {
-      mainSelectCtl.exit();
-    }
-  }, [mainSelectEligible, mainSelectCtl.exit]);
+  // A layout flip no longer kills either mode. Search survives free — its state
+  // is a query plus an index into a match list built from CONTENT, and the list
+  // is re-ordered for the new layout where it is built (orderMatchesForLayout).
+  // Select mode re-anchors by LINE inside its own controller, because a flip
+  // invalidates the cursor's row INDEX whether or not the mode is eligible.
   // Hints come from the same table + context chain that dispatches keys, so the
   // footer always describes exactly what the keys do right now. Memoized on
   // exactly the chain's inputs: staging cursor moves and data refreshes

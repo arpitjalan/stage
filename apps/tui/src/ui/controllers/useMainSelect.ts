@@ -3,17 +3,22 @@ import type { AppTheme, InlineNotesByFile } from "../../hunkdiff/opentui";
 import { copyToClipboard } from "../lib/clipboard";
 import {
   clampSelectableRow,
+  entrySelectSide,
   firstSelectableRow,
+  flipSelectSide,
+  hasSelectableRow,
   lastSelectableRow,
   mainSelectContentWidth,
   selectRangeAnchor,
   selectRangeText,
-  selectLayoutEligible,
   selectableRowAtOffset,
   selectableRowForLine,
+  selectedLineAt,
   stepSelectableRow,
   streamFiles,
   strideSelectableRow,
+  type SelectedLine,
+  type SelectSide,
   type StreamFile,
 } from "../lib/mainSelectView";
 import { ANCHOR_MAX_LINES } from "../lib/reviewText";
@@ -41,6 +46,19 @@ export interface MainSelectState {
    *  working-tree overview renders a partially-staged path in BOTH sections,
    *  and those two copies address different line spaces. */
   sectionIndex: number;
+  /** The COLUMN the cursor addresses. Always "new" under stack, where a row is
+   *  one line and there is no second column to move to; `tab` flips it in
+   *  split. Ranges are column-scoped, so a flip clears the anchor. */
+  side: SelectSide;
+  /** The line the cursor addresses AND the column that number belongs to, for
+   *  re-anchoring across a layout flip — row INDEXES are layout-specific (split
+   *  pairs changes; stack sequences them). The side is part of the value because
+   *  a stack deletion row answers with an OLD number under a "new"-side cursor,
+   *  and re-finding it as a new-side line lands on a different line entirely.
+   *  Maintained on every cursor move, read nowhere else. */
+  cursorLine: SelectedLine | null;
+  /** Same, for the range anchor; null while no range is open. */
+  anchorLine: SelectedLine | null;
 }
 
 /**
@@ -54,9 +72,13 @@ export interface SelectOpenAt {
   line: number;
   sectionIndex?: number;
   fileIndex?: number;
+  /** The COLUMN `line` belongs to (an old-side search match opens in the left
+   *  pane). Defaults to "new"; a file with no new-side row falls back to "old"
+   *  so a pure deletion is not reported as "nothing to select". */
+  side?: SelectSide;
 }
 
-/** Content whose files the cursor can walk (the walk is stack-only). */
+/** Content whose files the cursor can walk. */
 function walkable(content: MainContent) {
   return content.kind === "diff" || content.kind === "commit";
 }
@@ -86,9 +108,10 @@ export function useMainSelect(
     paneWidth: () => number;
     wrap: () => boolean;
     diffTheme: () => AppTheme;
-    /** The RESOLVED layout ("auto" already collapsed) — the row map is
-     *  stack-only, so a split-effective diff refuses the mode. */
-    diffLayout: () => "split" | "stack";
+    /** The RESOLVED layout ("auto" already collapsed), as a VALUE: the cursor's
+     *  row INDEXES are layout-specific, so a flip has to be OBSERVED (see the
+     *  re-anchor effect), not merely read at keypress time. */
+    diffLayout: "split" | "stack";
     /** Whether the viewed diff describes the worktree, so a comment knows
      *  later whether opening the file on disk means the same lines. */
     /** Which blob THIS file's new-side numbers address — per file, because one
@@ -166,6 +189,12 @@ export function useMainSelect(
     // Per content object: only rebuilds can change eligibility.
   }, [content]);
 
+  /** The layout the pane RENDERS: a file view forces stack whatever the
+   *  setting says (MainPane's own `effectiveLayout`), and measuring the other
+   *  one would put every cursor row on a stream nobody is looking at. */
+  const layout: "split" | "stack" =
+    content.kind === "diff" && content.fileView !== undefined ? "stack" : deps.diffLayout;
+
   const streams = (): StreamFile[] =>
     walkable(content)
       ? streamFiles(
@@ -175,13 +204,20 @@ export function useMainSelect(
           deps.diffTheme(),
           content.kind === "diff" ? content.fileView : undefined,
           deps.notes(),
+          layout,
         )
       : [];
 
   /** A file the cursor may rest in: binaries, renames and mode changes render
    *  a two-row message with an EMPTY row plan and are routine in a combined
-   *  diff, so the cursor steps over them. */
-  const eligible = (entry: StreamFile) => firstSelectableRow(entry.geometry) !== -1;
+   *  diff, so the cursor steps over them. EITHER column counts (decision 7) —
+   *  a whole-file deletion has no new-side row and would otherwise report
+   *  "nothing to select" over a screen full of visible code. */
+  const eligible = (entry: StreamFile) =>
+    hasSelectableRow(entry.geometry, "new") || hasSelectableRow(entry.geometry, "old");
+
+  const entrySide = (entry: StreamFile, preferred: SelectSide = "new"): SelectSide =>
+    entrySelectSide(entry.geometry, preferred);
 
   /**
    * Re-find the state's file in the CURRENT stream. By id FIRST: a stage or
@@ -213,18 +249,73 @@ export function useMainSelect(
     return entry && eligible(entry) ? { index, entry } : null;
   };
 
+  /**
+   * A layout flip re-anchors the cursor BY LINE. Row indexes are
+   * layout-specific — a 3-deletion/3-addition block is six stack rows and three
+   * split ones — so the stored index addresses an unrelated line the instant a
+   * resize crosses SPLIT_LAYOUT_MIN_WIDTH. Both endpoints are re-found in the
+   * fresh geometry through the stable `line:<hunk>:old|new:<n>` anchors, each on
+   * the COLUMN its number belongs to: a stack deletion row answers with an
+   * old-side number under a "new"-side cursor, and looking that number up as a
+   * new-side line silently lands on the surviving line that now carries it
+   * (review-caught). The cursor's column follows the line it re-found, so a
+   * deletion the reader was on lands in split's LEFT pane.
+   *
+   * The mode still EXITS rather than land somewhere arbitrary when a lookup
+   * fails, or when a stack range spanned both columns: split ranges are
+   * column-scoped (decision 1), so such a range has no representation there.
+   */
+  useLayoutEffect(() => {
+    const state = selectRef.current;
+    if (state === null) {
+      return;
+    }
+    const active = activeFile(state);
+    if (!active) {
+      applySelect(() => null);
+      return;
+    }
+    const geometry = active.entry.geometry;
+    const rowFor = (at: SelectedLine | null) =>
+      at === null ? -1 : selectableRowForLine(geometry, at.line, at.side);
+    const cursorAt = state.cursorLine;
+    const cursor = rowFor(cursorAt);
+    const anchorAt = state.anchorLine;
+    const anchor = state.anchor === null ? null : rowFor(anchorAt);
+    const splitCrossColumn =
+      layout === "split" &&
+      state.anchor !== null &&
+      anchorAt !== null &&
+      cursorAt !== null &&
+      anchorAt.side !== cursorAt.side;
+    if (cursorAt === null || cursor === -1 || anchor === -1 || splitCrossColumn) {
+      applySelect(() => null);
+      ctx.showNotice("select closed — layout changed");
+      return;
+    }
+    // Stack has ONE column — a row IS both numbers there — so the side
+    // normalizes back to "new"; split addresses the pane the line lives in.
+    const side: SelectSide = layout === "stack" ? "new" : cursorAt.side;
+    applySelect((current) =>
+      current
+        ? {
+            ...current,
+            cursor,
+            anchor,
+            side,
+            file: active.index,
+            fileId: active.entry.fileId,
+            path: active.entry.path,
+            sectionIndex: active.entry.sectionIndex,
+          }
+        : current,
+    );
+    // ONLY the layout: every other input reconciles through the effects above.
+  }, [layout]);
+
   const enter = (openAt?: SelectOpenAt) => {
     if (!walkable(content)) {
       ctx.showNotice("select works in diff views (v on a file, or enter in the explorer)");
-      return;
-    }
-    // Compact and multi-file diffs honor the diffLayout setting; the row map
-    // is stack-only, so a split render would map the cursor onto the wrong
-    // column. File views always force stack. Mirrors code-nav's refusal. The
-    // App re-checks this on every render and exits the mode when a layout flip
-    // makes it false — this is the open-time half of one rule.
-    if (!selectLayoutEligible(content, deps.diffLayout())) {
-      ctx.showNotice("select needs stack layout — press v for a file view");
       return;
     }
     const list = streams();
@@ -238,9 +329,11 @@ export function useMainSelect(
     const target: SelectOpenAt | undefined =
       openAt ??
       (content.kind === "diff" && content.focusLine !== undefined
-        ? { line: content.focusLine }
+        ? // The preview's focus line is a NEW-side number by construction.
+          { line: content.focusLine, side: "new" as const }
         : undefined);
     if (target !== undefined) {
+      const targetSide = target.side ?? "new";
       for (const [index, entry] of list.entries()) {
         // A bare line number does not identify a file in a multi-file diff, so
         // an openAt that KNOWS its file (the search match) is honored: without
@@ -252,7 +345,9 @@ export function useMainSelect(
         ) {
           continue;
         }
-        const row = eligible(entry) ? selectableRowForLine(entry.geometry, target.line) : -1;
+        const row = eligible(entry)
+          ? selectableRowForLine(entry.geometry, target.line, targetSide)
+          : -1;
         if (row !== -1) {
           applySelect(() => ({
             cursor: row,
@@ -261,6 +356,9 @@ export function useMainSelect(
             fileId: entry.fileId,
             path: entry.path,
             sectionIndex: entry.sectionIndex,
+            side: targetSide,
+            cursorLine: selectedLineAt(entry.geometry, row, targetSide),
+            anchorLine: null,
           }));
           return;
         }
@@ -280,7 +378,8 @@ export function useMainSelect(
       ctx.showNotice("nothing to select");
       return;
     }
-    const cursor = selectableRowAtOffset(entry.geometry, Math.max(0, top - entry.bodyTop));
+    const side = entrySide(entry);
+    const cursor = selectableRowAtOffset(entry.geometry, Math.max(0, top - entry.bodyTop), side);
     if (cursor === -1) {
       ctx.showNotice("nothing to select");
       return;
@@ -292,11 +391,12 @@ export function useMainSelect(
       fileId: entry.fileId,
       path: entry.path,
       sectionIndex: entry.sectionIndex,
+      side,
+      cursorLine: selectedLineAt(entry.geometry, cursor, side),
+      anchorLine: null,
     }));
   };
 
-  // Stable: the App's eligibility effect depends on it (a per-render identity
-  // would re-run the effect every frame). Only refs and setState inside.
   const exit = useCallback(() => applySelect(() => null), []);
 
   const halfPage = () => Math.max(1, Math.ceil(deps.viewportHeight() / 2));
@@ -319,8 +419,13 @@ export function useMainSelect(
       if (!eligible(entry)) {
         continue;
       }
+      // The column carries over, but only where the next file HAS one — a
+      // pure-deletion file has no right pane to land in.
+      const side = entrySide(entry, state.side);
       const row =
-        direction === 1 ? firstSelectableRow(entry.geometry) : lastSelectableRow(entry.geometry);
+        direction === 1
+          ? firstSelectableRow(entry.geometry, side)
+          : lastSelectableRow(entry.geometry, side);
       applySelect((current) =>
         current
           ? {
@@ -330,6 +435,8 @@ export function useMainSelect(
               fileId: entry.fileId,
               path: entry.path,
               sectionIndex: entry.sectionIndex,
+              side,
+              cursorLine: selectedLineAt(entry.geometry, row, side),
             }
           : current,
       );
@@ -349,17 +456,18 @@ export function useMainSelect(
       return;
     }
     const geometry = active.entry.geometry;
+    const side = state.side;
     // Re-clamp first: a same-title refresh may have shrunk the rows under a
     // stored cursor, and stepping from an out-of-range index no-ops.
-    const from = clampSelectableRow(geometry, state.cursor);
+    const from = clampSelectableRow(geometry, state.cursor, side);
     if (from === -1) {
       applySelect(() => null);
       return;
     }
     const next =
       cells === undefined
-        ? stepSelectableRow(geometry, from, direction)
-        : strideSelectableRow(geometry, from, direction, cells);
+        ? stepSelectableRow(geometry, from, direction, side)
+        : strideSelectableRow(geometry, from, direction, cells, side);
     applySelect((current) =>
       current
         ? {
@@ -369,12 +477,14 @@ export function useMainSelect(
             fileId: active.entry.fileId,
             path: active.entry.path,
             sectionIndex: active.entry.sectionIndex,
+            cursorLine: selectedLineAt(geometry, next, side),
           }
         : current,
     );
     if (
       next === from &&
-      from === (direction === 1 ? lastSelectableRow(geometry) : firstSelectableRow(geometry))
+      from ===
+        (direction === 1 ? lastSelectableRow(geometry, side) : firstSelectableRow(geometry, side))
     ) {
       crossFile(list, active.index, direction);
     }
@@ -401,14 +511,25 @@ export function useMainSelect(
     if (index !== active.index && state.anchor !== null) {
       const row =
         edge === "first"
-          ? firstSelectableRow(active.entry.geometry)
-          : lastSelectableRow(active.entry.geometry);
-      applySelect((current) => (current ? { ...current, cursor: row } : current));
+          ? firstSelectableRow(active.entry.geometry, state.side)
+          : lastSelectableRow(active.entry.geometry, state.side);
+      applySelect((current) =>
+        current
+          ? {
+              ...current,
+              cursor: row,
+              cursorLine: selectedLineAt(active.entry.geometry, row, state.side),
+            }
+          : current,
+      );
       ctx.showNotice("ranges stay within one file");
       return;
     }
+    const side = entrySide(entry, state.side);
     const row =
-      edge === "first" ? firstSelectableRow(entry.geometry) : lastSelectableRow(entry.geometry);
+      edge === "first"
+        ? firstSelectableRow(entry.geometry, side)
+        : lastSelectableRow(entry.geometry, side);
     applySelect((current) =>
       current
         ? {
@@ -418,6 +539,8 @@ export function useMainSelect(
             fileId: entry.fileId,
             path: entry.path,
             sectionIndex: entry.sectionIndex,
+            side,
+            cursorLine: selectedLineAt(entry.geometry, row, side),
           }
         : current,
     );
@@ -433,14 +556,17 @@ export function useMainSelect(
     if (!active) {
       return null;
     }
-    const cursor = clampSelectableRow(active.entry.geometry, state.cursor);
+    const cursor = clampSelectableRow(active.entry.geometry, state.cursor, state.side);
     if (cursor === -1) {
       return null;
     }
     const anchor =
-      state.anchor === null ? null : clampSelectableRow(active.entry.geometry, state.anchor);
+      state.anchor === null
+        ? null
+        : clampSelectableRow(active.entry.geometry, state.anchor, state.side);
     return {
       entry: active.entry,
+      side: state.side,
       start: anchor === null ? cursor : Math.min(anchor, cursor),
       end: anchor === null ? cursor : Math.max(anchor, cursor),
     };
@@ -460,6 +586,7 @@ export function useMainSelect(
       range.end,
       mainSelectContentWidth(deps.paneWidth()),
       deps.diffTheme(),
+      range.side,
     );
     if (text === "") {
       ctx.showNotice("nothing to yank");
@@ -489,6 +616,7 @@ export function useMainSelect(
       mainSelectContentWidth(deps.paneWidth()),
       deps.diffTheme(),
       ANCHOR_MAX_LINES,
+      range.side,
     );
     if (!anchored) {
       ctx.showNotice("nothing to comment on");
@@ -503,15 +631,62 @@ export function useMainSelect(
     // Unlike yank, the mode STAYS OPEN with the anchor cleared: a reviewer
     // leaves several comments in one pass, and re-entering the mode per
     // comment would lose the reading position.
-    applySelect((current) => (current ? { ...current, anchor: null } : current));
+    applySelect((current) => (current ? { ...current, anchor: null, anchorLine: null } : current));
+  };
+
+  /**
+   * tab: address the other split column. A stack row IS one line, so there is
+   * nowhere to go and the key is inert there (its footer hint is suppressed for
+   * exactly that reason). Ranges are column-scoped by decision 1, so an open
+   * anchor is cleared — loudly, since the reader chose those lines.
+   */
+  const otherSide = () => {
+    const state = selectRef.current;
+    if (!state || layout !== "split") {
+      return;
+    }
+    const active = activeFile(state);
+    if (!active) {
+      applySelect(() => null);
+      return;
+    }
+    const flipped = flipSelectSide(active.entry.geometry, state);
+    if (!flipped) {
+      ctx.showNotice(`no ${state.side === "new" ? "old" : "new"}-side lines here`);
+      return;
+    }
+    if (flipped.clearedAnchor) {
+      ctx.showNotice("range cleared — ranges stay in one column");
+    }
+    applySelect((current) =>
+      current
+        ? {
+            ...current,
+            cursor: flipped.cursor,
+            anchor: null,
+            anchorLine: null,
+            side: flipped.side,
+            cursorLine: flipped.cursorLine,
+          }
+        : current,
+    );
   };
 
   const handlers: BindingHandlers = {
     "mainSelect.back": () => exit(),
     "mainSelect.select": () =>
-      applySelect((current) =>
-        current ? { ...current, anchor: current.anchor === null ? current.cursor : null } : current,
-      ),
+      applySelect((current) => {
+        if (!current) {
+          return current;
+        }
+        const clearing = current.anchor !== null;
+        return {
+          ...current,
+          anchor: clearing ? null : current.cursor,
+          anchorLine: clearing ? null : current.cursorLine,
+        };
+      }),
+    "mainSelect.otherSide": () => otherSide(),
     "mainSelect.yank": () => yank(),
     "mainSelect.comment": () => comment(),
     "mainSelect.down": () => move(1),

@@ -21,14 +21,15 @@ export interface DiagnosticMark {
  * plain-mode grep match is a literal substring — recomputable exactly.
  * Smart case mirrors the engine: an all-lowercase query matches
  * case-insensitively, any uppercase makes it exact.
+ *
+ * STAGE: a no-op returns the INPUT ARRAY, never a copy. The caller rebuilds a
+ * row only when a cell's spans changed identity, and DiffRowView's memo keys on
+ * the row object — a fresh copy per zero-match cell rebuilt every mounted row
+ * (twice per row in split) on every scroll frame while a search was live.
  */
-export function overlayMatchSpans(
-  spans: readonly RenderSpan[],
-  query: string,
-  bg: string,
-): RenderSpan[] {
+export function overlayMatchSpans(spans: RenderSpan[], query: string, bg: string): RenderSpan[] {
   if (query === "") {
-    return [...spans];
+    return spans;
   }
   const text = spans.map((span) => span.text).join("");
   const caseSensitive = query !== query.toLowerCase();
@@ -45,7 +46,7 @@ export function overlayMatchSpans(
     from = at + needle.length;
   }
   if (matches.length === 0) {
-    return [...spans];
+    return spans;
   }
 
   return restampRanges(spans, rangeStamper(matches, { bg }));
@@ -58,13 +59,13 @@ export function overlayMatchSpans(
 // rendered through the same tab/control transform the rows paint), so no
 // occurrence search is needed here.
 export function overlayOffsetSpan(
-  spans: readonly RenderSpan[],
+  spans: RenderSpan[],
   start: number,
   end: number,
   bg: string,
 ): RenderSpan[] {
   if (end <= start) {
-    return [...spans];
+    return spans; // identity on the no-op branch — see overlayMatchSpans
   }
   return restampRanges(spans, rangeStamper([[start, end]], { bg }));
 }
@@ -75,12 +76,12 @@ export function overlayOffsetSpan(
 // may carry different colors; the FIRST covering mark wins, so the host orders
 // errors before warnings to get error-over-warning resolution.
 export function overlayDiagnosticSpans(
-  spans: readonly RenderSpan[],
+  spans: RenderSpan[],
   marks: readonly DiagnosticMark[],
 ): RenderSpan[] {
   const usable = marks.filter((mark) => mark.end > mark.start);
   if (usable.length === 0) {
-    return [...spans];
+    return spans; // identity on the no-op branch — see overlayMatchSpans
   }
   return restampRanges(spans, (index) => {
     const hit = usable.find((mark) => index >= mark.start && index < mark.end);

@@ -7,6 +7,7 @@ import {
   firstMatchAtOrAfter,
   lineMatchesQuery,
   matchScrollRow,
+  orderMatchesForLayout,
   searchEligible,
   stepMatchIndex,
   type SearchableContent,
@@ -153,12 +154,63 @@ describe("matchScrollRow", () => {
 });
 
 describe("searchEligible", () => {
-  test("file views and stack diffs eligible; split diffs and non-diffs refused", () => {
-    expect(searchEligible({ kind: "diff", fileView: "hints" }, "split")).toBe(true);
-    expect(searchEligible({ kind: "diff" }, "stack")).toBe(true);
-    expect(searchEligible({ kind: "diff" }, "split")).toBe(false);
-    expect(searchEligible({ kind: "commit" }, "stack")).toBe(true);
-    expect(searchEligible({ kind: "commit" }, "split")).toBe(false);
-    expect(searchEligible({ kind: "empty" }, "stack")).toBe(false);
+  test("every diff and commit view is searchable; other content is not", () => {
+    // The layout is no longer part of the question — the renderer paints
+    // matches per side, so a split diff searches like a stack one.
+    expect(searchEligible({ kind: "diff", fileView: "hints" })).toBe(true);
+    expect(searchEligible({ kind: "diff" })).toBe(true);
+    expect(searchEligible({ kind: "commit" })).toBe(true);
+    expect(searchEligible({ kind: "empty" })).toBe(false);
+    expect(searchEligible({ kind: "log" })).toBe(false);
+  });
+});
+
+describe("orderMatchesForLayout", () => {
+  // The A_BODY fixture is exactly the shape that breaks: a deletion and an
+  // addition that STACK sequences (deletion row, then addition row) and SPLIT
+  // pairs onto one row. Add a second such pair so the stack-ordered list would
+  // visibly zig-zag: d1, d2, a1, a2 paints as [d1|a1], [d2|a2].
+  const pairsFile = () =>
+    patchFile(
+      "p.ts",
+      [
+        " context head",
+        "-first NEEDLE old",
+        "-second NEEDLE old",
+        "+first NEEDLE new",
+        "+second NEEDLE new",
+        " context tail",
+      ].join("\n"),
+      4,
+      4,
+    );
+  const content: SearchableContent = { kind: "diff", sections: [{ files: [pairsFile()] }] };
+  const matches = () => buildMatches(content, "NEEDLE");
+  const label = (list: ReturnType<typeof matches>) =>
+    list.map((match) => `${match.side}:${match.line}`);
+
+  test("stack keeps build order untouched (it already is the paint order)", () => {
+    const built = matches();
+    expect(label(built)).toEqual(["old:2", "old:3", "new:2", "new:3"]);
+    // Identity, not just equality: stack must not pay for a copy either.
+    expect(orderMatchesForLayout(built, content, params)).toBe(built);
+  });
+
+  test("split walks visually: each paired row's old cell before its new cell", () => {
+    const split = { ...params, diffLayout: "split" as const };
+    const ordered = orderMatchesForLayout(matches(), content, split);
+    expect(label(ordered)).toEqual(["old:2", "new:2", "old:3", "new:3"]);
+    // The point of the reorder: every step moves DOWN the screen (or stays on
+    // the same row), never back up. The stack-ordered list fails this.
+    const rows = ordered.map((match) => matchScrollRow(content, match, split)!);
+    expect(rows).toEqual([...rows].sort((a, b) => a - b));
+    const stackOrderRows = matches().map((match) => matchScrollRow(content, match, split)!);
+    expect(stackOrderRows).not.toEqual([...stackOrderRows].sort((a, b) => a - b));
+  });
+
+  test("file views are stack-rendered whatever the setting says: no reorder", () => {
+    const fileView: SearchableContent = { ...content, fileView: "inplace" };
+    const built = buildMatches(fileView, "NEEDLE");
+    expect(orderMatchesForLayout(built, fileView, { ...params, diffLayout: "split" })).toBe(built);
   });
 });

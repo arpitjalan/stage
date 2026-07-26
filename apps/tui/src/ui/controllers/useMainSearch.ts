@@ -4,6 +4,7 @@ import { mainSelectContentWidth } from "../lib/mainSelectView";
 import {
   buildMatches,
   firstMatchAtOrAfter,
+  orderMatchesForLayout,
   searchEligible,
   stepMatchIndex,
   type SearchGeometryParams,
@@ -47,7 +48,10 @@ export function useMainSearch(
   ctx: ControllerContext,
   deps: {
     content: MainContent;
-    diffLayout: () => "split" | "stack";
+    /** The RESOLVED layout, as a VALUE: it is not just a geometry input but a
+     *  match-ORDER input (split pairs a deletion with an addition on one row),
+     *  so the match list must rebuild when a resize flips it. */
+    diffLayout: "split" | "stack";
     scrollTop: () => number;
     paneWidth: () => number;
     wrap: () => boolean;
@@ -72,20 +76,33 @@ export function useMainSearch(
     setIndexState(next);
   }, []);
 
+  /** The layout the pane RENDERS: a file view is stack-rendered whatever the
+   *  setting says (MainPane's own `effectiveLayout`). */
+  const layout = (): "split" | "stack" =>
+    content.kind === "diff" && content.fileView !== undefined ? "stack" : deps.diffLayout;
+
   const params = useCallback(
     (): SearchGeometryParams => ({
       contentWidth: mainSelectContentWidth(deps.paneWidth()),
       theme: deps.diffTheme(),
       wrap: deps.wrap(),
-      diffLayout: deps.diffLayout(),
+      diffLayout: deps.diffLayout,
       notes: deps.notes(),
     }),
     [deps],
   );
 
+  // Ordered for the layout the pane paints, so n/N steps top-to-bottom (see
+  // orderMatchesForLayout). Deliberately NOT keyed on `params`: its identity
+  // changes every render (a fresh deps object), and the only input that can
+  // REORDER matches is the layout — width and wrap move every row top by the
+  // same walk, never past each other.
   const committedMatches = useMemo(
-    () => (committed === "" ? [] : buildMatches(content, committed)),
-    [content, committed],
+    () =>
+      committed === ""
+        ? []
+        : orderMatchesForLayout(buildMatches(content, committed), content, params()),
+    [content, committed, deps.diffLayout],
   );
   const draftMatches = useMemo(() => (draft ? buildMatches(content, draft) : []), [content, draft]);
   const clampedIndex =
@@ -129,12 +146,8 @@ export function useMainSearch(
   }, []);
 
   const beginSearch = () => {
-    if (!searchEligible(content, deps.diffLayout())) {
-      ctx.showNotice(
-        content.kind === "diff" || content.kind === "commit"
-          ? "search needs stack layout"
-          : "nothing to search",
-      );
+    if (!searchEligible(content)) {
+      ctx.showNotice("nothing to search");
       return;
     }
     setDraft(committed); // prefill so `/` refines the committed query
@@ -151,7 +164,13 @@ export function useMainSearch(
       setIndex(-1);
       return;
     }
-    const matches = buildMatches(content, trimmed);
+    const geometry = params();
+    // ORDERED, exactly as committedMatches will be: the index this stores is an
+    // index INTO that list, and split reorders it (a deletion and the addition
+    // beside it share one row). Landing on the raw list's Nth match would select
+    // a different occurrence — sometimes one above the viewport top, which then
+    // scrolls the pane backwards (review-caught).
+    const matches = orderMatchesForLayout(buildMatches(content, trimmed), content, geometry);
     if (matches.length === 0) {
       // Zero matches: the input stays open (the strip says "no matches");
       // the committed query is untouched, so esc still reverts to it.
@@ -159,7 +178,7 @@ export function useMainSearch(
     }
     setCommitted(trimmed);
     setDraft(null);
-    setIndex(firstMatchAtOrAfter(content, matches, params(), deps.scrollTop()));
+    setIndex(firstMatchAtOrAfter(content, matches, geometry, deps.scrollTop()));
   };
 
   const cancelEditing = () => {
@@ -195,15 +214,29 @@ export function useMainSearch(
     return false;
   };
 
-  /** Where `v` opens select mode: the new-side line the current match sits on,
-   *  WITH the match's own file coordinates — a line number alone does not
-   *  identify a file in a multi-file diff, and select mode would otherwise open
-   *  on the first file that happens to carry that line (review-caught). */
+  /**
+   * Where `v` opens select mode: the line the current match sits on, WITH the
+   * match's own file coordinates — a line number alone does not identify a file
+   * in a multi-file diff, and select mode would otherwise open on the first file
+   * that happens to carry that line (review-caught).
+   *
+   * STACK keeps addressing `newAnchor` on the new side, unchanged: a stack row
+   * carries both numbers, and the hints style drops deletion rows entirely, so
+   * the new-side neighbour is the only anchor that always has a row. SPLIT has
+   * a real left column, so an old-side match opens THERE, on its own old line.
+   */
   const currentAnchor = (): SelectOpenAt | undefined => {
     const match = draft === null && clampedIndex >= 0 ? committedMatches[clampedIndex] : undefined;
-    return match
-      ? { line: match.newAnchor, sectionIndex: match.sectionIndex, fileIndex: match.fileIndex }
-      : undefined;
+    if (!match) {
+      return undefined;
+    }
+    const inLeftColumn = layout() === "split" && match.side === "old";
+    return {
+      line: inLeftColumn ? match.line : match.newAnchor,
+      side: inLeftColumn ? "old" : "new",
+      sectionIndex: match.sectionIndex,
+      fileIndex: match.fileIndex,
+    };
   };
 
   const handlers: BindingHandlers = {
@@ -231,5 +264,5 @@ export function useMainSearch(
       }
     : null;
 
-  return { editing, active, view, handlers, peelBack, currentAnchor, reset };
+  return { editing, active, view, handlers, peelBack, currentAnchor };
 }

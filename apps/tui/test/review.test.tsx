@@ -542,6 +542,67 @@ test("the select cursor steps OVER a card, and a yank across one omits its text"
   await harness.waitForText("yanked 3 lines");
 });
 
+/** Every string the select-range background is painted behind, per frame row. */
+function bandedRows(app: AppHarness): string[] {
+  return app.setup
+    .captureSpans()
+    .lines.map((line) =>
+      line.spans
+        .filter((span) => sameColor(span.bg, CURSOR_BG))
+        .map((span) => span.text)
+        .join(""),
+    )
+    .filter((painted) => painted.trim() !== "");
+}
+
+test("a stack range bands the card it crosses; a split range never does", async () => {
+  // MainPane must leave LineCursor.side UNDEFINED under stack. renderRow drops
+  // the review card's range band the moment a side is DEFINED — in split the
+  // band is one column wide while a card docks full width under the new-side
+  // pane, so painting it would stripe both columns across content that is not
+  // code. Set that side unconditionally and stack silently loses its card
+  // banding: the reader's range would look like it stopped at the card.
+  const bandOver = async (width: number) => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("zz.txt", ["bandone", "bandtwo", "bandthree"].join("\n") + "\n");
+    repo.git("add zz.txt");
+    repo.git('commit -qm "add zz"');
+    repo.write("zz.txt", ["bandone", "BANDTWO", "bandthree"].join("\n") + "\n");
+
+    harness = await launchApp(repo, { width });
+    // The working-tree diff, not a file view: only compact content honors the
+    // layout setting (a file view is stack-rendered under any width).
+    await harness.waitForText("[2] Files");
+    await harness.press("1");
+    await harness.waitForText("UNSTAGED CHANGES");
+    await harness.press("RETURN");
+    await harness.press("v");
+    await harness.waitForText("v anchor");
+    await leaveComment(harness, "CARDMARKER");
+    await harness.waitForText("· CARDMARKER");
+
+    // Anchor on the commented line, then step DOWN past the card: the card row
+    // now sits strictly inside the range.
+    // (No footer wait between them: the "commented …" notice hides the hints.)
+    await harness.press("v");
+    await harness.press("j");
+    const painted = bandedRows(harness);
+    const result = {
+      code: painted.some((row) => row.includes("bandone")),
+      card: painted.some((row) => row.includes("CARDMARKER")),
+    };
+    await harness.dispose();
+    harness = null;
+    return result;
+  };
+
+  // Stack: the band is the whole row, and the card is inside the selection.
+  expect(await bandOver(120)).toEqual({ code: true, card: true });
+  // Split: the same gesture, the same range — the card stays unpainted.
+  expect(await bandOver(170)).toEqual({ code: true, card: false });
+});
+
 test("v after a search opens on the MATCH's file, not the first with that line", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);

@@ -4,6 +4,7 @@ import { findMaxLineNumber } from "../ui/diff/codeColumns";
 // STAGE: geometry + windower imported for the row-windowed render path.
 import { measureDiffSectionGeometry } from "../ui/diff/diffSectionGeometry";
 import { buildSplitRows, buildStackRows } from "../ui/diff/pierre";
+import type { DiffRow, RenderSpan } from "../ui/diff/pierre";
 import { diffMessage, DiffRowView, fitText } from "../ui/diff/renderRows";
 import { resolveVisiblePlannedRowWindow } from "../ui/diff/rowWindowing";
 import { fileWithinHighlightBudget, useHighlightedDiff } from "../ui/diff/useHighlightedDiff";
@@ -17,6 +18,67 @@ import type { HunkDiffBodyProps } from "./types";
 // STAGE: rows kept mounted around the select-mode cursor's window slice, so
 // a far jump (</>, page moves) lands on real rows in the same render.
 const CURSOR_OVERSCAN_ROWS = 30;
+
+/**
+ * STAGE: one paintable code cell inside a mounted row, so the overlays below
+ * are layout-blind. A STACK row is one line carrying BOTH line numbers, so it
+ * yields a single cell; a split row yields one cell per column and an `empty`
+ * filler yields none (there is no line there to paint).
+ *
+ * `side` is the rebuild KEY, never the match test: an overlay addressing the
+ * old side matches on `oldLineNumber`, which on a stack row sits on the same
+ * cell as `newLineNumber`. Keying the test on `side` would drop every stack
+ * deletion out of the current-match tier.
+ */
+interface OverlayCell {
+  side: "old" | "new";
+  spans: RenderSpan[];
+  oldLineNumber?: number;
+  newLineNumber?: number;
+}
+
+function overlayCells(row: DiffRow): OverlayCell[] {
+  if (row.type === "stack-line") {
+    return [
+      {
+        side: "new",
+        spans: row.cell.spans,
+        oldLineNumber: row.cell.oldLineNumber,
+        newLineNumber: row.cell.newLineNumber,
+      },
+    ];
+  }
+  if (row.type === "split-line") {
+    const cells: OverlayCell[] = [];
+    if (row.left.kind !== "empty") {
+      cells.push({ side: "old", spans: row.left.spans, oldLineNumber: row.left.lineNumber });
+    }
+    if (row.right.kind !== "empty") {
+      cells.push({ side: "new", spans: row.right.spans, newLineNumber: row.right.lineNumber });
+    }
+    return cells;
+  }
+  return [];
+}
+
+/**
+ * STAGE: rebuild a row from the spans each side ended up with. Applied ONCE
+ * with both sides at hand — folding one side at a time against the original
+ * `row` would throw away the other side's overlay.
+ */
+function withSpans(row: DiffRow, next: Partial<Record<"old" | "new", RenderSpan[]>>): DiffRow {
+  if (row.type === "stack-line") {
+    return next.new ? { ...row, cell: { ...row.cell, spans: next.new } } : row;
+  }
+  if (row.type === "split-line" && (next.old || next.new)) {
+    return {
+      ...row,
+      left: next.old ? { ...row.left, spans: next.old } : row.left,
+      right: next.new ? { ...row.right, spans: next.new } : row.right,
+    };
+  }
+  return row;
+}
 
 export function HunkDiffBody({
   file,
@@ -204,69 +266,68 @@ export function HunkDiffBody({
           : []),
         ...slice.plannedRows.map((row, offset) => {
           const absoluteIndex = slice.startIndex + offset;
-          // STAGE: the search preview's focus line — the MATCHED KEYWORD is
-          // painted (VS Code's model), by splitting the row's highlighted
-          // spans at the occurrences. One shallow-copied row per render is
-          // nothing (a single row); the wrap layout reflows the split spans.
-          const focused =
-            focusLine !== undefined &&
-            row.type === "stack-line" &&
-            row.cell.newLineNumber === focusLine.line;
-          // STAGE: the in-view search overlay paints occurrences on EVERY
-          // mounted row (a no-op on rows without the query); the current
-          // match's row paints them in the STRONG tier instead — no row band
-          // (bands mean cursors here; a search match is not one). Old-side
-          // lines (deletions) can be current, so the tier keys on side, not
-          // just the new line number.
-          const searchCurrent =
-            searchOverlay?.current !== undefined &&
-            row.type === "stack-line" &&
-            (searchOverlay.current.side === "new"
-              ? row.cell.newLineNumber === searchOverlay.current.line
-              : row.cell.oldLineNumber === searchOverlay.current.line);
-          let renderedSpans = row.type === "stack-line" ? row.cell.spans : undefined;
-          // STAGE: LSP diagnostics underline their range in the severity color
-          // FIRST, so the search/cursor backgrounds painted below still win on
-          // a collision (they restamp bg; this one only touches fg/attributes).
-          if (diagnostics !== undefined && row.type === "stack-line" && renderedSpans) {
-            const lineNumber = row.cell.newLineNumber;
-            const marks = diagnostics.filter((mark) => mark.line === lineNumber);
-            if (marks.length > 0) {
-              renderedSpans = overlayDiagnosticSpans(renderedSpans, marks);
+          // STAGE: every span overlay runs PER CELL, so a split row's two
+          // columns each get their own paint. Replacements accumulate into
+          // `replaced` and the row is rebuilt once at the end — rebuilding per
+          // side against the original row would discard the first side's work.
+          const replaced: Partial<Record<"old" | "new", RenderSpan[]>> = {};
+          for (const cell of overlayCells(row)) {
+            let renderedSpans = cell.spans;
+            // STAGE: LSP diagnostics underline their range in the severity
+            // color FIRST, so the search/cursor backgrounds painted below still
+            // win on a collision (they restamp bg; this one only touches
+            // fg/attributes). New-side lines only — the marks address the
+            // worktree file, so an old-side cell has nothing to underline.
+            if (diagnostics !== undefined && cell.newLineNumber !== undefined) {
+              const marks = diagnostics.filter((mark) => mark.line === cell.newLineNumber);
+              if (marks.length > 0) {
+                renderedSpans = overlayDiagnosticSpans(renderedSpans, marks);
+              }
+            }
+            // STAGE: the search preview's focus line — the MATCHED KEYWORD is
+            // painted (VS Code's model), by splitting the row's highlighted
+            // spans at the occurrences. New-side by construction.
+            if (focusLine !== undefined && cell.newLineNumber === focusLine.line) {
+              renderedSpans = overlayMatchSpans(renderedSpans, focusLine.query, focusLine.bg);
+            }
+            // STAGE: the in-view search overlay paints occurrences on EVERY
+            // mounted cell (a no-op on cells without the query); the current
+            // match's cell paints them in the STRONG tier instead — no row band
+            // (bands mean cursors here; a search match is not one). Old-side
+            // lines (deletions) can be current, so the tier reads the line
+            // number belonging to the match's side.
+            if (searchOverlay) {
+              const current = searchOverlay.current;
+              const currentLine =
+                current === undefined
+                  ? undefined
+                  : current.side === "new"
+                    ? cell.newLineNumber
+                    : cell.oldLineNumber;
+              renderedSpans = overlayMatchSpans(
+                renderedSpans,
+                searchOverlay.query,
+                current !== undefined && currentLine === current.line
+                  ? current.bg
+                  : searchOverlay.matchBg,
+              );
+            }
+            // STAGE: the code-nav cursor — paint the identifier's rendered-text
+            // span. Applied AFTER search so the cursor wins when both land on
+            // the same cell; matched by new-side line like focusLine.
+            if (identCursor !== undefined && cell.newLineNumber === identCursor.line) {
+              renderedSpans = overlayOffsetSpan(
+                renderedSpans,
+                identCursor.start,
+                identCursor.end,
+                identCursor.bg,
+              );
+            }
+            if (renderedSpans !== cell.spans) {
+              replaced[cell.side] = renderedSpans;
             }
           }
-          if (focused && renderedSpans) {
-            renderedSpans = overlayMatchSpans(renderedSpans, focusLine!.query, focusLine!.bg);
-          }
-          if (searchOverlay && renderedSpans) {
-            renderedSpans = overlayMatchSpans(
-              renderedSpans,
-              searchOverlay.query,
-              searchCurrent && searchOverlay.current
-                ? searchOverlay.current.bg
-                : searchOverlay.matchBg,
-            );
-          }
-          // STAGE: the code-nav cursor — paint the identifier's rendered-text
-          // span. Applied AFTER search so the cursor wins when both land on the
-          // same row; matched by new-side line like focusLine.
-          if (
-            identCursor !== undefined &&
-            row.type === "stack-line" &&
-            row.cell.newLineNumber === identCursor.line &&
-            renderedSpans
-          ) {
-            renderedSpans = overlayOffsetSpan(
-              renderedSpans,
-              identCursor.start,
-              identCursor.end,
-              identCursor.bg,
-            );
-          }
-          const rendered =
-            row.type === "stack-line" && renderedSpans && renderedSpans !== row.cell.spans
-              ? { ...row, cell: { ...row.cell, spans: renderedSpans } }
-              : row;
+          const rendered = withSpans(row, replaced);
           return (
             <box key={row.key} style={{ width: "100%", flexDirection: "column" }}>
               <DiffRowView
@@ -293,6 +354,10 @@ export function HunkDiffBody({
                     ? lineCursor.rangeBg
                     : undefined
                 }
+                // STAGE: the column the cursor addresses, so a split row paints
+                // one pane. Absent on a stack cursor — then the paint covers
+                // the row, which is what a stack row IS.
+                cursorSide={lineCursor?.side}
                 // STAGE: only the composing card gets the handlers; every other
                 // row sees undefined, so the memo comparator stays quiet.
                 draft={row.type === "note" && row.draft === true ? noteDraft : undefined}

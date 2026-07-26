@@ -10,17 +10,95 @@ import {
   measureDiffSectionGeometry,
   measureReviewStreamGeometry,
   renderCodeOnlyPlannedRowText,
-  stackRowCodeOffsetAt,
+  rowCodeOffsetAt,
   toInternalDiffFile,
   type AppTheme,
   type DiffSectionGeometry,
   type HunkDiffFile,
   type InlineNotesByFile,
+  type PlannedReviewRow,
+  type RenderSpan,
   type StreamGeometry,
   type StreamGeometryOptions,
 } from "../../hunkdiff/opentui";
+// Not on the hunkdiff/opentui barrel (MainPane and codeNavView deep-import the
+// renderer the same way): the split panes' widths are a render detail the
+// column mapping has to reproduce, not part of the renderer's public surface.
+import { resolveSplitPaneWidths } from "../../hunkdiff/ui/diff/codeColumns";
 import { wrapText } from "../../lib/text";
 import type { AnchorLine } from "./reviewText";
+
+/** Which column of the diff the cursor addresses. Stack rows carry both sides
+ *  on one cell, so the value only picks which line number is authoritative
+ *  there; in split it picks a pane. */
+export type SelectSide = "old" | "new";
+
+/**
+ * The line a (row, side) pair addresses. Deliberately NOT StackLineCell: that
+ * type carries singleGutter/hint/moveKind a SplitLineCell has no counterpart
+ * for, and a projection that claimed them would invent presentation the split
+ * renderer never applies.
+ */
+export interface SideCell {
+  kind: "context" | "addition" | "deletion";
+  sign: string;
+  oldLineNumber?: number;
+  newLineNumber?: number;
+  spans: RenderSpan[];
+  /** Feeds renderCodeOnlyPlannedRowText's existing `side` filter; undefined for
+   *  stack, whose one cell IS the line. */
+  textSide?: "left" | "right";
+}
+
+/**
+ * THE single place layout enters the select model. A stack row is one line
+ * carrying both numbers, so either side returns it verbatim; a split row is
+ * two lines, so `old` reads the left cell and `new` the right, and an `empty`
+ * filler returns null — there is nothing there to rest on, yank or comment.
+ * Structural rows (hunk headers, collapsed gaps, review cards) are null on
+ * both sides.
+ *
+ * This does NOT replace the text path: consumers still render through
+ * renderCodeOnlyPlannedRowText with `side: cell.textSide`. What it supplies is
+ * line numbers, sign, kind and selectability.
+ */
+export function sideCell(planned: PlannedReviewRow, side: SelectSide): SideCell | null {
+  const row = planned.row;
+  if (row.type === "stack-line") {
+    return {
+      kind: row.cell.kind,
+      sign: row.cell.sign,
+      oldLineNumber: row.cell.oldLineNumber,
+      newLineNumber: row.cell.newLineNumber,
+      spans: row.cell.spans,
+    };
+  }
+  if (row.type !== "split-line") {
+    return null;
+  }
+  const cell = side === "old" ? row.left : row.right;
+  if (cell.kind === "empty") {
+    return null;
+  }
+  const other = side === "old" ? row.right : row.left;
+  // A CONTEXT row is ONE unchanged line rendered twice, so both numbers name it
+  // and the counterpart is real — exactly what a stack row reports. Without it a
+  // left-column context selection looks like a pure deletion to
+  // selectRangeAnchor, which then files an unchanged line as an old-side comment
+  // and jumps ABOVE it (review-caught). For a CHANGED row the two columns are
+  // two different lines, so the other side stays undefined — which is what makes
+  // selectRangeAnchor pick the right side there.
+  const counterpart =
+    cell.kind === "context" && other.kind === "context" ? other.lineNumber : undefined;
+  return {
+    kind: cell.kind,
+    sign: cell.sign,
+    oldLineNumber: side === "old" ? cell.lineNumber : counterpart,
+    newLineNumber: side === "new" ? cell.lineNumber : counterpart,
+    spans: cell.spans,
+    textSide: side === "old" ? "left" : "right",
+  };
+}
 
 /** The file-view presentation select mode operates over (mainContent.fileView). */
 export type SelectFileViewStyle = "hints" | "inplace";
@@ -33,25 +111,6 @@ export interface SelectableContent {
   sections?: Array<{ label?: string; files: HunkDiffFile[] }>;
   truncation?: unknown;
   note?: string;
-}
-
-/**
- * Whether select mode's row map describes what the pane actually RENDERS: the
- * map is stack-only, and file views force stack in any setting, so every other
- * diff/commit content is eligible exactly while the RESOLVED layout is stack.
- * Checked at enter() AND on every render (App re-checks and exits, the in-view
- * search precedent): an auto-layout flip mid-mode — the terminal widening past
- * SPLIT_LAYOUT_MIN_WIDTH — would otherwise leave the cursor addressing stack
- * rows over a split render, so c/y would answer for lines nothing highlighted.
- */
-export function selectLayoutEligible(
-  content: SelectableContent,
-  diffLayout: "split" | "stack",
-): boolean {
-  if (content.kind === "diff") {
-    return content.fileView !== undefined || diffLayout === "stack";
-  }
-  return content.kind === "commit" && diffLayout === "stack";
 }
 
 /** The content select mode can operate on, plus its scroll-offset context. */
@@ -160,6 +219,11 @@ export function selectGeometry(
   // never happens, and every row below a card resolves one card-height wrong.
   // Pass undefined only where no card can exist.
   notes: InlineNotesByFile | undefined,
+  // The layout the pane actually renders. Defaults to stack because a file
+  // view forces stack in any setting and most callers are file-view-only; a
+  // caller over compact/multi-file content MUST pass the resolved layout, or
+  // the cursor measures rows the reader is not looking at.
+  layout: "split" | "stack" = "stack",
 ): DiffSectionGeometry {
   // A compact diff (fileViewStyle undefined) renders WITH hunk headers; file
   // views hide them (MainPane: showHunkHeaders={!fileView}). The geometry MUST
@@ -168,7 +232,7 @@ export function selectGeometry(
   const showHunkHeaders = fileViewStyle === undefined;
   return measureDiffSectionGeometry(
     toInternalDiffFile(file),
-    "stack",
+    layout,
     showHunkHeaders,
     theme,
     contentWidth,
@@ -182,37 +246,92 @@ export function selectGeometry(
 }
 
 /**
- * True for rows the cursor may rest on: visible CONTENT lines only. Both of
- * the mode's outputs — yank and the review anchor — read stack rows and skip
- * everything else, so resting on a hunk header or a collapsed gap is a dead
- * position that answers "nothing to yank"/"nothing to comment on". File views
- * are unaffected (their headers are already 0-high and they have no gaps); the
- * rule earns its keep on compact and multi-file diffs, where the FIRST row of
- * the stream is a `@@` header and would otherwise be where the cursor opens.
+ * True for rows the cursor may rest on IN THE GIVEN COLUMN: visible CONTENT
+ * lines only. Both of the mode's outputs — yank and the review anchor — read
+ * the addressed side's cell and skip everything else, so resting on a hunk
+ * header, a collapsed gap or a split row whose column holds an `empty` filler
+ * is a dead position that answers "nothing to yank"/"nothing to comment on".
+ * File views are unaffected (their headers are already 0-high and they have no
+ * gaps); the rule earns its keep on compact and multi-file diffs, where the
+ * FIRST row of the stream is a `@@` header and would otherwise be where the
+ * cursor opens.
  */
-function selectable(geometry: DiffSectionGeometry, index: number) {
+function selectable(geometry: DiffSectionGeometry, index: number, side: SelectSide) {
   const bounds = geometry.rowBounds[index];
+  const planned = geometry.plannedRows[index];
   return (
     bounds !== undefined &&
     bounds.height > 0 &&
-    geometry.plannedRows[index]?.row.type === "stack-line"
+    planned !== undefined &&
+    sideCell(planned, side) !== null
   );
 }
 
-/** First selectable row index, or -1 when the view has none. */
-export function firstSelectableRow(geometry: DiffSectionGeometry) {
+/** Whether ANY row is selectable in `side`'s column — decision 7's per-column
+ *  half of file eligibility, and what `tab` refuses on. */
+export function hasSelectableRow(geometry: DiffSectionGeometry, side: SelectSide) {
+  return firstSelectableRow(geometry, side) !== -1;
+}
+
+/**
+ * A line number PLUS the column it is a line of. The pair is what makes a
+ * layout flip re-findable: the number alone is ambiguous, because old line 4
+ * and new line 4 are different lines the moment anything above them changed.
+ */
+export interface SelectedLine {
+  line: number;
+  side: SelectSide;
+}
+
+/**
+ * The file line a cursor at (index, side) addresses, or null. Stored on the
+ * select state so a LAYOUT FLIP can re-anchor by line: row indexes are
+ * layout-specific (split pairs a deletion with an addition on one row, stack
+ * sequences them), so the index alone means nothing across the flip.
+ *
+ * A stack deletion row under a "new"-side cursor has no new number; it falls
+ * back to the old one rather than returning null, because the line the reader
+ * is looking at is still a real, re-findable line — but it REPORTS that side,
+ * because looking that number up in the other column silently lands on an
+ * unrelated line (review-caught).
+ */
+export function selectedLineAt(
+  geometry: DiffSectionGeometry,
+  index: number,
+  side: SelectSide,
+): SelectedLine | null {
+  const planned = geometry.plannedRows[index];
+  const cell = planned ? sideCell(planned, side) : null;
+  if (!cell) {
+    return null;
+  }
+  const preferred = side === "new" ? cell.newLineNumber : cell.oldLineNumber;
+  if (preferred !== undefined) {
+    return { line: preferred, side };
+  }
+  if (cell.oldLineNumber !== undefined) {
+    return { line: cell.oldLineNumber, side: "old" };
+  }
+  if (cell.newLineNumber !== undefined) {
+    return { line: cell.newLineNumber, side: "new" };
+  }
+  return null;
+}
+
+/** First selectable row index, or -1 when the column has none. */
+export function firstSelectableRow(geometry: DiffSectionGeometry, side: SelectSide = "new") {
   for (let index = 0; index < geometry.rowBounds.length; index += 1) {
-    if (selectable(geometry, index)) {
+    if (selectable(geometry, index, side)) {
       return index;
     }
   }
   return -1;
 }
 
-/** Last selectable row index, or -1 when the view has none. */
-export function lastSelectableRow(geometry: DiffSectionGeometry) {
+/** Last selectable row index, or -1 when the column has none. */
+export function lastSelectableRow(geometry: DiffSectionGeometry, side: SelectSide = "new") {
   for (let index = geometry.rowBounds.length - 1; index >= 0; index -= 1) {
-    if (selectable(geometry, index)) {
+    if (selectable(geometry, index, side)) {
       return index;
     }
   }
@@ -224,7 +343,11 @@ export function lastSelectableRow(geometry: DiffSectionGeometry) {
  * cursor materializes when select mode opens mid-scroll: the top visible line,
  * not row 0.
  */
-export function selectableRowAtOffset(geometry: DiffSectionGeometry, bodyRow: number) {
+export function selectableRowAtOffset(
+  geometry: DiffSectionGeometry,
+  bodyRow: number,
+  side: SelectSide = "new",
+) {
   const bounds = geometry.rowBounds;
   let low = 0;
   let high = bounds.length - 1;
@@ -240,11 +363,11 @@ export function selectableRowAtOffset(geometry: DiffSectionGeometry, bodyRow: nu
     }
   }
   for (let index = candidate; index < bounds.length; index += 1) {
-    if (selectable(geometry, index)) {
+    if (selectable(geometry, index, side)) {
       return index;
     }
   }
-  return lastSelectableRow(geometry);
+  return lastSelectableRow(geometry, side);
 }
 
 /**
@@ -253,29 +376,87 @@ export function selectableRowAtOffset(geometry: DiffSectionGeometry, bodyRow: nu
  * open mode — the same-title refresh keeps the cursor) snaps to the nearest
  * selectable row. -1 only when the view has no selectable rows at all.
  */
-export function clampSelectableRow(geometry: DiffSectionGeometry, index: number) {
-  if (index >= 0 && index < geometry.rowBounds.length && selectable(geometry, index)) {
+export function clampSelectableRow(
+  geometry: DiffSectionGeometry,
+  index: number,
+  side: SelectSide = "new",
+) {
+  if (index >= 0 && index < geometry.rowBounds.length && selectable(geometry, index, side)) {
     return index;
   }
   if (index >= geometry.rowBounds.length) {
-    return lastSelectableRow(geometry);
+    return lastSelectableRow(geometry, side);
   }
   for (let candidate = Math.max(0, index); candidate < geometry.rowBounds.length; candidate += 1) {
-    if (selectable(geometry, candidate)) {
+    if (selectable(geometry, candidate, side)) {
       return candidate;
     }
   }
-  return lastSelectableRow(geometry);
+  return lastSelectableRow(geometry, side);
 }
 
 /**
- * The planned-row index of a NEW-side line number, or -1 — the search
- * preview's focus line, so select mode can open ON the match instead of the
- * viewport top (the stable `line:<hunk>:new:<n>` anchors, as
- * measureFocusLineTop reads them).
+ * Which column a cursor OPENS in: the preferred one, or the other when this
+ * file has no line there at all (decision 7). A pure-deletion file has no
+ * new-side row, and reporting "nothing to select" over a screen full of
+ * visible deleted code is the bug this exists to prevent.
  */
-export function selectableRowForLine(geometry: DiffSectionGeometry, line: number) {
-  const suffix = `:new:${line}`;
+export function entrySelectSide(
+  geometry: DiffSectionGeometry,
+  preferred: SelectSide = "new",
+): SelectSide {
+  if (hasSelectableRow(geometry, preferred)) {
+    return preferred;
+  }
+  return preferred === "new" ? "old" : "new";
+}
+
+/**
+ * `tab`: where the cursor lands in the OTHER column, or null to refuse because
+ * that column holds no line to rest on (decision 7 — refusing beats parking
+ * the cursor on an `empty` filler). Pure, and here rather than inline in the
+ * controller, because its whole content is a geometry question and geometry is
+ * what this module owns for both ends of the mapping.
+ *
+ * `clearedAnchor` reports that a live range was dropped: ranges are
+ * column-scoped (decision 1), and losing one silently would be worse than not
+ * moving at all, so the caller says so out loud.
+ */
+export function flipSelectSide(
+  geometry: DiffSectionGeometry,
+  state: { side: SelectSide; cursor: number; anchor: number | null },
+): {
+  side: SelectSide;
+  cursor: number;
+  cursorLine: SelectedLine | null;
+  clearedAnchor: boolean;
+} | null {
+  const side: SelectSide = state.side === "new" ? "old" : "new";
+  if (!hasSelectableRow(geometry, side)) {
+    return null;
+  }
+  const cursor = clampSelectableRow(geometry, state.cursor, side);
+  return {
+    side,
+    cursor,
+    cursorLine: selectedLineAt(geometry, cursor, side),
+    clearedAnchor: state.anchor !== null,
+  };
+}
+
+/**
+ * The planned-row index of a line number on `side`, or -1 — the search
+ * preview's focus line, so select mode can open ON the match instead of the
+ * viewport top (the stable `line:<hunk>:old|new:<n>` anchors, as
+ * measureFocusLineTop reads them). Both anchors land on a split row's bounds,
+ * which is what makes a left-column line addressable at all.
+ */
+export function selectableRowForLine(
+  geometry: DiffSectionGeometry,
+  line: number,
+  side: SelectSide = "new",
+) {
+  const suffix = `:${side}:${line}`;
   for (const [index, bounds] of geometry.rowBounds.entries()) {
     if (
       bounds.height > 0 &&
@@ -287,14 +468,20 @@ export function selectableRowForLine(geometry: DiffSectionGeometry, line: number
   return -1;
 }
 
-/** One selectable step from `from`, skipping hidden structural rows; clamps. */
-export function stepSelectableRow(geometry: DiffSectionGeometry, from: number, direction: 1 | -1) {
+/** One selectable step from `from`, skipping hidden structural rows and rows
+ *  whose column holds an `empty` filler; clamps. */
+export function stepSelectableRow(
+  geometry: DiffSectionGeometry,
+  from: number,
+  direction: 1 | -1,
+  side: SelectSide = "new",
+) {
   for (
     let index = from + direction;
     index >= 0 && index < geometry.rowBounds.length;
     index += direction
   ) {
-    if (selectable(geometry, index)) {
+    if (selectable(geometry, index, side)) {
       return index;
     }
   }
@@ -315,6 +502,7 @@ export function strideSelectableRow(
   from: number,
   direction: 1 | -1,
   cells: number,
+  side: SelectSide = "new",
 ) {
   let travelled = 0;
   let index = from;
@@ -326,11 +514,11 @@ export function strideSelectableRow(
       break;
     }
     travelled += bounds.height;
-    if (selectable(geometry, index)) {
+    if (selectable(geometry, index, side)) {
       landed = index;
     }
   }
-  return landed === from ? stepSelectableRow(geometry, from, direction) : landed;
+  return landed === from ? stepSelectableRow(geometry, from, direction, side) : landed;
 }
 
 /** One code-only logical line as rendered, or null for non-content rows.
@@ -340,10 +528,12 @@ function rowCodeText(
   index: number,
   contentWidth: number,
   theme: AppTheme,
+  side: SelectSide = "new",
 ): string | null {
   const planned = geometry.plannedRows[index];
   const bounds = geometry.rowBounds[index];
-  if (!planned || planned.row.type !== "stack-line" || !bounds || bounds.height <= 0) {
+  const cell = planned ? sideCell(planned, side) : null;
+  if (!planned || !cell || !bounds || bounds.height <= 0) {
     return null;
   }
   return (
@@ -355,6 +545,7 @@ function rowCodeText(
       wrapLines: false,
       codeHorizontalOffset: 0,
       theme,
+      side: cell.textSide,
     })[0] ?? ""
   );
 }
@@ -527,7 +718,7 @@ export function paintedSelectionText(
   const offsetAt = (point: { at: { index: number; subRow: number }; x: number }) => {
     const planned = geometry.plannedRows[point.at.index];
     return planned
-      ? stackRowCodeOffsetAt(planned, offsetOptions, point.at.subRow, point.x - pane.x)
+      ? rowCodeOffsetAt(planned, offsetOptions, point.at.subRow, point.x - pane.x)
       : null;
   };
 
@@ -584,7 +775,8 @@ export function paintedSelectionText(
  * before this reads them) — deliberate: select mode copies what the screen
  * shows. Staging's yank differs (raw patch text, real tabs) because its
  * model IS the patch. Returns "" when the range holds no content rows; a
- * blank line legitimately yields "\n".
+ * blank line legitimately yields "\n". In split the range is column-scoped, so
+ * this yields that ONE column's plain text (decision 4).
  */
 export function selectRangeText(
   geometry: DiffSectionGeometry,
@@ -592,6 +784,7 @@ export function selectRangeText(
   end: number,
   contentWidth: number,
   theme: AppTheme,
+  side: SelectSide = "new",
 ): string {
   const lines: string[] = [];
   const options = {
@@ -609,12 +802,13 @@ export function selectRangeText(
   const last = Math.min(geometry.plannedRows.length - 1, Math.max(start, end));
   for (let index = first; index <= last; index += 1) {
     const planned = geometry.plannedRows[index]!;
-    if (planned.row.type !== "stack-line" || !selectable(geometry, index)) {
+    const cell = sideCell(planned, side);
+    if (!cell || !selectable(geometry, index, side)) {
       continue;
     }
     // renderCodeOnlyPlannedRowText filters empty strings (clipboard-noise
     // policy for multi-row extracts); a blank LINE here must stay a line.
-    lines.push(renderCodeOnlyPlannedRowText(planned, options)[0] ?? "");
+    lines.push(renderCodeOnlyPlannedRowText(planned, { ...options, side: cell.textSide })[0] ?? "");
   }
   return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
 }
@@ -634,13 +828,18 @@ export function selectRangeText(
  * The new-side line nearest an all-deletion row range: scanning UP from its
  * top first (the line the deleted code used to follow — where a reader expects
  * to land), then DOWN from its bottom. -1 → null: the file has no new side.
+ *
+ * It deliberately does NOT take the cursor's side. Its whole job is finding a
+ * new-side line for a range that has none, so scanning the cursor's column
+ * would return undefined for every row while the cursor sits in the left
+ * one — jumpLine would always be null, and every left-column split comment
+ * would become un-openable (useReviewController refuses the jump and
+ * suppresses the inline card without it).
  */
 function nearestNewLine(geometry: DiffSectionGeometry, first: number, last: number): number | null {
   const newLineAt = (index: number) => {
     const planned = geometry.plannedRows[index];
-    return planned && planned.row.type === "stack-line"
-      ? planned.row.cell.newLineNumber
-      : undefined;
+    return planned ? sideCell(planned, "new")?.newLineNumber : undefined;
   };
   for (let index = first - 1; index >= 0; index -= 1) {
     const line = newLineAt(index);
@@ -664,6 +863,7 @@ export function selectRangeAnchor(
   contentWidth: number,
   theme: AppTheme,
   maxLines: number,
+  side: SelectSide = "new",
 ): {
   start: number;
   end: number;
@@ -695,10 +895,10 @@ export function selectRangeAnchor(
   const last = Math.min(geometry.plannedRows.length - 1, Math.max(start, end));
   for (let index = first; index <= last; index += 1) {
     const planned = geometry.plannedRows[index]!;
-    if (planned.row.type !== "stack-line" || !selectable(geometry, index)) {
+    const cell = sideCell(planned, side);
+    if (!cell || !selectable(geometry, index, side)) {
       continue;
     }
-    const cell = planned.row.cell;
     if (cell.newLineNumber !== undefined) {
       newLow = Math.min(newLow, cell.newLineNumber);
       newHigh = Math.max(newHigh, cell.newLineNumber);
@@ -716,7 +916,7 @@ export function selectRangeAnchor(
         line,
         side: cell.newLineNumber !== undefined ? "new" : "old",
         sign: cell.sign === "+" || cell.sign === "-" ? cell.sign : " ",
-        code: renderCodeOnlyPlannedRowText(planned, options)[0] ?? "",
+        code: renderCodeOnlyPlannedRowText(planned, { ...options, side: cell.textSide })[0] ?? "",
       });
     }
   }
@@ -744,15 +944,16 @@ export function selectRangeAnchor(
 // ── diff-view mouse copies: the whole-content row map ───────────────────────
 //
 // File views resolve through selectTargetOf/paintedSelectionText above (one
-// file, plain code). Every OTHER stack-layout main content — files/status
-// diffs, commit views, stash/branch diffs — resolves through this map: the
-// same banner/note/label/meta/stream arithmetic MainPane renders with,
-// re-derived here so a selection's screen rows locate (file, row) across
-// sections. The copy is PATCH-STYLE (Niko's call: signs stay, line numbers
-// go): stack rows as `+code`/`-code`/` code`, hunk-header rows as their
-// `@@ …` text, file headers crossed by the drag as the file's path.
-// SPLIT layout returns null (painted fallback): a split selection must
-// first answer which SIDE it copies — deferred, recorded in TODO.md.
+// file, plain code). Every OTHER main content — files/status diffs, commit
+// views, stash/branch diffs — resolves through this map: the same
+// banner/note/label/meta/stream arithmetic MainPane renders with, re-derived
+// here so a selection's screen rows locate (file, row) across sections.
+//
+// STACK copies PATCH-STYLE (Niko's call: signs stay, line numbers go): rows as
+// `+code`/`-code`/` code`, hunk-header rows as their `@@ …` text, file headers
+// crossed by the drag as the file's path. SPLIT copies ONE COLUMN as plain
+// text (no signs, no `@@`) — a split row is two independent lines and there is
+// no interleaved two-column clipboard format worth inventing.
 
 /** The commit view's wrapped body lines — MainPane renders with THIS SAME
  *  function (imported there), so the meta-box height the map skips can
@@ -882,6 +1083,11 @@ function walkContentFiles(
   theme: AppTheme,
   fileViewStyle: SelectFileViewStyle | undefined,
   notes: InlineNotesByFile | undefined,
+  // The pane's RESOLVED layout. This is the walk select mode measures against
+  // (streamFiles), so a hardcode here outranks anything selectGeometry is told
+  // — every cursor row would be measured against a stack stream inside a split
+  // render.
+  layout: "split" | "stack",
 ): { files: StreamFile[]; chrome: MappedChromeRow[] } {
   const sections =
     content.kind === "commit"
@@ -890,7 +1096,7 @@ function walkContentFiles(
   // File views hide diff chrome; MainPane's own showFileHeaders/showHunkHeaders.
   const showChrome = fileViewStyle === undefined;
   const options = {
-    layout: "stack" as const,
+    layout,
     width: contentWidth,
     theme,
     wrapLines: wrap,
@@ -921,7 +1127,7 @@ function walkContentFiles(
         file,
         path: file.path ?? file.id,
         fileId: file.id,
-        geometry: selectGeometry(file, theme, contentWidth, wrap, fileViewStyle, notes),
+        geometry: selectGeometry(file, theme, contentWidth, wrap, fileViewStyle, notes, layout),
         sectionIndex,
         fileIndex: index,
         bodyTop: placement.top + placed.bodyTop,
@@ -944,22 +1150,32 @@ export function streamFiles(
   theme: AppTheme,
   fileViewStyle: SelectFileViewStyle | undefined,
   notes: InlineNotesByFile | undefined,
+  layout: "split" | "stack" = "stack",
 ): StreamFile[] {
-  return walkContentFiles(content, contentWidth, wrap, theme, fileViewStyle, notes).files;
+  return walkContentFiles(content, contentWidth, wrap, theme, fileViewStyle, notes, layout).files;
 }
 
-/** Build the absolute row map for stack-layout diff/commit content. */
+/** Build the absolute row map for compact diff/commit content. */
 function contentCopyMap(
   content: CopyableMainContent,
   contentWidth: number,
   wrap: boolean,
   theme: AppTheme,
   notes: InlineNotesByFile | undefined,
+  layout: "split" | "stack",
 ): ContentCopyMap | null {
   // Compact options ALWAYS: mainSelectionCopyText routes file views to
   // paintedSelectionText before this is ever reached. Cards still render on a
   // compact diff, so they participate in the row map.
-  const { files, chrome } = walkContentFiles(content, contentWidth, wrap, theme, undefined, notes);
+  const { files, chrome } = walkContentFiles(
+    content,
+    contentWidth,
+    wrap,
+    theme,
+    undefined,
+    notes,
+    layout,
+  );
   const first = files[0];
   const last = files[files.length - 1];
   if (!first || !last) {
@@ -1013,12 +1229,17 @@ function patchStyleRowText(
 }
 
 /**
- * The patch-style text for a finished selection over stack-layout diff or
- * commit content. Endpoint semantics mirror paintedSelectionText (ownership
- * is the caller's; clamps, boundary-complete y-clamps, zero-width silence,
- * content-tracked anchors) generalized across the content map. An anchor
- * ABOVE the first file (commit meta text, banners) returns null — that text
- * is gutter-free already, so the painted fallback is exact there.
+ * The text for a finished selection over compact diff or commit content.
+ * Endpoint semantics mirror paintedSelectionText (ownership is the caller's;
+ * clamps, boundary-complete y-clamps, zero-width silence, content-tracked
+ * anchors) generalized across the content map. An anchor ABOVE the first file
+ * (commit meta text, banners) returns null — that text is gutter-free already,
+ * so the painted fallback is exact there.
+ *
+ * `side` is the split COLUMN the drag copies, and undefined means stack: the
+ * only two shapes this produces are stack's patch style and split's plain
+ * column text (decision 4), and the flag that picks between them is the same
+ * one that makes every offset pane-local.
  */
 export function diffSelectionText(
   content: CopyableMainContent,
@@ -1029,14 +1250,29 @@ export function diffSelectionText(
   wrap: boolean,
   theme: AppTheme,
   notes: InlineNotesByFile | undefined,
+  side?: SelectSide,
 ): string | null {
   if (anchor.x === focus.x && anchor.y === focus.y) {
     return "";
   }
-  const map = contentCopyMap(content, contentWidth, wrap, theme, notes);
+  const map = contentCopyMap(
+    content,
+    contentWidth,
+    wrap,
+    theme,
+    notes,
+    side === undefined ? "stack" : "split",
+  );
   if (!map) {
     return null;
   }
+  const textSide = side === undefined ? undefined : side === "old" ? "left" : "right";
+  // Patch style prefixes each row with a sign cell; a column copy does not, so
+  // every code offset below is shifted by this and nothing else.
+  const signWidth = side === undefined ? 1 : 0;
+  // The right column's code starts a whole pane in: an offset measured from
+  // the CONTENT's left edge would land leftWidth characters past the token.
+  const paneLeft = side === "new" ? resolveSplitPaneWidths(contentWidth).leftWidth : 0;
   const toContentRow = (point: SelectionEndpoint) => point.y - pane.y + pane.scrollTop;
   const clampX = (x: number) => Math.max(pane.x, Math.min(x, pane.x + pane.width));
   const yClamped = focus.y < pane.y || focus.y >= pane.y + pane.height;
@@ -1122,11 +1358,20 @@ export function diffSelectionText(
     const codeOffsetAt = (index: number, subRow: number, x: number): number | null => {
       const planned = geometry.plannedRows[index];
       return planned
-        ? stackRowCodeOffsetAt(planned, offsetOptionsFor(geometry), subRow, x - pane.x)
+        ? rowCodeOffsetAt(
+            planned,
+            offsetOptionsFor(geometry),
+            subRow,
+            x - pane.x - paneLeft,
+            textSide,
+          )
         : null;
     };
     for (let index = fromAt.index; index <= toAt.index; index += 1) {
-      const full = patchStyleRowText(geometry, index, contentWidth, theme);
+      const full =
+        side === undefined
+          ? patchStyleRowText(geometry, index, contentWidth, theme)
+          : rowCodeText(geometry, index, contentWidth, theme, side);
       if (full === null) {
         continue;
       }
@@ -1139,22 +1384,25 @@ export function diffSelectionText(
         // Same row: [press, release) — mid-code starts drop the sign cell.
         const text =
           startOffset > 0
-            ? full.slice(1 + startOffset, Math.max(1 + startOffset, 1 + endOffset))
-            : full.slice(0, Math.max(0, 1 + endOffset));
+            ? full.slice(
+                signWidth + startOffset,
+                Math.max(signWidth + startOffset, signWidth + endOffset),
+              )
+            : full.slice(0, Math.max(0, signWidth + endOffset));
         lines.push(text);
         continue;
       }
       if (isTopRow && startOffset !== null && startOffset > 0) {
         // Top row: mid-code presses slice the code (no sign — the sign cell
         // was not part of the painted selection); gutter presses keep the
-        // full patch-style row.
-        lines.push(full.slice(1 + startOffset));
+        // full row.
+        lines.push(full.slice(signWidth + startOffset));
         continue;
       }
       if (isBottomRow && !isTopRow && endOffset !== null) {
         // Bottom row: start → release column (exclusive), sign included
         // (the row is selected from its start).
-        lines.push(full.slice(0, Math.max(0, 1 + endOffset)));
+        lines.push(full.slice(0, Math.max(0, signWidth + endOffset)));
         continue;
       }
       lines.push(full);
@@ -1167,8 +1415,9 @@ export function diffSelectionText(
 
 /**
  * The single mouse-copy entry point: file views resolve plain-code through
- * paintedSelectionText; other stack-layout content resolves patch-style
- * through the content map; split layout returns null (painted fallback).
+ * paintedSelectionText (they are stack-rendered under any setting); other diff
+ * and commit content resolves through the content map — patch-style in stack,
+ * one column's plain text in split.
  */
 export function mainSelectionCopyText(
   content: CopyableMainContent,
@@ -1197,8 +1446,33 @@ export function mainSelectionCopyText(
   if (content.kind !== "diff" && content.kind !== "commit") {
     return null;
   }
-  if (diffLayout !== "stack") {
-    return null; // split: which SIDE a selection copies is undecided (TODO)
-  }
-  return diffSelectionText(content, pane, anchor, focus, contentWidth, wrap, theme, notes);
+  return diffSelectionText(
+    content,
+    pane,
+    anchor,
+    focus,
+    contentWidth,
+    wrap,
+    theme,
+    notes,
+    diffLayout === "split" ? dragColumn(pane, anchor, focus, contentWidth) : undefined,
+  );
+}
+
+/**
+ * Which split column a finished drag copies (decision 3): the OLD side only
+ * when BOTH endpoints stayed inside the left pane; anything that crosses the
+ * gutter copies the new side. There is no interleaved two-column clipboard
+ * format worth inventing, and the new side is what a reviewer means by "this
+ * code" — the old one is what used to be there.
+ */
+function dragColumn(
+  pane: PaneSelectionViewport,
+  anchor: SelectionEndpoint,
+  focus: SelectionEndpoint,
+  contentWidth: number,
+): SelectSide {
+  const { leftWidth } = resolveSplitPaneWidths(contentWidth);
+  const inLeftPane = (point: SelectionEndpoint) => point.x - pane.x < leftWidth;
+  return inLeftPane(anchor) && inLeftPane(focus) ? "old" : "new";
 }

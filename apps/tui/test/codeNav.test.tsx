@@ -11,10 +11,16 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { configPath, flushConfigWrites } from "../src/core/config";
-import { fileContentToDiffFiles, newDiffViewBudget } from "../src/core/diffs";
-import { resolveTheme } from "../src/hunkdiff/opentui";
+import { fileContentToDiffFiles, newDiffViewBudget, patchToDiffFiles } from "../src/core/diffs";
+import { renderCodeOnlyPlannedRowText, resolveTheme } from "../src/hunkdiff/opentui";
+import {
+  resolveSplitCellGeometry,
+  resolveSplitPaneWidths,
+  resolveStackCellGeometry,
+} from "../src/hunkdiff/ui/diff/codeColumns";
 import { destroyLspClients } from "../src/lsp/lspClient";
-import { navTargetOf, selectGeometry } from "../src/ui/lib/mainSelectView";
+import { codeNavClickTarget, topVisibleNewLine } from "../src/ui/lib/codeNavView";
+import { navTargetOf, selectGeometry, sideCell } from "../src/ui/lib/mainSelectView";
 import { resolveStageTheme } from "../src/ui/theme";
 import {
   claimTempCacheHome,
@@ -282,6 +288,46 @@ test("clicking a non-identifier target (hunk header, off-token column) is a sile
   // idents[0] would move the cursor to `extra` here.)
   await harness.clickText("extra", { dx: 8 });
   expect(cursorToken(harness)).toBe(anchored);
+});
+
+test("a SPLIT-rendered compact diff navigates: w places, a left-pane click does not", async () => {
+  writeLspConfig(["bun", SERVER]);
+  setDefTarget("util.ts", 0, 16); // `greet` in util.ts
+  const repo = seedCodeRepo();
+  // Width 170 → the compact diff renders SPLIT, which used to refuse w/g
+  // outright ("code navigation needs a worktree file view").
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("2"); // files panel
+  await harness.waitForText("main.ts");
+  await harness.press("l"); // focus the main pane on the compact diff
+  await harness.waitForText("UNSTAGED CHANGES");
+
+  await harness.press("w");
+  expect(harness.screen()).not.toContain("code navigation needs");
+  expect(cursorToken(harness)).toBe("greet");
+
+  // The identifier cursor lives on the NEW side — the right pane. A context
+  // line renders in BOTH panes, so `name` appears twice on one row: the left
+  // copy is the old side and must place NOTHING (a silent column jump would
+  // move the cursor to a token the reader did not click), the right copy
+  // places normally. One row, two clicks — the pane is the only difference.
+  const left = harness.locateText("name");
+  const rightX = harness
+    .screen()
+    .split("\n")
+    [left.y]!.indexOf("name", left.x + 4);
+  expect(rightX).toBeGreaterThan(left.x); // the row really does have both copies
+  await harness.click(left.x, left.y);
+  expect(cursorToken(harness)).toBe("greet");
+  await harness.click(rightX, left.y);
+  expect(cursorToken(harness)).toBe("name");
+
+  // g resolves through the real server: an ordinary jump, not a layout refusal.
+  await harness.clickText("greet");
+  await harness.press("g");
+  await harness.waitForText("util.ts (file)");
+  expect(harness.screen()).not.toContain("code navigation needs");
 });
 
 test("w re-anchors to the viewport when the cursor scrolled off-screen", async () => {
@@ -1126,4 +1172,232 @@ test("compact-diff nav geometry: hunk headers shown, file-header row counted", (
   const compactOffset = navTargetOf(compact)?.offsetRows;
   const fileViewOffset = navTargetOf(fileView)?.offsetRows;
   expect(compactOffset).toBe((fileViewOffset ?? 0) + 1);
+});
+
+// ── unit: code nav under a SPLIT render ─────────────────────────────────────
+//
+// The gates still refuse code nav on a split-rendered compact diff (they lift
+// in a later step), so these drive the geometry chain directly — the same
+// functions MainPane and useCodeNav call, measured against the layout the pane
+// really renders. A stack row IS a line; a split row is two, one of them
+// possibly an `empty` filler, so every stack-only guard in the chain answers
+// "nothing here" for a whole split view: the cursor anchors on token 0 however
+// far the reader scrolled, and a click places nothing anywhere.
+
+const NAV_THEME = resolveTheme("github-dark-default", null);
+const NAV_WIDTH = 80;
+
+/**
+ * A compact diff whose change block is DELIBERATELY uneven, so the two layouts
+ * cannot be confused for each other:
+ *
+ * ```
+ *   context   const alpha = 0;   | const alpha = 0;
+ *   deletion  const oldOne = 1;  | const newOne = 11111;   addition  ← paired
+ *   deletion  const oldTwo = 2;  | (empty)                           ← right dead
+ *   context   const bravo = 4;   | const bravo = 4;
+ *   (empty)                      | const newExtra = 3;     addition  ← left dead
+ *   context   const charlie = 5; | const charlie = 5;
+ * ```
+ *
+ * New-side lines are 1 alpha, 2 newOne, 3 bravo, 4 newExtra, 5 charlie. The
+ * right cell's text is deliberately LONGER than the left's, so a mapping that
+ * measured the wrong column would run off a different end.
+ */
+function navFixture(layout: "split" | "stack", wrap = false) {
+  const patch = [
+    "diff --git a/t.ts b/t.ts",
+    "--- a/t.ts",
+    "+++ b/t.ts",
+    "@@ -1,5 +1,5 @@",
+    " const alpha = 0;",
+    "-const oldOne = 1;",
+    "-const oldTwo = 2;",
+    "+const newOne = 11111;",
+    " const bravo = 4;",
+    "+const newExtra = 3;",
+    " const charlie = 5;",
+    "",
+  ].join("\n");
+  const file = patchToDiffFiles(patch, "unit", newDiffViewBudget())[0]!;
+  // fileViewStyle undefined = the compact render (hunk headers shown), which is
+  // the only nav surface that honors the layout setting — a file view is
+  // stack-rendered under any setting (MainPane's effectiveLayout).
+  return selectGeometry(file, NAV_THEME, NAV_WIDTH, wrap, undefined, undefined, layout);
+}
+
+/** One row's code-only text as the RENDERER produces it for a column. */
+function navCodeText(
+  geometry: ReturnType<typeof navFixture>,
+  row: number,
+  side: "left" | "right" | undefined,
+  wrap = false,
+) {
+  return renderCodeOnlyPlannedRowText(geometry.plannedRows[row]!, {
+    width: NAV_WIDTH,
+    lineNumberDigits: geometry.lineNumberDigits,
+    showLineNumbers: true,
+    showHunkHeaders: true,
+    wrapLines: wrap,
+    codeHorizontalOffset: 0,
+    theme: NAV_THEME,
+    side,
+  });
+}
+
+/** codeNavClickTarget bound to one row of one geometry — a click at a content
+ *  column, the way MainPane hands it (screen x minus the pane's x). */
+function navClickAt(
+  geometry: ReturnType<typeof navFixture>,
+  layout: "split" | "stack",
+  bodyRow: number,
+  wrap = false,
+) {
+  return (column: number) =>
+    codeNavClickTarget(geometry, {
+      layout,
+      bodyRow,
+      column,
+      contentWidth: NAV_WIDTH,
+      wrapLines: wrap,
+      showHunkHeaders: true,
+      theme: NAV_THEME,
+    });
+}
+
+test("topVisibleNewLine reads a SPLIT row's new side, not stack rows only", () => {
+  const split = navFixture("split");
+  const stack = navFixture("stack");
+
+  // The activation anchor for every scroll position in the view. Under a
+  // stack-only guard the split column is all nulls, and activate() falls back
+  // to the first token in the FILE — the cursor appears off-screen.
+  expect(split.rowBounds.map((bounds) => topVisibleNewLine(split, bounds.top))).toEqual([
+    1, 1, 2, 3, 3, 4, 5,
+  ]);
+  expect(stack.rowBounds.map((bounds) => topVisibleNewLine(stack, bounds.top))).toEqual([
+    1, 1, 2, 2, 2, 3, 4, 5,
+  ]);
+
+  // Row 3 is the deletion whose right cell is an `empty` filler: it addresses
+  // no new-side line at all, so the scan must carry on to the next row that
+  // does (bravo, new line 3) rather than stopping on it or giving up.
+  expect(sideCell(split.plannedRows[3]!, "new")).toBeNull();
+  expect(sideCell(split.plannedRows[3]!, "old")?.oldLineNumber).toBe(3);
+  expect(topVisibleNewLine(split, split.rowBounds[3]!.top)).toBe(3);
+
+  // Row 5 is the mirror case — an empty LEFT cell — and its new-side line is
+  // the row's own, not the next one's.
+  expect(sideCell(split.plannedRows[5]!, "old")).toBeNull();
+  expect(topVisibleNewLine(split, split.rowBounds[5]!.top)).toBe(4);
+
+  // Past the last row there is nothing below to anchor on, either way.
+  expect(topVisibleNewLine(split, 999)).toBeNull();
+  expect(topVisibleNewLine(stack, 999)).toBeNull();
+});
+
+test("a code-nav click in the LEFT pane places nothing; the right pane maps to the new side", () => {
+  const geo = navFixture("split");
+  const paired = 2; // old `oldOne` on the left, new `newOne` on the right
+  const at = navClickAt(geo, "split", geo.rowBounds[paired]!.top);
+  const { leftWidth, rightWidth } = resolveSplitPaneWidths(NAV_WIDTH);
+
+  // The identifier cursor lives in the NEW-side line space, which in split is
+  // the right pane. Every column of the old-side pane — rail, gutter and code
+  // alike — must place nothing: silently jumping columns would put the cursor
+  // on a token the reader did not click.
+  for (let column = 0; column < leftWidth; column += 1) {
+    expect(at(column)).toBeNull();
+  }
+
+  // The right pane's own rail + gutter clamp to code column 0 (a click in the
+  // chrome addresses the start of the line, never a null placement).
+  const { gutterWidth } = resolveSplitCellGeometry(rightWidth, geo.lineNumberDigits, true, 1);
+  const codeStart = leftWidth + 1 + gutterWidth;
+  expect(at(leftWidth)).toEqual({ line: 2, column: 0 });
+  expect(at(codeStart - 1)).toEqual({ line: 2, column: 0 });
+  expect(at(codeStart)).toEqual({ line: 2, column: 0 });
+
+  // From there the map is 1:1 onto the RIGHT cell's text — the pane-local
+  // column is what makes that true. A mapping that forgot to subtract the left
+  // pane would land `code.length` columns past the token, off the line.
+  const code = navCodeText(geo, paired, "right")[0]!;
+  expect(code).toBe("const newOne = 11111;");
+  const wanted = code.indexOf("newOne");
+  const hit = at(codeStart + wanted)!;
+  expect(hit.column).toBe(wanted);
+  expect(code.slice(hit.column)).toStartWith("newOne");
+  // A click past the end of the code clamps to its length (there is no cursor
+  // beyond the text), and it is the RIGHT cell's length, not the left's.
+  expect(at(NAV_WIDTH - 1)!.column).toBe(code.length);
+  expect(code.length).toBeGreaterThan(navCodeText(geo, paired, "left")[0]!.length);
+});
+
+test("a code-nav click on a split row with no new-side line places nothing", () => {
+  const geo = navFixture("split");
+  // Row 3's right cell is an `empty` filler and row 0 is the `@@` header:
+  // neither addresses a new-side line, so a click anywhere on them — including
+  // the right pane, where the cursor does live — is a silent no-op.
+  const { leftWidth } = resolveSplitPaneWidths(NAV_WIDTH);
+  for (const row of [0, 3]) {
+    const at = navClickAt(geo, "split", geo.rowBounds[row]!.top);
+    expect(at(leftWidth + 8)).toBeNull();
+    expect(at(NAV_WIDTH - 1)).toBeNull();
+  }
+});
+
+test("a code-nav click on a WRAPPED split row resolves the sub-row against its own column", () => {
+  // Two independently wrapped columns with the row as tall as the taller one:
+  // the offset of a click on visual line N is the length of THIS column's
+  // first N wrapped lines, never the other column's (the left cell here is one
+  // line tall while the right wraps three times).
+  const patch = [
+    "diff --git a/t.ts b/t.ts",
+    "--- a/t.ts",
+    "+++ b/t.ts",
+    "@@ -1,3 +1,3 @@",
+    " const alpha = 0;",
+    "-const short = 1;",
+    `+const wrapped = [${Array.from({ length: 8 }, (_, i) => `item${i}`).join(", ")}];`,
+    " const omega = 9;",
+    "",
+  ].join("\n");
+  const file = patchToDiffFiles(patch, "unit", newDiffViewBudget())[0]!;
+  const geo = selectGeometry(file, NAV_THEME, NAV_WIDTH, true, undefined, undefined, "split");
+  const row = 2;
+  const bounds = geo.rowBounds[row]!;
+  const lines = navCodeText(geo, row, "right", true);
+  expect(lines.length).toBe(3);
+  expect(bounds.height).toBe(3); // the row is as tall as its taller column
+
+  const { leftWidth, rightWidth } = resolveSplitPaneWidths(NAV_WIDTH);
+  const { gutterWidth } = resolveSplitCellGeometry(rightWidth, geo.lineNumberDigits, true, 1);
+  const codeStart = leftWidth + 1 + gutterWidth;
+  let consumed = 0;
+  for (const [index, text] of lines.entries()) {
+    const at = navClickAt(geo, "split", bounds.top + index, true);
+    expect(at(codeStart)).toEqual({ line: 2, column: consumed });
+    expect(at(codeStart + 3)!.column).toBe(consumed + 3);
+    consumed += text.length;
+  }
+  // The left column has ONE wrapped line, so a click in it on the row's third
+  // visual line clamps there — and it is still refused, being the old side.
+  expect(navClickAt(geo, "split", bounds.top + 2, true)(leftWidth - 1)).toBeNull();
+});
+
+test("the stack click mapping is unchanged: no pane offset, the gutter clamps to column 0", () => {
+  const geo = navFixture("stack");
+  const addition = 4; // `+const newOne = 11111;`, new-side line 2
+  const at = navClickAt(geo, "stack", geo.rowBounds[addition]!.top);
+  // A stack row IS the pane: column 0 is its rail, not another column's code.
+  expect(at(0)).toEqual({ line: 2, column: 0 });
+  const { gutterWidth } = resolveStackCellGeometry(NAV_WIDTH, geo.lineNumberDigits, true, 1, false);
+  const codeStart = 1 + gutterWidth;
+  const code = navCodeText(geo, addition, undefined)[0]!;
+  expect(at(codeStart)).toEqual({ line: 2, column: 0 });
+  const wanted = code.indexOf("newOne");
+  expect(at(codeStart + wanted)!.column).toBe(wanted);
+  expect(at(NAV_WIDTH - 1)!.column).toBe(code.length);
+  // Deletion rows carry no new-side line in stack either.
+  expect(navClickAt(geo, "stack", geo.rowBounds[2]!.top)(codeStart)).toBeNull();
 });

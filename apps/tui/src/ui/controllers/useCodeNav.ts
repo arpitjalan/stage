@@ -76,6 +76,12 @@ export function useCodeNav(
     paneWidth: () => number;
     wrap: () => boolean;
     diffTheme: () => AppTheme;
+    /** The pane's RESOLVED layout ("auto" already decided). A compact diff
+     *  honors it, so measuring stack under a split render would address rows
+     *  the reader is not looking at (split pairs a deletion with an addition on
+     *  one row; stack sequences them). File views are exempt — MainPane renders
+     *  those stacked under any setting. */
+    diffLayout: () => "split" | "stack";
     /** The inline review cards the pane is currently rendering — they are ROWS,
      *  so the measured geometry must include them or every lookup below a card
      *  lands one card-height off. */
@@ -263,6 +269,9 @@ export function useCodeNav(
           // Cards are rows: activate()'s top-visible-line and the scroll-follow
           // both address indexes that shift by every card above them.
           deps.notes(),
+          // MainPane's own rule (effectiveLayout): a file view renders stacked
+          // whatever the setting says, so only a compact diff follows it.
+          target.fileViewStyle === undefined ? deps.diffLayout() : "stack",
         )
       : null;
 

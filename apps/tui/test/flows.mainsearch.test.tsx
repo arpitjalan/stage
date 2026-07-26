@@ -234,8 +234,8 @@ test("v from a committed match enters select mode on that row", async () => {
   expect(harness.screen()).toContain("here NEEDLEWORD now"); // the match row
 });
 
-test("split layout refuses with a notice; a log view is unaffected", async () => {
-  // Width 170 → the commit view renders split (search is refused there).
+test("split layout searches like stack; a log view is unaffected", async () => {
+  // Width 170 → the commit view renders SPLIT, which used to refuse outright.
   harness = await launchApp(seedTwoFileCommitRepo(), { width: 170 });
   await harness.waitForText("[2] Files");
   await harness.press("4");
@@ -243,8 +243,13 @@ test("split layout refuses with a notice; a log view is unaffected", async () =>
   await harness.press("RETURN");
   await harness.waitForText("Author:");
   await harness.press("/");
-  await harness.waitForText("search needs stack layout");
-  expect(harness.screen()).not.toContain("jump"); // no strip opened
+  await harness.waitForText("jump");
+  await harness.type("zzneedle");
+  await harness.press("RETURN");
+  await harness.waitForText("1/2");
+  await harness.press("n"); // and n still crosses the file boundary
+  await harness.waitForText("2/2");
+  expect(harness.screen()).toContain("beta zzneedle two");
 
   // A branch log: `/` has no meaning there (list filtering's territory) and
   // must not open the in-view search.
@@ -255,6 +260,31 @@ test("split layout refuses with a notice; a log view is unaffected", async () =>
   await harness.press("/");
   await harness.waitForText("recent commits"); // still the log
   expect(harness.screen()).not.toContain("jump");
+});
+
+test("a resize across the split threshold keeps the search and its walk", async () => {
+  harness = await launchApp(seedThreeNeedleRepo(), { width: 120 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1"); // the working-tree diff, which honors the layout
+  await harness.waitForText("UNSTAGED CHANGES"); // the content, not the sidebar
+  await harness.press("RETURN");
+  await harness.press("/");
+  await harness.waitForText("jump");
+  await harness.type("NEEDLEWORD");
+  await harness.press("RETURN");
+  await harness.waitForText("1/3");
+  await harness.press("n");
+  await harness.waitForText("2/3");
+
+  // 120 → stack, 170 → split. The layout used to force-clear the whole search
+  // here; the state is a query plus an index over CONTENT, so it survives — and
+  // n keeps walking from where the reader left off.
+  await harness.resize(170);
+  await harness.waitForText("2/3");
+  await harness.press("n");
+  await harness.waitForText("3/3");
+  await harness.resize(120);
+  await harness.waitForText("3/3");
 });
 
 /** A tracked file whose one changed line carries the needle on its OLD side. */
@@ -288,6 +318,87 @@ test("hints-style old-side match: counted, scroll lands on the visible neighbor"
   // The old-side match still COUNTS; the jump lands on the new-side neighbor.
   await harness.waitForText("1/1");
   await harness.waitForText("brand fresh replacement");
+});
+
+/** The old-side needle sits on a line the change also SHIFTS: old 5 vs new 7,
+ *  so the two columns cannot be confused by number alone. */
+function seedShiftedOldSideRepo() {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  const orig = Array.from({ length: 30 }, (_, i) => `row ${String(i + 1).padStart(3, "0")}`);
+  orig[4] = "OLDNEEDLE goes here";
+  repo.write("mod.txt", orig.join("\n") + "\n");
+  repo.git("add mod.txt");
+  repo.git('commit -qm "add mod"');
+  const changed = [...orig];
+  changed[4] = "brand fresh replacement";
+  repo.write("mod.txt", ["extra one", "extra two", ...changed].join("\n") + "\n");
+  return repo;
+}
+
+test("v after an old-side match opens select mode in the LEFT column (split)", async () => {
+  harness = await launchApp(seedShiftedOldSideRepo(), { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1"); // the working-tree diff honors the layout setting
+  await harness.waitForText("OLDNEEDLE goes here");
+  await harness.press("RETURN");
+  await harness.press("/");
+  await harness.waitForText("jump");
+  await harness.type("OLDNEEDLE"); // only on the deletion row
+  await harness.press("RETURN");
+  await harness.waitForText("1/1");
+
+  // Split has a real left column, so the match's own OLD line (5) is
+  // addressable: v must open THERE, not on the new-side neighbour (7) — the
+  // cursor would otherwise sit on a different line from the highlighted match.
+  // c is the witness: a deletion anchor has no card row, so it falls back to
+  // the modal, whose title names the line.
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.press("c");
+  await harness.waitForText("comment on mod.txt:5");
+});
+
+/** One change block whose every line matches on BOTH sides: split pairs
+ *  deletion *i* with addition *i*, so the build order (all deletions, then all
+ *  additions) stops being the order the reader sees. */
+function seedPairedNeedleRepo() {
+  const lead = Array.from({ length: 20 }, (_, i) => `lead ${String(i + 1).padStart(3, "0")}`);
+  const tail = Array.from({ length: 20 }, (_, i) => `tail ${String(i + 1).padStart(3, "0")}`);
+  const label = (word: string, index: number) => `NEEDLE ${word} ${String(index).padStart(2, "0")}`;
+  const block = (word: string) => Array.from({ length: 40 }, (_, i) => label(word, i + 1));
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("zz.txt", [...lead, ...block("del"), ...tail].join("\n") + "\n");
+  repo.git("add zz.txt");
+  repo.git('commit -qm "add zz"');
+  repo.write("zz.txt", [...lead, ...block("add"), ...tail].join("\n") + "\n");
+  return repo;
+}
+
+test("committing a query lands on the match at the viewport top, in split order", async () => {
+  harness = await launchApp(seedPairedNeedleRepo(), { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("NEEDLE del 01");
+  await harness.press("RETURN");
+  // Scroll well into the change block, then read which deletion is on top.
+  await harness.press("d", { ctrl: true });
+  await harness.press("d", { ctrl: true });
+  const top = /NEEDLE del (\d+)/.exec(harness.screen());
+  expect(top).not.toBeNull();
+  const first = Number(top![1]);
+  expect(first).toBeGreaterThan(1); // the scroll really left the block's head
+
+  await harness.press("/");
+  await harness.waitForText("jump");
+  await harness.type("NEEDLE");
+  await harness.press("RETURN");
+  // 80 matches; split renders them as 40 paired rows walked left-then-right, so
+  // the deletion at the top of the viewport is ordinal 2n-1. Landing on the RAW
+  // build order's nth match instead selects an occurrence ABOVE the viewport
+  // top and scrolls the pane backwards (review-caught).
+  await harness.waitForText(`${2 * first - 1}/80`);
 });
 
 test("backspace deletes into the query; on an empty query it dismisses the search", async () => {

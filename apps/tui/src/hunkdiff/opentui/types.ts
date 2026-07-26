@@ -63,14 +63,17 @@ export interface HunkDiffBodyProps {
   visibleBodyBounds?: DiffViewportBounds;
   // STAGE: stage's file-view presentation (single gutter / gutter hints).
   fileViewStyle?: FileViewStyle;
-  // STAGE: paint one NEW-side line's row with this background (the search
-  // preview's focus line). Stack rows only — file views always stack.
+  // STAGE: paint one NEW-side line's occurrences of `query` (the search
+  // preview's focus line). Matched on whichever cell carries that new-side
+  // number — the stack row, or the RIGHT column of a split row. In practice
+  // only file views use it, and those always stack.
   focusLine?: { line: number; query: string; bg: string };
   // STAGE: the main-pane select mode's cursor/range, in PLANNED-ROW indexes
   // (the same positional space measureDiffSectionGeometry addresses). Rows in
   // [rangeStart, rangeEnd] paint rangeBg; the cursor row's rail paints
-  // cursorColor. Also mounts a second window slice around the cursor so
-  // far jumps land on real rows, not spacers.
+  // cursorColor. With `side` set, both are scoped to that split column. Also
+  // mounts a second window slice around the cursor so far jumps land on real
+  // rows, not spacers.
   lineCursor?: LineCursor;
   // STAGE: handlers for the review card being COMPOSED, forwarded only to the
   // row whose `draft` flag is set. Identity-stable (DiffRowView compares them
@@ -78,25 +81,28 @@ export interface HunkDiffBodyProps {
   // that must re-measure on every keystroke.
   noteDraft?: NoteDraftHandlers;
   // STAGE: this file's inline review cards — rendered as extra ROWS inside the
-  // stream (buildStackRows inserts them, the geometry measures them), not as a
-  // decoration on an existing row. New-side anchors only; stack rows only
-  // (split builds its own row array, which never receives them).
+  // stream (both row builders insert them, the geometry measures them), not as
+  // a decoration on an existing row. New-side anchors only; a split card docks
+  // under the right pane (noteCardLayout).
   notes?: readonly InlineNote[];
-  // STAGE: in-view content search — every mounted row's occurrences of `query`
+  // STAGE: in-view content search — every mounted CELL's occurrences of `query`
   // paint matchBg; the CURRENT match's occurrences paint current.bg instead
   // (two-tier, no row band — bands mean cursors, occurrence bg means matches).
-  // Coexists with focusLine (separate props). Stack rows only.
+  // Coexists with focusLine (separate props). A split row is two cells, so an
+  // old-side match paints in the left column and a new-side one on the right.
   searchOverlay?: SearchOverlay;
   // STAGE: the code-nav cursor — paint ONE new-side line's identifier span with
-  // `bg`. Matched in the mount loop by row.cell.newLineNumber === line (exactly
-  // like focusLine); start/end are RENDERED-text offsets (the host mapped raw→
-  // rendered). Applied after search overlays so the cursor wins. Stack rows only.
+  // `bg`. Matched in the mount loop against the cell carrying that new-side
+  // number (the stack row, or a split row's RIGHT column), exactly like
+  // focusLine; start/end are RENDERED-text offsets (the host mapped raw→
+  // rendered). Applied after search overlays so the cursor wins.
   identCursor?: IdentCursor;
   // STAGE: LSP diagnostics — underline runs painted in the severity color,
-  // matched in the mount loop by row.cell.newLineNumber === line (like
-  // identCursor). start/end are RENDERED-text offsets. Applied BEFORE search
-  // and identCursor so a cursor/match bg still wins on a collision. Stack rows
-  // only; errors must come first in the list (first covering mark wins).
+  // matched in the mount loop against the cell carrying that new-side number
+  // (like identCursor), so a split row underlines in its right column.
+  // start/end are RENDERED-text offsets. Applied BEFORE search and identCursor
+  // so a cursor/match bg still wins on a collision; errors must come first in
+  // the list (first covering mark wins).
   diagnostics?: DiagnosticSpan[];
   // STAGE: a click on the diff body — forwarded raw (global x/y + isDragging)
   // so the stage layer (MainPane) resolves it to a file line + column and
@@ -132,6 +138,11 @@ export interface LineCursor {
   // Ranges are file-local, so exactly one body ever receives it. Absent keeps
   // the pre-existing single-file behavior.
   fileId?: string;
+  // STAGE: which SPLIT column the cursor addresses. A split row is two lines
+  // and the cursor is on exactly one of them, so rail and band paint that pane
+  // alone. Absent for a stack cursor — a stack row IS one line, and the paint
+  // covers it whole.
+  side?: "left" | "right";
 }
 
 // STAGE: the main-search overlay for one file body — a highlight query and,
@@ -180,8 +191,8 @@ export interface HunkReviewStreamProps {
   contentOffset?: number;
   // STAGE: stage's file-view presentation (single gutter / gutter hints).
   fileViewStyle?: FileViewStyle;
-  // STAGE: paint one NEW-side line's row with this background (the search
-  // preview's focus line). Stack rows only — file views always stack.
+  // STAGE: paint one NEW-side line's occurrences of `query` (the search
+  // preview's focus line). Broadcast to every body; see HunkDiffBodyProps.
   focusLine?: { line: number; query: string; bg: string };
   // STAGE: the main-pane select mode's cursor/range. Routed to the body whose
   // file.id matches lineCursor.fileId; without one, only a single-file stream

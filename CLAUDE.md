@@ -177,6 +177,14 @@ Three layers; the boundary rules matter more than the file list:
   `collapsed` rows filtered. Enforced by stagingRowMap.test.ts, fuzzer
   assertions, and a load-time check in ui/lib/stagingView.ts — never bypass
   the guarded mapping.
+- **Split row map**: a stack row IS a line; a split row is two, one possibly an
+  `empty` filler, and the row is as tall as its TALLER column. The select model
+  therefore addresses `(row, side)` and reaches text through
+  `sideCell(row, side).textSide` handed to `renderCodeOnlyPlannedRowText` —
+  never off `row.type === "stack-line"`. Enforced by
+  `src/ui/lib/splitRowMap.test.ts` (geometry ↔ `buildSplitRows` alignment, and
+  `sideCell` ↔ rendered text per column, wrapping fixture included). Every new
+  diff-row feature now satisfies both layouts.
 - **The renderer never drives focus** — `autoFocus: false` (main.tsx) and
   `focusable: false` in `scrollboxChrome` (ui/lib/scroll.ts). OpenTUI
   scrollboxes are focusable by default, and a focused renderable gets its own

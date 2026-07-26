@@ -11,14 +11,22 @@ import { newDiffViewBudget, fileContentToDiffFiles, patchToDiffFiles } from "../
 import { resolveTheme } from "../src/hunkdiff/opentui";
 import {
   clampSelectableRow,
+  entrySelectSide,
   firstSelectableRow,
+  flipSelectSide,
+  hasSelectableRow,
   lastSelectableRow,
   selectGeometry,
-  selectLayoutEligible,
+  selectRangeAnchor,
   selectRangeText,
   selectableRowAtOffset,
+  selectableRowForLine,
+  selectedLineAt,
+  sideCell,
   stepSelectableRow,
+  streamFiles,
   strideSelectableRow,
+  type SelectSide,
 } from "../src/ui/lib/mainSelectView";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
@@ -199,6 +207,26 @@ test("esc and q exit the mode without leaving the view or quitting", async () =>
   expect(harness.screen()).toContain("zz.txt (file)");
 });
 
+test("tab is inert under stack layout and leaves an open range alone", async () => {
+  const repo = seedFileViewRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openFileView(harness);
+
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.press("v"); // anchor at line 01
+  await harness.waitForText("v clear anchor");
+  // A stack row IS one line, so there is no other column to move to. The key
+  // must not move the cursor, drop the anchor, or leave the mode — the range
+  // still covers exactly the two lines j walked over.
+  await harness.press("TAB");
+  await harness.press("j");
+  await harness.press("TAB");
+  expect(harness.screen()).toContain("v clear anchor");
+  await harness.press("y");
+  await harness.waitForText("yanked 2 lines");
+});
+
 test("v on a commit view enters the mode (the cursor spans every diff)", async () => {
   const repo = seedFileViewRepo();
   // Default width: the resolved layout is STACK, which the row map requires.
@@ -216,9 +244,9 @@ test("v on a commit view enters the mode (the cursor spans every diff)", async (
   await harness.waitForGone("v anchor");
 });
 
-test("v refuses a split-layout diff and names the file-view escape hatch", async () => {
+test("v opens the mode on a SPLIT-rendered commit view; tab refuses an absent column", async () => {
   const repo = seedFileViewRepo();
-  // Wide enough that "auto" resolves to split; the row map is stack-only.
+  // Wide enough that "auto" resolves to split — the layout the mode refused.
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
   await harness.press("4");
@@ -226,8 +254,184 @@ test("v refuses a split-layout diff and names the file-view escape hatch", async
   await harness.press("RETURN");
   await harness.waitForText("Author:");
   await harness.press("v");
-  await harness.waitForText("select needs stack layout");
-  expect(harness.screen()).not.toContain("v anchor");
+  const footer = await harness.waitForText("v anchor");
+  expect(footer).toContain("y yank");
+  expect(footer).not.toContain("needs stack layout");
+  // The commit ADDS zz.txt, so its split render has no left column at all:
+  // tab refuses rather than park the cursor on an `empty` filler (decision 7).
+  await harness.press("TAB");
+  await harness.waitForText("no old-side lines here");
+  // The cursor never moved — the mode is still live on the right column.
+  await harness.press("y");
+  await harness.waitForText("yanked 1 line");
+});
+
+/** One file whose single change REPLACES a line: the split render pairs the
+ *  deletion and the addition on one row, so BOTH columns are addressable. */
+function seedReplacedLineRepo() {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("zz.txt", ["keep one", "OLDPHRASE here", "keep two"].join("\n") + "\n");
+  repo.git("add zz.txt");
+  repo.git('commit -qm "add zz"');
+  repo.write("zz.txt", ["keep one", "NEWPHRASE here", "keep two"].join("\n") + "\n");
+  return repo;
+}
+
+test("tab moves to the other column in split and drops the range with it", async () => {
+  harness = await launchApp(seedReplacedLineRepo(), { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1"); // the working-tree diff honors the layout setting
+  await harness.waitForText("NEWPHRASE here");
+  await harness.press("RETURN");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.press("v"); // anchor a range in the right column
+  await harness.waitForText("v clear anchor");
+
+  // Ranges are column-scoped (decision 1), so the flip says what it cost. The
+  // notice only fires on a SUCCESSFUL flip, which is what proves tab landed.
+  await harness.press("TAB");
+  await harness.waitForText("range cleared — ranges stay in one column");
+  await harness.press("y");
+  await harness.waitForText("yanked 1 line");
+});
+
+test("a layout flip re-anchors the select cursor by line", async () => {
+  harness = await launchApp(seedReplacedLineRepo(), { width: 120 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("NEWPHRASE here");
+  await harness.press("RETURN");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  // Down to "keep two" (new line 3). Stack sequences the change block as
+  // deletion-then-addition, so that line is planned row 4 there and row 3 in
+  // split, where the pair shares one row — the index alone means nothing.
+  await harness.type("jjj");
+
+  await harness.resize(170);
+  expect(harness.screen()).not.toContain("select closed");
+  await harness.waitForText("v anchor"); // still in the mode
+  // The comment names the LINE the cursor re-anchored to: the same one the
+  // reader was on before the resize, not the row that index now happens to be.
+  await harness.press("c");
+  await harness.waitForText("esc cancel");
+  await harness.type("after the flip");
+  await harness.press("s", { ctrl: true });
+  await harness.waitForText("commented zz.txt:3");
+});
+
+/** A committed file with one line deleted in the worktree — the deletion's OLD
+ *  number (4) also names a surviving line on the NEW side, which is what makes
+ *  a side-blind re-anchor land somewhere plausible and wrong. */
+function seedDeletedLineRepo() {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("zz.txt", ["aa1", "bb2", "cc3", "DELETEME", "ee5", "ff6", "gg7"].join("\n") + "\n");
+  repo.git("add zz.txt");
+  repo.git('commit -qm "add zz"');
+  repo.write("zz.txt", ["aa1", "bb2", "cc3", "ee5", "ff6", "gg7"].join("\n") + "\n");
+  return repo;
+}
+
+test("a flip off a deletion row keeps the cursor on the DELETED line", async () => {
+  harness = await launchApp(seedDeletedLineRepo(), { width: 120 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("DELETEME");
+  await harness.press("RETURN");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.type("jjj"); // aa1 → bb2 → cc3 → the deletion row (old line 4)
+
+  // The stack cursor's line is an OLD-side 4, and new-side 4 is ee5 here: a
+  // lookup that ignored the side would re-anchor onto ee5 with no notice, and
+  // the next c/y would act on a line the reader never selected. The cursor
+  // follows its LINE into split's left pane instead.
+  await harness.resize(170);
+  expect(harness.screen()).not.toContain("select closed");
+  await harness.press("c");
+  // A deletion anchor has no new-side row to hang a card on, so the composer is
+  // the modal — and its title names the line the cursor really is on.
+  await harness.waitForText("comment on zz.txt:4");
+  await harness.type("the removed line");
+  await harness.press("s", { ctrl: true });
+  await harness.waitForText("commented zz.txt:4 (1 total)");
+  await harness.type("#");
+  await harness.waitForText("review comments (1)");
+  // The captured code is the witness: ee5 would mean the cursor moved.
+  expect(harness.screen()).toContain("DELETEME");
+});
+
+test("v on a pure-deletion file opens the LEFT column in a SPLIT render", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("gone.txt", ["one", "two", "three"].join("\n") + "\n");
+  repo.git("add gone.txt");
+  repo.git('commit -qm "add gone"');
+  repo.git("rm -q gone.txt");
+
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("STAGED CHANGES");
+  await harness.press("RETURN");
+  // Split has no right column here at all. Entry must fall back to the left one
+  // (decision 7) rather than report "nothing to select" over a screen full of
+  // visible deleted code — the controller wiring of entrySelectSide, not just
+  // the helper.
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  expect(harness.screen()).not.toContain("nothing to select");
+  await harness.press("y");
+  await harness.waitForText("yanked 1 line");
+});
+
+test("a whole-file deletion re-anchors into split's LEFT pane on the flip", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("gone.txt", ["one", "two", "three"].join("\n") + "\n");
+  repo.git("add gone.txt");
+  repo.git('commit -qm "add gone"');
+  repo.git("rm -q gone.txt");
+
+  harness = await launchApp(repo, { width: 120 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("STAGED CHANGES"); // the content, not the sidebar
+  await harness.press("RETURN");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+
+  // Every row is a deletion, so the stack cursor's stored line is an OLD-side
+  // number. Split has no RIGHT column here — but it has a left one, and that is
+  // where those lines live, so the cursor follows them there instead of dying.
+  await harness.resize(170);
+  expect(harness.screen()).not.toContain("select closed");
+  await harness.press("y");
+  await harness.waitForText("yanked 1 line");
+});
+
+test("a stack range spanning both columns closes the mode on the flip, loudly", async () => {
+  harness = await launchApp(seedReplacedLineRepo(), { width: 120 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("NEWPHRASE here");
+  await harness.press("RETURN");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.press("j"); // the deletion row — an OLD-side line
+  await harness.press("v"); // anchor it
+  await harness.waitForText("v clear anchor");
+  await harness.press("j"); // the addition row — a NEW-side line
+
+  // Stack sequences the pair, so a range legitimately covers both columns.
+  // Split ranges are column-scoped (decision 1), so this one has no
+  // representation there: exit loudly rather than silently drop half of it.
+  await harness.resize(170);
+  await harness.waitForText("select closed — layout changed");
+  await harness.waitForGone("v anchor");
 });
 
 test("a file dirty in BOTH sections keeps the mode across an unrelated refresh", async () => {
@@ -260,9 +464,9 @@ test("a file dirty in BOTH sections keeps the mode across an unrelated refresh",
   expect(harness.screen()).toContain("v anchor");
 });
 
-test("widening the terminal into split layout exits an open mode", async () => {
+test("widening the terminal into split layout keeps an open mode", async () => {
   const repo = seedFileViewRepo();
-  // Narrow enough that "auto" resolves to stack, so v is accepted.
+  // Narrow enough that "auto" resolves to stack.
   harness = await launchApp(repo, { width: 120 });
   await harness.waitForText("[2] Files");
   await harness.press("4");
@@ -272,14 +476,13 @@ test("widening the terminal into split layout exits an open mode", async () => {
   await harness.press("v");
   await harness.waitForText("v anchor");
 
-  // The row map is measured STACK; past SPLIT_LAYOUT_MIN_WIDTH the pane
-  // renders split rows, so a surviving cursor would paint on rows nobody is
-  // looking at and c/y would answer for lines nothing highlighted. enter()
-  // only refuses at open time — the App must exit the mode on the flip.
+  // Every row of this commit is an addition, so the cursor's line exists in
+  // the split render's right column: the mode re-anchors instead of dying.
   await harness.resize(170);
-  await harness.waitForGone("v anchor");
-  // Still on the commit view, just out of the mode.
+  await harness.waitForText("v anchor");
   expect(harness.screen()).toContain("Author:");
+  await harness.press("y");
+  await harness.waitForText("yanked 1 line");
 });
 
 test("j at a file boundary clamps with a notice while a range is anchored", async () => {
@@ -332,7 +535,7 @@ test("selectRangeText yields the rendered lines, preserving blanks", () => {
 
 /** A compact TWO-HUNK diff: `@@` headers and a `···` collapsed gap between the
  *  content rows — the rows a stride must travel over but never land on. */
-function compactTwoHunkGeometry() {
+function compactTwoHunkGeometry(layout: "split" | "stack" = "stack") {
   const theme = resolveTheme("github-dark-default", null);
   const patch = [
     "diff --git a/t.ts b/t.ts",
@@ -356,45 +559,337 @@ function compactTwoHunkGeometry() {
   ].join("\n");
   const file = patchToDiffFiles(patch, "unit", newDiffViewBudget())[0]!;
   // fileViewStyle undefined = the compact render, hunk headers shown.
-  return { geometry: selectGeometry(file, theme, 80, false, undefined, undefined), theme };
+  return { geometry: selectGeometry(file, theme, 80, false, undefined, undefined, layout), theme };
 }
 
-test("strideSelectableRow lands only on rows the cursor may rest on", () => {
-  const { geometry } = compactTwoHunkGeometry();
-  // The view really does contain the dead rows this is about.
-  const types = geometry.plannedRows.map((planned) => planned.row.type);
-  expect(types).toContain("hunk-header");
-  expect(types).toContain("collapsed");
+// Both layouts, both columns: a stride is a geometry walk, and split gives it a
+// second index space (paired rows) plus rows that are dead in ONE column only.
+for (const [layout, side] of [
+  ["stack", "new"],
+  ["split", "new"],
+  ["split", "old"],
+] as Array<["split" | "stack", SelectSide]>) {
+  test(`strideSelectableRow lands only on rows the cursor may rest on (${layout}/${side})`, () => {
+    const { geometry } = compactTwoHunkGeometry(layout);
+    // The view really does contain the dead rows this is about.
+    const types = geometry.plannedRows.map((planned) => planned.row.type);
+    expect(types).toContain("hunk-header");
+    expect(types).toContain("collapsed");
+    expect(types).toContain(layout === "split" ? "split-line" : "stack-line");
 
-  // ctrl+d/ctrl+u/pgdn/pgup pass ANY stride height here. Every landing must be
-  // a row clampSelectableRow agrees with: when it does not, the cursor band
-  // paints on the gap while c/y silently act on the next content line
-  // (review-caught — the painted range and the recorded range disagreed).
-  const first = firstSelectableRow(geometry);
-  const last = lastSelectableRow(geometry);
-  for (let cells = 1; cells <= geometry.rowBounds.length + 2; cells += 1) {
-    for (const [from, direction] of [
-      [first, 1],
-      [last, -1],
-      [first + 2, 1],
-      [last - 2, -1],
-    ] as Array<[number, 1 | -1]>) {
-      const landed = strideSelectableRow(geometry, from, direction, cells);
-      expect(geometry.plannedRows[landed]!.row.type).toBe("stack-line");
-      expect(clampSelectableRow(geometry, landed)).toBe(landed);
-      // A stride never yanks nothing: the landing row has real text.
-      expect(
-        selectRangeText(geometry, landed, landed, 80, resolveTheme("github-dark-default", null)),
-      ).not.toBe("");
+    // ctrl+d/ctrl+u/pgdn/pgup pass ANY stride height here. Every landing must be
+    // a row clampSelectableRow agrees with: when it does not, the cursor band
+    // paints on the gap while c/y silently act on the next content line
+    // (review-caught — the painted range and the recorded range disagreed).
+    const first = firstSelectableRow(geometry, side);
+    const last = lastSelectableRow(geometry, side);
+    for (let cells = 1; cells <= geometry.rowBounds.length + 2; cells += 1) {
+      for (const [from, direction] of [
+        [first, 1],
+        [last, -1],
+        [first + 2, 1],
+        [last - 2, -1],
+      ] as Array<[number, 1 | -1]>) {
+        const landed = strideSelectableRow(geometry, from, direction, cells, side);
+        expect(sideCell(geometry.plannedRows[landed]!, side)).not.toBeNull();
+        expect(clampSelectableRow(geometry, landed, side)).toBe(landed);
+        // A stride never yanks nothing: the landing row has real text.
+        expect(
+          selectRangeText(
+            geometry,
+            landed,
+            landed,
+            80,
+            resolveTheme("github-dark-default", null),
+            side,
+          ),
+        ).not.toBe("");
+      }
     }
-  }
+  });
+}
+
+// ── unit: the cursor gains a side ───────────────────────────────────────────
+//
+// Split pairs a deletion with an addition on ONE row and pads the short side
+// with an `empty` filler, so a row can be live in one column and dead in the
+// other. Everything below is measured against the layout the pane really
+// renders — the gates that keep split users out of the mode are PR3's to lift.
+
+const THEME = resolveTheme("github-dark-default", null);
+const WIDTH = 80;
+
+/**
+ * A change block with unequal sides, twice over:
+ *
+ * ```
+ *   context   alpha    | alpha
+ *   deletion  old-one  | new-one    addition   ← paired
+ *   deletion  old-two  | (empty)               ← dead in the right column
+ *   context   bravo    | bravo
+ *   (empty)            | new-extra  addition   ← dead in the left column
+ *   context   charlie  | charlie
+ * ```
+ *
+ * Old lines 1-5 are alpha/old-one/old-two/bravo/charlie; new lines 1-5 are
+ * alpha/new-one/bravo/new-extra/charlie.
+ */
+function unevenGeometry(layout: "split" | "stack") {
+  const patch = [
+    "diff --git a/t.ts b/t.ts",
+    "--- a/t.ts",
+    "+++ b/t.ts",
+    "@@ -1,5 +1,5 @@",
+    " alpha",
+    "-old-one",
+    "-old-two",
+    "+new-one",
+    " bravo",
+    "+new-extra",
+    " charlie",
+    "",
+  ].join("\n");
+  const file = patchToDiffFiles(patch, "unit", newDiffViewBudget())[0]!;
+  return selectGeometry(file, THEME, WIDTH, false, undefined, undefined, layout);
+}
+
+/** A whole-file deletion — no new-side row anywhere (decision 7's case). */
+function pureDeletionGeometry(layout: "split" | "stack") {
+  const patch = [
+    "diff --git a/gone.ts b/gone.ts",
+    "deleted file mode 100644",
+    "--- a/gone.ts",
+    "+++ /dev/null",
+    "@@ -1,3 +0,0 @@",
+    "-one",
+    "-two",
+    "-three",
+    "",
+  ].join("\n");
+  const file = patchToDiffFiles(patch, "unit", newDiffViewBudget())[0]!;
+  return selectGeometry(file, THEME, WIDTH, false, undefined, undefined, layout);
+}
+
+test("streamFiles measures the layout the pane renders, not a stack stand-in", () => {
+  const patch = [
+    "diff --git a/t.ts b/t.ts",
+    "--- a/t.ts",
+    "+++ b/t.ts",
+    "@@ -1,5 +1,5 @@",
+    " alpha",
+    "-old-one",
+    "-old-two",
+    "+new-one",
+    " bravo",
+    "+new-extra",
+    " charlie",
+    "",
+  ].join("\n");
+  const content = {
+    kind: "diff" as const,
+    title: "Working tree",
+    sections: [{ label: undefined, files: patchToDiffFiles(patch, "t", newDiffViewBudget()) }],
+  };
+
+  // streamFiles is select mode's ENTIRE geometry source, and it builds its own
+  // option bag — a stack literal there outranks anything selectGeometry is
+  // told, and every cursor row would be measured against rows the reader is
+  // not looking at.
+  const split = streamFiles(content, WIDTH, false, THEME, undefined, undefined, "split")[0]!;
+  const stack = streamFiles(content, WIDTH, false, THEME, undefined, undefined, "stack")[0]!;
+  const typesOf = (entry: typeof split) =>
+    new Set(entry.geometry.plannedRows.map((planned) => planned.row.type));
+  expect(typesOf(split)).toContain("split-line");
+  expect(typesOf(split)).not.toContain("stack-line");
+  expect(typesOf(stack)).toContain("stack-line");
+  expect(typesOf(stack)).not.toContain("split-line");
+  // Split PAIRS the three-line change block into two rows; stack sequences it
+  // into three — the row counts must differ, or the placement is a stack one.
+  expect(split.geometry.plannedRows.length).toBeLessThan(stack.geometry.plannedRows.length);
+  expect(split.bodyHeight).toBeLessThan(stack.bodyHeight);
+  // Default (omitted) stays stack: every existing caller is unchanged.
+  expect(streamFiles(content, WIDTH, false, THEME, undefined, undefined)[0]!.bodyHeight).toBe(
+    stack.bodyHeight,
+  );
 });
 
-test("selectLayoutEligible refuses split for compact diffs, never for file views", () => {
-  expect(selectLayoutEligible({ kind: "diff" }, "split")).toBe(false);
-  expect(selectLayoutEligible({ kind: "diff" }, "stack")).toBe(true);
-  expect(selectLayoutEligible({ kind: "diff", fileView: "hints" }, "split")).toBe(true);
-  expect(selectLayoutEligible({ kind: "commit" }, "split")).toBe(false);
-  expect(selectLayoutEligible({ kind: "commit" }, "stack")).toBe(true);
-  expect(selectLayoutEligible({ kind: "log" }, "stack")).toBe(false);
+test("sideCell projects a split row per column and returns null for the filler", () => {
+  const split = unevenGeometry("split");
+  const paired = selectableRowForLine(split, 2, "new");
+  const deletionOnly = selectableRowForLine(split, 3, "old");
+  const additionOnly = selectableRowForLine(split, 4, "new");
+  expect(paired).toBeGreaterThanOrEqual(0);
+  expect(deletionOnly).toBeGreaterThanOrEqual(0);
+  expect(additionOnly).toBeGreaterThanOrEqual(0);
+
+  // The paired row is two different lines, one per column.
+  const left = sideCell(split.plannedRows[paired]!, "old")!;
+  const right = sideCell(split.plannedRows[paired]!, "new")!;
+  expect(left).toMatchObject({ kind: "deletion", sign: "-", oldLineNumber: 2, textSide: "left" });
+  expect(left.newLineNumber).toBeUndefined();
+  expect(right).toMatchObject({ kind: "addition", sign: "+", newLineNumber: 2, textSide: "right" });
+  expect(right.oldLineNumber).toBeUndefined();
+
+  // A filler is nothing to rest on, yank or comment.
+  expect(sideCell(split.plannedRows[deletionOnly]!, "new")).toBeNull();
+  expect(sideCell(split.plannedRows[additionOnly]!, "old")).toBeNull();
+  // Structural rows are null in BOTH columns.
+  const header = split.plannedRows.findIndex((planned) => planned.row.type === "hunk-header");
+  expect(sideCell(split.plannedRows[header]!, "new")).toBeNull();
+  expect(sideCell(split.plannedRows[header]!, "old")).toBeNull();
+
+  // A stack row IS one line: either side returns it, and no text filter applies
+  // (the split `side` option would drop half the row's text).
+  const stack = unevenGeometry("stack");
+  const stackRow = stack.plannedRows[selectableRowForLine(stack, 2, "new")]!;
+  expect(sideCell(stackRow, "new")).toEqual(sideCell(stackRow, "old")!);
+  expect(sideCell(stackRow, "new")!.textSide).toBeUndefined();
+});
+
+test("cursor movement skips rows whose column holds an empty cell", () => {
+  const split = unevenGeometry("split");
+  const pairedRow = selectableRowForLine(split, 2, "new");
+  const bravoRow = selectableRowForLine(split, 3, "new");
+  const deletionOnlyRow = selectableRowForLine(split, 3, "old");
+  const additionOnlyRow = selectableRowForLine(split, 4, "new");
+  const charlieRow = selectableRowForLine(split, 5, "new");
+
+  // The rows really are adjacent — the skip below is a skip, not a no-op.
+  expect(deletionOnlyRow).toBe(pairedRow + 1);
+  expect(additionOnlyRow).toBe(bravoRow + 1);
+
+  // Right column: the deletion-only row has no line there, so j steps past it.
+  expect(stepSelectableRow(split, pairedRow, 1, "new")).toBe(bravoRow);
+  expect(stepSelectableRow(split, bravoRow, -1, "new")).toBe(pairedRow);
+  // Left column: the addition-only row is the dead one instead.
+  expect(stepSelectableRow(split, bravoRow, 1, "old")).toBe(charlieRow);
+  expect(stepSelectableRow(split, charlieRow, -1, "old")).toBe(bravoRow);
+  // ...and the deletion-only row IS reachable there.
+  expect(stepSelectableRow(split, pairedRow, 1, "old")).toBe(deletionOnlyRow);
+
+  // Edges are per column: the right column's last line is charlie either way,
+  // but a cursor parked on a dead row re-lands on a live one.
+  expect(clampSelectableRow(split, deletionOnlyRow, "new")).toBe(bravoRow);
+  expect(clampSelectableRow(split, additionOnlyRow, "old")).toBe(charlieRow);
+  // The stored line carries the COLUMN it is a number of: old 2 and new 2 are
+  // different lines here, and a flip that re-found one as the other would move
+  // the reader's cursor silently.
+  expect(selectedLineAt(split, pairedRow, "old")).toEqual({ line: 2, side: "old" });
+  expect(selectedLineAt(split, pairedRow, "new")).toEqual({ line: 2, side: "new" });
+  expect(selectedLineAt(split, additionOnlyRow, "old")).toBeNull();
+
+  // A stack deletion row has no new number: the fallback answers with the OLD
+  // one AND says so, which is what keeps the flip lookup on the left column.
+  const stack = unevenGeometry("stack");
+  const stackDeletion = selectableRowForLine(stack, 3, "old");
+  expect(selectedLineAt(stack, stackDeletion, "new")).toEqual({ line: 3, side: "old" });
+});
+
+test("a range is column-scoped: yank text is that column's plain lines", () => {
+  const split = unevenGeometry("split");
+  const first = firstSelectableRow(split, "new");
+  const last = lastSelectableRow(split, "old");
+
+  // One range of ROWS, two answers — each column's own lines, fillers dropped,
+  // no signs and no `@@` (decision 4).
+  expect(selectRangeText(split, first, last, WIDTH, THEME, "new")).toBe(
+    "alpha\nnew-one\nbravo\nnew-extra\ncharlie\n",
+  );
+  expect(selectRangeText(split, first, last, WIDTH, THEME, "old")).toBe(
+    "alpha\nold-one\nold-two\nbravo\ncharlie\n",
+  );
+
+  // Stack is untouched: one column, every line in build order.
+  const stack = unevenGeometry("stack");
+  expect(
+    selectRangeText(stack, firstSelectableRow(stack), lastSelectableRow(stack), WIDTH, THEME),
+  ).toBe("alpha\nold-one\nold-two\nnew-one\nbravo\nnew-extra\ncharlie\n");
+});
+
+test("tab clears a live anchor, and is refused on a column with no lines", () => {
+  const split = unevenGeometry("split");
+  const additionOnlyRow = selectableRowForLine(split, 4, "new");
+  const charlieRow = selectableRowForLine(split, 5, "new");
+
+  // Flipping off a row that is dead in the target column re-lands the cursor
+  // rather than parking it on the filler, and says the range went with it.
+  const flipped = flipSelectSide(split, {
+    side: "new",
+    cursor: additionOnlyRow,
+    anchor: firstSelectableRow(split, "new"),
+  })!;
+  expect(flipped).toMatchObject({ side: "old", cursor: charlieRow, clearedAnchor: true });
+  expect(flipped.cursorLine).toEqual({ line: 5, side: "old" });
+  // No range open, nothing to announce.
+  expect(
+    flipSelectSide(split, { side: "old", cursor: charlieRow, anchor: null })!.clearedAnchor,
+  ).toBe(false);
+
+  // A pure deletion has no right column at all: refuse, cursor unchanged.
+  const gone = pureDeletionGeometry("split");
+  expect(hasSelectableRow(gone, "old")).toBe(true);
+  expect(hasSelectableRow(gone, "new")).toBe(false);
+  expect(
+    flipSelectSide(gone, { side: "old", cursor: firstSelectableRow(gone, "old"), anchor: null }),
+  ).toBeNull();
+});
+
+test("v on a pure-deletion file opens in the LEFT column", () => {
+  // Split: no new-side row exists, so the entry side falls back rather than
+  // reporting "nothing to select" over a screen full of deleted code.
+  expect(entrySelectSide(pureDeletionGeometry("split"))).toBe("old");
+  expect(entrySelectSide(unevenGeometry("split"))).toBe("new");
+  // Stack is one column per row and every row answers to "new" — unchanged.
+  expect(entrySelectSide(pureDeletionGeometry("stack"))).toBe("new");
+});
+
+test("a comment made from the left column carries a usable jumpLine", () => {
+  const split = unevenGeometry("split");
+  const deletionOnlyRow = selectableRowForLine(split, 3, "old");
+
+  // The range is pure deletion, so its own numbers name nothing on disk. The
+  // jump target is the nearest surviving NEW-side line — which is only findable
+  // because nearestNewLine scans the new side regardless of the cursor's
+  // column. Side-parameterizing it makes this null and the comment un-openable.
+  const fromLeft = selectRangeAnchor(
+    split,
+    deletionOnlyRow,
+    deletionOnlyRow,
+    WIDTH,
+    THEME,
+    40,
+    "old",
+  )!;
+  expect(fromLeft).toMatchObject({ start: 3, end: 3, side: "old", jumpLine: 2, hidden: 0 });
+  expect(fromLeft.anchor).toEqual([{ line: 3, side: "old", sign: "-", code: "old-two" }]);
+
+  // The right column addresses new-side numbers and jumps to itself.
+  const additionRow = selectableRowForLine(split, 4, "new");
+  const fromRight = selectRangeAnchor(split, additionRow, additionRow, WIDTH, THEME, 40, "new")!;
+  expect(fromRight).toMatchObject({ start: 4, end: 4, side: "new", jumpLine: 4 });
+  expect(fromRight.anchor).toEqual([{ line: 4, side: "new", sign: "+", code: "new-extra" }]);
+
+  // A CONTEXT row is one unchanged line rendered in both columns, so commenting
+  // it from the LEFT one is not a deletion: it must record the new-side number
+  // it also has, and jump to ITSELF — not one line above (nearestNewLine scans
+  // OUT of the range, which is only right when the range really is deletions).
+  // bravo is old line 4 / new line 3, so a stale old-side answer is visible.
+  const bravoLeft = selectableRowForLine(split, 4, "old");
+  const fromContext = selectRangeAnchor(split, bravoLeft, bravoLeft, WIDTH, THEME, 40, "old")!;
+  expect(fromContext).toMatchObject({ start: 3, end: 3, side: "new", jumpLine: 3 });
+  expect(fromContext.anchor).toEqual([{ line: 3, side: "new", sign: " ", code: "bravo" }]);
+  // Both columns of a context row answer identically — the row IS one line.
+  const bravoRight = selectableRowForLine(split, 3, "new");
+  expect(bravoRight).toBe(bravoLeft);
+  expect(selectRangeAnchor(split, bravoRight, bravoRight, WIDTH, THEME, 40, "new")).toEqual(
+    fromContext,
+  );
+
+  // A wholly deleted file has no new side to land on at all.
+  const gone = pureDeletionGeometry("split");
+  const goneFirst = firstSelectableRow(gone, "old");
+  expect(
+    selectRangeAnchor(gone, goneFirst, lastSelectableRow(gone, "old"), WIDTH, THEME, 40, "old")!
+      .jumpLine,
+  ).toBeNull();
 });

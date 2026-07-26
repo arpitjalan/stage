@@ -10,6 +10,10 @@ import { afterEach, expect, test } from "bun:test";
 import { newDiffViewBudget, fileContentToDiffFiles, patchToDiffFiles } from "../src/core/diffs";
 import { resolveTheme } from "../src/hunkdiff/opentui";
 import {
+  resolveSplitCellGeometry,
+  resolveSplitPaneWidths,
+} from "../src/hunkdiff/ui/diff/codeColumns";
+import {
   diffSelectionText,
   mainSelectionCopyText,
   paintedSelectionText,
@@ -460,22 +464,40 @@ test("diff copy: commit views offset past the meta box; meta drags stay painted"
   ).toBeNull();
 });
 
-test("diff copy: split layout falls back to painted; file views ignore diffLayout", () => {
+test("diff copy: split copies ONE column as plain text, chosen by the drag", () => {
   const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
   const content = { kind: "diff", sections: [{ files: [file] }] };
-  expect(
+  // Split rows: 0 file header, 1 `@@`, 2 context, 3 the deletion PAIRED with
+  // the addition. Code starts one rail + gutter into each pane.
+  const { leftWidth, rightWidth } = resolveSplitPaneWidths(CLEAN_WIDTH);
+  const digits = 1;
+  const leftCode = 1 + resolveSplitCellGeometry(leftWidth, digits, true, 1).gutterWidth;
+  const rightCode =
+    leftWidth + 1 + resolveSplitCellGeometry(rightWidth, digits, true, 1).gutterWidth;
+  const copy = (a: { x: number; y: number }, f: { x: number; y: number }) =>
     mainSelectionCopyText(
       content,
       "split",
       DIFF_PANE,
-      { x: DIFF_CODE_X, y: 2 },
-      { x: DIFF_CODE_X, y: 3 },
+      a,
+      f,
       CLEAN_WIDTH,
       false,
       CLEAN_THEME,
       undefined,
-    ),
-  ).toBeNull();
+    );
+
+  // Both endpoints inside the LEFT pane: the old column, plain — no signs, no
+  // `@@` (decision 4), and the paired row contributes only its own side.
+  expect(copy({ x: leftCode, y: 2 }, { x: leftWidth - 1, y: 3 })).toBe("context1\nremoved line");
+  // Both inside the right pane: the new column, and the release column is
+  // measured PANE-LOCALLY — an offset taken from the content's left edge would
+  // land leftWidth characters past "add".
+  expect(copy({ x: rightCode, y: 2 }, { x: rightCode + 3, y: 3 })).toBe("context1\nadd");
+  // A drag that crosses the gutter copies the NEW side (decision 3): there is
+  // no interleaved two-column clipboard format.
+  expect(copy({ x: leftCode, y: 2 }, { x: rightCode + 500, y: 3 })).toBe("context1\nadded line");
+
   // A file view forces stack rendering, so split diffLayout is irrelevant.
   const fv = fileContentToDiffFiles("t.ts", "alpha\nomega\n", newDiffViewBudget())[0]!;
   const fvContent = { kind: "diff", fileView: "hints" as const, sections: [{ files: [fv] }] };

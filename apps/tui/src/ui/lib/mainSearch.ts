@@ -50,7 +50,9 @@ export interface SearchGeometryParams {
   contentWidth: number;
   theme: AppTheme;
   wrap: boolean;
-  /** The resolved diff layout; search is refused unless stack (see eligible). */
+  /** The resolved diff layout. It decides the measured row tops AND the order
+   *  n/N walks (orderMatchesForLayout) — split pairs a deletion with an
+   *  addition on one row, so the build order stops being the paint order. */
   diffLayout: "split" | "stack";
   /** Inline review cards, by HunkDiffFile.id. Cards are ROWS: every match
    *  below one sits that much lower. Placement itself is not re-derived here —
@@ -73,19 +75,14 @@ export function lineMatchesQuery(text: string, query: string): boolean {
 }
 
 /**
- * True when `/` can search this content: file views (always stack) and
- * multi-file diff/commit views rendered in STACK layout. Split layout is
- * refused — per-side anchors are their own design question (the split-copy
- * precedent). Log/empty content is ineligible.
+ * True when `/` can search this content: any diff or commit view, in EITHER
+ * layout. The layout used to be part of this question — split painted no
+ * overlay, so a surviving search would have lied — and is not any more: the
+ * renderer paints per side and orderMatchesForLayout walks the matches in the
+ * order split actually renders them. Log/empty content is ineligible.
  */
-export function searchEligible(content: SearchableContent, diffLayout: "split" | "stack"): boolean {
-  if (content.kind === "diff") {
-    return content.fileView !== undefined || diffLayout === "stack";
-  }
-  if (content.kind === "commit") {
-    return diffLayout === "stack";
-  }
-  return false;
+export function searchEligible(content: SearchableContent): boolean {
+  return content.kind === "diff" || content.kind === "commit";
 }
 
 /** The diff sections search walks (commit views collapse to one pseudo-section). */
@@ -177,6 +174,91 @@ export function buildMatches(content: SearchableContent, query: string): SearchM
   return matches;
 }
 
+/** One file's measured geometry in exactly the terms the pane renders it —
+ *  the shared measurement behind both the scroll target and the visual order,
+ *  so those two can never disagree about where a match sits. */
+function matchFileGeometry(
+  file: HunkDiffFile,
+  params: SearchGeometryParams,
+  layout: "split" | "stack",
+  fileView: "hints" | "inplace" | undefined,
+) {
+  return measureDiffSectionGeometry(
+    toInternalDiffFile(file),
+    layout,
+    !fileView, // file views hide file + hunk headers
+    params.theme,
+    params.contentWidth,
+    true,
+    params.wrap,
+    undefined,
+    undefined,
+    fileView,
+    params.notes?.get(file.id),
+  );
+}
+
+/**
+ * The matches in the order the CURRENT layout PAINTS them. buildMatches emits
+ * buildStackRows order — per hunk segment, every deletion then every addition —
+ * which IS the visual order under stack. Split pairs deletion *i* with addition
+ * *i* onto ONE row, so that same list makes n step down through the deletions
+ * and then jump back UP for the additions, sometimes twice onto the same row.
+ * Re-sorted within each file by rendered row top, left column before right when
+ * they share a row.
+ *
+ * A no-op under stack and in file views (stack-rendered whatever the setting
+ * says), so the stack walk is byte-for-byte the list buildMatches produced.
+ */
+export function orderMatchesForLayout(
+  matches: SearchMatch[],
+  content: SearchableContent,
+  params: SearchGeometryParams,
+): SearchMatch[] {
+  const fileView = content.kind === "diff" ? content.fileView : undefined;
+  if (params.diffLayout !== "split" || fileView !== undefined || matches.length < 2) {
+    return matches;
+  }
+  const sections = searchSections(content);
+  // Per (section, file), because measureDiffSectionGeometry is cached on the
+  // normalized file and the lookup below is a full row scan.
+  const measured = new Map<string, ReturnType<typeof measureDiffSectionGeometry> | null>();
+  const geometryFor = (match: SearchMatch) => {
+    const key = `${match.sectionIndex}:${match.fileIndex}`;
+    const cached = measured.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const file = sections[match.sectionIndex]?.files[match.fileIndex];
+    const geometry = file ? matchFileGeometry(file, params, "split", undefined) : null;
+    measured.set(key, geometry);
+    return geometry;
+  };
+  return matches
+    .map((match, index) => {
+      const geometry = geometryFor(match);
+      const top = geometry ? rowTopForMatch(geometry, match) : null;
+      // An unplaceable match keeps its build-order position at the file's tail
+      // rather than reordering the ones that DID resolve.
+      return { match, index, top: top ?? Number.MAX_SAFE_INTEGER };
+    })
+    .sort(
+      (a, b) =>
+        a.match.sectionIndex - b.match.sectionIndex ||
+        a.match.fileIndex - b.match.fileIndex ||
+        a.top - b.top ||
+        // A shared row is one deletion beside one addition: reading order is
+        // left column first.
+        sideOrder(a.match.side) - sideOrder(b.match.side) ||
+        a.index - b.index,
+    )
+    .map((entry) => entry.match);
+}
+
+function sideOrder(side: "old" | "new") {
+  return side === "old" ? 0 : 1;
+}
+
 /** The next/previous match index, wrapping. */
 export function stepMatchIndex(length: number, index: number, direction: 1 | -1): number {
   if (length === 0) {
@@ -229,19 +311,7 @@ export function matchScrollRow(
       return null;
     }
     const bodyTop = placement.top + placed.bodyTop;
-    const geometry = measureDiffSectionGeometry(
-      toInternalDiffFile(file),
-      effectiveLayout === "split" ? "split" : "stack",
-      showChrome,
-      params.theme,
-      params.contentWidth,
-      true,
-      params.wrap,
-      undefined,
-      undefined,
-      fileView,
-      params.notes?.get(file.id),
-    );
+    const geometry = matchFileGeometry(file, params, effectiveLayout, fileView);
     const rowTop = rowTopForMatch(geometry, match);
     return rowTop === null ? bodyTop : bodyTop + rowTop;
   }

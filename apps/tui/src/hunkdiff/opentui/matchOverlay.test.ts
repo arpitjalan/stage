@@ -42,8 +42,12 @@ describe("overlayMatchSpans", () => {
 
   test("no match and empty query pass spans through untouched", () => {
     const spans = [{ text: "nothing here", fg: "#abc" }];
-    expect(overlayMatchSpans(spans, "zzz", BG)).toEqual(spans);
-    expect(overlayMatchSpans(spans, "", BG)).toEqual(spans);
+    // IDENTITY, not a copy: HunkDiffBody rebuilds a row only when a cell's
+    // spans changed reference, and DiffRowView's memo keys on the row object.
+    // A copy here rebuilt EVERY mounted row (both cells, in split) on every
+    // scroll frame while a search was live.
+    expect(overlayMatchSpans(spans, "zzz", BG)).toBe(spans);
+    expect(overlayMatchSpans(spans, "", BG)).toBe(spans);
   });
 
   test("a span's own bg loses to the match bg only inside the match", () => {

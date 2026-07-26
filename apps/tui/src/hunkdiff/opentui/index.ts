@@ -26,7 +26,7 @@ export { DiffRowView } from "../ui/diff/renderRows";
 // STAGE: select-mode surface — the main pane's line cursor yanks the
 // renderer-accurate row text and addresses planned-row indexes. The mouse
 // selection's clean re-render maps painted cells through the same layout.
-export { renderCodeOnlyPlannedRowText, stackRowCodeOffsetAt } from "../ui/diff/renderRows";
+export { renderCodeOnlyPlannedRowText, rowCodeOffsetAt } from "../ui/diff/renderRows";
 export type { PlannedReviewRow } from "../ui/diff/reviewRenderPlan";
 export type { DiagnosticSpan, IdentCursor, LineCursor } from "./types";
 export {
@@ -37,6 +37,9 @@ export {
   // comment model onto this and routes it per HunkDiffFile.id.
   type InlineNote,
   type InlineNotesByFile,
+  // STAGE: the select model projects a row onto one side, and that projection
+  // carries the cell's spans — so the span type has to be public too.
+  type RenderSpan,
   type StackLineCell,
 } from "../ui/diff/pierre";
 // STAGE: the card's rendered lines and its placement, exported together so an

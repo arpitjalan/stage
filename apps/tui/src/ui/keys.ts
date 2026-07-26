@@ -696,6 +696,12 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.review", keys: [ch("#")], label: "review comments", footer: false },
       { id: "mainSelect.down", keys: DOWN, label: "move", display: "j/k" },
       { id: "mainSelect.up", keys: UP, label: "up", footer: false, help: false },
+      // Split only: a stack row is one line, so the key is inert there and the
+      // footer must not claim it (the main.select / main.search / code-nav
+      // precedent — a hint that overstates what works). Help carries the
+      // discoverability. tab is free here because the chain is isolated, and it
+      // mirrors staging.side, which is the same gesture on the other editor.
+      { id: "mainSelect.otherSide", keys: [sp("tab")], label: "other side", footer: false },
       {
         id: "mainSelect.halfDown",
         keys: [ctrl("d")],

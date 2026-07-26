@@ -1,11 +1,6 @@
 import type { MouseEvent, ScrollBoxRenderable } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
-import {
-  HunkReviewStream,
-  measureFocusLineTop,
-  stackRowCodeOffsetAt,
-  type AppTheme,
-} from "../../hunkdiff/opentui";
+import { HunkReviewStream, measureFocusLineTop, type AppTheme } from "../../hunkdiff/opentui";
 import { memo, useEffect, useMemo, type RefObject } from "react";
 import type { DiffViewTruncation } from "../../core/diffs";
 import { useScrollViewport } from "../lib/scrollViewport";
@@ -13,17 +8,17 @@ import { useScrollRowIntoView } from "../lib/scroll";
 import {
   commitBodyLines,
   navTargetOf,
-  rowAtBodyOffset,
   sectionPlacements,
   selectGeometry,
   selectableRowForLine,
   streamFiles,
+  type SelectSide,
 } from "../lib/mainSelectView";
 import { NOTE_CARD_DRAFT_CHROME, noteCardDraftRows } from "../../hunkdiff/ui/diff/noteCard";
 import type { NoteDraftHandlers } from "../../hunkdiff/ui/diff/renderRows";
 import { notesByFile, renderedReviewFiles, type ReviewComment } from "../lib/reviewText";
 import { selectionDragged } from "../lib/mouseDrag";
-import { renderedDiagnosticSpans, renderedIdentSpan } from "../lib/codeNavView";
+import { codeNavClickTarget, renderedDiagnosticSpans, renderedIdentSpan } from "../lib/codeNavView";
 import { matchScrollRow } from "../lib/mainSearch";
 import { fitText, padText, wrapText } from "../../lib/text";
 import type { MainContent } from "../controllers/mainContent";
@@ -268,6 +263,8 @@ function MainPaneComponent({
     path: string;
     /** Scopes the path fallback below (see useMainSelect's activeFile). */
     sectionIndex: number;
+    /** Which column the cursor addresses. Always "new" under stack. */
+    side: SelectSide;
   } | null;
   /** Every review comment in the session; the per-file line sets are derived
    *  here (a fresh prop object per App render would defeat this pane's memo,
@@ -493,9 +490,17 @@ function MainPaneComponent({
   const selectStream = useMemo(
     () =>
       selectActive && (content.kind === "diff" || content.kind === "commit")
-        ? streamFiles(content, contentWidth, wrap === true, diffTheme, fileViewStyle, notes)
+        ? streamFiles(
+            content,
+            contentWidth,
+            wrap === true,
+            diffTheme,
+            fileViewStyle,
+            notes,
+            effectiveLayout,
+          )
         : null,
-    [selectActive, content, contentWidth, diffTheme, wrap, fileViewStyle, notes],
+    [selectActive, content, contentWidth, diffTheme, wrap, fileViewStyle, notes, effectiveLayout],
   );
   // By id, never by index: a refresh that stages a file moves it between
   // sections and shifts every index. Path then index are the fallbacks for
@@ -515,6 +520,11 @@ function MainPaneComponent({
   const selectCursor =
     select && selectGeo ? Math.min(select.cursor, selectGeo.rowBounds.length - 1) : -1;
   const selectBounds = selectGeo?.rowBounds[selectCursor];
+  // ONLY in split. A defined side tells the renderer the caller has a column
+  // model, which also suppresses the range band on review cards (decision 2) —
+  // under stack that band is correct and must stay.
+  const selectCursorSide: "left" | "right" | undefined =
+    effectiveLayout === "split" ? (select?.side === "old" ? "left" : "right") : undefined;
   const lineCursor =
     select && selectFile && selectBounds
       ? {
@@ -524,6 +534,7 @@ function MainPaneComponent({
           cursorColor: theme.accent,
           rangeBg: theme.cursorBg,
           fileId: selectFile.fileId,
+          side: selectCursorSide,
         }
       : undefined;
   // Follow the cursor with minimal scroll (the staging/sidebar behavior).
@@ -569,9 +580,10 @@ function MainPaneComponent({
             wrap === true,
             navTarget.fileViewStyle,
             notes,
+            effectiveLayout,
           )
         : null,
-    [codeNav, navTarget, diffTheme, contentWidth, wrap, notes],
+    [codeNav, navTarget, diffTheme, contentWidth, wrap, notes, effectiveLayout],
   );
   const identSpan = useMemo(
     () => (codeNav && navTarget ? renderedIdentSpan(navTarget.file, codeNav) : null),
@@ -612,35 +624,24 @@ function MainPaneComponent({
         wrap === true,
         navTarget.fileViewStyle,
         notes,
+        effectiveLayout,
       );
-    const bodyRow = event.y - box.y + box.scrollTop - navTarget.offsetRows;
-    const hit = rowAtBodyOffset(geo, bodyRow);
-    const planned = hit ? geo.plannedRows[hit.index] : undefined;
-    if (!hit || !planned || planned.row.type !== "stack-line") {
+    // The whole mapping (row → new-side line → rendered column, and the
+    // old-side pane's refusal in split) lives in codeNavView beside the
+    // geometry it measures against.
+    const placed = codeNavClickTarget(geo, {
+      layout: effectiveLayout,
+      bodyRow: event.y - box.y + box.scrollTop - navTarget.offsetRows,
+      column: event.x - box.x,
+      contentWidth,
+      wrapLines: wrap === true,
+      showHunkHeaders: navTarget.fileViewStyle === undefined,
+      theme: diffTheme,
+    });
+    if (!placed) {
       return;
     }
-    const line = planned.row.cell.newLineNumber;
-    if (line === undefined) {
-      return; // a deletion row carries no new-side line
-    }
-    const renderedColumn = stackRowCodeOffsetAt(
-      planned,
-      {
-        width: contentWidth,
-        lineNumberDigits: geo.lineNumberDigits,
-        showLineNumbers: true,
-        showHunkHeaders: navTarget.fileViewStyle === undefined,
-        wrapLines: wrap === true,
-        codeHorizontalOffset: 0,
-        theme: diffTheme,
-      },
-      hit.subRow,
-      event.x - box.x,
-    );
-    if (renderedColumn === null) {
-      return;
-    }
-    onPlaceCursorFromClick(line, renderedColumn);
+    onPlaceCursorFromClick(placed.line, placed.column);
   };
   // Diagnostic underlines: RAW LSP characters mapped through the SAME
   // tab/control transform the cursor uses (raw offsets must never reach the
