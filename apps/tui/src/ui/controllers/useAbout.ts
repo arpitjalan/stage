@@ -4,7 +4,7 @@ import { type GithubTokenSource, resolveGithubTokenSource } from "../../core/git
 import { resolveService } from "../../core/hostingService";
 import { formatIdentity, type Identity, readIdentity } from "../../core/identity";
 import type { Remote } from "../../core/types";
-import { herdrAvailability } from "../../host/herdr";
+import { hostAvailability } from "../../host";
 import { lspAvailabilitySummary } from "../../lsp/lspClient";
 import { fffAvailability, type FffAvailability } from "../../search/fffClient";
 import { VERSION } from "../../version";
@@ -76,9 +76,10 @@ export function useAbout(deps: {
   // effect-gated probe as fff — NEVER in the render path (A1) — so the
   // about-tab render stays free of the sync PATH walk.
   const [lsp, setLsp] = useState<string | null>(null);
-  // The agent host reachable from this pane. Async because the version comes
-  // from a `ping` round trip; like the token probe it only ever writes this
-  // hook's state, never the modal slot.
+  // The agent host reachable from this pane (herdr or cmux). Async because it
+  // costs a real round trip — an env read alone would call a dead socket
+  // healthy. Like the token probe it only ever writes this hook's state, never
+  // the modal slot.
   const [host, setHost] = useState<string | null>(null);
   const [tokenSource, setTokenSource] = useState<GithubTokenSource | "pending">("pending");
   const [identity, setIdentity] = useState<Record<string, IdentityValue>>({
@@ -125,7 +126,7 @@ export function useAbout(deps: {
     setLsp(lspAvailabilitySummary());
     // Never rejects (it answers "not answering" instead), so a dead socket
     // cannot become an unhandledRejection the crash handler fatals on.
-    void herdrAvailability().then(setHost);
+    void hostAvailability().then(setHost);
     // The resolve ALWAYS writes state — never abandoned on cleanup. A resolve
     // arriving after the tab closed (or a repo switch) updates an unread value,
     // harmless: this is plain hook state, not the modal slot, so it cannot

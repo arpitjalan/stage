@@ -8,8 +8,9 @@
  * imports stage's git layer, and nothing outside src/ui imports this.
  */
 
-import { errorCode, hostError, request, TIMEOUT_CODE, type HostError } from "./socket";
+import { request } from "./socket";
 import type { AgentRow, HostSelf } from "./resolveAgent";
+import { writeLeg, writeTimeoutMs, type HostClient, type SendOutcome } from "./types";
 
 /**
  * How long the agent gets to commit the paste before we press Enter. See the
@@ -24,38 +25,15 @@ function submitSettleMs(): number {
   return Number.isFinite(override) && override >= 0 ? override : 200;
 }
 
-/** The write leg's budget. Generous — and deliberately larger than the
- *  transport's DEFAULT_TIMEOUT_MS — because herdr's encoder hands the whole
- *  payload to one try_send_bytes: a slow RESPONSE does not mean the text
- *  missed, so a short timeout would invite sending the review twice. */
-export const WRITE_TIMEOUT_MS = 8000;
-
-/** Read per call so a test can shorten it instead of waiting eight wall-clock
- *  seconds; unset = the production budget. */
-function writeTimeoutMs(): number {
-  return Number(process.env["STAGE_HOST_WRITE_TIMEOUT_MS"]) || WRITE_TIMEOUT_MS;
-}
-
-/** Distinct from the transport's own timeout so the caller can tell "may have
- *  landed" from "definitely didn't". */
-const SEND_TIMEOUT_CODE = "stage:send-timeout";
-
 /** Where to reach the server, and who we are on it. */
 export interface HerdrHost {
   self: HostSelf;
   socketPath: string;
 }
 
-export interface HerdrClient {
-  self: HostSelf;
-  listAgents(): Promise<AgentRow[]>;
-  /** Text into the agent's composer, then Enter — one submitted turn, as two
-   *  requests (see the implementation for why it cannot be one). Appends to
-   *  whatever the composer already holds, so a half-typed draft there ends up
-   *  in front of the text (accepted — we never clear what we did not write). */
-  send(paneId: string, text: string): Promise<void>;
-  focus(paneId: string): Promise<void>;
-  /** herdr's own version string (the about tab's host row). */
+export interface HerdrClient extends HostClient {
+  /** herdr's own version string. Not on HostClient: cmux exposes no version at
+   *  all, so the about row is composed by `availability()` instead. */
   version(): Promise<string>;
 }
 
@@ -80,12 +58,6 @@ export function herdrAvailable(): HerdrHost | null {
     return null;
   }
   return { self: { paneId, tabId, workspaceId }, socketPath };
-}
-
-/** True when a `send` failure was the WRITE leg timing out: the write may well
- *  have landed, so the caller must neither retry nor claim the send failed. */
-export function isSendTimeout(error: unknown): boolean {
-  return errorCode(error) === SEND_TIMEOUT_CODE;
 }
 
 export function createHerdrClient({ self, socketPath }: HerdrHost): HerdrClient {
@@ -116,27 +88,26 @@ export function createHerdrClient({ self, socketPath }: HerdrHost): HerdrClient 
     return pinged;
   };
 
-  const write = async (method: string, params: unknown): Promise<void> => {
-    try {
+  const write = (method: string, params: unknown): Promise<void> =>
+    writeLeg(async () => {
       await call(method, params, writeTimeoutMs());
-    } catch (error) {
-      if (errorCode(error) === TIMEOUT_CODE) {
-        throw hostError(SEND_TIMEOUT_CODE, "send timed out");
-      }
-      throw error as HostError;
-    }
-  };
+    });
+
+  const version = async () => (await ping()).version;
 
   return {
-    self,
-
-    async listAgents() {
+    async survey() {
+      // Our own coordinates are the environment's, so herdr's survey is one
+      // call: only the rows come off the socket.
       const result = await call("agent.list", {});
       const rows = (result as { agents?: unknown } | null)?.agents;
       if (!Array.isArray(rows)) {
-        return [];
+        return { self, agents: [] };
       }
-      return rows.map(parseAgentRow).filter((row): row is AgentRow => row !== null);
+      return {
+        self,
+        agents: rows.map(parseAgentRow).filter((row): row is AgentRow => row !== null),
+      };
     },
 
     async send(paneId, text) {
@@ -152,35 +123,32 @@ export function createHerdrClient({ self, socketPath }: HerdrHost): HerdrClient 
       // terminator, leaving the review sitting unsent in the composer while we
       // report it delivered. Observed against a real Claude Code pane — it wins
       // often enough to pass a casual probe and lose in front of a user.
+      //
+      // The text APPENDS to whatever the composer already holds, so a half-typed
+      // draft there ends up in front of the review — accepted, because we never
+      // clear text we did not write.
       await write("pane.send_input", { pane_id: paneId, text, keys: [] });
       await Bun.sleep(submitSettleMs());
       await write("pane.send_input", { pane_id: paneId, text: "", keys: ["Enter"] });
+      // herdr has no partial-delivery answer: the Enter either went out or the
+      // write threw, so there is no `delivered-not-submitted` state to report.
+      return { kind: "submitted" } satisfies SendOutcome;
     },
 
     async focus(paneId) {
       await call("agent.focus", { target: paneId });
     },
 
-    async version() {
-      return (await ping()).version;
+    version,
+
+    async availability() {
+      try {
+        return `herdr ${await version()}`;
+      } catch {
+        return "not answering";
+      }
     },
   };
-}
-
-/** The about tab's host row, in the fff/lsp availability idiom. */
-export async function herdrAvailability(): Promise<string> {
-  if (process.env["STAGE_NO_HERDR"] === "1") {
-    return "disabled (STAGE_NO_HERDR)";
-  }
-  const host = herdrAvailable();
-  if (!host) {
-    return "not detected";
-  }
-  try {
-    return `herdr ${await createHerdrClient(host).version()}`;
-  } catch {
-    return "not answering";
-  }
 }
 
 function asString(value: unknown): string | undefined {

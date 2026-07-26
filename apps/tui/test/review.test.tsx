@@ -73,7 +73,7 @@ afterEach(async () => {
   setBindingAvailability([]);
 });
 
-// ── the live send path, against a real herdr-shaped peer ────────────────────
+// ── the live send path, against real host-shaped peers ──────────────────────
 
 /** This stage pane's own coordinates on the fake host. */
 const SELF = { paneId: "w1:p1", tabId: "w1:t1", workspaceId: "w1" };
@@ -86,10 +86,50 @@ interface HostCall {
 let hostSeq = 0;
 
 /**
+ * THE HOST MATRIX FOR THIS FILE — every live-host helper opts into EXACTLY ONE
+ * host and disables the other by name:
+ *
+ *   startAgentHost → a herdr peer, with STAGE_NO_CMUX=1
+ *   startCmuxHost  → a cmux peer,  with STAGE_NO_HERDR=1
+ *
+ * test/harness.tsx sets STAGE_NO_HOST=1 at module scope so a stray `s` can
+ * never reach the DEVELOPER's own agent. Opting back in means deleting that —
+ * and without the explicit other half, detectHost() would fall straight through
+ * to whichever real socket is live in the developer's terminal and submit a
+ * fixture review into their own session.
+ */
+const KILL_SWITCHES = ["STAGE_NO_HOST", "STAGE_NO_HERDR", "STAGE_NO_CMUX"] as const;
+
+function claimHostEnv(values: Record<string, string>): () => void {
+  // Every switch is captured BEFORE anything is touched, so restoring puts back
+  // what the developer's shell had rather than what this helper left behind.
+  const previous = new Map<string, string | undefined>(
+    [...KILL_SWITCHES, ...Object.keys(values)].map((name) => [name, process.env[name]]),
+  );
+  // All three, not just STAGE_NO_HOST: an ambient `STAGE_NO_HERDR=1` (the
+  // documented per-host kill switch, and a reasonable thing to have exported)
+  // would otherwise survive into the run and make every send in this file land
+  // on the "no agent host" fallback. `values` puts back the one that names the
+  // OTHER host, which is what keeps the claim exclusive.
+  for (const name of KILL_SWITCHES) {
+    delete process.env[name];
+  }
+  for (const [name, value] of Object.entries(values)) {
+    process.env[name] = value;
+  }
+  return () => {
+    for (const [name, value] of previous) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  };
+}
+
+/**
  * A herdr peer for the TUI, plus the HERDR_* environment stage finds it by.
- * The harness sets STAGE_NO_HERDR=1 for every test so a stray `s` can never
- * reach the DEVELOPER's own agent; this opts back in, pointed at our own
- * socket, and afterEach puts the guard back.
  *
  * Nothing is mocked: the controller builds its real client, over the real
  * transport, and the `agent.list` rows below are the JSON herdr sends.
@@ -141,31 +181,150 @@ function startAgentHost(
       },
     },
   });
-  const previous = process.env["STAGE_NO_HERDR"];
-  delete process.env["STAGE_NO_HERDR"];
-  process.env["HERDR_SOCKET_PATH"] = socketPath;
-  process.env["HERDR_PANE_ID"] = SELF.paneId;
-  process.env["HERDR_TAB_ID"] = SELF.tabId;
-  process.env["HERDR_WORKSPACE_ID"] = SELF.workspaceId;
+  const restoreEnv = claimHostEnv({
+    // herdr wins the detection order anyway, but stating it is the rule: this
+    // helper opts into herdr, so cmux is off by name, not by luck.
+    STAGE_NO_CMUX: "1",
+    HERDR_SOCKET_PATH: socketPath,
+    HERDR_PANE_ID: SELF.paneId,
+    HERDR_TAB_ID: SELF.tabId,
+    HERDR_WORKSPACE_ID: SELF.workspaceId,
+  });
   stopHost = () => {
     for (const timer of timers.splice(0)) {
       clearTimeout(timer);
     }
     server.stop(true);
     fs.rmSync(socketPath, { force: true });
-    if (previous === undefined) {
-      delete process.env["STAGE_NO_HERDR"];
-    } else {
-      process.env["STAGE_NO_HERDR"] = previous;
-    }
-    for (const name of [
-      "HERDR_SOCKET_PATH",
-      "HERDR_PANE_ID",
-      "HERDR_TAB_ID",
-      "HERDR_WORKSPACE_ID",
-    ]) {
-      delete process.env[name];
-    }
+    restoreEnv();
+  };
+  return { calls, methods: () => calls.map((call) => call.method) };
+}
+
+// ── the same arc, against a real cmux-shaped peer ───────────────────────────
+
+/** Surface uuids: cmux addresses everything by uuid, and a `kind:N` ref that
+ *  misses its handle registry silently resolves to the SELECTED workspace. */
+const CMUX_SELF = "11111111-1111-4111-8111-111111111111";
+const CMUX_AGENT = "22222222-2222-4222-8222-222222222222";
+const CMUX_AGENT_2 = "33333333-3333-4333-8333-333333333333";
+const CMUX_WORKSPACE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const CMUX_AGENT_PID = 68043;
+const CMUX_AGENT_2_PID = 68044;
+
+/**
+ * A cmux peer for the TUI, plus the CMUX_* environment stage finds it by. The
+ * payloads are cmux's own: the `{"ok":true,"result":…}` envelope, a
+ * `system.top` process join (the ONLY way a hand-typed agent can be seen), and
+ * `terminal.paste`'s partial-success answer.
+ */
+function startCmuxHost(options: { paste?: Record<string, unknown>; secondAgent?: boolean } = {}) {
+  const paste = options.paste ?? { submitted: true };
+  const socketPath = path.join(os.tmpdir(), `sc${process.pid}-${(hostSeq += 1)}.sock`);
+  const calls: HostCall[] = [];
+  const surface = (id: string, index: number) => ({
+    id,
+    ref: `surface:${index}`,
+    type: "terminal",
+    title: "zsh",
+    requested_working_directory: "/tmp/fixture",
+    // The hand-typed case: cmux never launched this agent, so nothing but the
+    // live process betrays it.
+    resume_binding: null,
+  });
+  const agentPids = (pid: number) => ({ cmux_process_pids: [pid], foreground_pgids: [pid] });
+  const server = Bun.listen({
+    unix: socketPath,
+    socket: {
+      data(socket, chunk) {
+        for (const line of chunk.toString("utf8").split("\n")) {
+          if (line === "") {
+            continue;
+          }
+          const req = JSON.parse(line) as {
+            id: string;
+            method: string;
+            params: HostCall["params"];
+          };
+          calls.push({ method: req.method, params: req.params });
+          const result =
+            req.method === "surface.list"
+              ? {
+                  workspace_id: CMUX_WORKSPACE,
+                  surfaces: [
+                    surface(CMUX_SELF, 1),
+                    surface(CMUX_AGENT, 2),
+                    ...(options.secondAgent ? [surface(CMUX_AGENT_2, 3)] : []),
+                  ],
+                }
+              : req.method === "system.top"
+                ? {
+                    coding_agents: [
+                      {
+                        id: "claude",
+                        display_name: "Claude Code",
+                        resources: {
+                          pids: options.secondAgent
+                            ? [CMUX_AGENT_PID, CMUX_AGENT_2_PID]
+                            : [CMUX_AGENT_PID],
+                        },
+                      },
+                    ],
+                    windows: [
+                      {
+                        workspaces: [
+                          {
+                            panes: [
+                              {
+                                surfaces: [
+                                  {
+                                    ...surface(CMUX_SELF, 1),
+                                    cmux_process_pids: [],
+                                    foreground_pgids: [],
+                                  },
+                                  { ...surface(CMUX_AGENT, 2), ...agentPids(CMUX_AGENT_PID) },
+                                  ...(options.secondAgent
+                                    ? [
+                                        {
+                                          ...surface(CMUX_AGENT_2, 3),
+                                          ...agentPids(CMUX_AGENT_2_PID),
+                                        },
+                                      ]
+                                    : []),
+                                ],
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  }
+                : req.method === "terminal.paste"
+                  ? paste
+                  : {};
+          try {
+            socket.write(`${JSON.stringify({ ok: true, id: req.id, result })}\n`);
+          } catch {
+            // The client gave up (or the test tore the host down) first.
+          }
+        }
+      },
+    },
+  });
+  const restoreEnv = claimHostEnv({
+    // herdr is detected FIRST (it runs inside cmux, so its pane is the inner
+    // target), so this half is not optional: without it a developer's live
+    // HERDR_* environment would win over this peer.
+    STAGE_NO_HERDR: "1",
+    CMUX_SOCKET_PATH: socketPath,
+    CMUX_SURFACE_ID: CMUX_SELF,
+    // Stale on purpose: the client must resolve the workspace from the server.
+    CMUX_WORKSPACE_ID: "stale-workspace-id",
+  });
+  stopHost = () => {
+    server.stop(true);
+    fs.rmSync(socketPath, { force: true });
+    restoreEnv();
   };
   return { calls, methods: () => calls.map((call) => call.method) };
 }
@@ -388,7 +547,7 @@ test("with a host available s is advertised, and degrades to the clipboard when 
   const rowOf = (needle: string) => rows(list).findIndex((line) => line.includes(needle));
   expect(rowOf("y copy")).toBeGreaterThan(-1);
   expect(rowOf("esc back")).toBeGreaterThan(rowOf("y copy"));
-  // The harness sets STAGE_NO_HERDR=1, so the binding is live but no socket is
+  // The harness sets STAGE_NO_HOST=1, so the binding is live but no socket is
   // ever opened: the send falls back and says why, in one line.
   await harness.press("s");
   await harness.waitForText("✗ no agent host — copied instead");
@@ -567,6 +726,88 @@ test("s with an empty review says so without touching the host", async () => {
   await harness.press("s");
   await harness.waitForText("no review comments to send");
   expect(host.methods()).toEqual([]);
+});
+
+test("inside cmux, s delivers the review as ONE terminal.paste to the agent's surface", async () => {
+  const host = startCmuxHost();
+  const app = await reviewWithOneComment();
+
+  await app.press("s");
+  await app.waitForText("sent review to Claude Code — 1 comment in 1 file");
+  // ONE survey (list + top answers both who we are and who is sendable), the
+  // same join re-run as the pre-flight, the one write, then the best-effort
+  // focus. Exactly six hops: a seventh — a separate self() re-reading the
+  // workspace surface.list already returned — is dead latency on a socket
+  // served by cmux's main actor, and the leg most likely to blow the 2s
+  // transport budget and turn a resolved send into a clipboard fallback.
+  //
+  // The pre-flight is not decoration: if the agent exited since the survey, the
+  // surface is a shell prompt and the submit key would EXECUTE the review.
+  expect(host.methods()).toEqual([
+    "surface.list",
+    "system.top",
+    "surface.list",
+    "system.top",
+    "terminal.paste",
+    "surface.focus",
+  ]);
+  // `cmux send` (surface.send_text) rewrites every newline to a raw CR, so a
+  // multi-comment review would arrive as a dozen separate turns.
+  expect(host.methods()).not.toContain("surface.send_text");
+  const paste = host.calls.find((call) => call.method === "terminal.paste")!.params as {
+    surface_id: string;
+    workspace_id: string;
+    text: string;
+    submit_key: string;
+  };
+  expect(paste.surface_id).toBe(CMUX_AGENT);
+  // From the server's own answer, never from the STALE CMUX_WORKSPACE_ID the
+  // helper puts in the environment.
+  expect(paste.workspace_id).toBe(CMUX_WORKSPACE);
+  expect(paste.submit_key).toBe("return");
+  expect(paste.text.startsWith("Code review of")).toBe(true);
+  expect(paste.text).toContain("first note");
+  // …and the focus lands on the surface we sent to, not on us.
+  expect(host.calls.at(-1)!.params).toEqual({ surface_id: CMUX_AGENT });
+  expect(app.screen()).toContain("review comments (1)");
+});
+
+test("the cmux picker rows carry the SHORT handle, with no dangling separator", async () => {
+  // Two agents in the same cmux PANE as us: the reviewer picks, because the tab
+  // tier is deliberately unreachable under cmux's mapping (src/host/cmux.ts).
+  // This case is about the PICKER ROWS; the mapping that makes the tier
+  // unreachable — a hidden agent stacked in our own pane losing to the visible
+  // one next door — is guarded in src/host/cmux.test.ts, where the fixtures
+  // carry the pane ids that make the wrong mapping expressible.
+  startCmuxHost({ secondAgent: true });
+  const app = await reviewWithOneComment();
+
+  await app.press("s");
+  const picker = await app.waitForText("Send review to");
+  // Both ids are the same 36-char surface uuid, so the row renders cmux's own
+  // `surface:N` handle — and cmux reports no status at all, which must not leave
+  // a trailing " · " behind the name.
+  expect(picker).toContain("Claude Code · surface:2");
+  expect(picker).toContain("Claude Code · surface:3");
+  expect(picker).not.toContain("surface:2 ·");
+  expect(picker).not.toContain(CMUX_AGENT);
+});
+
+test("a cmux paste that could not be submitted says so, and does not re-copy the review", async () => {
+  const host = startCmuxHost({
+    paste: { submitted: false, submit_error: "input_queue_full", surface_id: CMUX_AGENT },
+  });
+  const app = await reviewWithOneComment();
+
+  await app.press("s");
+  // The text IS in the composer, so this is neither "sent" nor a failure: the
+  // clipboard fallback would invite pasting the review on top of itself.
+  const after = await app.waitForText("unsent (input_queue_full)");
+  expect(after).toContain("review is in Claude Code's composer");
+  // The clipboard is unobservable here (OSC 52 → stdout); what IS observable is
+  // that the fallback wording never appears.
+  expect(after).not.toContain("copied instead");
+  expect(host.methods().filter((method) => method === "terminal.paste")).toHaveLength(1);
 });
 
 test("e edits a comment's body in place", async () => {

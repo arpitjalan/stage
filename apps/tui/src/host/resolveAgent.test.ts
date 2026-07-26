@@ -65,4 +65,25 @@ describe("resolveAgents", () => {
   test("an empty list is none", () => {
     expect(resolveAgents([], SELF)).toEqual({ kind: "none" });
   });
+
+  test("under cmux's mapping the TAB TIER is unreachable, so a sibling never auto-wins", () => {
+    // src/host/cmux.ts sets tabId := the surface's own id, which makes rule 3
+    // structurally dead — and that is the decision, not an oversight. cmux's
+    // analogue of a herdr tab is the PANE, but surfaces inside a pane are
+    // STACKED TABS: one visible, the rest hidden. Mapping the tier onto pane_id
+    // would let a HIDDEN background agent in our own pane beat the visible one
+    // next door, silently, because the rule short-circuits.
+    //
+    // This case pins the RESOLVER's half — id-agnostic rows, so it can only show
+    // that self-id tabIds leave the tier dead. That cmux actually produces them
+    // is cmux.test.ts's job ("a HIDDEN agent stacked in our own pane…"), whose
+    // fixtures carry the pane ids the wrong mapping would reach for.
+    const cmuxSelf: HostSelf = { paneId: "s-self", tabId: "s-self", workspaceId: "ws" };
+    const sibling = row("s-hidden", "s-hidden", "ws");
+    const elsewhere = row("s-visible", "s-visible", "ws", "codex");
+    expect(resolveAgents([sibling, elsewhere], cmuxSelf)).toEqual({
+      kind: "several",
+      agents: [sibling, elsewhere],
+    });
+  });
 });

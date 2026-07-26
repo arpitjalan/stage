@@ -12,9 +12,10 @@ import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createHerdrClient, isSendTimeout, WRITE_TIMEOUT_MS } from "./herdr";
+import { createHerdrClient } from "./herdr";
 import type { HostSelf } from "./resolveAgent";
 import { DEFAULT_TIMEOUT_MS, errorCode, request, TIMEOUT_CODE } from "./socket";
+import { isSendTimeout, WRITE_TIMEOUT_MS } from "./types";
 
 const SELF: HostSelf = { paneId: "w7A:p1", tabId: "w7A:t1", workspaceId: "w7A" };
 const TARGET = "w7A:p2";
@@ -158,7 +159,7 @@ test("an error response throws, carrying herdr's code", async () => {
       "agent.list": { id: "stage", error: { code: "agent_not_found", message: "no such agent" } },
     }),
   );
-  const error = await host.client.listAgents().catch((thrown: unknown) => thrown);
+  const error = await host.client.survey().catch((thrown: unknown) => thrown);
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).message).toBe("agent_not_found: no such agent");
   expect(errorCode(error)).toBe("agent_not_found");
@@ -193,7 +194,11 @@ test("rows parse defensively: optionals absent is fine, no pane_id is skipped", 
       },
     }),
   );
-  const rows = await host.client.listAgents();
+  const { self, agents: rows } = await host.client.survey();
+  // herdr's half of the survey is free: our coordinates are the environment's,
+  // so the one call on the wire is agent.list.
+  expect(self).toEqual(SELF);
+  expect(host.methods()).toEqual(["agent.list"]);
   expect(rows).toEqual([
     {
       paneId: "w7A:p2",

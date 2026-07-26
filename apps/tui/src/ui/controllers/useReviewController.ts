@@ -1,12 +1,8 @@
 import { useMemo, useRef, useState } from "react";
-import {
-  createHerdrClient,
-  herdrAvailable,
-  isSendTimeout,
-  type HerdrClient,
-} from "../../host/herdr";
+import { createHostClient, detectHost } from "../../host";
 import { resolveAgents, type AgentRow } from "../../host/resolveAgent";
 import { errorSummary } from "../../host/socket";
+import { isSendTimeout, type HostClient, type SendOutcome } from "../../host/types";
 import { clampIndex } from "../../lib/list";
 import { copyToClipboard } from "../lib/clipboard";
 import {
@@ -220,14 +216,14 @@ export function useReviewController(
     ctx.showNotice(`copied review — ${reviewCounts(list)}`);
   };
 
-  // The agent host, resolved once and lazily. herdrAvailable is a pure env
-  // read and the client holds no connection (one request per call), so there
-  // is nothing to tear down and nothing to do at mount.
-  const clientRef = useRef<HerdrClient | null | undefined>(undefined);
-  const herdrClient = (): HerdrClient | null => {
+  // The agent host, resolved once and lazily. detectHost is a pure env read and
+  // the client holds no connection (one request per call), so there is nothing
+  // to tear down and nothing to do at mount.
+  const clientRef = useRef<HostClient | null | undefined>(undefined);
+  const hostClient = (): HostClient | null => {
     if (clientRef.current === undefined) {
-      const host = herdrAvailable();
-      clientRef.current = host ? createHerdrClient(host) : null;
+      const host = detectHost();
+      clientRef.current = host ? createHostClient(host) : null;
     }
     return clientRef.current;
   };
@@ -235,6 +231,23 @@ export function useReviewController(
 
   /** What both the picker rows and the sent notice call an agent. */
   const agentLabel = (agent: AgentRow) => agent.name ?? agent.agent;
+
+  /**
+   * The picker's disambiguator. herdr's ids are short and the tab/pane pair is
+   * an address the reviewer can act on. cmux gives every row the SAME id twice
+   * (its tab tier is deliberately disabled — see src/host/cmux.ts), so the pair
+   * would be 73 characters of duplicated uuid in a modal with no windowing; the
+   * client puts cmux's short `surface:N` handle in `title` for exactly this.
+   */
+  const agentAddress = (agent: AgentRow) =>
+    agent.tabId === agent.paneId ? (agent.title ?? agent.paneId) : `${agent.tabId}/${agent.paneId}`;
+
+  /** One picker row. Empty parts are dropped rather than rendered as a dangling
+   *  separator — cmux reports no per-surface status at all. */
+  const agentRow = (agent: AgentRow) =>
+    [agentLabel(agent), agentAddress(agent), agent.status]
+      .filter((part) => part !== undefined && part !== "")
+      .join(" · ");
 
   /** The send didn't happen: say why in one line, and leave the review on the
    *  clipboard so the handoff still works by hand. */
@@ -246,10 +259,11 @@ export function useReviewController(
   };
 
   const deliver = async (
-    client: HerdrClient,
+    client: HostClient,
     agent: AgentRow,
     snapshot: readonly ReviewComment[],
   ) => {
+    let outcome: SendOutcome;
     try {
       // Sent verbatim, with NO leading separator. The host appends to whatever
       // the composer holds, so a half-typed draft still welds onto the front of
@@ -257,7 +271,7 @@ export function useReviewController(
       // an empty composer is the normal case. A leading newline "fixed" that
       // rare weld by putting a blank first line in every single send, which
       // reads as a bug in the common one.
-      await client.send(agent.paneId, serializeReview(snapshot));
+      outcome = await client.send(agent.paneId, serializeReview(snapshot));
     } catch (error) {
       if (isSendTimeout(error)) {
         // The write is atomic — a slow answer does not mean it missed, so
@@ -273,6 +287,15 @@ export function useReviewController(
     } catch {
       // Best effort: the review HAS landed, so a focus failure must never be
       // reported as a failed send.
+    }
+    if (outcome.kind === "delivered-not-submitted") {
+      // The text IS in the composer, so this is NOT a fallback case: copying
+      // "as well" would only invite pasting the review a second time on top of
+      // itself. Say what is left to do instead.
+      ctx.showNotice(
+        `review is in ${agentLabel(agent)}'s composer, unsent (${outcome.reason}) — press enter there`,
+      );
+      return;
     }
     ctx.showNotice(`sent review to ${agentLabel(agent)} — ${reviewCounts(snapshot)}`);
   };
@@ -290,7 +313,7 @@ export function useReviewController(
    * sendReview's `finally`.
    */
   const pickAgent = (
-    client: HerdrClient,
+    client: HostClient,
     agents: readonly AgentRow[],
     snapshot: readonly ReviewComment[],
   ): boolean => {
@@ -307,10 +330,10 @@ export function useReviewController(
       kind: "menu",
       title: "Send review to",
       items: agents.map((agent) => ({
-        // The pane id is in the row because this branch exists precisely
+        // The address is in the row because this branch exists precisely
         // because the choice is ambiguous — the rows must not be. Status is
         // shown and never gated on: a working agent queues the paste cleanly.
-        label: `${agentLabel(agent)} · ${agent.tabId}/${agent.paneId} · ${agent.status}`,
+        label: agentRow(agent),
         description: agent.cwd,
       })),
       selectedIndex: 0,
@@ -362,7 +385,7 @@ export function useReviewController(
       ctx.showNotice("no review comments to send");
       return;
     }
-    const client = herdrClient();
+    const client = hostClient();
     if (!client) {
       // Defensive — without a host the binding has no keys to press.
       copyFallback("no agent host", snapshot);
@@ -373,7 +396,11 @@ export function useReviewController(
     // returns at once, but the send has not happened yet.
     let handedOver = false;
     try {
-      const resolved = resolveAgents(await client.listAgents(), client.self);
+      // One survey, not a listAgents() then a self(): cmux answers both from the
+      // same enumeration, and asking twice cost a third round trip whose only
+      // outcome could be disagreeing with the first (see HostClient.survey).
+      const { self, agents } = await client.survey();
+      const resolved = resolveAgents(agents, self);
       if (resolved.kind === "none") {
         copyFallback("no agent in this workspace", snapshot);
       } else if (resolved.kind === "one") {

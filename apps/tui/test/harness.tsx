@@ -7,13 +7,19 @@
 import { testRender } from "@opentui/react/test-utils";
 
 // The harness renders <Session> directly and NEVER runs main.tsx, so the
-// availability pass that hides review.send off a herdr host never fires and the
-// binding is live in every TUI test. A press of `s` in the review list would
-// then open the DEVELOPER's real HERDR_SOCKET_PATH and submit a turn into their
-// own agent (herdr's send is atomic type-and-Enter). Disable the host here, at
-// module scope, before any <Session> renders. src/host/herdr.test.ts opts back
-// in by constructing its client against its own Bun.listen peer.
-process.env["STAGE_NO_HERDR"] = "1";
+// availability pass that hides review.send off an agent host never fires and
+// the binding is live in every TUI test. A press of `s` in the review list
+// would then open the DEVELOPER's real HERDR_SOCKET_PATH or CMUX_SOCKET_PATH
+// and submit a turn into their own agent. Disable EVERY host here, at module
+// scope, before any <Session> renders.
+//
+// The one switch covers both hosts on purpose: a helper that opts back into one
+// of them must delete this AND set the other host's own switch, or the send
+// silently retargets whichever host is still live in the developer's terminal
+// (see startAgentHost / startCmuxHost in test/review.test.tsx). src/host/*.test.ts
+// never opt in at all — they construct their client against their own
+// Bun.listen peer.
+process.env["STAGE_NO_HOST"] = "1";
 // Ordering in the send path is awaited, not timed: a live-host test asserts the
 // two requests, and paying the real settle would only slow the suite.
 process.env["STAGE_HOST_SUBMIT_SETTLE_MS"] = "0";

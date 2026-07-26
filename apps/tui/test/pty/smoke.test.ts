@@ -99,6 +99,17 @@ async function waitForProcessExit(session: Session, timeoutMs: number) {
   throw new Error("process did not exit within the budget (terminal wedged?)");
 }
 
+/**
+ * No agent host, ever. This file imports ../fixtures rather than ../harness, so
+ * the harness's module-scope guard never runs here — and this layer launches the
+ * COMPILED BINARY, which does run main.tsx and would otherwise inherit the
+ * developer's live HERDR_/CMUX_ environment. A stray `s` there submits a fixture
+ * review into their own agent session. scripts/test-parallel.sh exports the same
+ * switch, but the documented single-file form (`bun test test/pty/smoke.test.ts`)
+ * does not go through that script, so every launch sets it itself.
+ */
+const NO_HOST_ENV = { STAGE_NO_HOST: "1" } as const;
+
 async function launchStage(
   repo: FixtureRepo,
   options: { command?: [string, ...string[]] } = {},
@@ -107,6 +118,7 @@ async function launchStage(
     command: options.command ?? [binaryPath],
     cwd: repo.root,
     viewport: { cols: 120, rows: 34 },
+    env: NO_HOST_ENV,
   });
 }
 
@@ -119,6 +131,7 @@ describe("stage in a real pseudo-terminal", () => {
       command: [binaryPath],
       cwd: dir,
       viewport: { cols: 120, rows: 34 },
+      env: NO_HOST_ENV,
     });
     try {
       await session.screen.waitForText("create one here?", { timeoutMs: 15000 });
@@ -138,6 +151,7 @@ describe("stage in a real pseudo-terminal", () => {
       command: [binaryPath],
       cwd: dir,
       viewport: { cols: 120, rows: 34 },
+      env: NO_HOST_ENV,
     });
     try {
       await session.screen.waitForText("create one here?", { timeoutMs: 15000 });

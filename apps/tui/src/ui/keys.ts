@@ -565,9 +565,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     review: [
       { id: "review.pick", keys: [sp("enter")], label: "go to line", display: "enter" },
       { id: "review.copy", keys: [ch("y")], label: "copy review" },
-      // Only bound when stage runs inside an agent host (main.tsx calls
-      // setBindingAvailability); elsewhere the row exists with no keys, so
-      // nothing advertises or dispatches it.
+      // Only bound when stage runs inside an agent host — herdr or cmux,
+      // detected from the environment (main.tsx calls setBindingAvailability);
+      // elsewhere the row exists with no keys, so nothing advertises or
+      // dispatches it.
       { id: "review.send", keys: [ch("s")], label: "send to agent" },
       { id: "review.edit", keys: [ch("e")], label: "edit" },
       { id: "review.delete", keys: [ch("d")], label: "delete" },
