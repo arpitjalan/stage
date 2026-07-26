@@ -61,7 +61,7 @@ export function HunkDiffBody({
     () =>
       internalFile
         ? layout === "split"
-          ? buildSplitRows(internalFile, resolvedHighlighted, resolvedTheme)
+          ? buildSplitRows(internalFile, resolvedHighlighted, resolvedTheme, notes)
           : buildStackRows(internalFile, resolvedHighlighted, resolvedTheme, fileViewStyle, notes)
         : [],
     [internalFile, layout, resolvedHighlighted, resolvedTheme, fileViewStyle, notes],

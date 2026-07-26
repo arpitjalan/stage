@@ -202,9 +202,10 @@ export type DiffRow =
       cell: StackLineCell;
       isExpansionRow?: true;
     }
-  // STAGE: an inline review note. Emitted by buildStackRows ONLY when notes are
-  // supplied and ONLY as the final step (after applyHintTransform, which
-  // deletes the deletion rows a card must never be orphaned from). Variable
+  // STAGE: an inline review note. Emitted by BOTH row builders, only when
+  // notes are supplied, and only as their final step — in the stack builder
+  // that means after applyHintTransform, which deletes the deletion rows a
+  // card must never be orphaned from (split has no such transform). Variable
   // height: see noteCardLines, which BOTH the measurer and the renderer call.
   | {
       type: "note";
@@ -215,8 +216,15 @@ export type DiffRow =
       noteId: number;
       /** Card header, e.g. "42-45". */
       label: string;
-      /** Raw body; wrapped at measure/render time (buildStackRows has no width). */
+      /** Raw body; wrapped at measure/render time (the builders have no width). */
       body: string;
+      /**
+       * Which builder emitted this card. Carried on the ROW because neither
+       * measureRenderedRowHeight nor renderRow receives `layout`, and a SPLIT
+       * card docks under the new-side pane while a stack card spans the width
+       * (noteCardLayout). Build-time fact, combined with the render-time width.
+       */
+      layout: "split" | "stack";
     };
 
 /** Replace tabs with fixed spaces so terminal cell widths stay predictable. */
@@ -838,6 +846,9 @@ export function buildSplitRows(
   file: DiffFile,
   highlighted: HighlightedDiffCode | null,
   theme: AppTheme,
+  // STAGE: inline review cards, docked under the new-side pane. Omitted by
+  // staging and conflict resolution, which never render split anyway.
+  notes?: readonly InlineNote[],
 ): DiffRow[] {
   const rows: DiffRow[] = [];
   const deletionLines = highlighted?.deletionLines ?? [];
@@ -956,7 +967,9 @@ export function buildSplitRows(
     });
   }
 
-  return rows;
+  // STAGE: cards LAST, same as the stack builder — and split has no hints
+  // transform to outlive, so this is purely for symmetry of placement.
+  return notes && notes.length > 0 ? insertNoteRows(rows, notes, "split") : rows;
 }
 
 /** Expand Pierre metadata into the flat stack-view row stream consumed by the renderer. */
@@ -1038,7 +1051,11 @@ function applyHintTransform(rows: DiffRow[]): DiffRow[] {
  *
  * Two comments on one anchor row render two cards in append order.
  */
-function insertNoteRows(rows: DiffRow[], notes: readonly InlineNote[]): DiffRow[] {
+function insertNoteRows(
+  rows: DiffRow[],
+  notes: readonly InlineNote[],
+  layout: "split" | "stack",
+): DiffRow[] {
   const byLine = new Map<number, InlineNote[]>();
   for (const note of notes) {
     const anchored = byLine.get(note.line);
@@ -1052,10 +1069,19 @@ function insertNoteRows(rows: DiffRow[], notes: readonly InlineNote[]): DiffRow[
   const out: DiffRow[] = [];
   for (const row of rows) {
     out.push(row);
-    if (row.type !== "stack-line" || row.cell.newLineNumber === undefined) {
+    // The new side, whichever shape the row is: stack keeps both numbers on
+    // one cell, split puts the new side in `right` — the same rule hunk uses
+    // to match an anchor against a split row.
+    const newLineNumber =
+      row.type === "stack-line"
+        ? row.cell.newLineNumber
+        : row.type === "split-line"
+          ? row.right.lineNumber
+          : undefined;
+    if (newLineNumber === undefined) {
       continue;
     }
-    const anchored = byLine.get(row.cell.newLineNumber);
+    const anchored = byLine.get(newLineNumber);
     if (!anchored) {
       continue;
     }
@@ -1068,6 +1094,7 @@ function insertNoteRows(rows: DiffRow[], notes: readonly InlineNote[]): DiffRow[
         noteId: note.id,
         label: note.label,
         body: note.body,
+        layout,
       });
     }
   }
@@ -1211,5 +1238,5 @@ export function buildStackRows(
   }
 
   // STAGE: cards LAST — after the hints transform has dropped its rows.
-  return notes && notes.length > 0 ? insertNoteRows(presented, notes) : presented;
+  return notes && notes.length > 0 ? insertNoteRows(presented, notes, "stack") : presented;
 }

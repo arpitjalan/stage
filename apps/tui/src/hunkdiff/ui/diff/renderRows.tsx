@@ -11,7 +11,7 @@ import {
   resolveStackCellGeometry,
 } from "./codeColumns";
 import { gapKey } from "./expandCollapsedRows";
-import { NOTE_CARD_PREFIX, NOTE_CARD_PREFIX_WIDTH, noteCardLines } from "./noteCard";
+import { noteCardLayout, noteCardLines } from "./noteCard";
 import type { DiffRow, RenderSpan, SplitLineCell, StackLineCell } from "./pierre";
 import {
   diffRailMarker,
@@ -1060,7 +1060,7 @@ export function measureRenderedRowHeight(
   // row would hide it. noteCardLines is the single source — renderRow maps the
   // same array 1:1, so the two can never disagree.
   if (row.type === "note") {
-    return noteCardLines(row.label, row.body, width).length;
+    return noteCardLines(row.label, row.body, width, row.layout).length;
   }
 
   if (row.type === "split-line") {
@@ -1135,22 +1135,30 @@ function renderRow(
     // wrapped line, mapped 1:1 off noteCardLines (the measurer counts the same
     // array). codeHorizontalOffset is deliberately ignored: h/l scroll CODE,
     // and the card is not code.
-    const lines = noteCardLines(row.label, row.body, width);
+    // Same inputs in, so the same placement the measurer wrapped against.
+    const lines = noteCardLines(row.label, row.body, width, row.layout);
+    const { left, prefix, textWidth } = noteCardLayout(width, row.layout);
     const rowBg = lineRangeBg ?? theme.noteBackground;
+    // The card's own tint covers the CARD, not the row: a docked card that
+    // painted full width would read as a band across both panes rather than a
+    // note over the side it is about. A select range crossing the card is the
+    // exception — that highlight belongs to the whole row, so it stays on the
+    // box (lineRangeBg is only set when the range covers this row).
     baseRow = (
       <box id={anchorId} style={{ width: "100%", flexDirection: "column" }}>
         {lines.map((line, index) => (
           <box
             key={`${row.key}:card:${index}`}
-            style={{ width: "100%", height: 1, backgroundColor: rowBg }}
+            style={{ width: "100%", height: 1, backgroundColor: lineRangeBg }}
             onMouseMove={() => onHoverRow?.(row.key)}
           >
             <text>
+              {left > 0 ? <span bg={lineRangeBg}>{" ".repeat(left)}</span> : null}
               <span fg={lineCursorColor ?? theme.noteBorder} bg={rowBg}>
-                {NOTE_CARD_PREFIX}
+                {prefix}
               </span>
               <span fg={theme.muted} bg={rowBg}>
-                {padTextByWidth(line, Math.max(0, width - NOTE_CARD_PREFIX_WIDTH))}
+                {padTextByWidth(line, Math.max(0, textWidth))}
               </span>
             </text>
           </box>

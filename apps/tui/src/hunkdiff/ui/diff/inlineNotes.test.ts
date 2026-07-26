@@ -4,7 +4,7 @@
 // producer counts the cards — needs the stage layer and lives in
 // test/review.test.tsx):
 //  1. measure and render agree on a card's height (they share noteCardLines);
-//  2. the geometry's rowBounds align 1:1 with buildStackRows' output — what
+//  2. the geometry's rowBounds align 1:1 with the row builders' output — what
 //     HunkDiffBody.tsx's `aligned` check depends on;
 //  3. geometry WITHOUT notes is byte-identical to today (staging/resolve pass
 //     no notes, which is what makes them provably unaffected).
@@ -14,7 +14,7 @@ import { toInternalDiffFile } from "../../opentui/model";
 import { resolveTheme } from "../themes";
 import { measureDiffSectionGeometry } from "./diffSectionGeometry";
 import { noteCardLines } from "./noteCard";
-import { buildStackRows, type DiffRow, type InlineNote } from "./pierre";
+import { buildSplitRows, buildStackRows, type DiffRow, type InlineNote } from "./pierre";
 import { measureRenderedRowHeight } from "./renderRows";
 
 const THEME = resolveTheme("github-dark-default", null);
@@ -101,8 +101,122 @@ describe("card insertion", () => {
   });
 });
 
+describe("card insertion — split", () => {
+  test("a card follows its NEW-side split row and is stamped split", () => {
+    const rows = buildSplitRows(FILE, null, THEME, [note(1, 4, "off-by-one")]);
+    const at = rows.findIndex((row) => row.type === "note");
+    expect(at).toBeGreaterThan(0);
+    const card = rows[at]!;
+    if (card.type !== "note") {
+      throw new Error("expected a note row");
+    }
+    // Stamped by the builder, because neither the measurer nor the renderer
+    // receives `layout` — the row is the only carrier.
+    expect(card.layout).toBe("split");
+    const anchor = rows[at - 1]!;
+    if (anchor.type !== "split-line") {
+      throw new Error("expected the card to follow a split row");
+    }
+    // The NEW side, never the old: `right`, matching hunk's own anchor rule.
+    expect(anchor.right.lineNumber).toBe(4);
+  });
+
+  test("a deletion-only split row anchors nothing", () => {
+    // FILE pairs every deletion with an addition, so it has no unpaired one.
+    // This needs a patch that deletes without replacing: those rows carry
+    // `right: { kind: "empty" }` with no lineNumber, and an OLD-side number
+    // must never pull a card onto them.
+    const dropped = fileFromPatch(
+      [
+        "diff --git a/d.ts b/d.ts",
+        "--- a/d.ts",
+        "+++ b/d.ts",
+        "@@ -1,4 +1,2 @@",
+        " keep1",
+        "-gone1",
+        "-gone2",
+        " keep2",
+        "",
+      ].join("\n"),
+    );
+    const bare = buildSplitRows(dropped, null, THEME, []);
+    const unpaired = bare.filter(
+      (row) => row.type === "split-line" && row.right.lineNumber === undefined,
+    );
+    expect(unpaired.length).toBeGreaterThan(0);
+
+    // Old side: keep1=1, gone1=2, gone2=3, keep2=4. New side: keep1=1, keep2=2.
+    // So line 2 is "keep2" on the NEW side and "gone1" on the old. Anchoring
+    // through `left` instead of `right` would put this card on the deleted row
+    // — the swap this asserts against.
+    const rows = buildSplitRows(dropped, null, THEME, [note(1, 2, "on keep2")]);
+    const at = rows.findIndex((row) => row.type === "note");
+    expect(at).toBeGreaterThan(0);
+    const anchor = rows[at - 1]!;
+    if (anchor.type !== "split-line") {
+      throw new Error("expected the card to follow a split row");
+    }
+    expect(anchor.right.lineNumber).toBe(2);
+    expect(anchor.right.kind).not.toBe("empty");
+    expect(anchor.left.spans.map((span) => span.text).join("")).toContain("keep2");
+
+    // And no card ever follows a row with no new side, for ANY anchor line.
+    for (const line of [1, 2, 3, 4, 99]) {
+      const placed = buildSplitRows(dropped, null, THEME, [note(1, line, "x")]);
+      placed.forEach((row, index) => {
+        if (row.type !== "note") {
+          return;
+        }
+        const previous = placed[index - 1];
+        expect(previous?.type === "split-line" && previous.right.lineNumber !== undefined).toBe(
+          true,
+        );
+      });
+    }
+  });
+
+  test("two notes on one line render two cards in append order", () => {
+    const rows = buildSplitRows(FILE, null, THEME, [note(1, 4, "first"), note(2, 4, "second")]);
+    const cards = rows.filter((row) => row.type === "note");
+    expect(cards.map((card) => (card.type === "note" ? card.noteId : -1))).toEqual([1, 2]);
+    // Distinct keys, or React collapses them into one row.
+    expect(new Set(cards.map((card) => card.key)).size).toBe(2);
+  });
+
+  test("no notes leaves the split stream byte-identical", () => {
+    expect(buildSplitRows(FILE, null, THEME, [])).toEqual(buildSplitRows(FILE, null, THEME));
+  });
+});
+
 describe("geometry alignment", () => {
   const NOTES = [note(1, 1, "a comment long enough to wrap at a narrow width"), note(2, 4, "b")];
+
+  // SPLIT too: buildBaseRows feeds buildSplitRows, and dropping notes there is
+  // exactly the desync this block exists to catch — rowBounds and the rendered
+  // array stop matching and windowing silently switches off.
+  for (const width of [40, 80, 84, 120]) {
+    test(`rowBounds align 1:1 with buildSplitRows (@ ${width})`, () => {
+      const rows = buildSplitRows(FILE, null, THEME, NOTES);
+      const geometry = measureDiffSectionGeometry(
+        FILE,
+        "split",
+        true,
+        THEME,
+        width,
+        true,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        NOTES,
+      );
+      expect(rows.some((row) => row.type === "note")).toBe(true);
+      expect(geometry.rowBounds).toHaveLength(rows.length);
+      expect(geometry.plannedRows.map((planned) => planned.row.key)).toEqual(
+        rows.map((row) => row.key),
+      );
+    });
+  }
 
   for (const style of ["hints", "inplace", undefined] as const) {
     for (const width of [40, 80]) {
@@ -200,17 +314,41 @@ describe("measure and render cannot disagree", () => {
     noteId: 1,
     label: "42-45",
     body: "off-by-one: this drops the last line. the old loop covered every element.",
+    layout: "stack",
   } satisfies DiffRow;
 
-  for (const width of [12, 24, 40, 80, 200]) {
-    for (const wrapLines of [true, false]) {
-      test(`height equals noteCardLines().length (width ${width}, wrap ${wrapLines})`, () => {
-        expect(measureRenderedRowHeight(CARD, width, 3, true, true, wrapLines, THEME)).toBe(
-          noteCardLines(CARD.label, CARD.body, width).length,
-        );
-      });
+  // BOTH layouts: a split card docks to one pane, so it wraps to a different
+  // height at the same terminal width. Measuring it as if it spanned the width
+  // would misplace every row below it.
+  // 84 and 100 are load-bearing: docking needs width >= NOTE_CARD_DOCK_MIN_WIDTH,
+  // so at 12/24/40/80 split IS stack, and at 200 the body fits on one line in
+  // both. Without a docking width this whole loop is ten duplicate tests.
+  for (const layout of ["stack", "split"] as const) {
+    for (const width of [12, 24, 40, 80, 84, 100, 200]) {
+      for (const wrapLines of [true, false]) {
+        test(`height equals noteCardLines().length (${layout}, width ${width}, wrap ${wrapLines})`, () => {
+          const card = { ...CARD, layout } satisfies DiffRow;
+          expect(measureRenderedRowHeight(card, width, 3, true, true, wrapLines, THEME)).toBe(
+            noteCardLines(card.label, card.body, width, layout).length,
+          );
+        });
+      }
     }
   }
+
+  test("the layouts genuinely disagree, so the parameterization cannot go vacuous", () => {
+    // The guard on the guard. A docked card wraps against ONE PANE, so at a
+    // docking width it must be TALLER than the same card spanning the terminal.
+    // If this ever equalizes, the loop above silently became a duplicate suite.
+    const stack = { ...CARD, layout: "stack" } satisfies DiffRow;
+    const split = { ...CARD, layout: "split" } satisfies DiffRow;
+    const measure = (row: DiffRow, width: number) =>
+      measureRenderedRowHeight(row, width, 3, true, true, true, THEME);
+    expect(measure(split, 100)).toBeGreaterThan(measure(stack, 100));
+    expect(measure(split, 84)).toBeGreaterThan(measure(stack, 84));
+    // …and below the threshold they must agree, because split does not dock.
+    expect(measure(split, 80)).toBe(measure(stack, 80));
+  });
 
   test("a card wraps even with wrapping off — a comment is prose, not code", () => {
     expect(measureRenderedRowHeight(CARD, 30, 3, true, true, false, THEME)).toBeGreaterThan(1);

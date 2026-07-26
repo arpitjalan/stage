@@ -9,6 +9,7 @@
 // the dependency direction is src/lib → src/hunkdiff, never the reverse.
 import { sanitizeTerminalLine } from "../../lib/terminalText";
 import { measureTextWidth, sliceTextByWidth } from "../lib/text";
+import { resolveSplitPaneWidths } from "./codeColumns";
 
 /**
  * The card's gutter rail, prepended to every rendered line. A FIXED indent,
@@ -17,8 +18,58 @@ import { measureTextWidth, sliceTextByWidth } from "../lib/text";
  */
 export const NOTE_CARD_PREFIX = "     ▎ ";
 
-/** Cells the rail prefix occupies — the renderer pads the text against it. */
-export const NOTE_CARD_PREFIX_WIDTH = measureTextWidth(NOTE_CARD_PREFIX);
+/** The rail with the indent dropped, for panes too narrow to spare it. */
+export const NOTE_CARD_PREFIX_NARROW = "▎ ";
+
+/** Below this pane width the full indent costs more than it communicates. */
+export const NOTE_CARD_NARROW_WIDTH = 40;
+
+/**
+ * Below this TOTAL width a split card does not dock — half a narrow pane is
+ * too little to read a comment in, so it spans the full width instead. hunk
+ * gates its own docking on the same number (agentNoteGeometry.ts).
+ */
+export const NOTE_CARD_DOCK_MIN_WIDTH = 84;
+
+/** Where a card sits and how much room its text gets. */
+export interface NoteCardLayout {
+  /** Blank cells before the card — nonzero only when docked. */
+  left: number;
+  /** Cells the card itself occupies. */
+  cardWidth: number;
+  /** The rail, painted at the start of every one of the card's lines. */
+  prefix: string;
+  /** Cells left for text after the rail. */
+  textWidth: number;
+}
+
+/**
+ * THE single source for a card's placement, like noteCardLines is for its
+ * lines: the measurer wraps against the textWidth this returns and the
+ * renderer paints this exact prefix at this exact offset, so neither a
+ * width-dependent rail nor split docking can desync the two.
+ *
+ * SPLIT docks the card under the new side, mirroring hunk: our comments are
+ * new-side only (see insertNoteRows), so a card always belongs to the right
+ * pane and never straddles the gutter of code it is not about.
+ *
+ * Deliberately NOT hunk's `clamp(preferred, 28, …)` minimum card width. Their
+ * card is a positioned box that owns its columns; ours is inline rows padded
+ * into a full-width box, so a line wider than its space is CLIPPED — and
+ * clipping a review comment loses the reviewer's words. Narrowing the rail
+ * buys the same readability with nothing lost.
+ */
+export function noteCardLayout(width: number, layout: "split" | "stack"): NoteCardLayout {
+  const docked = layout === "split" && width >= NOTE_CARD_DOCK_MIN_WIDTH;
+  const cardWidth = docked ? resolveSplitPaneWidths(width).rightWidth : Math.max(0, width);
+  const prefix = cardWidth < NOTE_CARD_NARROW_WIDTH ? NOTE_CARD_PREFIX_NARROW : NOTE_CARD_PREFIX;
+  return {
+    left: docked ? Math.max(0, width - cardWidth) : 0,
+    cardWidth,
+    prefix,
+    textWidth: cardWidth - measureTextWidth(prefix),
+  };
+}
 
 /** Wrap one paragraph at `width` cells, breaking on spaces where one fits. */
 function wrapProse(text: string, width: number): string[] {
@@ -57,8 +108,13 @@ function wrapProse(text: string, width: number): string[] {
  * A card is prose, not code: it wraps even when the view has wrapping off —
  * clipping it would hide the comment. Always at least one line.
  */
-export function noteCardLines(label: string, body: string, width: number): string[] {
-  const textWidth = width - NOTE_CARD_PREFIX_WIDTH;
+export function noteCardLines(
+  label: string,
+  body: string,
+  width: number,
+  layout: "split" | "stack",
+): string[] {
+  const { textWidth } = noteCardLayout(width, layout);
   if (textWidth <= 0) {
     // No room for text; the card still occupies exactly one row so measure and
     // render agree (the estimate* geometry helpers measure at width 0).

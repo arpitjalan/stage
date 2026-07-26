@@ -58,8 +58,12 @@ export function plannedReviewRowHeight(
   // STAGE: a review card wraps, so its height is never 1. This walk is only
   // reached by measurePlannedSectionGeometry (the live path measures through
   // renderRows), but the two must not disagree — both call noteCardLines.
+  //
+  // The card's own `layout` decides docking, NOT this option bag's: a row
+  // records which builder emitted it, and only that is guaranteed to match the
+  // stream it will be painted into.
   if (row.row.type === "note") {
-    return noteCardLines(row.row.label, row.row.body, width).length;
+    return noteCardLines(row.row.label, row.row.body, width, row.row.layout).length;
   }
 
   if (row.row.type === "hunk-header") {

@@ -39,9 +39,12 @@ export {
   type InlineNotesByFile,
   type StackLineCell,
 } from "../ui/diff/pierre";
-// STAGE: the card's rendered lines, exported so the invariant guard can pin
-// measure and render to the same array.
-export { NOTE_CARD_PREFIX, noteCardLines } from "../ui/diff/noteCard";
+// STAGE: the card's rendered lines and its placement, exported together so an
+// invariant guard can pin measure and render to the same array. NOT the raw
+// rail: it varies by card width now (narrow panes drop the indent, split docks
+// to one pane), so anything deriving a width from a fixed prefix string would
+// be wrong — ask noteCardLayout instead.
+export { noteCardLayout, noteCardLines } from "../ui/diff/noteCard";
 export { useHighlightedDiff } from "../ui/diff/useHighlightedDiff";
 export {
   measureDiffSectionGeometry,

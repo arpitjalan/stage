@@ -48,11 +48,13 @@ function buildBaseRows(
   theme: AppTheme,
   // STAGE: stack-only — file views force the stack layout.
   fileViewStyle?: FileViewStyle,
-  // STAGE: stack-only for the same reason — split rows never carry cards.
+  // STAGE: inline review cards. BOTH builders take them — the plan must carry
+  // the same rows the body mounts, or rowBounds and the rendered array stop
+  // being the same length and windowing silently switches off.
   notes?: readonly InlineNote[],
 ) {
   return layout === "split"
-    ? buildSplitRows(file, highlightedDiff ?? null, theme)
+    ? buildSplitRows(file, highlightedDiff ?? null, theme, notes)
     : buildStackRows(file, highlightedDiff ?? null, theme, fileViewStyle, notes);
 }
 

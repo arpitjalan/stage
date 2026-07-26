@@ -482,8 +482,13 @@ test("two comments on one line render two cards, and deleting one removes it", a
   await harness.press("y");
   await harness.waitForText("deleted comment (1 left)");
   await harness.type("#"); // back to the diff
-  await harness.waitForGone("second card");
-  expect(harness.screen()).toContain("3 · first card");
+  // NOT waitForGone("second card"): the delete already removed that text from
+  // the LIST, so it resolves before the mask closes and the assertion below
+  // then runs against the list (which renders "3  first card", no separator).
+  // Gate on the mask actually being down, then on the CARD's own format.
+  await harness.waitForGone("review comments (1)");
+  const after = await harness.waitForText("3 · first card");
+  expect(after).not.toContain("second card");
 });
 
 test("the select cursor steps OVER a card, and a yank across one omits its text", async () => {
