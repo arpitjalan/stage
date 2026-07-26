@@ -2,7 +2,7 @@
 // by stage: agent notes, add-note affordances, and copy-selection highlighting excised throughout;
 // staging cursor/range rendering and the file-view gutter added. Inline change markers are not
 // maintained in this file — diff against upstream @059dd13 for exact provenance.
-import { memo, useRef, type ReactNode } from "react";
+import { memo, useEffect, useRef, type ReactNode } from "react";
 import type { TextareaRenderable } from "@opentui/core";
 import type { DiffFile } from "../../core/types";
 import type { AppTheme } from "../themes";
@@ -71,6 +71,16 @@ function NoteDraftCard({
   theme: AppTheme;
 }) {
   const textareaRef = useRef<TextareaRenderable | null>(null);
+  // Editing an existing comment seeds the body, and a textarea opens with the
+  // caret at offset 0 — so the first keystroke would land BEFORE the text
+  // ("EXTRA" + "original"). A comment body is prose you continue; put the caret
+  // after it. Keyed on the row so it runs once per composer, not per keystroke.
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (textarea && textarea.plainText.length > 0) {
+      textarea.cursorOffset = textarea.plainText.length;
+    }
+  }, [row.noteId]);
   const rows = noteCardDraftRows(row.body, width, row.layout);
   const indent = place.left + place.prefix.length;
   return (

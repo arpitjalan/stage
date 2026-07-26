@@ -143,7 +143,16 @@ export function notesByFile(
   files: readonly { id: string; path: string }[],
   /** The comment being composed, routed and placed exactly like a saved one so
    *  the composer appears where the card will. */
-  draft?: { fileId: string; path: string; start: number; end: number; body: string } | null,
+  draft?: {
+    fileId: string;
+    path: string;
+    start: number;
+    end: number;
+    body: string;
+    /** Set while EDITING: that comment is hidden, so the composer replaces its
+     *  card instead of appearing beside a stale copy of itself. */
+    editingId?: number;
+  } | null,
 ): Map<string, readonly InlineNote[]> {
   const rendered = new Set(files.map((file) => file.id));
   // path → its only id, or null when the path is rendered more than once.
@@ -153,7 +162,7 @@ export function notesByFile(
   }
   const byFileId = new Map<string, InlineNote[]>();
   for (const comment of comments) {
-    if (comment.side !== "new") {
+    if (comment.side !== "new" || comment.id === draft?.editingId) {
       continue;
     }
     const fileId = rendered.has(comment.fileId)

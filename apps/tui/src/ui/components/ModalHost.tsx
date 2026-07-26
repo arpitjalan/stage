@@ -4,7 +4,9 @@ import { COMMIT_KIND_META } from "../controllers/useCommitController";
 import type { ActiveModal } from "../controllers/context";
 import type { AboutRow, useSettings, SettingsTab } from "../controllers/useSettings";
 import type { CompiledCommand } from "../customCommands";
+import type { ReviewComment } from "../lib/reviewText";
 import type { StageTheme } from "../theme";
+import { ReviewModal } from "./ReviewModal";
 import { PaneErrorBoundary } from "./ErrorBoundary";
 import { HelpModal } from "./HelpModal";
 import {
@@ -28,6 +30,8 @@ import { SettingsModal } from "./SettingsModal";
  */
 export function ModalHost({
   modal,
+  reviewComments,
+  reviewCursor,
   modalSeq,
   terminalWidth,
   terminalHeight,
@@ -45,6 +49,10 @@ export function ModalHost({
   onCommitSubmit,
 }: {
   modal: ActiveModal | null;
+  /** The review list is LIVE controller state, not a modal payload: snapshotting
+   *  it into the modal object would go stale on every edit or delete. */
+  reviewComments: readonly ReviewComment[];
+  reviewCursor: number;
   /** Bumped per OPEN — chained same-kind modals must remount (the stateful
    *  modals key on it), or the second modal opens holding the first's text. */
   modalSeq: number;
@@ -171,6 +179,16 @@ export function ModalHost({
         />
       ) : null}
 
+      {modal?.kind === "review" ? (
+        <ReviewModal
+          comments={reviewComments}
+          cursor={reviewCursor}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          onCancel={onClose}
+        />
+      ) : null}
       {modal?.kind === "menu" ? (
         <MenuModal
           title={modal.title}

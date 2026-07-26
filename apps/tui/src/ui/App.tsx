@@ -103,7 +103,6 @@ import { Footer } from "./components/Footer";
 import { LogPane } from "./components/LogPane";
 import { MainPane } from "./components/MainPane";
 import { ReferencesPane } from "./components/ReferencesPane";
-import { ReviewPane } from "./components/ReviewPane";
 import { RebasePlanPane } from "./components/RebasePlanPane";
 import { ResolvePane } from "./components/ResolvePane";
 import { StagingPane } from "./components/StagingPane";
@@ -2165,20 +2164,6 @@ export function App({
     if (staging.staging || filterEditing !== null) {
       return;
     }
-    // The review list masks the pane from anywhere and — alone among the
-    // masks — SURVIVES navigation: a review belongs to the session, not to the
-    // current selection, so it is absent from the invalidation effect below.
-    // Imperative and never cached, so it short-circuits before the cache path;
-    // every mutation hands over a new array, which is what makes edit/delete
-    // repaint (and resets PaneErrorBoundary's identity-keyed resetKey).
-    if (reviewCtl.open) {
-      setMainContent({
-        kind: "review",
-        title: reviewCtl.title,
-        comments: reviewCtl.comments,
-      });
-      return;
-    }
     // References results are computed by the controller (not a panel selection)
     // and are NEVER cached (unlike the lspJump view, which IS): build the view
     // here, before the cache path, and short-circuit. refsView is in this
@@ -2385,12 +2370,6 @@ export function App({
     // The review mask and its contents: the array identity changes on every
     // add/edit/delete, which is what re-renders the list under the mask. Fed in
     // ONLY while the mask is open — a comment left with `c` from select mode
-    // changes the same array with the mask CLOSED, and the full-diff hatch
-    // bypasses the content cache in both directions, so an ungated dependency
-    // re-spawned a 100k-line diff build per comment (review-caught).
-    reviewCtl.open,
-    reviewCtl.open ? reviewCtl.comments : null,
-    reviewCtl.open ? reviewCtl.title : null,
   ]);
 
   // The full-diff hatch is view-scoped: drop back to the budgeted build on any
@@ -2755,7 +2734,6 @@ export function App({
 
   const mainIsLog = mainContent.kind === "log";
   const mainIsReferences = mainContent.kind === "references";
-  const mainIsReview = mainContent.kind === "review";
   const inConflict = activity !== "normal";
 
   /** This render's cursor row; LogPane highlights it, log.pick targets it. */
@@ -3712,6 +3690,33 @@ export function App({
             // fatals on.
             void Promise.resolve(pending.action()).catch(reportError);
           } else if (isConfirmNoKey(key)) {
+            gateModal.onCancel?.();
+            closeModal();
+          }
+          return;
+        }
+        case "review": {
+          // The list is cursor-driven, so its keys route through the SAME
+          // review.* bindings the table defines (config remaps apply here too)
+          // and land on the controller's handlers — the modal owns no state.
+          for (const id of [
+            "review.down",
+            "review.up",
+            "review.first",
+            "review.last",
+            "review.pick",
+            "review.copy",
+            "review.edit",
+            "review.delete",
+          ]) {
+            if (matchesBindingId(id, key)) {
+              bindingHandlers[id]?.(key);
+              return;
+            }
+          }
+          if (isEscapeKey(key) || matchesBindingId("global.review", key)) {
+            reviewCtl.handlers["review.back"]?.();
+          } else if (matchesBindingId("global.quit", key)) {
             closeModal();
           }
           return;
@@ -3766,7 +3771,6 @@ export function App({
       focus,
       mainIsLog,
       mainIsReferences,
-      mainIsReview,
       inConflict,
       filterEditing: filterEditing !== null,
       mainSearchEditing: mainSearchCtl.editing,
@@ -3886,7 +3890,6 @@ export function App({
       focus,
       mainIsLog,
       mainIsReferences,
-      mainIsReview,
       inConflict,
       filterEditing: filterOpen,
       mainSearchEditing: mainSearchEditingOpen,
@@ -3961,7 +3964,6 @@ export function App({
     focus,
     mainIsLog,
     mainIsReferences,
-    mainIsReview,
     inConflict,
     filesViewMode,
     explorerViewMode,
@@ -4199,17 +4201,6 @@ export function App({
               diffTheme={diffTheme}
               width={mainWidth}
             />
-          ) : mainContent.kind === "review" ? (
-            <ReviewPane
-              comments={mainContent.comments}
-              cursor={reviewCtl.cursor}
-              focused={focus === "main"}
-              scrollRef={mainScrollRef}
-              theme={theme}
-              title={mainContent.title}
-              width={mainWidth}
-              onFocus={focusMain}
-            />
           ) : mainContent.kind === "references" ? (
             <ReferencesPane
               hits={mainContent.hits}
@@ -4303,6 +4294,8 @@ export function App({
 
       <ModalHost
         modal={activeModal}
+        reviewComments={reviewCtl.comments}
+        reviewCursor={reviewCtl.cursor}
         modalSeq={modalSeqRef.current}
         terminalWidth={terminal.width}
         terminalHeight={terminal.height}

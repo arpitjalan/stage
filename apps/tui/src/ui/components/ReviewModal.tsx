@@ -1,0 +1,200 @@
+import { memo, useMemo } from "react";
+import { groupReviewComments, type ReviewComment } from "../lib/reviewText";
+import { fitText, measureTextWidth, padText } from "../../lib/text";
+import { ModalFrame, modalTextWidth } from "./Modals";
+import type { StageTheme } from "../theme";
+
+/** Anchor lines shown per comment. The list is an INDEX, not the handoff text:
+ *  enough code to recognise the site, never enough for one comment to push the
+ *  next off the window. The full anchor still goes to the clipboard. */
+const LIST_ANCHOR_LINES = 2;
+
+/** Selection marker + gutter gap + margin around a row's text. */
+const ROW_CHROME_W = 4;
+
+/** Rows the frame spends on chrome: border ×2, title, blank, footer. */
+const FRAME_CHROME_ROWS = 6;
+
+type ReviewRow =
+  | { kind: "header"; key: string; path: string; count: number }
+  | { kind: "comment"; key: string; comment: ReviewComment; index: number }
+  | { kind: "anchor"; key: string; line: number; sign: string; code: string }
+  | { kind: "more"; key: string; hidden: number };
+
+/** Keep the cursor's row centred, the SettingsModal windowing rule. */
+function windowStart(cursor: number, listHeight: number, rowCount: number) {
+  return Math.max(0, Math.min(cursor - (listHeight >> 1), rowCount - listHeight));
+}
+
+/**
+ * The review list as a modal (`#`). A modal rather than a main-pane mask
+ * because the cards now render in the diff itself: the list's job shrank to an
+ * index you dip into — jump, edit, delete, copy — so it should not displace the
+ * diff you are reading.
+ *
+ * Cursor-windowed like SettingsModal rather than free-scrolling like the help
+ * reference: j/k move a SELECTION here, so the window has to follow it.
+ */
+function ReviewModalComponent({
+  comments,
+  cursor,
+  terminalHeight,
+  terminalWidth,
+  theme,
+  onCancel,
+}: {
+  /** Append order; grouped for display here, and `cursor` indexes that order. */
+  comments: readonly ReviewComment[];
+  cursor: number;
+  terminalHeight: number;
+  terminalWidth: number;
+  theme: StageTheme;
+  onCancel: () => void;
+}) {
+  const textWidth = modalTextWidth(76, terminalWidth);
+  const { rows, rowForComment, gutterWidth } = useMemo(() => {
+    const built: ReviewRow[] = [];
+    const rowForComment: number[] = [];
+    let gutter = 1;
+    let index = 0;
+    for (const group of groupReviewComments(comments)) {
+      built.push({
+        kind: "header",
+        key: `h:${group.path}`,
+        path: group.path,
+        count: group.comments.length,
+      });
+      for (const comment of group.comments) {
+        const range =
+          comment.start === comment.end ? String(comment.start) : `${comment.start}-${comment.end}`;
+        gutter = Math.max(gutter, measureTextWidth(range));
+        rowForComment[index] = built.length;
+        built.push({ kind: "comment", key: `c:${comment.id}`, comment, index });
+        for (const entry of comment.anchor.slice(0, LIST_ANCHOR_LINES)) {
+          built.push({
+            kind: "anchor",
+            key: `a:${comment.id}:${entry.line}`,
+            line: entry.line,
+            sign: entry.sign,
+            code: entry.code,
+          });
+        }
+        const hidden = comment.anchor.length - LIST_ANCHOR_LINES;
+        if (hidden > 0) {
+          built.push({ kind: "more", key: `m:${comment.id}`, hidden });
+        }
+        index += 1;
+      }
+    }
+    return { rows: built, rowForComment, gutterWidth: gutter };
+  }, [comments]);
+
+  // The frame grows to the content and modalGeometry clamps it; the window
+  // below then fits whatever survived that clamp, so a long review scrolls
+  // instead of silently losing its tail off the bottom.
+  const wanted = rows.length + FRAME_CHROME_ROWS;
+  const height = Math.min(wanted, Math.max(8, terminalHeight - 2));
+  const listHeight = Math.max(1, height - FRAME_CHROME_ROWS);
+  const start = windowStart(rowForComment[cursor] ?? 0, listHeight, rows.length);
+  const visible = rows.slice(start, start + listHeight);
+
+  return (
+    <ModalFrame
+      borderColor={theme.accent}
+      width={76}
+      height={height}
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      onDismiss={onCancel}
+    >
+      <text fg={theme.accent}>
+        {padText(
+          `review comments (${comments.length})${rows.length > listHeight ? "  ↕" : ""}`,
+          textWidth,
+        )}
+      </text>
+      <text> </text>
+      {comments.length === 0 ? (
+        <text fg={theme.muted}>{fitText("nothing yet — v in a diff, then c", textWidth)}</text>
+      ) : (
+        visible.map((row) => {
+          if (row.kind === "header") {
+            return (
+              <text key={row.key} fg={theme.muted}>
+                {fitText(`${row.path}  (${row.count})`, textWidth)}
+              </text>
+            );
+          }
+          if (row.kind === "more") {
+            return (
+              <text key={row.key} fg={theme.muted}>
+                {fitText(
+                  `${" ".repeat(gutterWidth + ROW_CHROME_W)}… ${row.hidden} more line${
+                    row.hidden === 1 ? "" : "s"
+                  }`,
+                  textWidth,
+                )}
+              </text>
+            );
+          }
+          if (row.kind === "anchor") {
+            // The code the comment was anchored to, so the list says what it is
+            // ABOUT without a jump. Dim: it is context, not the comment.
+            return (
+              <text key={row.key} fg={theme.muted}>
+                {fitText(
+                  `${" ".repeat(gutterWidth + ROW_CHROME_W)}${String(row.line).padStart(
+                    gutterWidth,
+                  )} ${row.sign} ${row.code}`,
+                  textWidth,
+                )}
+              </text>
+            );
+          }
+          const selected = row.index === cursor;
+          const bodyLines = row.comment.body.split("\n");
+          const summary = `${bodyLines[0] ?? ""}${bodyLines.length > 1 ? " …" : ""}`;
+          const range =
+            row.comment.start === row.comment.end
+              ? String(row.comment.start)
+              : `${row.comment.start}-${row.comment.end}`;
+          return (
+            <box
+              key={row.key}
+              style={{
+                width: "100%",
+                height: 1,
+                flexDirection: "row",
+                backgroundColor: selected ? theme.panelAlt : theme.surface,
+              }}
+            >
+              <text>
+                <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
+                <span fg={theme.muted}>{padText(range, gutterWidth)}</span>
+                <span fg={theme.text}>
+                  {`  ${fitText(summary, Math.max(1, textWidth - gutterWidth - ROW_CHROME_W))}`}
+                </span>
+              </text>
+            </box>
+          );
+        })
+      )}
+      <text> </text>
+      <text>
+        <span fg={theme.accent}>enter</span>
+        <span fg={theme.muted}> go to line · </span>
+        <span fg={theme.accent}>y</span>
+        <span fg={theme.muted}> copy · </span>
+        <span fg={theme.accent}>e</span>
+        <span fg={theme.muted}> edit · </span>
+        <span fg={theme.accent}>d</span>
+        <span fg={theme.muted}> delete · </span>
+        <span fg={theme.accent}>esc</span>
+        <span fg={theme.muted}> close</span>
+      </text>
+    </ModalFrame>
+  );
+}
+
+export const ReviewModal = memo(ReviewModalComponent);

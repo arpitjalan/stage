@@ -228,13 +228,19 @@ test("e edits a comment's body in place", async () => {
   await harness.type("#");
   await harness.waitForText("review comments (1)");
   await harness.press("e");
-  const modal = await harness.waitForText("ctrl+s save comment");
-  expect(modal).toContain("edit comment on ");
-  expect(modal).toContain("original"); // prefilled, so nothing is retyped
+  // e JUMPS to the commented line and reopens the composer THERE — editing
+  // reads like writing. The list closes; the card becomes a textarea holding
+  // the body, so nothing is retyped.
+  await harness.waitForGone("review comments (1)");
+  const composer = await harness.waitForText("esc cancel");
+  expect(composer).toContain("original");
   await harness.type("EXTRA");
   await harness.press("s", { ctrl: true });
   await harness.waitForText("updated comment");
-  expect(harness.screen()).toContain("EXTRA");
+  // REPLACED, not appended: still one comment, now carrying both fragments.
+  await harness.type("#");
+  const list = await harness.waitForText("review comments (1)");
+  expect(list).toContain("originalEXTRA");
 });
 
 test("enter refuses a comment left on the STAGED copy of a path", async () => {
@@ -286,7 +292,7 @@ test("d confirms before deleting, and the last deletion shows the empty state", 
   expect(confirm).toContain("README.md:");
   await harness.press("y");
   await harness.waitForText("deleted comment (0 left)");
-  await harness.waitForText("no review comments yet");
+  await harness.waitForText("nothing yet — v in a diff, then c");
 });
 
 test("comments survive a refresh that restages the file they sit on", async () => {
@@ -321,9 +327,14 @@ test("enter on a worktree comment opens the file; a commit comment is refused", 
   await harness.type("#");
   await harness.waitForText("review comments (1)");
   await harness.press("RETURN");
-  // The mask drops and the commented file opens as its own view.
+  // The modal closes and the commented file opens as its own view.
   await harness.waitForGone("review comments (1)");
-  await harness.waitForText("README.md");
+  await harness.waitForText("README.md (file)");
+  // Drop the jump mask before navigating: it survives a panel focus change on
+  // purpose (a jump chain is not a navigation), so the commits panel would
+  // otherwise open its commit behind it.
+  await harness.press("h");
+  await harness.waitForGone("README.md (file)");
 
   // A comment left on a COMMIT diff addresses lines that need not mean the
   // same thing in today's worktree, so the jump refuses.
@@ -634,7 +645,7 @@ test("# opens the review list and closes back to the previous content", async ()
 
   await harness.type("#");
   await harness.waitForText("review comments (0)");
-  expect(harness.screen()).toContain("no review comments yet");
+  expect(harness.screen()).toContain("nothing yet — v in a diff, then c");
 
   // Closing restores the diff that was under the mask — not the empty view.
   await harness.type("#");

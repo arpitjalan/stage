@@ -76,14 +76,12 @@ function TruncationBanner({
 }
 
 /**
- * The content variants MainPane itself renders. The log, references and review
+ * The content variants MainPane itself renders. The log and references
  * variants are excluded at the type level: each carries an interactive cursor
- * and renders in its own pane (LogPane / ReferencesPane / ReviewPane).
+ * and renders in its own pane (LogPane / ReferencesPane). The review list is
+ * a MODAL, so it never reaches the pane at all.
  */
-type BrowseContent = Exclude<
-  MainContent,
-  { kind: "log" } | { kind: "references" } | { kind: "review" }
->;
+type BrowseContent = Exclude<MainContent, { kind: "log" } | { kind: "references" }>;
 
 function contentStats(content: BrowseContent) {
   const files =
@@ -282,6 +280,7 @@ function MainPaneComponent({
     start: number;
     end: number;
     body: string;
+    editingId?: number;
   } | null;
   /** Identity-stable handlers for that composer. */
   noteDraft?: NoteDraftHandlers;

@@ -1551,7 +1551,6 @@ export function contextChain(state: {
   focus: FocusArea;
   mainIsLog: boolean;
   mainIsReferences: boolean;
-  mainIsReview: boolean;
   inConflict: boolean;
   filterEditing?: boolean;
   mainSearchEditing?: boolean;
@@ -1620,15 +1619,7 @@ export function contextChain(state: {
     chain.push("conflict");
   }
   if (state.focus === "main") {
-    chain.push(
-      state.mainIsReview
-        ? "review"
-        : state.mainIsReferences
-          ? "references"
-          : state.mainIsLog
-            ? "log"
-            : "main",
-    );
+    chain.push(state.mainIsReferences ? "references" : state.mainIsLog ? "log" : "main");
   } else {
     if (state.focus !== "status") {
       chain.push(state.focus);
@@ -1701,6 +1692,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Reflog panel (] from commits)", context: "reflog" },
   { title: "Branch log (enter on a branch)", context: "log" },
   { title: "References (r on an identifier)", context: "references" },
+  // Dispatched by the modal gate, not a context chain (the list is a modal).
   { title: "Review comments (#)", context: "review" },
   { title: "Writing a comment (c in select mode)", context: "noteEdit" },
   { title: "Stash panel", context: "stash" },

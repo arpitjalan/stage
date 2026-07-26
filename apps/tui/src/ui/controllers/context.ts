@@ -26,6 +26,10 @@ export type ActiveModal =
       title: string;
       message: string;
       action: () => void | Promise<void>;
+      /** Run when the confirm is DISMISSED (n / esc / backdrop). Lets a caller
+       *  that was itself a modal put itself back — the slot holds one at a time,
+       *  so opening a confirm evicts whatever asked for it. */
+      onCancel?: () => void;
       /** Require the literal `y` to accept; Enter does NOT confirm. Set for the
        *  custom-command run preview, whose modal can open immediately after an
        *  Enter-driven prompt step — a repeat/double Enter must not carry that
@@ -48,6 +52,10 @@ export type ActiveModal =
        *  the rebase-plan editor captures a reword message without writing. */
       onCapture?: (message: string) => void;
     }
+  // The review list. No payload: the comments and the cursor are live
+  // controller state, so ModalHost reads them as props rather than snapshotting
+  // them into the modal object (which would go stale on every edit).
+  | { kind: "review" }
   | {
       kind: "comment";
       /** "comment on src/core/patch.ts:42-44" — honest about what it attaches

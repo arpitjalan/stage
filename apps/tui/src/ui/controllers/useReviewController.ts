@@ -54,11 +54,16 @@ export function useReviewController(
     commentsRef.current = next;
     setComments(next);
   };
-  const [open, setOpen] = useState(false);
-  const openRef = useRef(open);
+  // The list lives in the modal slot; `openRef` mirrors it so the toggle and
+  // the jump can read it without threading modal state back in.
+  const openRef = useRef(false);
   const applyOpen = (next: boolean) => {
     openRef.current = next;
-    setOpen(next);
+    if (next) {
+      ctx.openModal({ kind: "review" });
+    } else {
+      ctx.closeModal();
+    }
   };
   // Anchored by comment id so an insert above the cursor doesn't shift it;
   // the index is the fallback once that comment is gone (RefCursor's idiom).
@@ -96,9 +101,10 @@ export function useReviewController(
   // The comment being composed INLINE, as a card in the diff. Body in state,
   // not a ref: the card's height is measured from it, so every keystroke must
   // re-render and re-measure (hunk does the same — see AgentInlineNote).
-  const [draftNote, setDraftNote] = useState<(ReviewDraft & { body: string }) | null>(null);
-  const draftRef = useRef<(ReviewDraft & { body: string }) | null>(null);
-  const applyDraft = (next: (ReviewDraft & { body: string }) | null) => {
+  type Draft = ReviewDraft & { body: string; editingId?: number };
+  const [draftNote, setDraftNote] = useState<Draft | null>(null);
+  const draftRef = useRef<Draft | null>(null);
+  const applyDraft = (next: Draft | null) => {
     draftRef.current = next;
     setDraftNote(next);
   };
@@ -145,6 +151,14 @@ export function useReviewController(
       return;
     }
     applyDraft(null);
+    if (draft.editingId !== undefined) {
+      const id = draft.editingId;
+      applyComments(
+        commentsRef.current.map((entry) => (entry.id === id ? { ...entry, body } : entry)),
+      );
+      ctx.showNotice("updated comment");
+      return;
+    }
     recordComment(draft, body);
   };
 
@@ -178,9 +192,21 @@ export function useReviewController(
     );
   };
 
+  /**
+   * e: jump to the commented line and reopen the composer THERE, so editing
+   * reads like writing. Falls back to the modal for the two cases a card cannot
+   * be placed at: an old-side (deletion) anchor has no new-side row, and a
+   * comment made on a non-worktree diff cannot be jumped to at all.
+   */
   const editComment = () => {
     const comment = currentComment();
     if (!comment) {
+      return;
+    }
+    if (comment.side === "new" && comment.origin === "worktree" && comment.jumpLine !== null) {
+      applyOpen(false);
+      deps.onJump(comment);
+      applyDraft({ ...comment, body: comment.body, editingId: comment.id });
       return;
     }
     ctx.openModal({
@@ -189,8 +215,6 @@ export function useReviewController(
       initial: comment.body,
       onSubmit: (body) => {
         ctx.closeModal();
-        // A NEW array and a new comment object: the shell's content effect and
-        // PaneErrorBoundary's resetKey both compare mainContent by identity.
         applyComments(
           commentsRef.current.map((entry) =>
             entry.id === comment.id ? { ...entry, body } : entry,
@@ -208,11 +232,28 @@ export function useReviewController(
     }
     // A typed comment is work: it goes through the confirm modal like any
     // other loss.
-    ctx.confirm("Delete comment?", reviewLocation(comment), () => {
-      const next = commentsRef.current.filter((entry) => entry.id !== comment.id);
-      applyComments(next);
-      applyCursor(next, cursorRef.current.index);
-      ctx.showNotice(`deleted comment (${next.length} left)`);
+    // The confirm takes the one modal slot, evicting this list — so both of its
+    // exits put the list back, or a delete (or a change of mind) would dump the
+    // reviewer out of the review.
+    const reopen = openRef.current;
+    ctx.openModal({
+      kind: "confirm",
+      title: "Delete comment?",
+      message: reviewLocation(comment),
+      action: () => {
+        const next = commentsRef.current.filter((entry) => entry.id !== comment.id);
+        applyComments(next);
+        applyCursor(next, cursorRef.current.index);
+        ctx.showNotice(`deleted comment (${next.length} left)`);
+        if (reopen) {
+          applyOpen(true);
+        }
+      },
+      onCancel: () => {
+        if (reopen) {
+          applyOpen(true);
+        }
+      },
     });
   };
 
@@ -315,7 +356,6 @@ export function useReviewController(
     countsByPath,
     /** Index into the DISPLAY order (ReviewPane derives the same order). */
     cursor: Math.min(cursorIndex, Math.max(0, comments.length - 1)),
-    open,
     title: `review comments (${comments.length})`,
     beginComment,
     /** The composer's live draft, or null — the shell turns it into an InlineNote. */
