@@ -12,8 +12,9 @@ import {
 } from "./core/config";
 import { runGit } from "./core/gitRunner";
 import { detectRepo } from "./core/repo";
+import { herdrAvailable } from "./host/herdr";
 import { Session } from "./ui/Session";
-import { setKeyOverrides } from "./ui/keys";
+import { setBindingAvailability, setKeyOverrides } from "./ui/keys";
 import { compileCustomCommands } from "./ui/customCommands";
 import { AUTO_THEME_ID, availableThemeIds, resolveThemeSelection } from "./ui/theme";
 import { VERSION } from "./version";
@@ -108,6 +109,11 @@ async function main() {
     );
     process.exit(1);
   }
+
+  // What the environment cannot serve is not offered: with no agent host there
+  // is no `s` in the review list, no hint for it, and no keys-tab row. Applied
+  // AFTER the config overrides, which cannot resurrect it.
+  setBindingAvailability(herdrAvailable() ? [] : ["review.send"]);
 
   // Custom commands are additive (unlike the keymap): a bad one is skipped and
   // surfaced as a startup notice inside the app, not a fatal exit.

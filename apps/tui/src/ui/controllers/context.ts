@@ -120,6 +120,10 @@ export type ActiveModal =
       items: MenuItem[];
       selectedIndex: number;
       onPick: (index: number) => void;
+      /** Run AFTER the slot is cleared when the menu is dismissed (esc, quit,
+       *  backdrop click) — so a caller whose own modal this picker evicted can
+       *  put it back rather than dumping the user out of it. */
+      onCancel?: () => void;
       /** A menuFromCommand loading its options: the modal is up (keyboard gated,
        *  esc cancels) but nav/pick are inert. Nav must stay inert here — moving
        *  the cursor would re-spread the modal object and defeat the load's

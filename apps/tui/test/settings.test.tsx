@@ -816,6 +816,34 @@ test("tab cycles theme → options → keys → about; about shows read-only dia
   await harness.waitForGone("Settings");
 });
 
+test("about: a short terminal windows the rows instead of overdrawing them", async () => {
+  // The settings frame is FIXED per terminal (tabListHeight + 8) while the
+  // about list grows with the diagnostics — an unwindowed column overflows and
+  // yoga draws rows on top of each other. 15 rows is a realistic terminal for
+  // this feature's own premise: stage in a pane beside an agent.
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  isolateGh();
+  harness = await launchApp(repo, { width: 120, height: 15 });
+  await harness.waitForText("[2] Files");
+
+  await openAboutTab(harness);
+  const lines = (await harness.waitForText("identity (global)")).split("\n");
+  const identity = lines.find((line) => line.includes("identity (global)"))!;
+  const hints = lines.find((line) => line.includes("esc close"))!;
+  // Each on its own row, and neither on the border: an overdraw interleaves
+  // the hint strip with a row, or pushes a row onto the bottom edge.
+  expect(identity).not.toContain("esc close");
+  expect(identity).not.toContain("└");
+  expect(hints).not.toContain("identity");
+  // The cursor's row is what the window follows, so the selectable rows are
+  // both reachable and the marker is on the first of them.
+  expect(lines.find((line) => line.includes("identity (repo)"))!).toContain("▌");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
 test("about: github token row reports 'found via env' when GH_TOKEN is set", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);

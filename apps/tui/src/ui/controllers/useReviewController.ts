@@ -1,4 +1,12 @@
 import { useMemo, useRef, useState } from "react";
+import {
+  createHerdrClient,
+  herdrAvailable,
+  isSendTimeout,
+  type HerdrClient,
+} from "../../host/herdr";
+import { resolveAgents, type AgentRow } from "../../host/resolveAgent";
+import { errorSummary } from "../../host/socket";
 import { clampIndex } from "../../lib/list";
 import { copyToClipboard } from "../lib/clipboard";
 import {
@@ -9,7 +17,7 @@ import {
   type AnchorLine,
   type ReviewComment,
 } from "../lib/reviewText";
-import type { BindingHandlers, ControllerContext } from "./context";
+import type { ActiveModal, BindingHandlers, ControllerContext } from "./context";
 
 /** Everything the select-mode cursor knows about a comment before its body is
  *  typed: where it attaches, and the code it attached to. */
@@ -34,8 +42,9 @@ function orderedComments(comments: readonly ReviewComment[]): ReviewComment[] {
 /**
  * Owns the reviewer's comments: the list itself, the main-pane mask that shows
  * it (#), and the verbs over one comment (edit, delete, jump) or the whole
- * review (copy). No git — v1's only output is the clipboard. The shell renders
- * the mask and routes `review` keys here; useMainSelect hands over a draft.
+ * review (copy, send). No git: the review's outputs are the clipboard and, when
+ * stage runs inside an agent host, the agent next door. The shell renders the
+ * mask and routes `review` keys here; useMainSelect hands over a draft.
  */
 export function useReviewController(
   ctx: ControllerContext,
@@ -44,6 +53,10 @@ export function useReviewController(
     onOpen: () => void;
     /** review.pick: open the commented file at the comment's first line. */
     onJump: (comment: ReviewComment) => void;
+    /** Live modal read for the send's identity guard (useCustomCommands' idiom)
+     *  — the agent list is a round trip, and whatever the reviewer opened in the
+     *  meantime must not be evicted by a picker they have moved on from. */
+    activeModal: () => ActiveModal | null;
   },
 ) {
   const [comments, setComments] = useState<ReviewComment[]>([]);
@@ -57,11 +70,18 @@ export function useReviewController(
   // The list lives in the modal slot; `openRef` mirrors it so the toggle and
   // the jump can read it without threading modal state back in.
   const openRef = useRef(false);
+  // The exact object handed to the slot, for the send's identity guard: the
+  // list is reopened as a FRESH object every time, so comparing identity (not
+  // `kind`) also catches a close-and-reopen across the agent-list round trip.
+  const listModalRef = useRef<ActiveModal | null>(null);
   const applyOpen = (next: boolean) => {
     openRef.current = next;
     if (next) {
-      ctx.openModal({ kind: "review" });
+      const modal: ActiveModal = { kind: "review" };
+      listModalRef.current = modal;
+      ctx.openModal(modal);
     } else {
+      listModalRef.current = null;
       ctx.closeModal();
     }
   };
@@ -174,22 +194,201 @@ export function useReviewController(
     ctx.showNotice(`commented ${draft.path}:${reviewRange(draft)} (${next.length} total)`);
   };
 
+  /** Copy the review; false when it exceeded the OSC 52 budget. Composes NO
+   *  notice — `y` and the send fallback need different wording, and a fallback
+   *  reusing copyReview's would bury the reason it fell back. */
+  const copyReviewText = (list: readonly ReviewComment[]): boolean =>
+    copyToClipboard(serializeReview(list));
+
+  const reviewCounts = (list: readonly ReviewComment[]): string => {
+    const files = groupReviewComments(list).length;
+    return `${list.length} comment${list.length === 1 ? "" : "s"} in ${files} file${
+      files === 1 ? "" : "s"
+    }`;
+  };
+
   const copyReview = () => {
     const list = commentsRef.current;
     if (list.length === 0) {
       ctx.showNotice("no review comments to copy");
       return;
     }
-    if (!copyToClipboard(serializeReview(list))) {
+    if (!copyReviewText(list)) {
       ctx.showNotice(`review too large to copy (${list.length} comments)`);
       return;
     }
-    const files = groupReviewComments(list).length;
+    ctx.showNotice(`copied review — ${reviewCounts(list)}`);
+  };
+
+  // The agent host, resolved once and lazily. herdrAvailable is a pure env
+  // read and the client holds no connection (one request per call), so there
+  // is nothing to tear down and nothing to do at mount.
+  const clientRef = useRef<HerdrClient | null | undefined>(undefined);
+  const herdrClient = (): HerdrClient | null => {
+    if (clientRef.current === undefined) {
+      const host = herdrAvailable();
+      clientRef.current = host ? createHerdrClient(host) : null;
+    }
+    return clientRef.current;
+  };
+  const sendingRef = useRef(false);
+
+  /** What both the picker rows and the sent notice call an agent. */
+  const agentLabel = (agent: AgentRow) => agent.name ?? agent.agent;
+
+  /** The send didn't happen: say why in one line, and leave the review on the
+   *  clipboard so the handoff still works by hand. */
+  const copyFallback = (reason: unknown, list: readonly ReviewComment[]) => {
+    const why = errorSummary(reason);
     ctx.showNotice(
-      `copied review — ${list.length} comment${list.length === 1 ? "" : "s"} in ${files} file${
-        files === 1 ? "" : "s"
-      }`,
+      copyReviewText(list) ? `✗ ${why} — copied instead` : `✗ ${why}; review too large to copy`,
     );
+  };
+
+  const deliver = async (
+    client: HerdrClient,
+    agent: AgentRow,
+    snapshot: readonly ReviewComment[],
+  ) => {
+    try {
+      // Sent verbatim, with NO leading separator. The host appends to whatever
+      // the composer holds, so a half-typed draft still welds onto the front of
+      // the review — accepted, because we never clear text we did not write and
+      // an empty composer is the normal case. A leading newline "fixed" that
+      // rare weld by putting a blank first line in every single send, which
+      // reads as a bug in the common one.
+      await client.send(agent.paneId, serializeReview(snapshot));
+    } catch (error) {
+      if (isSendTimeout(error)) {
+        // The write is atomic — a slow answer does not mean it missed, so
+        // copying "as well" would only invite sending the review twice.
+        ctx.showNotice("✗ send timed out — may have arrived, not copied");
+        return;
+      }
+      copyFallback(error, snapshot);
+      return;
+    }
+    try {
+      await client.focus(agent.paneId);
+    } catch {
+      // Best effort: the review HAS landed, so a focus failure must never be
+      // reported as a failed send.
+    }
+    ctx.showNotice(`sent review to ${agentLabel(agent)} — ${reviewCounts(snapshot)}`);
+  };
+
+  /**
+   * The ambiguous case: let the reviewer choose. Returns false when the flow
+   * was ABANDONED instead — `agent.list` is a round trip, and the modal slot
+   * holds one modal, so a picker opened blind would evict whatever the reviewer
+   * opened while it was in flight (esc out of the list, then settings) and then
+   * send a review they had walked away from.
+   *
+   * Takes ownership of `sendingRef` when it does open: the flag is what keeps a
+   * second `s` from starting a parallel send, and the reviewer has not chosen
+   * yet — so it is cleared by the pick's delivery or by the dismissal, not by
+   * sendReview's `finally`.
+   */
+  const pickAgent = (
+    client: HerdrClient,
+    agents: readonly AgentRow[],
+    snapshot: readonly ReviewComment[],
+  ): boolean => {
+    // `s` is only reachable FROM the list, so anything else in the slot (or no
+    // list at all) means the reviewer has moved on since the round trip began.
+    if (!openRef.current || deps.activeModal() !== listModalRef.current) {
+      return false;
+    }
+    // The picker takes the one modal slot, evicting this list — so every exit
+    // puts it back (deleteComment's idiom), or picking an agent would dump the
+    // reviewer out of the review they were reading.
+    const reopen = openRef.current;
+    ctx.openModal({
+      kind: "menu",
+      title: "Send review to",
+      items: agents.map((agent) => ({
+        // The pane id is in the row because this branch exists precisely
+        // because the choice is ambiguous — the rows must not be. Status is
+        // shown and never gated on: a working agent queues the paste cleanly.
+        label: `${agentLabel(agent)} · ${agent.tabId}/${agent.paneId} · ${agent.status}`,
+        description: agent.cwd,
+      })),
+      selectedIndex: 0,
+      onPick: (index) => {
+        // The menu gate's enter branch does not close for us.
+        ctx.closeModal();
+        if (reopen) {
+          applyOpen(true);
+        }
+        const agent = agents[index];
+        if (!agent) {
+          sendingRef.current = false;
+          return;
+        }
+        // The list is back on screen while the write is still in flight and no
+        // notice has fired yet, so `s` looks inert — hold the flag until the
+        // delivery settles or a second press sends the review twice.
+        void deliver(client, agent, snapshot).finally(() => {
+          sendingRef.current = false;
+        });
+      },
+      onCancel: () => {
+        sendingRef.current = false;
+        if (reopen) {
+          applyOpen(true);
+        }
+      },
+    });
+    return true;
+  };
+
+  /**
+   * s in the review list: hand the whole review to a coding agent next door,
+   * which types it into that agent's composer and submits it as one turn.
+   *
+   * Everything that can go wrong is expected and recoverable (no host, no agent
+   * in this workspace, a server that moved), so failures are notices with the
+   * review left on the clipboard — never reportError, and never runAction,
+   * which exists for git mutations and their refresh.
+   */
+  const sendReview = async () => {
+    if (sendingRef.current) {
+      return;
+    }
+    // ONE snapshot for the whole flow: a delete during the picker must not make
+    // the notice disagree with what was actually sent.
+    const snapshot = commentsRef.current;
+    if (snapshot.length === 0) {
+      ctx.showNotice("no review comments to send");
+      return;
+    }
+    const client = herdrClient();
+    if (!client) {
+      // Defensive — without a host the binding has no keys to press.
+      copyFallback("no agent host", snapshot);
+      return;
+    }
+    sendingRef.current = true;
+    // The picker keeps the flag alive past this call (see pickAgent): it
+    // returns at once, but the send has not happened yet.
+    let handedOver = false;
+    try {
+      const resolved = resolveAgents(await client.listAgents(), client.self);
+      if (resolved.kind === "none") {
+        copyFallback("no agent in this workspace", snapshot);
+      } else if (resolved.kind === "one") {
+        await deliver(client, resolved.agent, snapshot);
+      } else {
+        handedOver = pickAgent(client, resolved.agents, snapshot);
+      }
+    } catch (error) {
+      copyFallback(error, snapshot);
+    } finally {
+      // In a finally so a throw can never wedge `s` for the session.
+      if (!handedOver) {
+        sendingRef.current = false;
+      }
+    }
   };
 
   /**
@@ -328,6 +527,7 @@ export function useReviewController(
     },
     "review.pick": () => pickComment(),
     "review.copy": () => copyReview(),
+    "review.send": () => void sendReview(),
     "review.edit": () => editComment(),
     "review.delete": () => deleteComment(),
     "review.down": () => moveCursor(1),

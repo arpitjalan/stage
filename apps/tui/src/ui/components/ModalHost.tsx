@@ -197,7 +197,12 @@ export function ModalHost({
           terminalHeight={terminalHeight}
           terminalWidth={terminalWidth}
           theme={theme}
-          onCancel={onClose}
+          onCancel={() => {
+            // Same order as the keyboard's dismissMenu: clear the slot, then
+            // let the opener restore what the picker evicted.
+            onClose();
+            modal.onCancel?.();
+          }}
           onPick={modal.onPick}
         />
       ) : null}

@@ -1,8 +1,23 @@
-import { memo, useMemo } from "react";
+import { Fragment, memo, useMemo } from "react";
 import { groupReviewComments, type ReviewComment } from "../lib/reviewText";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
+import { bindingHints, type KeyHint } from "../keys";
 import { ModalFrame, modalTextWidth } from "./Modals";
 import type { StageTheme } from "../theme";
+
+/** The strip along the bottom, in display order. Derived from the live table
+ *  rather than written out: `contextChain` has no `review` branch (the modal
+ *  gate dispatches it), so the app footer never advertises these keys and this
+ *  strip is the only place they are shown. bindingHints drops any the table
+ *  cannot serve — a config `<disabled>`, or review.send with no agent host. */
+const HINT_IDS = [
+  "review.pick",
+  "review.copy",
+  "review.send",
+  "review.edit",
+  "review.delete",
+  "review.back",
+];
 
 /** Anchor lines shown per comment. The list is an INDEX, not the handoff text:
  *  enough code to recognise the site, never enough for one comment to push the
@@ -12,8 +27,36 @@ const LIST_ANCHOR_LINES = 2;
 /** Selection marker + gutter gap + margin around a row's text. */
 const ROW_CHROME_W = 4;
 
-/** Rows the frame spends on chrome: border ×2, title, blank, footer. */
-const FRAME_CHROME_ROWS = 6;
+/** Rows the frame spends on fixed chrome: border ×2, title, and the two blanks
+ *  around the hint strip. The strip's own rows are added per render — it wraps
+ *  (see wrapHints). */
+const FRAME_CHROME_ROWS = 5;
+
+/** The `· ` between two hints, plus the space that precedes it. */
+const HINT_SEPARATOR_W = 3;
+
+/**
+ * Split the hint strip across as many lines as the modal's width needs. The
+ * strip is DERIVED from the live table, so its length moves with availability
+ * and config overrides and cannot be sized by eye at authoring time — the full
+ * six hints already outrun a 76-cell frame.
+ */
+function wrapHints(hints: readonly KeyHint[], width: number): KeyHint[][] {
+  const lines: KeyHint[][] = [];
+  let used = 0;
+  for (const hint of hints) {
+    const cells = measureTextWidth(`${hint.keys} ${hint.label}`);
+    const line = lines[lines.length - 1];
+    if (line === undefined || used + HINT_SEPARATOR_W + cells > width) {
+      lines.push([hint]);
+      used = cells;
+    } else {
+      line.push(hint);
+      used += HINT_SEPARATOR_W + cells;
+    }
+  }
+  return lines;
+}
 
 type ReviewRow =
   | { kind: "header"; key: string; path: string; count: number }
@@ -52,6 +95,7 @@ function ReviewModalComponent({
   onCancel: () => void;
 }) {
   const textWidth = modalTextWidth(76, terminalWidth);
+  const hintRows = wrapHints(bindingHints(HINT_IDS), textWidth);
   const { rows, rowForComment, gutterWidth } = useMemo(() => {
     const built: ReviewRow[] = [];
     const rowForComment: number[] = [];
@@ -92,9 +136,10 @@ function ReviewModalComponent({
   // The frame grows to the content and modalGeometry clamps it; the window
   // below then fits whatever survived that clamp, so a long review scrolls
   // instead of silently losing its tail off the bottom.
-  const wanted = rows.length + FRAME_CHROME_ROWS;
+  const chromeRows = FRAME_CHROME_ROWS + hintRows.length;
+  const wanted = rows.length + chromeRows;
   const height = Math.min(wanted, Math.max(8, terminalHeight - 2));
-  const listHeight = Math.max(1, height - FRAME_CHROME_ROWS);
+  const listHeight = Math.max(1, height - chromeRows);
   const start = windowStart(rowForComment[cursor] ?? 0, listHeight, rows.length);
   const visible = rows.slice(start, start + listHeight);
 
@@ -181,18 +226,18 @@ function ReviewModalComponent({
         })
       )}
       <text> </text>
-      <text>
-        <span fg={theme.accent}>enter</span>
-        <span fg={theme.muted}> go to line · </span>
-        <span fg={theme.accent}>y</span>
-        <span fg={theme.muted}> copy · </span>
-        <span fg={theme.accent}>e</span>
-        <span fg={theme.muted}> edit · </span>
-        <span fg={theme.accent}>d</span>
-        <span fg={theme.muted}> delete · </span>
-        <span fg={theme.accent}>esc</span>
-        <span fg={theme.muted}> close</span>
-      </text>
+      {hintRows.map((row) => (
+        <text key={row[0]?.id}>
+          {row.map((hint, index) => (
+            <Fragment key={hint.id}>
+              <span fg={theme.accent}>{hint.keys}</span>
+              <span fg={theme.muted}>
+                {` ${hint.label}${index === row.length - 1 ? "" : " · "}`}
+              </span>
+            </Fragment>
+          ))}
+        </text>
+      ))}
     </ModalFrame>
   );
 }

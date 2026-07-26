@@ -7,7 +7,7 @@
 import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { setKeyOverrides } from "../src/ui/keys";
+import { setBindingAvailability, setKeyOverrides } from "../src/ui/keys";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
 let harness: AppHarness | null = null;
@@ -17,6 +17,7 @@ afterEach(async () => {
   harness = null;
   // Overrides mutate the shared module table; never leak into other files.
   expect(setKeyOverrides({})).toEqual([]);
+  setBindingAvailability([]);
 });
 
 test("overridden stage key drives dispatch, footer, and disabled hints end to end", async () => {

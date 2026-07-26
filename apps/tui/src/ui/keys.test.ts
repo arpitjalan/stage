@@ -8,6 +8,7 @@ import {
   allBindingIds,
   bindingDisplay,
   bindingDisplayById,
+  bindingHints,
   contextChain,
   footerHints,
   keyEventToNotation,
@@ -15,6 +16,7 @@ import {
   matchKeySpec,
   panelJumpTarget,
   parseKeyNotation,
+  setBindingAvailability,
   setKeyOverrides,
   type KeySpec,
 } from "./keys";
@@ -36,8 +38,11 @@ function key(partial: Partial<KeyEvent> & { name: string }): KeyEvent {
 }
 
 // Overrides mutate the live table; never leak them into other tests/files.
+// Availability is separate module state that setKeyOverrides({}) deliberately
+// does NOT clear, and the parallel runner puts many files in one process.
 afterEach(() => {
   expect(setKeyOverrides({})).toEqual([]);
+  setBindingAvailability([]);
 });
 
 const allBindings = () => Object.values(KEY_BINDINGS).flat();
@@ -77,6 +82,22 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
     const covered = new Set(HELP_SECTIONS.map((section) => section.context));
     const missing = Object.keys(KEY_BINDINGS).filter((context) => !covered.has(context as never));
     expect(missing).toEqual([]);
+  });
+
+  // The two tests above prove table↔handler parity, NOT reachability. The
+  // review list is dispatched by the modal gate, whose `case "review":` walks a
+  // HARD-CODED id array — a row with a handler that is missing from that array
+  // is a dead key with the whole suite green. That very nearly shipped once
+  // (review.send), so the array is pinned here instead of by eye.
+  test("the review modal gate dispatches every review binding", () => {
+    const gate = appSource.match(/case "review": \{[\s\S]*?for \(const id of \[([\s\S]*?)\]\)/);
+    expect(gate).not.toBeNull();
+    const dispatched = new Set([...gate![1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!));
+    // review.back is the gate's own escape branch, not a table walk.
+    const expected = KEY_BINDINGS.review
+      .map((binding) => binding.id)
+      .filter((id) => id !== "review.back");
+    expect(expected.filter((id) => !dispatched.has(id))).toEqual([]);
   });
 });
 
@@ -265,6 +286,48 @@ describe("setKeyOverrides", () => {
     expect(panelJumpTarget(key({ name: "q" }))).toBe("status");
     expect(panelJumpTarget(key({ name: "e" }))).toBe("branches");
     expect(panelJumpTarget(key({ name: "r" }))).toBeNull();
+  });
+});
+
+describe("setBindingAvailability", () => {
+  const reviewSend = () => KEY_BINDINGS.review.find((entry) => entry.id === "review.send")!;
+
+  test("an unavailable binding is unmatchable, hint-less, and off the keys tab", () => {
+    // Available first, so nothing below passes vacuously.
+    expect(matchesKey(reviewSend(), key({ name: "s" }))).toBe(true);
+    expect(allBindingIds()).toContain("review.send");
+
+    setBindingAvailability(["review.send"]);
+    expect(matchesKey(reviewSend(), key({ name: "s" }))).toBe(false);
+    expect(bindingHints(["review.copy", "review.send"]).map((hint) => hint.id)).toEqual([
+      "review.copy",
+    ]);
+    // Otherwise the settings keys tab lists a blank, rebindable row for a verb
+    // this machine cannot run, and a key recorded onto it silently evaporates
+    // on the next table rebuild.
+    expect(allBindingIds()).not.toContain("review.send");
+  });
+
+  test("availability survives a later setKeyOverrides, which cannot resurrect it", () => {
+    setBindingAvailability(["review.send"]);
+    // useSettingsModal calls setKeyOverrides on EVERY recorded key and on each
+    // config reload — an unrelated rebind must not re-advertise a dead key.
+    expect(setKeyOverrides({ "files.stage": "x" })).toEqual([]);
+    expect(matchesKey(reviewSend(), key({ name: "s" }))).toBe(false);
+    expect(bindingHints(["review.send"])).toEqual([]);
+    expect(allBindingIds()).not.toContain("review.send");
+
+    // …and an override AIMED at the unavailable id loses: availability is
+    // applied AFTER the overrides, so config can never bind what the running
+    // environment cannot serve.
+    expect(setKeyOverrides({ "review.send": "S" })).toEqual([]);
+    expect(reviewSend().keys).toEqual([]);
+    expect(matchesKey(reviewSend(), key({ name: "S", shift: true }))).toBe(false);
+
+    // Clearing availability restores the default, not the override's key: the
+    // override is still live underneath.
+    setBindingAvailability([]);
+    expect(matchesKey(reviewSend(), key({ name: "S", shift: true }))).toBe(true);
   });
 });
 

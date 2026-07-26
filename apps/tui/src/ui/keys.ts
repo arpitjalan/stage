@@ -565,6 +565,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     review: [
       { id: "review.pick", keys: [sp("enter")], label: "go to line", display: "enter" },
       { id: "review.copy", keys: [ch("y")], label: "copy review" },
+      // Only bound when stage runs inside an agent host (main.tsx calls
+      // setBindingAvailability); elsewhere the row exists with no keys, so
+      // nothing advertises or dispatches it.
+      { id: "review.send", keys: [ch("s")], label: "send to agent" },
       { id: "review.edit", keys: [ch("e")], label: "edit" },
       { id: "review.delete", keys: [ch("d")], label: "delete" },
       { id: "review.down", keys: DOWN, label: "move", display: "j/k" },
@@ -1334,6 +1338,48 @@ export function keyEventToNotation(key: KeyEvent): string | null {
   return null;
 }
 
+// Both mutations of the live table are remembered, because each must survive
+// the other: a later setKeyOverrides rebuilds from the defaults and would
+// otherwise resurrect a binding the host cannot honour, and vice versa.
+let keyOverrides: ReadonlyMap<string, KeySpec[]> = new Map();
+let unavailableIds: ReadonlySet<string> = new Set();
+
+/** Rebuild the live table from the defaults, then apply overrides and
+ *  availability in that order — availability LAST, so a user's config can never
+ *  bind a key the running environment cannot serve. */
+function applyKeyTable(): void {
+  const fresh = buildKeyBindings();
+  for (const context of Object.keys(KEY_BINDINGS) as KeyContext[]) {
+    KEY_BINDINGS[context] = fresh[context];
+    for (const binding of KEY_BINDINGS[context]) {
+      const specs = keyOverrides.get(binding.id);
+      if (specs !== undefined) {
+        binding.keys = specs;
+        binding.display = undefined;
+      }
+      if (unavailableIds.has(binding.id)) {
+        binding.keys = [];
+        binding.display = undefined;
+      }
+    }
+  }
+}
+
+/**
+ * Binding ids the running environment cannot serve (no herdr host →
+ * review.send). Empty keys is the same "unmatchable and hidden" state config's
+ * `<disabled>` produces, so the footer, help and modal hint strips all drop the
+ * row without a single conditional.
+ *
+ * Module state, deliberately NOT cleared by `setKeyOverrides({})` — the two are
+ * independent, and a config reload must not un-hide a binding the host cannot
+ * honour. Tests that set it must therefore reset it in their own afterEach.
+ */
+export function setBindingAvailability(ids: readonly string[]): void {
+  unavailableIds = new Set(ids);
+  applyKeyTable();
+}
+
 /**
  * Apply `{"keys": {...}}` overrides from the config file to the live table.
  * All-or-nothing: any error leaves the defaults untouched and is returned for
@@ -1341,6 +1387,9 @@ export function keyEventToNotation(key: KeyEvent): string | null {
  * replaces every table row carrying that id (global.help exists twice), clears
  * curated display strings so the footer reflects the real keys, and `[]`
  * (from `<disabled>`) makes the binding unmatchable and hides it.
+ *
+ * Environment availability is re-applied on top of the result and survives this
+ * call, including `setKeyOverrides({})` (see setBindingAvailability).
  */
 export function setKeyOverrides(overrides: Record<string, unknown>): string[] {
   const errors: string[] = [];
@@ -1369,17 +1418,8 @@ export function setKeyOverrides(overrides: Record<string, unknown>): string[] {
   if (errors.length > 0) {
     return errors;
   }
-  const fresh = buildKeyBindings();
-  for (const context of Object.keys(KEY_BINDINGS) as KeyContext[]) {
-    KEY_BINDINGS[context] = fresh[context];
-    for (const binding of KEY_BINDINGS[context]) {
-      const specs = parsed.get(binding.id);
-      if (specs !== undefined) {
-        binding.keys = specs;
-        binding.display = undefined;
-      }
-    }
-  }
+  keyOverrides = parsed;
+  applyKeyTable();
   return [];
 }
 
@@ -1458,12 +1498,19 @@ export function bindingDisplayById(id: string): string {
 }
 
 /** Every binding id, deduped, each at its PRIMARY (default-table) position —
- *  stable across overrides, so recording never re-sorts the keys tab. */
+ *  stable across overrides, so recording never re-sorts the keys tab.
+ *  Environment-unavailable ids are omitted: the settings keys tab would
+ *  otherwise show an empty, rebindable row for a verb this machine cannot run,
+ *  and the recorder would "bind" it only for the availability pass to re-empty
+ *  it on the next rebuild. */
 export function allBindingIds(): string[] {
   const ids: string[] = [];
   const seen = new Set<string>();
   for (const context of ALL_CONTEXTS) {
     for (const binding of KEY_BINDINGS[context]) {
+      if (unavailableIds.has(binding.id)) {
+        continue;
+      }
       if (!seen.has(binding.id) && PRIMARY_CONTEXT.get(binding.id) === context) {
         seen.add(binding.id);
         ids.push(binding.id);
@@ -1673,6 +1720,25 @@ export function footerHints(chain: KeyContext[]): KeyHint[] {
           ? bindingDisplay(binding)
           : freeSpecs.map(displayKeySpec).join("/");
       hints.push({ id: binding.id, keys, label: binding.label });
+    }
+  }
+  return hints;
+}
+
+/**
+ * Hints for a fixed list of ids, in the order given, skipping any the live
+ * table cannot serve (config `<disabled>`, or an unavailable environment). For
+ * the modals the context chain never reaches — the review list is dispatched by
+ * the modal gate, so `footerHints` never sees its keys and the strip inside it
+ * would otherwise have to be hand-written.
+ */
+export function bindingHints(ids: readonly string[]): KeyHint[] {
+  const hints: KeyHint[] = [];
+  for (const id of ids) {
+    const binding = primaryBindingById(id);
+    const keys = binding ? bindingDisplay(binding) : "";
+    if (binding && keys !== "") {
+      hints.push({ id, keys, label: binding.label });
     }
   }
   return hints;

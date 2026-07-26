@@ -303,9 +303,24 @@ export function SettingsModal({
     // The ordinal among identity rows IS the cursor index; fact rows get -1.
     let ordinal = -1;
     const rows = aboutRows.map((row) => ({ row, ordinal: row.scope ? (ordinal += 1) : -1 }));
+    // Windowed like every other tab, and for the same reason: the frame height
+    // is FIXED (listHeight + 8) while this list grows with the diagnostics, so
+    // an unwindowed column overflows on a short terminal and yoga compresses
+    // rows onto each other. The body area is the theme tab's filter line plus
+    // its list. Follows the cursor, so j/k still reaches an off-window identity
+    // row.
+    const aboutHeight = listHeight + 1;
+    const start = windowStart(
+      Math.max(
+        0,
+        rows.findIndex(({ ordinal: ord }) => ord === selectedIndex),
+      ),
+      aboutHeight,
+      rows.length,
+    );
     body = (
       <>
-        {rows.map(({ row, ordinal: ord }) => {
+        {rows.slice(start, start + aboutHeight).map(({ row, ordinal: ord }) => {
           const selectable = row.scope !== undefined;
           const selected = selectable && ord === selectedIndex;
           const content = (

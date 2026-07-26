@@ -1395,6 +1395,14 @@ export function App({
   };
   const closeModal = () => applyModal(() => null);
 
+  /** Dismiss a menu: clear the slot FIRST, then let the opener restore whatever
+   *  the picker evicted (the review list behind the send picker). The reverse
+   *  order would reopen that modal and then immediately null it again. */
+  const dismissMenu = (modal: Extract<ActiveModal, { kind: "menu" }>) => {
+    closeModal();
+    modal.onCancel?.();
+  };
+
   /**
    * Shared interceptor: a conflicted operation is a state, not an error. The
    * .git marker files are the definitive signal — git's stderr wording is
@@ -1603,6 +1611,7 @@ export function App({
   // shell only renders the mask and routes the jump.
   const reviewCtl = useReviewController(ctx, {
     onOpen: () => setFocus("main"),
+    activeModal: () => activeModalRef.current,
     // review.pick reuses the code-nav jump mask (an inplace worktree file view
     // scrolled to the line) but does NOT push the jump stack: a list view has
     // no meaningful "from" to walk back to.
@@ -3682,6 +3691,7 @@ export function App({
             "review.last",
             "review.pick",
             "review.copy",
+            "review.send",
             "review.edit",
             "review.delete",
           ]) {
@@ -3702,7 +3712,7 @@ export function App({
           // re-spread the modal object and defeat the load's identity guard.
           if (gateModal.disabled) {
             if (isEscapeKey(key) || isQuitKey(key) || matchesBindingId("global.quit", key)) {
-              closeModal();
+              dismissMenu(gateModal);
             }
             return;
           }
@@ -3724,7 +3734,7 @@ export function App({
           } else if (isEnterKey(key)) {
             gateModal.onPick(gateModal.selectedIndex);
           } else if (isEscapeKey(key) || isQuitKey(key) || matchesBindingId("global.quit", key)) {
-            closeModal();
+            dismissMenu(gateModal);
           }
           return;
         }

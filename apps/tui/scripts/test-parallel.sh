@@ -49,6 +49,13 @@ done <<< "$files"
 # scaled wait budget, so starved-but-recovering tests would be killed
 # mid-wait). Green tests stop polling early; only real failures pay.
 export STAGE_TEST_WAIT_SCALE=4
+# No agent host for ANY shard, including the PTY layer — that one runs the real
+# binary, which does run main.tsx and would otherwise inherit the developer's
+# live herdr socket. See test/harness.tsx for what a stray `s` would do.
+export STAGE_NO_HERDR=1
+# The send path waits for the agent to commit its paste before pressing Enter
+# (src/host/herdr.ts). Ordering is awaited, not timed, so tests need no wait.
+export STAGE_HOST_SUBMIT_SETTLE_MS=0
 TEST_TIMEOUT=30000
 
 pids=()

@@ -4,6 +4,9 @@
  */
 
 import { afterEach, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { newDiffViewBudget, patchToDiffFiles } from "../src/core/diffs";
 import { measureFocusLineTop, resolveTheme } from "../src/hunkdiff/opentui";
 import { buildMatches, matchScrollRow } from "../src/ui/lib/mainSearch";
@@ -24,6 +27,7 @@ import {
   type AnchorLine,
   type ReviewComment,
 } from "../src/ui/lib/reviewText";
+import { setBindingAvailability } from "../src/ui/keys";
 import { resolveStageTheme } from "../src/ui/theme";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
@@ -57,11 +61,138 @@ function bandText(app: AppHarness): string {
 }
 
 let harness: AppHarness | null = null;
+let stopHost: (() => void) | null = null;
 
 afterEach(async () => {
   await harness?.dispose();
   harness = null;
+  stopHost?.();
+  stopHost = null;
+  // Availability is module state on the shared key table and survives
+  // setKeyOverrides({}); the parallel runner shares a process across files.
+  setBindingAvailability([]);
 });
+
+// ── the live send path, against a real herdr-shaped peer ────────────────────
+
+/** This stage pane's own coordinates on the fake host. */
+const SELF = { paneId: "w1:p1", tabId: "w1:t1", workspaceId: "w1" };
+
+interface HostCall {
+  method: string;
+  params: Record<string, unknown>;
+}
+
+let hostSeq = 0;
+
+/**
+ * A herdr peer for the TUI, plus the HERDR_* environment stage finds it by.
+ * The harness sets STAGE_NO_HERDR=1 for every test so a stray `s` can never
+ * reach the DEVELOPER's own agent; this opts back in, pointed at our own
+ * socket, and afterEach puts the guard back.
+ *
+ * Nothing is mocked: the controller builds its real client, over the real
+ * transport, and the `agent.list` rows below are the JSON herdr sends.
+ */
+function startAgentHost(
+  agents: Array<Record<string, unknown>>,
+  /** Per-method answer delay in ms — a leg still in flight while the reviewer
+   *  keeps pressing keys is the whole point of the race tests below. */
+  delays: Record<string, number> = {},
+) {
+  // sun_path caps at 104 bytes on macOS, so the name stays short.
+  const socketPath = path.join(os.tmpdir(), `sr${process.pid}-${(hostSeq += 1)}.sock`);
+  const calls: HostCall[] = [];
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  const server = Bun.listen({
+    unix: socketPath,
+    socket: {
+      data(socket, chunk) {
+        for (const line of chunk.toString("utf8").split("\n")) {
+          if (line === "") {
+            continue;
+          }
+          const req = JSON.parse(line) as {
+            id: string;
+            method: string;
+            params: HostCall["params"];
+          };
+          calls.push({ method: req.method, params: req.params });
+          const result =
+            req.method === "ping"
+              ? { version: "0.7.5", protocol: 17 }
+              : req.method === "agent.list"
+                ? { agents }
+                : { type: "ok" };
+          const answer = () => {
+            try {
+              socket.write(`${JSON.stringify({ id: req.id, result })}\n`);
+            } catch {
+              // The client gave up (or the test tore the host down) first.
+            }
+          };
+          const delay = delays[req.method];
+          if (delay === undefined) {
+            answer();
+          } else {
+            timers.push(setTimeout(answer, delay));
+          }
+        }
+      },
+    },
+  });
+  const previous = process.env["STAGE_NO_HERDR"];
+  delete process.env["STAGE_NO_HERDR"];
+  process.env["HERDR_SOCKET_PATH"] = socketPath;
+  process.env["HERDR_PANE_ID"] = SELF.paneId;
+  process.env["HERDR_TAB_ID"] = SELF.tabId;
+  process.env["HERDR_WORKSPACE_ID"] = SELF.workspaceId;
+  stopHost = () => {
+    for (const timer of timers.splice(0)) {
+      clearTimeout(timer);
+    }
+    server.stop(true);
+    fs.rmSync(socketPath, { force: true });
+    if (previous === undefined) {
+      delete process.env["STAGE_NO_HERDR"];
+    } else {
+      process.env["STAGE_NO_HERDR"] = previous;
+    }
+    for (const name of [
+      "HERDR_SOCKET_PATH",
+      "HERDR_PANE_ID",
+      "HERDR_TAB_ID",
+      "HERDR_WORKSPACE_ID",
+    ]) {
+      delete process.env[name];
+    }
+  };
+  return { calls, methods: () => calls.map((call) => call.method) };
+}
+
+/** One agent.list row, in herdr's own JSON shape. */
+function agentRow(paneId: string, extra: Record<string, unknown> = {}) {
+  return {
+    agent: "claude",
+    agent_status: "idle",
+    pane_id: paneId,
+    tab_id: SELF.tabId,
+    workspace_id: SELF.workspaceId,
+    ...extra,
+  };
+}
+
+/** One comment on README.md, with the review list open over it. */
+async function reviewWithOneComment(repoOptions?: { width: number }) {
+  const app = await launchApp(seedTwoDirtyFiles(), repoOptions);
+  harness = app;
+  await openCombinedSelect(app, "# fixture changed");
+  await leaveComment(app, "first note");
+  await app.waitForText("(1 total)");
+  await app.type("#");
+  await app.waitForText("review comments (1)");
+  return app;
+}
 
 /** A repo with two dirty files, so the combined diff has more than one. */
 function seedTwoDirtyFiles() {
@@ -217,6 +348,225 @@ test("y copies the whole review and names the counts", async () => {
   // The bytes are unobservable here (OSC 52 → stdout); serializeReview's exact
   // output is pinned by the unit tests below.
   await harness.waitForText("copied review — 1 comment in 1 file");
+});
+
+test("without an agent host the review list neither advertises nor dispatches s", async () => {
+  setBindingAvailability(["review.send"]);
+  const repo = seedTwoDirtyFiles();
+  harness = await launchApp(repo);
+  await openCombinedSelect(harness, "# fixture changed");
+  await leaveComment(harness, "first note");
+  await harness.waitForText("(1 total)");
+  await harness.type("#");
+  const list = await harness.waitForText("review comments (1)");
+  // The strip derives from the live table, so an unavailable binding drops out
+  // of it rather than advertising a key that would do nothing.
+  expect(list).toContain("y copy");
+  expect(list).not.toContain("s send");
+  // Behavioural, because a notice would hide footer hints anyway: the key is
+  // inert, so the list and its comment survive the press untouched.
+  await harness.press("s");
+  const after = harness.screen();
+  expect(after).toContain("review comments (1)");
+  expect(after).not.toContain("sent review");
+});
+
+test("with a host available s is advertised, and degrades to the clipboard when it cannot connect", async () => {
+  setBindingAvailability([]);
+  const repo = seedTwoDirtyFiles();
+  harness = await launchApp(repo);
+  await openCombinedSelect(harness, "# fixture changed");
+  await leaveComment(harness, "first note");
+  await harness.waitForText("(1 total)");
+  await harness.type("#");
+  const list = await harness.waitForText("review comments (1)");
+  expect(list).toContain("s send to agent");
+  // The hint strip WRAPS at this width (it is derived from the live table, so
+  // its length moves with availability and config overrides). The wrapped
+  // remainder must survive: contextChain has no `review` branch, so this strip
+  // is the only place the list ever states how to close itself.
+  const rowOf = (needle: string) => rows(list).findIndex((line) => line.includes(needle));
+  expect(rowOf("y copy")).toBeGreaterThan(-1);
+  expect(rowOf("esc back")).toBeGreaterThan(rowOf("y copy"));
+  // The harness sets STAGE_NO_HERDR=1, so the binding is live but no socket is
+  // ever opened: the send falls back and says why, in one line.
+  await harness.press("s");
+  await harness.waitForText("✗ no agent host — copied instead");
+});
+
+test("s sends the review to the agent next door, never to stage's own pane", async () => {
+  const host = startAgentHost([
+    // Stage launched FROM an agent pane inherits that pane's HERDR_PANE_ID, so
+    // our own row is in agent.list — and first. A send aimed at the raw list
+    // would type the review into the pane the reviewer is sitting in.
+    agentRow(SELF.paneId),
+    agentRow("w1:p2", { name: "next door" }),
+  ]);
+  const app = await reviewWithOneComment();
+
+  await app.press("s");
+  await app.waitForText("sent review to next door — 1 comment in 1 file");
+  // Resolve, pre-flight the pane, type the review, press Enter separately (the
+  // paste race — see src/host/herdr.ts), then the best-effort focus.
+  expect(host.methods()).toEqual([
+    "agent.list",
+    "agent.get",
+    "pane.send_input",
+    "pane.send_input",
+    "agent.focus",
+  ]);
+  const prompt = host.calls[2]!.params as { pane_id: string; text: string };
+  expect(prompt.pane_id).toBe("w1:p2");
+  // NO leading separator: what the agent receives starts with the brief. A
+  // newline here would put a blank first line in every send to soften a weld
+  // that only happens when the target's composer already had a draft in it.
+  expect(prompt.text.startsWith("Code review of")).toBe(true);
+  expect(prompt.text).toContain("README.md:");
+  expect(prompt.text).toContain("first note");
+  // The Enter is its own request, carrying no text of its own…
+  expect(host.calls[3]!.params).toEqual({ pane_id: "w1:p2", text: "", keys: ["Enter"] });
+  // …and the focus lands on the pane we sent to, not on us.
+  expect(host.calls[4]!.params).toEqual({ target: "w1:p2" });
+  // The list stays up under the notice — a send is not a way out of the review.
+  expect(app.screen()).toContain("review comments (1)");
+});
+
+test("no agent in this workspace falls back to the clipboard and says so", async () => {
+  // Same workspace holds only us; the other row is a FOREIGN workspace, which
+  // is dropped rather than offered.
+  const host = startAgentHost([
+    agentRow(SELF.paneId),
+    agentRow("w9:p1", { tab_id: "w9:t1", workspace_id: "w9" }),
+  ]);
+  const app = await reviewWithOneComment();
+
+  await app.press("s");
+  await app.waitForText("✗ no agent in this workspace — copied instead");
+  expect(host.methods()).toEqual(["agent.list"]);
+});
+
+test("two candidates open the picker; esc puts the review list back", async () => {
+  // NEITHER is in our tab, so the tab rule cannot narrow to one and the
+  // reviewer picks. (One of them in w1:t1 would resolve as sole-in-tab and
+  // send straight there — that is the rule, not a gap.)
+  const host = startAgentHost([
+    agentRow("w1:p2", { name: "alpha", tab_id: "w1:t2" }),
+    agentRow("w1:p3", { name: "beta", tab_id: "w1:t3" }),
+  ]);
+  const app = await reviewWithOneComment();
+
+  await app.press("s");
+  const picker = await app.waitForText("Send review to");
+  expect(picker).toContain("alpha · w1:t2/w1:p2 · idle");
+  expect(picker).toContain("beta · w1:t3/w1:p3 · idle");
+  // The picker took the one modal slot, so the list is gone from the screen.
+  expect(picker).not.toContain("review comments (1)");
+
+  await app.press("ESCAPE");
+  // Restored — and the toggle AGREES with what is on screen: a picker that
+  // nulled the slot without telling the opener would leave `#` a dead press.
+  await app.waitForText("review comments (1)");
+  await app.type("#");
+  await app.waitForGone("review comments (1)");
+  // Nothing was sent: dismissing the picker is not a send.
+  expect(host.methods()).toEqual(["agent.list"]);
+});
+
+test("picking from the menu sends to THAT agent and returns to the list", async () => {
+  const host = startAgentHost([
+    agentRow("w1:p2", { name: "alpha", tab_id: "w1:t2" }),
+    agentRow("w1:p3", { name: "beta", tab_id: "w1:t3" }),
+  ]);
+  const app = await reviewWithOneComment();
+
+  await app.press("s");
+  await app.waitForText("Send review to");
+  await app.press("j"); // beta
+  await app.press("RETURN");
+  await app.waitForText("sent review to beta — 1 comment in 1 file");
+  const after = app.screen();
+  // enter closes the picker itself (the menu gate does not) and the list the
+  // picker evicted comes back.
+  expect(after).not.toContain("Send review to");
+  expect(after).toContain("review comments (1)");
+  expect(host.methods()).toEqual([
+    "agent.list",
+    "agent.get",
+    "pane.send_input",
+    "pane.send_input",
+    "agent.focus",
+  ]);
+  expect((host.calls[2]!.params as { pane_id: string }).pane_id).toBe("w1:p3");
+});
+
+test("a late agent list never evicts the modal the reviewer opened meanwhile", async () => {
+  // agent.list is a round trip with its own budget; the modal slot holds ONE
+  // modal. A picker opened blind on the answer takes over whatever the reviewer
+  // moved on to — and then sends a review they had walked away from.
+  const host = startAgentHost([agentRow("w1:p2", { name: "alpha" }), agentRow("w1:p3")], {
+    "agent.list": 250,
+  });
+  const app = await reviewWithOneComment();
+
+  await app.press("s");
+  // `#`, not esc: back-to-back the harness delivers esc as one sequence with
+  // the next key (esc+, reads as alt+,), which would swallow the settings open.
+  await app.type("#"); // leave the review list…
+  await app.press("h"); // …and select mode, whose chain is isolated from global
+  await app.press(","); // …then open settings in the list's place
+  await app.waitForText("Settings");
+  // Let the answer land: the guard runs in the promise continuation, no render
+  // needed, so what follows sees the slot the reviewer is actually looking at.
+  await Bun.sleep(400);
+
+  // Behavioural, not a screenshot: tab is the SETTINGS gate's section switch.
+  // With the picker in the slot the menu gate swallows it and the settings
+  // modal is gone entirely.
+  await app.press("TAB");
+  // waitForText, not a bare screen() read: the section switch is a re-render,
+  // and reading the frame in the same tick catches the modal pre-update.
+  const after = await app.waitForText("[ options ]");
+  expect(after).not.toContain("Send review to");
+  // …and nothing was sent behind the reviewer's back.
+  expect(host.methods()).toEqual(["agent.list"]);
+});
+
+test("a second s during the picked send does not send the review twice", async () => {
+  // After the pick the list is back on screen and the write is still in
+  // flight with no notice yet, so `s` looks inert — the guard has to outlive
+  // sendReview itself, which returned the moment the picker opened.
+  const host = startAgentHost([agentRow("w1:p2", { name: "alpha" }), agentRow("w1:p3")], {
+    "pane.send_input": 300,
+  });
+  const app = await reviewWithOneComment();
+
+  await app.press("s");
+  await app.waitForText("Send review to");
+  await app.press("RETURN"); // alpha; the write is now in flight
+  await app.waitForText("review comments (1)");
+  await app.press("s"); // the impatient second press
+  await app.waitForText("sent review to alpha");
+  await Bun.sleep(300);
+
+  expect(host.methods()).toEqual([
+    "agent.list",
+    "agent.get",
+    "pane.send_input",
+    "pane.send_input",
+    "agent.focus",
+  ]);
+});
+
+test("s with an empty review says so without touching the host", async () => {
+  const host = startAgentHost([agentRow("w1:p2")]);
+  const repo = seedTwoDirtyFiles();
+  harness = await launchApp(repo);
+  await harness.waitForText("[2] Files");
+  await harness.type("#");
+  await harness.waitForText("review comments (0)");
+  await harness.press("s");
+  await harness.waitForText("no review comments to send");
+  expect(host.methods()).toEqual([]);
 });
 
 test("e edits a comment's body in place", async () => {
