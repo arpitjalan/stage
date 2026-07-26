@@ -93,23 +93,71 @@ export function useReviewController(
 
   /** Ask for a body, then record the comment. The mode that produced the draft
    *  stays open behind the modal — a reviewer leaves several. */
+  // The comment being composed INLINE, as a card in the diff. Body in state,
+  // not a ref: the card's height is measured from it, so every keystroke must
+  // re-render and re-measure (hunk does the same — see AgentInlineNote).
+  const [draftNote, setDraftNote] = useState<(ReviewDraft & { body: string }) | null>(null);
+  const draftRef = useRef<(ReviewDraft & { body: string }) | null>(null);
+  const applyDraft = (next: (ReviewDraft & { body: string }) | null) => {
+    draftRef.current = next;
+    setDraftNote(next);
+  };
+
+  /**
+   * c in select mode. Normally opens the composer INLINE at the anchor — but a
+   * card can only attach to a NEW-side row (insertNoteRows), and a deletion-only
+   * selection has none. Composing inline there would lock the keyboard into
+   * `noteEdit` with nothing on screen to type into, so those fall back to the
+   * modal, which needs no anchor row.
+   */
   const beginComment = (draft: ReviewDraft) => {
+    if (draft.side === "new") {
+      applyDraft({ ...draft, body: "" });
+      return;
+    }
     ctx.openModal({
       kind: "comment",
       title: `comment on ${draft.path}:${reviewRange(draft)}`,
       initial: "",
       onSubmit: (body) => {
         ctx.closeModal();
-        const comment: ReviewComment = { id: (nextIdRef.current += 1), body, ...draft };
-        const next = [...commentsRef.current, comment];
-        applyComments(next);
-        applyCursor(
-          next,
-          orderedComments(next).findIndex((entry) => entry.id === comment.id),
-        );
-        ctx.showNotice(`commented ${draft.path}:${reviewRange(draft)} (${next.length} total)`);
+        recordComment(draft, body);
       },
     });
+  };
+
+  const cancelDraft = () => {
+    if (draftRef.current) {
+      applyDraft(null);
+      ctx.showNotice("comment discarded");
+    }
+  };
+
+  const saveDraft = () => {
+    const draft = draftRef.current;
+    if (!draft) {
+      return;
+    }
+    const body = draft.body.trim();
+    if (body === "") {
+      // Empty reads as "never mind", matching the modal it replaced.
+      cancelDraft();
+      return;
+    }
+    applyDraft(null);
+    recordComment(draft, body);
+  };
+
+  /** Record a finished comment and put the list cursor on it. */
+  const recordComment = (draft: ReviewDraft, body: string) => {
+    const comment: ReviewComment = { id: (nextIdRef.current += 1), body, ...draft };
+    const next = [...commentsRef.current, comment];
+    applyComments(next);
+    applyCursor(
+      next,
+      orderedComments(next).findIndex((entry) => entry.id === comment.id),
+    );
+    ctx.showNotice(`commented ${draft.path}:${reviewRange(draft)} (${next.length} total)`);
   };
 
   const copyReview = () => {
@@ -246,7 +294,21 @@ export function useReviewController(
     "review.first": () => moveCursor("first"),
     "review.last": () => moveCursor("last"),
     "review.back": () => applyOpen(false),
+    "noteEdit.save": () => saveDraft(),
+    "noteEdit.cancel": () => cancelDraft(),
   };
+
+  // Identity-stable: DiffRowView compares these by reference, so a fresh object
+  // per render would re-render the composing row on every parent render.
+  const noteDraft = useMemo(
+    () => ({
+      onInput: (body: string) =>
+        applyDraft(draftRef.current ? { ...draftRef.current, body } : null),
+      onSave: () => saveDraft(),
+      onCancel: () => cancelDraft(),
+    }),
+    [],
+  );
 
   return {
     comments,
@@ -256,6 +318,11 @@ export function useReviewController(
     open,
     title: `review comments (${comments.length})`,
     beginComment,
+    /** The composer's live draft, or null — the shell turns it into an InlineNote. */
+    draftNote,
+    /** True while the textarea owns the keyboard (contextChain isolates it). */
+    composing: draftNote !== null,
+    noteDraft,
     handlers,
   };
 }

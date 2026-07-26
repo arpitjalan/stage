@@ -71,6 +71,29 @@ export function noteCardLayout(width: number, layout: "split" | "stack"): NoteCa
   };
 }
 
+/** Rows a draft card spends beyond its text: the save/cancel footer. */
+export const NOTE_CARD_DRAFT_CHROME = 1;
+
+/**
+ * Textarea rows a draft body needs at this width — THE single source of a
+ * DRAFT card's height, exactly as noteCardLines is for a saved one. The
+ * measurer returns this plus NOTE_CARD_DRAFT_CHROME and the renderer sizes the
+ * textarea to precisely this, so a composer cannot measure one height and paint
+ * another while it grows under the typist.
+ *
+ * Counts SOFT wraps, not just newlines: a long paragraph occupies as many rows
+ * as the textarea will actually use.
+ */
+export function noteCardDraftRows(body: string, width: number, layout: "split" | "stack"): number {
+  const { textWidth } = noteCardLayout(width, layout);
+  if (textWidth <= 0) {
+    return 1;
+  }
+  return body
+    .split("\n")
+    .reduce((total, line) => total + Math.max(1, Math.ceil(measureTextWidth(line) / textWidth)), 0);
+}
+
 /** Wrap one paragraph at `width` cells, breaking on spaces where one fits. */
 function wrapProse(text: string, width: number): string[] {
   const safe = sanitizeTerminalLine(text).replaceAll("\t", "  ");

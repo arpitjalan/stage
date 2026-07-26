@@ -33,6 +33,7 @@ export function HunkDiffBody({
   fileViewStyle,
   focusLine,
   lineCursor,
+  noteDraft,
   notes,
   searchOverlay,
   identCursor,
@@ -292,6 +293,9 @@ export function HunkDiffBody({
                     ? lineCursor.rangeBg
                     : undefined
                 }
+                // STAGE: only the composing card gets the handlers; every other
+                // row sees undefined, so the memo comparator stays quiet.
+                draft={row.type === "note" && row.draft === true ? noteDraft : undefined}
               />
             </box>
           );

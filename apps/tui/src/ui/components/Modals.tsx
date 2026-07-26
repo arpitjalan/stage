@@ -1,6 +1,6 @@
 import type { KeyEvent, TextareaRenderable } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fitText, padText } from "../../lib/text";
 import { isEscapeKey } from "../keys";
 import { selectionDragged } from "../lib/mouseDrag";
@@ -719,6 +719,7 @@ export function IdentityModal({
  * as "never mind" and cancels.
  */
 function TextareaModal({
+  caret = "start",
   ctaLabel,
   height,
   initialValue,
@@ -731,6 +732,9 @@ function TextareaModal({
   onCancel,
   onSubmit,
 }: ModalProps & {
+  /** Where the caret opens in a PREFILLED textarea. "start" (the default) suits
+   *  a commit message being prefixed; "end" suits prose being continued. */
+  caret?: "start" | "end";
   ctaLabel: string;
   height: number;
   initialValue: string;
@@ -741,6 +745,20 @@ function TextareaModal({
 }) {
   const textareaRef = useRef<TextareaRenderable | null>(null);
   const textWidth = modalTextWidth(72, terminalWidth);
+
+  // A prefilled textarea opens with the caret at offset 0, so typing lands
+  // BEFORE the existing text. That is RIGHT for commit messages — amend and
+  // reword prefill the HEAD subject and prefixing it ("v2: …") is the common
+  // edit, matching git's own editor opening at the top of COMMIT_EDITMSG — and
+  // WRONG for a review comment, where the body is prose you are continuing.
+  // Hence a per-caller choice rather than one blanket rule. The modal remounts
+  // per open (ModalHost keys on modalSeq), so placing it once is enough.
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (caret === "end" && textarea && initialValue.length > 0) {
+      textarea.cursorOffset = textarea.plainText.length;
+    }
+  }, [caret, initialValue]);
 
   const submit = () => {
     const text = (textareaRef.current?.plainText ?? "").trim();
@@ -857,6 +875,9 @@ export function CommentModal({
 }) {
   return (
     <TextareaModal
+      // Editing a comment continues prose, so the caret opens after it — unlike
+      // a commit message, which is normally prefixed.
+      caret="end"
       ctaLabel="save comment"
       height={9}
       initialValue={initialBody}

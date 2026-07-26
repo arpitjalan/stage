@@ -19,6 +19,8 @@ import {
   selectableRowForLine,
   streamFiles,
 } from "../lib/mainSelectView";
+import { NOTE_CARD_DRAFT_CHROME, noteCardDraftRows } from "../../hunkdiff/ui/diff/noteCard";
+import type { NoteDraftHandlers } from "../../hunkdiff/ui/diff/renderRows";
 import { notesByFile, renderedReviewFiles, type ReviewComment } from "../lib/reviewText";
 import { selectionDragged } from "../lib/mouseDrag";
 import { renderedDiagnosticSpans, renderedIdentSpan } from "../lib/codeNavView";
@@ -238,6 +240,8 @@ function MainPaneComponent({
   scrollRef,
   select,
   reviewComments,
+  reviewDraft,
+  noteDraft,
   codeNav,
   onPlaceCursorFromClick,
   codeNavDiagnostics,
@@ -271,6 +275,16 @@ function MainPaneComponent({
    *  here (a fresh prop object per App render would defeat this pane's memo,
    *  and this is the most expensive subtree in the app). */
   reviewComments?: readonly ReviewComment[];
+  /** The comment being composed inline; rendered as a focused textarea card. */
+  reviewDraft?: {
+    fileId: string;
+    path: string;
+    start: number;
+    end: number;
+    body: string;
+  } | null;
+  /** Identity-stable handlers for that composer. */
+  noteDraft?: NoteDraftHandlers;
   /** Code-nav cursor (useCodeNav): a new-side file line + RAW identifier
    *  offsets. MainPane maps those to rendered offsets and follows the cursor;
    *  null = inactive. Only meaningful for file-view content. */
@@ -338,12 +352,12 @@ function MainPaneComponent({
   // are ROWS, so each of them must measure with the same notes the body renders.
   const renderedFiles = useMemo(() => renderedReviewFiles(content), [content]);
   const notes = useMemo(() => {
-    if (!reviewComments || reviewComments.length === 0) {
+    if ((!reviewComments || reviewComments.length === 0) && !reviewDraft) {
       return undefined;
     }
-    const byFileId = notesByFile(reviewComments, renderedFiles);
+    const byFileId = notesByFile(reviewComments ?? [], renderedFiles, reviewDraft);
     return byFileId.size === 0 ? undefined : byFileId;
-  }, [reviewComments, renderedFiles]);
+  }, [reviewComments, renderedFiles, reviewDraft]);
 
   // Every context switch starts reading from the top, like opening a fresh
   // review — unless the content carries a FOCUS LINE (the search panel's
@@ -516,9 +530,15 @@ function MainPaneComponent({
   // Follow the cursor with minimal scroll (the staging/sidebar behavior).
   // bodyTop is ABSOLUTE — banner, note, section label and the commit meta box
   // are already counted, so nothing else may be added here.
+  // A composer opens directly BELOW the cursor row and grows the body, so the
+  // followed span has to cover it — otherwise a comment on the last line of the
+  // last file opens the textarea just past the fold, focused but invisible.
+  const composerRows = reviewDraft
+    ? noteCardDraftRows(reviewDraft.body, contentWidth, effectiveLayout) + NOTE_CARD_DRAFT_CHROME
+    : 0;
   useScrollRowIntoView(scrollRef, (selectFile?.bodyTop ?? 0) + (selectBounds?.top ?? 0), {
-    enabled: lineCursor !== undefined,
-    height: selectBounds?.height ?? 1,
+    enabled: lineCursor !== undefined || composerRows > 0,
+    height: (selectBounds?.height ?? 1) + composerRows,
   });
 
   // Code-nav cursor: map the RAW identifier offsets to the rendered-text span
@@ -767,6 +787,7 @@ function MainPaneComponent({
                       : undefined
                   }
                   {...streamRenderOptions}
+                  noteDraft={noteDraft}
                   viewport={viewport}
                   contentOffset={streamOffsets[index] ?? 0}
                   // The cursor lives in ONE file; the stream routes it to that
@@ -829,6 +850,7 @@ function MainPaneComponent({
               // commit branch's own former literals (layout=diffLayout,
               // headers on) — the same measured render, one object.
               {...streamRenderOptions}
+              noteDraft={noteDraft}
               viewport={viewport}
               contentOffset={streamOffsets[0] ?? 0}
               lineCursor={lineCursor}

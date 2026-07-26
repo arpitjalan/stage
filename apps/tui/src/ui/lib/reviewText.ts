@@ -141,6 +141,9 @@ export function groupReviewComments(
 export function notesByFile(
   comments: readonly ReviewComment[],
   files: readonly { id: string; path: string }[],
+  /** The comment being composed, routed and placed exactly like a saved one so
+   *  the composer appears where the card will. */
+  draft?: { fileId: string; path: string; start: number; end: number; body: string } | null,
 ): Map<string, readonly InlineNote[]> {
   const rendered = new Set(files.map((file) => file.id));
   // path → its only id, or null when the path is rendered more than once.
@@ -169,6 +172,24 @@ export function notesByFile(
       body: comment.body,
     });
     byFileId.set(fileId, notes);
+  }
+  if (draft) {
+    const fileId = rendered.has(draft.fileId)
+      ? draft.fileId
+      : (uniqueByPath.get(draft.path) ?? null);
+    if (fileId !== null) {
+      const existing = byFileId.get(fileId) ?? [];
+      byFileId.set(fileId, [
+        ...existing,
+        {
+          id: -1, // the composer has no comment id yet; -1 cannot collide
+          line: draft.end,
+          label: draft.start === draft.end ? `${draft.start}` : `${draft.start}-${draft.end}`,
+          body: draft.body,
+          draft: true,
+        },
+      ]);
+    }
   }
   return byFileId;
 }

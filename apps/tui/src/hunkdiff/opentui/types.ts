@@ -2,6 +2,7 @@
 import type { MouseEvent } from "@opentui/core"; // STAGE: onCodeClick event type
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { FileViewStyle, InlineNote, InlineNotesByFile } from "../ui/diff/pierre";
+import type { NoteDraftHandlers } from "../ui/diff/renderRows";
 import type { HunkDiffThemeName } from "./themes";
 // STAGE: theme props also accept a pre-resolved AppTheme (transparency etc.).
 import type { AppTheme } from "../ui/themes/types";
@@ -71,6 +72,11 @@ export interface HunkDiffBodyProps {
   // cursorColor. Also mounts a second window slice around the cursor so
   // far jumps land on real rows, not spacers.
   lineCursor?: LineCursor;
+  // STAGE: handlers for the review card being COMPOSED, forwarded only to the
+  // row whose `draft` flag is set. Identity-stable (DiffRowView compares them
+  // by reference); the draft BODY rides on the row, because that is the part
+  // that must re-measure on every keystroke.
+  noteDraft?: NoteDraftHandlers;
   // STAGE: this file's inline review cards — rendered as extra ROWS inside the
   // stream (buildStackRows inserts them, the geometry measures them), not as a
   // decoration on an existing row. New-side anchors only; stack rows only
@@ -181,6 +187,11 @@ export interface HunkReviewStreamProps {
   // file.id matches lineCursor.fileId; without one, only a single-file stream
   // receives it (the pre-existing rule).
   lineCursor?: LineCursor;
+  // STAGE: handlers for the review card being COMPOSED, forwarded only to the
+  // row whose `draft` flag is set. Identity-stable (DiffRowView compares them
+  // by reference); the draft BODY rides on the row, because that is the part
+  // that must re-measure on every keystroke.
+  noteDraft?: NoteDraftHandlers;
   // STAGE: the code-nav cursor's identifier span (single-file streams only).
   identCursor?: IdentCursor;
   // STAGE: LSP diagnostic underlines (single-file streams only — the marks

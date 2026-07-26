@@ -92,12 +92,15 @@ async function openCombinedSelect(app: AppHarness, marker: string) {
   await app.press("j");
 }
 
-/** c → type a body → ctrl+s. The mode stays open behind the modal. Waits on
- *  the modal's CTA row, not its title — "nothing to comment on" contains the
- *  title's text. */
+/** c → type into the INLINE composer → ctrl+s. Waits on the composer's own
+ *  footer, not a title: "nothing to comment on" contains the title's text, and
+ *  the footer is the only thing that proves the textarea is live. */
 async function leaveComment(app: AppHarness, body: string) {
   await app.press("c");
-  await app.waitForText("ctrl+s save comment");
+  // "esc cancel" is in BOTH composers' footers: the inline card's, and the
+  // modal a deletion-only anchor falls back to (no new-side row to attach a
+  // card to). Waiting on the shared text keeps this helper usable for either.
+  await app.waitForText("esc cancel");
   await app.type(body);
   await app.press("s", { ctrl: true });
 }
@@ -161,8 +164,12 @@ test("# opens the list from select mode, and closing it returns to the diff", as
   await harness.waitForText("# fixture changed");
   await harness.press("v");
   await harness.press("c");
-  const resumed = await harness.waitForText("ctrl+s save comment");
-  expect(resumed).toContain("comment on ");
+  const resumed = await harness.waitForText("esc cancel");
+  // A comment composer, inline or the deletion-anchor modal — either proves c
+  // reached mainSelect.comment and not global.commit, which is the point.
+  expect(
+    resumed.includes("what should the agent change here?") || resumed.includes("comment on "),
+  ).toBe(true);
 });
 
 test("j crosses into the next file and the comment names THAT file", async () => {

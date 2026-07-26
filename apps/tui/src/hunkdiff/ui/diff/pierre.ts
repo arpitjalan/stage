@@ -155,6 +155,14 @@ export interface InlineNote {
   label: string;
   /** Raw body; wrapped at measure/render time. */
   body: string;
+  /**
+   * A note being COMPOSED: the card renders a focused textarea instead of text
+   * and sizes itself with noteCardDraftRows. Only the body lives here — the
+   * save/cancel/input callbacks are threaded as props, because a closure on the
+   * row would change its identity every render and rebuild the whole file's
+   * rows (the body changing per keystroke is the part that MUST invalidate).
+   */
+  draft?: true;
 }
 
 /** STAGE: one file's notes, and a whole stream's, keyed by HunkDiffFile.id. */
@@ -218,6 +226,8 @@ export type DiffRow =
       label: string;
       /** Raw body; wrapped at measure/render time (the builders have no width). */
       body: string;
+      /** Composing: render a textarea, size with noteCardDraftRows. */
+      draft?: true;
       /**
        * Which builder emitted this card. Carried on the ROW because neither
        * measureRenderedRowHeight nor renderRow receives `layout`, and a SPLIT
@@ -1094,6 +1104,7 @@ function insertNoteRows(
         noteId: note.id,
         label: note.label,
         body: note.body,
+        ...(note.draft ? { draft: true as const } : {}),
         layout,
       });
     }

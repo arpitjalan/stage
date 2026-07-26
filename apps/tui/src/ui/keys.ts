@@ -87,6 +87,7 @@ export type KeyContext =
   | "log"
   | "references"
   | "review"
+  | "noteEdit"
   | "main"
   | "mainSelect"
   | "mainSearch"
@@ -571,6 +572,15 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "review.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "review.last", keys: LAST, label: "last", footer: false, help: false },
       { id: "review.back", keys: BACK, label: "back", display: "esc" },
+    ],
+
+    // The inline review composer. Isolated like the filter input: the focused
+    // textarea owns every printable key, so only save/cancel/quit exist here
+    // and no stray keystroke can reach a panel verb while you type.
+    noteEdit: [
+      { id: "noteEdit.save", keys: [ctrl("s")], label: "save comment", display: "ctrl+s" },
+      { id: "noteEdit.cancel", keys: [sp("escape")], label: "cancel" },
+      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
     main: [
@@ -1549,7 +1559,15 @@ export function contextChain(state: {
   patchPicker?: boolean;
   patchEdit?: boolean;
   mainSelect?: boolean;
+  /** A review card's textarea is focused and composing. */
+  composing?: boolean;
 }): KeyContext[] {
+  // The inline review composer owns every printable key, first of all: it is a
+  // focused textarea sitting INSIDE the diff, so nothing else may claim a
+  // keystroke while it is up.
+  if (state.composing) {
+    return ["noteEdit"];
+  }
   // A focused filter input owns every printable key; only its own apply/clear
   // rows exist so no stray keystroke can reach panel actions.
   if (state.filterEditing) {
@@ -1684,6 +1702,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Branch log (enter on a branch)", context: "log" },
   { title: "References (r on an identifier)", context: "references" },
   { title: "Review comments (#)", context: "review" },
+  { title: "Writing a comment (c in select mode)", context: "noteEdit" },
   { title: "Stash panel", context: "stash" },
   { title: "During conflicts", context: "conflict" },
   { title: "Diff view", context: "main" },

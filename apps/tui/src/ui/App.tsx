@@ -1618,7 +1618,11 @@ export function App({
     if (reviewCtl.comments.length === 0) {
       return undefined;
     }
-    const byFileId = notesByFile(reviewCtl.comments, renderedReviewFiles(mainContent));
+    const byFileId = notesByFile(
+      reviewCtl.comments,
+      renderedReviewFiles(mainContent),
+      reviewCtl.draftNote,
+    );
     return byFileId.size === 0 ? undefined : byFileId;
   }, [reviewCtl.comments, mainContent]);
 
@@ -3770,6 +3774,7 @@ export function App({
       patchPicker: patchCtl.picker !== null,
       patchEdit: patchCtl.edit !== null,
       mainSelect: mainSelectCtl.select !== null,
+      composing: reviewCtl.composing,
     })) {
       // Custom commands in this context are checked FIRST, so a user's config
       // key deliberately shadows a built-in in that same panel (lazygit-like).
@@ -3872,6 +3877,7 @@ export function App({
   const mainSelectAnchorActive =
     mainSelectCtl.select !== null && mainSelectCtl.select.anchor !== null;
   const mainSearchEditingOpen = mainSearchCtl.editing;
+  const composing = reviewCtl.composing;
   const activeHints = useMemo(() => {
     const chain = contextChain({
       staging: stagingOpen,
@@ -3888,6 +3894,7 @@ export function App({
       patchPicker: patchPickerOpen,
       patchEdit: patchEditOpen,
       mainSelect: mainSelectOpen,
+      composing,
     });
     const base = footerHints(chain)
       // files.viewFile is a MODE toggle: the static table label would lie
@@ -3948,6 +3955,7 @@ export function App({
     patchPickerOpen,
     patchEditOpen,
     mainSelectOpen,
+    composing,
     mainSelectAnchorActive,
     mainSearchEditingOpen,
     focus,
@@ -4235,6 +4243,8 @@ export function App({
               scrollRef={mainScrollRef}
               select={mainSelectCtl.select}
               reviewComments={reviewCtl.comments}
+              reviewDraft={reviewCtl.draftNote}
+              noteDraft={reviewCtl.noteDraft}
               codeNav={codeNav.cursor}
               onPlaceCursorFromClick={codeNav.placeCursorAtRendered}
               codeNavDiagnostics={codeNav.diagnostics}

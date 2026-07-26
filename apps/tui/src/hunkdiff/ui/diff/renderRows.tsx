@@ -2,7 +2,8 @@
 // by stage: agent notes, add-note affordances, and copy-selection highlighting excised throughout;
 // staging cursor/range rendering and the file-view gutter added. Inline change markers are not
 // maintained in this file — diff against upstream @059dd13 for exact provenance.
-import { memo, type ReactNode } from "react";
+import { memo, useRef, type ReactNode } from "react";
+import type { TextareaRenderable } from "@opentui/core";
 import type { DiffFile } from "../../core/types";
 import type { AppTheme } from "../themes";
 import {
@@ -11,7 +12,12 @@ import {
   resolveStackCellGeometry,
 } from "./codeColumns";
 import { gapKey } from "./expandCollapsedRows";
-import { noteCardLayout, noteCardLines } from "./noteCard";
+import {
+  NOTE_CARD_DRAFT_CHROME,
+  noteCardDraftRows,
+  noteCardLayout,
+  noteCardLines,
+} from "./noteCard";
 import type { DiffRow, RenderSpan, SplitLineCell, StackLineCell } from "./pierre";
 import {
   diffRailMarker,
@@ -29,6 +35,75 @@ import {
 import { type PlannedReviewRow } from "./reviewRenderPlan";
 import { sanitizeTerminalLine, sanitizeTerminalSpans } from "../../lib/terminalText";
 import { measureTextWidth, padText as padTextByWidth, sliceTextByWidth } from "../lib/text";
+
+// STAGE: the callbacks a composing card needs. Threaded as PROPS, never put on
+// the row: a closure on the row changes its identity every render, which would
+// rebuild every row in the file. Only the draft BODY lives on the row, and that
+// must invalidate — it is what the height is measured from.
+export interface NoteDraftHandlers {
+  /** Fires per keystroke; the host stores it and the row re-measures. */
+  onInput: (body: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}
+
+/**
+ * STAGE: a review card being COMPOSED — a focused textarea sized to exactly
+ * noteCardDraftRows, plus one footer row. The measurer adds the same chrome to
+ * the same function, so the row's height is right on the frame the character
+ * lands rather than one behind.
+ *
+ * A component, not a render helper, because opentui's ContentChangeEvent
+ * carries no payload: the current text has to be read back off the renderable,
+ * which needs a ref.
+ */
+function NoteDraftCard({
+  row,
+  draft,
+  place,
+  width,
+  theme,
+}: {
+  row: Extract<DiffRow, { type: "note" }>;
+  draft: NoteDraftHandlers;
+  place: { left: number; prefix: string; textWidth: number };
+  width: number;
+  theme: AppTheme;
+}) {
+  const textareaRef = useRef<TextareaRenderable | null>(null);
+  const rows = noteCardDraftRows(row.body, width, row.layout);
+  const indent = place.left + place.prefix.length;
+  return (
+    <box style={{ width: "100%", flexDirection: "column" }}>
+      <box style={{ width: "100%", height: rows, flexDirection: "row" }}>
+        {place.left > 0 ? <text>{" ".repeat(place.left)}</text> : null}
+        <text fg={theme.noteBorder}>{place.prefix}</text>
+        <textarea
+          ref={textareaRef}
+          style={{ width: Math.max(1, place.textWidth), height: rows }}
+          initialValue={row.body}
+          placeholder="what should the agent change here?"
+          focused={true}
+          backgroundColor={theme.noteBackground}
+          textColor={theme.text}
+          focusedBackgroundColor={theme.noteBackground}
+          focusedTextColor={theme.text}
+          onContentChange={() => draft.onInput(textareaRef.current?.plainText ?? "")}
+        />
+      </box>
+      <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
+        {indent > 0 ? <text>{" ".repeat(indent)}</text> : null}
+        <text>
+          <span fg={theme.muted}>{`${row.label} · `}</span>
+          <span fg={theme.noteBorder}>ctrl+s</span>
+          <span fg={theme.muted}> save · </span>
+          <span fg={theme.noteBorder}>esc</span>
+          <span fg={theme.muted}> cancel</span>
+        </text>
+      </box>
+    </box>
+  );
+}
 
 /** Clamp a label to one terminal row with an ellipsis. */
 export function fitText(text: string, width: number) {
@@ -1060,7 +1135,11 @@ export function measureRenderedRowHeight(
   // row would hide it. noteCardLines is the single source — renderRow maps the
   // same array 1:1, so the two can never disagree.
   if (row.type === "note") {
-    return noteCardLines(row.label, row.body, width, row.layout).length;
+    // A composer sizes to its TEXTAREA rows plus the footer; a saved card to
+    // its wrapped lines. Both share the function the renderer uses.
+    return row.draft
+      ? noteCardDraftRows(row.body, width, row.layout) + NOTE_CARD_DRAFT_CHROME
+      : noteCardLines(row.label, row.body, width, row.layout).length;
   }
 
   if (row.type === "split-line") {
@@ -1127,6 +1206,8 @@ function renderRow(
   onToggleGap?: (gapKey: string) => void,
   lineCursorColor?: string,
   lineRangeBg?: string,
+  // STAGE: present only while THIS row is the composing card.
+  draft?: NoteDraftHandlers,
 ) {
   let baseRow: ReactNode;
 
@@ -1138,6 +1219,17 @@ function renderRow(
     // Same inputs in, so the same placement the measurer wrapped against.
     const lines = noteCardLines(row.label, row.body, width, row.layout);
     const { left, prefix, textWidth } = noteCardLayout(width, row.layout);
+    if (row.draft && draft) {
+      return (
+        <NoteDraftCard
+          row={row}
+          draft={draft}
+          place={{ left, prefix, textWidth }}
+          width={width}
+          theme={theme}
+        />
+      );
+    }
     const rowBg = lineRangeBg ?? theme.noteBackground;
     // The card's own tint covers the CARD, not the row: a docked card that
     // painted full width would read as a band across both panes rather than a
@@ -1414,6 +1506,9 @@ export interface DiffRowViewProps {
   /** when set, overrides the row's background — all cells including the line-number
    *  gutter and wrapped continuation lines. Stack + header rows only. */
   lineRangeBg?: string;
+  /** STAGE: set only on the review card being COMPOSED, turning it into a
+   *  focused textarea. Must be identity-stable (see the comparator). */
+  draft?: NoteDraftHandlers;
 }
 
 /**
@@ -1439,6 +1534,7 @@ export const DiffRowView = memo(
     onToggleGap,
     lineCursorColor,
     lineRangeBg,
+    draft,
   }: DiffRowViewProps) {
     return renderRow(
       row,
@@ -1455,6 +1551,7 @@ export const DiffRowView = memo(
       onToggleGap,
       lineCursorColor,
       lineRangeBg,
+      draft,
     );
   },
   (previous, next) => {
@@ -1471,6 +1568,9 @@ export const DiffRowView = memo(
       previous.anchorId === next.anchorId &&
       previous.onHoverRow === next.onHoverRow &&
       previous.onToggleGap === next.onToggleGap &&
+      // STAGE: the composing card's handlers — identity-stable per the
+      // comparator's contract above, so this never forces a re-render on its own.
+      previous.draft === next.draft &&
       previous.lineCursorColor === next.lineCursorColor &&
       previous.lineRangeBg === next.lineRangeBg
     );

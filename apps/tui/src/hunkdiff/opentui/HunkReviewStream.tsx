@@ -43,6 +43,7 @@ export function HunkReviewStream({
   fileViewStyle,
   focusLine,
   lineCursor,
+  noteDraft,
   notes,
   searchOverlay,
   identCursor,
@@ -192,6 +193,7 @@ export function HunkReviewStream({
               notes={notes?.get(file.id)}
               // STAGE: code-nav cursor — single-file streams only (file views
               // guarantee exactly one file).
+              noteDraft={noteDraft}
               identCursor={files.length === 1 ? identCursor : undefined}
               // STAGE: diagnostic underlines — single-file streams only (the
               // marks address one file's new-side lines).
