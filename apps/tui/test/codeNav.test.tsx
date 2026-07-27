@@ -211,21 +211,25 @@ test("clicking an identifier BELOW an inline review card lands on it", async () 
   await harness.press("h"); // leave select mode (it isolates the key chain)
   await harness.waitForGone("v anchor");
 
-  await harness.clickText("tok9");
-  expect(cursorToken(harness)).toBe("tok9");
+  // waitUntil, not a bare read: the cursor is painted through an effect, so it
+  // is not on the frame the click resolves on. These were the flakiest
+  // assertions in the suite.
+  const card = harness;
+  await card.clickText("tok9");
+  await card.waitUntil(() => cursorToken(card) === "tok9", "cursor on tok9");
   // The SECOND click takes the other geometry path: with a cursor live,
   // handleCodeClick reuses the render geometry (navGeo) instead of measuring
   // on demand. Both must count the card.
-  await harness.clickText("tok3");
-  expect(cursorToken(harness)).toBe("tok3");
+  await card.clickText("tok3");
+  await card.waitUntil(() => cursorToken(card) === "tok3", "cursor on tok3");
 
   // Re-anchor: > scrolls the cursor off, w activates on the first identifier
   // of the new TOP VISIBLE line — a scrollTop → row → line resolution the
   // controller does against ITS geometry. Off by the card's height there and
   // w lands on a token that is not the one at the top of the screen.
-  await harness.press(">");
-  expect(cursorToken(harness)).toBe("");
-  await harness.press("w");
+  await card.pressUntil(">", () => cursorToken(card) === "", "cursor scrolled off");
+  await card.press("w");
+  await card.waitUntil(() => cursorToken(card) !== "", "cursor re-anchored");
   const topVisible = harness.screen().match(/tok\d+/)?.[0] ?? "";
   expect(topVisible).not.toBe("tok0"); // really scrolled
   expect(cursorToken(harness)).toBe(topVisible);
@@ -351,11 +355,15 @@ test("w re-anchors to the viewport when the cursor scrolled off-screen", async (
   await harness.waitForText("tall.ts (file)");
   await harness.press("RETURN"); // focus main
 
-  await harness.press("w"); // cursor on `alpha`, line 1, visible
-  expect(cursorToken(harness)).toBe("alpha");
+  const app = harness;
+  await app.press("w"); // cursor on `alpha`, line 1, visible
+  await app.waitUntil(() => cursorToken(app) === "alpha", "cursor on alpha");
 
-  await harness.press(">"); // jump to bottom — alpha scrolls off-screen
-  expect(cursorToken(harness)).toBe(""); // the cursor is no longer painted
+  // pressUntil, not press: `>` issued while the body is still laying out
+  // resolves against a non-final height and moves NOWHERE — the key is
+  // swallowed, so waiting cannot recover it. The jump is absolute, so
+  // re-pressing is safe. This was the suite's flakiest step (~half of runs).
+  await app.pressUntil(">", () => cursorToken(app) === "", "cursor scrolled off");
 
   // Pressing w now RE-ANCHORS to the first identifier of the NEW top visible
   // line rather than hopping the off-screen line-1 cursor. The proof of a real
@@ -366,7 +374,8 @@ test("w re-anchors to the viewport when the cursor scrolled off-screen", async (
   // assertion robust to the exact viewport height while still pinning "near the
   // new top, not still hopping from line 1".
   await harness.press("w");
-  const token = cursorToken(harness);
+  await app.waitUntil(() => cursorToken(app) !== "", "cursor re-anchored");
+  const token = cursorToken(app);
   const topVisibleFiller = harness.screen().match(/filler\d+/)?.[0] ?? "";
   expect(topVisibleFiller).not.toBe("filler0"); // scrolled deep, not at the top
   expect(token).toBe(topVisibleFiller); // landed on the top visible line's token

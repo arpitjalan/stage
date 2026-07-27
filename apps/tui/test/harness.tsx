@@ -77,6 +77,32 @@ export interface AppHarness {
   waitForText: (needle: string, maxPasses?: number) => Promise<string>;
   /** Wait until the frame no longer contains `needle`. */
   waitForGone: (needle: string, maxPasses?: number) => Promise<string>;
+  /**
+   * Wait until an ARBITRARY predicate holds, for state the char frame cannot
+   * express — a coloured span, a git read, a count. Same polling, scaling and
+   * abandonment rules as waitForText; `label` names it in the timeout.
+   *
+   * Use this instead of asserting straight after `press`/`click` whenever the
+   * effect is not painted in the same tick: a scroll, a jump, or anything that
+   * lands through an effect. A bare read there passes or fails on timing.
+   */
+  waitUntil: (predicate: () => boolean, label: string, maxPasses?: number) => Promise<void>;
+  /**
+   * Press a key until `predicate` holds. ONLY for IDEMPOTENT keys — an
+   * absolute jump (`>`, `<`), a toggle you are driving to a known state —
+   * never for a stepper, which would over-shoot on the retry.
+   *
+   * Exists because a keypress issued while the main pane is still laying out
+   * its body can be swallowed: the scroll resolves against a height that is
+   * not final yet and moves nowhere. Waiting cannot fix that — the key is
+   * simply gone — so the press has to be repeated.
+   */
+  pressUntil: (
+    key: string,
+    predicate: () => boolean,
+    label: string,
+    maxPresses?: number,
+  ) => Promise<void>;
   quitCalled: () => boolean;
   dispose: () => Promise<void>;
 }
@@ -270,6 +296,29 @@ export async function launchApp(
       waitPredicate((frame) => frame.includes(needle), `text: ${needle}`, attempts),
     waitForGone: (needle, attempts = 60) =>
       waitPredicate((frame) => !frame.includes(needle), `gone: ${needle}`, attempts),
+    pressUntil: async (key, predicate, label, maxPresses = 10) => {
+      for (let attempt = 0; attempt < maxPresses; attempt += 1) {
+        if (predicate()) {
+          return;
+        }
+        await runAct(() => {
+          setup.mockInput.pressKey(key);
+        });
+        // One settle between tries: the effect the press schedules lands on a
+        // later tick, and re-pressing before it does would spin needlessly.
+        await settle(30);
+      }
+      if (!predicate()) {
+        throw new Error(
+          `pressUntil(${key}, ${label}) gave up after ${maxPresses}; last frame:\n${setup.captureCharFrame()}`,
+        );
+      }
+    },
+    waitUntil: async (predicate, label, attempts = 60) => {
+      // Deliberately re-evaluates the CALLER's predicate rather than a frame
+      // string: span colours and app state are invisible to captureCharFrame.
+      await waitPredicate(() => predicate(), `until: ${label}`, attempts);
+    },
     quitCalled: () => quit,
     dispose: async () => {
       // Flag first: an abandoned wait loop exits at its next pass instead
