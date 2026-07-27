@@ -13,7 +13,7 @@ import {
   type HunkDiffFile,
   type InlineNotesByFile,
 } from "../../hunkdiff/opentui";
-import { sectionPlacements } from "./mainSelectView";
+import { sectionPlacements, showFileHeadersFor } from "./mainSelectView";
 
 /** The MainContent fields search reads (structural: ui/lib must not import
  *  controller types; MainContent satisfies this shape — the SelectableContent
@@ -21,6 +21,9 @@ import { sectionPlacements } from "./mainSelectView";
 export interface SearchableContent {
   kind: string;
   fileView?: "hints" | "inplace";
+  /** No in-stream file headers — a row per file this scroll math must skip
+   *  too. See MainContent's own doc for the rule. */
+  pathTitled?: true;
   sections?: Array<{ label?: string; files: HunkDiffFile[] }>;
   files?: HunkDiffFile[];
   details?: { body: string };
@@ -288,7 +291,7 @@ export function matchScrollRow(
     width: params.contentWidth,
     theme: params.theme,
     wrapLines: params.wrap,
-    showFileHeaders: showChrome,
+    showFileHeaders: showFileHeadersFor(showChrome, content),
     showFileSeparators: true,
     showLineNumbers: true,
     showHunkHeaders: showChrome,

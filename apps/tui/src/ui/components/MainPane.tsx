@@ -11,6 +11,7 @@ import {
   sectionPlacements,
   selectGeometry,
   selectableRowForLine,
+  showFileHeadersFor,
   streamFiles,
   type SelectSide,
 } from "../lib/mainSelectView";
@@ -100,19 +101,48 @@ const ASSUMED_FIRST_VIEWPORT_ROWS = 200;
 // commitBodyLines moved to lib/mainSelectView: the JSX here, the windowing
 // offsets, AND the mouse-copy content map must all count the SAME lines.
 
-/** Section label row rendered above each diff group, hunk-file-header adjacent. */
+/**
+ * Section label row rendered above each diff group, hunk-file-header adjacent.
+ * `stats` is present only where the in-stream file headers are suppressed
+ * (pathTitled views): the per-side numbers they carried have to land
+ * somewhere, and the pane header shows the two sides' SUM. Same one-row
+ * height either way — the geometry walk counts this row, not its contents.
+ */
 function SectionLabel({
   label,
+  stats,
   theme,
   width,
 }: {
   label: string;
+  stats?: { additions: number; deletions: number; bound: string };
   theme: StageTheme;
   width: number;
 }) {
+  // A section with no line changes (a staged mode-only change beside an
+  // unstaged edit) prints nothing, like the pane header's own +0 -0 rule.
+  const shown = stats && (stats.additions > 0 || stats.deletions > 0) ? stats : undefined;
+  const statsText = shown
+    ? `+${shown.bound}${shown.additions}  -${shown.bound}${shown.deletions}`
+    : "";
+  const labelWidth = Math.max(1, width - 2 - (statsText ? statsText.length + 2 : 0));
   return (
-    <box style={{ width: "100%", height: 1, paddingLeft: 1, backgroundColor: theme.panelAlt }}>
-      <text fg={theme.muted}>{fitText(label.toUpperCase(), Math.max(1, width - 2))}</text>
+    <box
+      style={{
+        width: "100%",
+        height: 1,
+        paddingLeft: 1,
+        flexDirection: "row",
+        backgroundColor: theme.panelAlt,
+      }}
+    >
+      <text fg={theme.muted}>{padText(label.toUpperCase(), labelWidth)}</text>
+      {shown ? (
+        <text>
+          <span fg={theme.added}>{` +${shown.bound}${shown.additions}`}</span>
+          <span fg={theme.removed}>{`  -${shown.bound}${shown.deletions}`}</span>
+        </text>
+      ) : null}
     </box>
   );
 }
@@ -337,6 +367,30 @@ function MainPaneComponent({
   const effectiveLayout = fileView ? "stack" : diffLayout;
   const note = content.kind === "diff" ? content.note : undefined;
 
+  // ONE value, because it is a GEOMETRY input: the measure below and the
+  // streamRenderOptions the stream actually mounts with must agree, or the
+  // windowing arithmetic drifts a row per file from the paint.
+  const showFileHeaders = showFileHeadersFor(!fileView, content);
+  // Where those suppressed headers' per-side stats go instead. Only when the
+  // sections can actually disagree with the pane header's sum: a lone section
+  // would just print the same two numbers one row lower.
+  const sectionStats = useMemo(
+    () =>
+      content.kind === "diff" && content.pathTitled === true && content.sections.length > 1
+        ? content.sections.map((section) => ({
+            ...section.files.reduce(
+              (totals, file) => ({
+                additions: totals.additions + file.stats.additions,
+                deletions: totals.deletions + file.stats.deletions,
+              }),
+              { additions: 0, deletions: 0 },
+            ),
+            bound,
+          }))
+        : null,
+    [content, bound],
+  );
+
   // Inline review cards: one note list per RENDERED file id (NOT per path —
   // the working-tree overview renders the same path in both the unstaged and
   // staged sections, and the staged copy's new-side numbers are index-side).
@@ -380,7 +434,7 @@ function MainPaneComponent({
         width: contentWidth,
         theme: diffTheme,
         wrapLines: wrap,
-        showFileHeaders: !fileView,
+        showFileHeaders,
         showHunkHeaders: !fileView,
         fileViewStyle,
         notes,
@@ -391,7 +445,17 @@ function MainPaneComponent({
       return offset + (content.sections[0]?.label ? 1 : 0) + measured;
     }
     return offset + content.focusLine - 1; // fallback: the row≈line guess
-  }, [content, effectiveLayout, contentWidth, diffTheme, wrap, fileView, fileViewStyle, notes]);
+  }, [
+    content,
+    effectiveLayout,
+    contentWidth,
+    diffTheme,
+    wrap,
+    fileView,
+    showFileHeaders,
+    fileViewStyle,
+    notes,
+  ]);
   useEffect(() => {
     const scrollBox = scrollRef.current;
     if (!scrollBox) {
@@ -460,14 +524,14 @@ function MainPaneComponent({
       width: contentWidth,
       theme: diffTheme,
       wrapLines: wrap,
-      showFileHeaders: !fileView,
+      showFileHeaders,
       showFileSeparators: true,
       showLineNumbers: true,
       showHunkHeaders: !fileView,
       fileViewStyle,
       notes,
     }),
-    [effectiveLayout, contentWidth, diffTheme, wrap, fileView, fileViewStyle, notes],
+    [effectiveLayout, contentWidth, diffTheme, wrap, showFileHeaders, fileViewStyle, notes],
   );
   // Placed by the SHARED section walk (mainSelectView.sectionPlacements) — the
   // same one select mode, the mouse-copy map and mainSearch measure against,
@@ -771,7 +835,12 @@ function MainPaneComponent({
           ? content.sections.map((section, index) => (
               <box key={section.label ?? index} style={{ width: "100%", flexDirection: "column" }}>
                 {section.label ? (
-                  <SectionLabel label={section.label} theme={theme} width={width} />
+                  <SectionLabel
+                    label={section.label}
+                    stats={sectionStats?.[index]}
+                    theme={theme}
+                    width={width}
+                  />
                 ) : null}
                 <HunkReviewStream
                   files={section.files}

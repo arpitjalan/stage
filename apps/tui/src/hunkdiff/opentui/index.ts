@@ -22,6 +22,10 @@ export { countHunkDiffStats, createHunkDiffFile, createHunkDiffFilesFromPatch } 
 // STAGE: staging surface — stage's staging editor renders through the row primitives
 // directly (cursor on our own PatchRow model), so the pieces below are public here.
 export { toInternalDiffFile } from "./model";
+// STAGE: single-file views suppress the in-stream file header and put its
+// label in the pane title instead (mainContent's fileTitle) — through THIS
+// function, so the title says exactly what the header would have.
+export { fileLabelParts } from "../ui/lib/files";
 export { DiffRowView } from "../ui/diff/renderRows";
 // STAGE: select-mode surface — the main pane's line cursor yanks the
 // renderer-accurate row text and addresses planned-row indexes. The mouse

@@ -108,9 +108,34 @@ export type SelectFileViewStyle = "hints" | "inplace";
 export interface SelectableContent {
   kind: string;
   fileView?: SelectFileViewStyle;
+  /** The pane title already names the one file every section shows, so
+   *  MainPane renders no in-stream file headers — a row per file that this
+   *  walk must not count either. See MainContent's own doc for the rule. */
+  pathTitled?: true;
   sections?: Array<{ label?: string; files: HunkDiffFile[] }>;
   truncation?: unknown;
   note?: string;
+}
+
+/**
+ * Whether the review stream renders a header row per file. `showChrome` is the
+ * caller's file-view rule (a file view hides file AND hunk headers); pathTitled
+ * additionally hides the FILE headers alone, and that half of the rule lives
+ * here because FOUR callers measure or paint against it: MainPane's render
+ * (one value, spent on both its measure and its mount), this module's
+ * select/copy walk, this module's navTargetOf (code-nav's click-to-place
+ * offset), and mainSearch's scroll math. A disagreement between any two puts
+ * every file body a row off its measured top — a click that lands on the
+ * wrong line, not a crash. Pinned by mainSelectView.test.ts.
+ */
+export function showFileHeadersFor(
+  showChrome: boolean,
+  // `kind` is carried only to keep this off TypeScript's weak-type path: a
+  // parameter whose every member is optional rejects the content unions,
+  // which have no other property in common with it.
+  content: { kind: string; pathTitled?: true },
+): boolean {
+  return showChrome && content.pathTitled !== true;
 }
 
 /** The content select mode can operate on, plus its scroll-offset context. */
@@ -153,8 +178,9 @@ export function selectTargetOf(content: SelectableContent): SelectTarget | null 
  *  diffs (fileView undefined). Its fileViewStyle may be undefined. */
 export interface NavTarget {
   file: HunkDiffFile;
-  /** undefined for a compact diff (rendered WITH hunk + file headers); else the
-   *  file-view presentation. */
+  /** undefined for a compact diff (rendered WITH hunk headers, and with file
+   *  headers unless the content is pathTitled); else the file-view
+   *  presentation. */
   fileViewStyle: SelectFileViewStyle | undefined;
   offsetRows: number;
 }
@@ -185,11 +211,11 @@ export function navTargetOf(content: SelectableContent): NavTarget | null {
   if (section.label) {
     offsetRows += 1;
   }
-  // A compact diff renders WITH the file header row above the body
-  // (showFileHeaders=true, MainPane); file views hide it. Count that row for the
-  // compact case or activate()'s top-line anchor and scroll-follow drift by one
+  // A compact diff renders WITH the file header row above the body; file views
+  // hide it, and so does a pathTitled one. Count that row where it is really
+  // rendered or activate()'s top-line anchor and scroll-follow drift by one
   // (A7). The truncation/note/label terms stay.
-  if (content.fileView === undefined) {
+  if (showFileHeadersFor(content.fileView === undefined, content)) {
     offsetRows += 1;
   }
   return { file, fileViewStyle: content.fileView, offsetRows };
@@ -1095,12 +1121,13 @@ function walkContentFiles(
       : (content.sections ?? []);
   // File views hide diff chrome; MainPane's own showFileHeaders/showHunkHeaders.
   const showChrome = fileViewStyle === undefined;
+  const showHeaders = showFileHeadersFor(showChrome, content);
   const options = {
     layout,
     width: contentWidth,
     theme,
     wrapLines: wrap,
-    showFileHeaders: showChrome,
+    showFileHeaders: showHeaders,
     showFileSeparators: true,
     showLineNumbers: true,
     showHunkHeaders: showChrome,
@@ -1119,7 +1146,7 @@ function walkContentFiles(
       if (!file) {
         return;
       }
-      if (showChrome) {
+      if (showHeaders) {
         // [separator?][header][body]: the header row is the body's neighbor.
         chrome.push({ row: placement.top + placed.bodyTop - 1, text: file.path ?? file.id });
       }
@@ -1184,10 +1211,11 @@ function contentCopyMap(
   return {
     files,
     chrome,
-    // The first interpretable row: a leading section label when present,
-    // else the first file's header (review-caught: a drag anchored on the
-    // first label fell back to painted).
-    top: Math.min(first.bodyTop - 1, chrome[0]?.row ?? Number.MAX_SAFE_INTEGER),
+    // The first interpretable row: a leading section label when present, else
+    // the first file's header (review-caught: a drag anchored on the first
+    // label fell back to painted). Clamped at 0 — a pathTitled view with no
+    // label has neither chrome row, and the body itself starts the content.
+    top: Math.max(0, Math.min(first.bodyTop - 1, chrome[0]?.row ?? Number.MAX_SAFE_INTEGER)),
     bottom: last.bodyTop + last.bodyHeight - 1,
   };
 }

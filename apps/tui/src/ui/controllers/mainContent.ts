@@ -1,6 +1,6 @@
 import path from "node:path";
 import { PANEL_DEFS } from "../panels";
-import type { HunkDiffFile } from "../../hunkdiff/opentui";
+import { fileLabelParts, toInternalDiffFile, type HunkDiffFile } from "../../hunkdiff/opentui";
 import { readBlobAt, readWorktreeFile } from "../../core/blob";
 import { isGitAbortError } from "../../core/gitRunner";
 import { loadCommitDetails, loadCommits } from "../../core/commits";
@@ -71,6 +71,13 @@ export type MainContent =
       title: string;
       sections: DiffSection[];
       truncation?: DiffViewTruncation;
+      /** The title already NAMES the single file every section shows (state
+       *  suffix and rename arrow folded in by fileTitle). MainPane drops the
+       *  in-stream file headers for it: they would repeat the pane header's
+       *  path and stats verbatim, and the pane header sits outside the
+       *  scrollbox, so nothing is lost when the view scrolls. Only set it
+       *  where EVERY section holds exactly that one file. */
+      pathTitled?: true;
       /** File view presentation: forces stack layout, hides diff chrome
        *  (hunk/file headers), single gutter. "hints" additionally hides
        *  deletion rows behind gutter decorations (VS Code editor style). */
@@ -92,6 +99,41 @@ export type MainContent =
 
 /** Cap synthesized untracked-file patches in the whole-tree overview. */
 const MAX_UNTRACKED_OVERVIEW_FILES = 50;
+
+/**
+ * Title + header suppression for a would-be `pathTitled` view, decided
+ * TOGETHER: the headers may only go away when one title can stand in for
+ * every one of them, so the two answers must come from the same test.
+ *
+ * The title is whatever the file header would have said — the renderer's own
+ * fileLabelParts, so it cannot drift from the header it replaces: a rename
+ * arrow (`old -> new`) or a state suffix (`(untracked)`, `(new)`,
+ * `(deleted)`). It is the label of EVERY section's copy of the file, and both
+ * ways that can fail keep the headers instead of dropping what they carry:
+ *
+ *  - the sides disagree — a file staged-modified and then deleted in the
+ *    worktree labels the index copy plain and the worktree copy `(deleted)`;
+ *  - a section holds more than one file — `entry.path` reaches git as a
+ *    PATHSPEC, so a name carrying glob magic (`a[bc].txt`, a literal
+ *    `[slug]` route) matches its siblings too and the "single file" premise
+ *    is simply false.
+ */
+function titledFile(
+  entryPath: string,
+  sections: DiffSection[],
+): { title: string; pathTitled?: true } {
+  const labels = new Set(
+    sections.flatMap((section) =>
+      section.files.map((file) => {
+        const { filename, stateLabel } = fileLabelParts(toInternalDiffFile(file));
+        return `${filename}${stateLabel ?? ""}`;
+      }),
+    ),
+  );
+  const single = sections.every((section) => section.files.length === 1);
+  const label = labels.size === 1 ? [...labels][0] : undefined;
+  return single && label !== undefined ? { title: label, pathTitled: true } : { title: entryPath };
+}
 
 /**
  * Diffing mode's main-pane view: the two-endpoint diff between the marked
@@ -471,14 +513,19 @@ async function buildRevLensContent(
       inputs.diffContext,
       signal,
     );
-    return files.length > 0
-      ? {
-          kind: "diff",
-          title,
-          sections: [{ files }],
-          truncation: viewTruncation(budget) ?? undefined,
-        }
-      : { kind: "empty", title, message: sliceEmptyMessage };
+    if (files.length === 0) {
+      return { kind: "empty", title, message: sliceEmptyMessage };
+    }
+    const sections: DiffSection[] = [{ files }];
+    const titled = titledFile(entry.path, sections);
+    return {
+      kind: "diff",
+      // The lens suffix rides along; it does not change WHICH file is named.
+      title: `${titled.title} @ ${lens.label}`,
+      ...(titled.pathTitled ? { pathTitled: titled.pathTitled } : {}),
+      sections,
+      truncation: viewTruncation(budget) ?? undefined,
+    };
   }
   // Default: the whole file AT the rev with the rev's changes rendered in
   // place — the full-context slice, mirroring the worktree explorer (a
@@ -546,19 +593,23 @@ async function buildEntryDiffContent(
   const budget = newDiffViewBudget(budgetLimit);
   if (entry.isUntracked) {
     const untracked = await loadUntrackedFileDiff(root, entry, budget);
+    const sections: DiffSection[] = [{ label: "Untracked", files: untracked }];
     return {
       kind: "diff",
-      title: entry.path,
-      sections: [{ label: "Untracked", files: untracked }],
+      ...titledFile(entry.path, sections),
+      sections,
       truncation: viewTruncation(budget) ?? undefined,
     };
   }
   if (entry.isUnmerged) {
     const conflicted = await loadConflictedFileDiff(root, entry, budget, diffContext);
+    const sections: DiffSection[] = [
+      { label: conflictSectionLabel(conflicted.labels), files: conflicted.files },
+    ];
     return {
       kind: "diff",
-      title: entry.path,
-      sections: [{ label: conflictSectionLabel(conflicted.labels), files: conflicted.files }],
+      ...titledFile(entry.path, sections),
+      sections,
       truncation: viewTruncation(budget) ?? undefined,
     };
   }
@@ -578,7 +629,12 @@ async function buildEntryDiffContent(
     sections.push({ label: "Staged changes", files: stagedFiles });
   }
   return sections.length > 0
-    ? { kind: "diff", title: entry.path, sections, truncation: viewTruncation(budget) ?? undefined }
+    ? {
+        kind: "diff",
+        ...titledFile(entry.path, sections),
+        sections,
+        truncation: viewTruncation(budget) ?? undefined,
+      }
     : { kind: "empty", title: entry.path, message: "no changes to show" };
 }
 
