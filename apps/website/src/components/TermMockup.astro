@@ -175,6 +175,13 @@ function fragment(theme: string) {
     background-size: 1ch 100%;
     background-repeat: repeat;
   }
+  /* U+258E LEFT ONE QUARTER BLOCK — the review card's left rule. Tiled like the
+     half block, at the quarter width the glyph paints. */
+  .tm-theme :global(.tm-g-lquarter) {
+    background-image: linear-gradient(to right, currentColor 0 25%, transparent 25%);
+    background-size: 1ch 100%;
+    background-repeat: repeat;
+  }
   /* U+2500 LIGHT HORIZONTAL — deliberately NOT tiled: one gradient across the
      whole run cannot develop the per-cell thickness variation the glyphs had. */
   .tm-theme :global(.tm-g-hline) {

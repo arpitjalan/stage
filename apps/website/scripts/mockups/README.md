@@ -64,8 +64,9 @@ monospace advance width to fit the grid to its container.
   cell background instead, which in a full-screen TUI is the app's own surface.
 - **Box-drawing glyphs must be drawn, not typed.** A terminal stretches `─` and
   `▌` to fill the cell so neighbours join; a browser paints the font glyph inside
-  its line box, which turns the marker column into a dashed line. Those two are
-  in `GEOMETRY` (`render.ts`) and drawn by the `.tm-g-*` rules. Any other
+  its line box, which turns the marker column into a dashed line. `─`, `▌` and
+  the review card's `▎` are in `GEOMETRY` (`render.ts`), drawn by the `.tm-g-*`
+  rules. Any other
   character in U+2500–U+259F — a modal's `┌ │ ┘`, for instance — makes the
   capture print a warning naming it; add an entry and a rule.
 

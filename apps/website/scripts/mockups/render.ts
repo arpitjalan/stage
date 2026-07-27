@@ -27,6 +27,7 @@ export type Crop = { x: number; y: number; cols: number; rows: number };
  */
 const GEOMETRY: Record<string, string> = {
   "▌": "lhalf",
+  "▎": "lquarter",
   "─": "hline",
 };
 
@@ -38,7 +39,7 @@ const CONNECTING_RANGE = /[─-▟]/u;
  * Characters a capture used that join in the terminal but will not join here.
  * Reported by the capture rather than thrown on: an unmapped glyph is a cosmetic
  * regression, and the shot is still worth writing. Modal borders are the likely
- * trigger — the current shots only reach `─` and `▌`.
+ * trigger — the current shots only reach `─`, `▌` and `▎`.
  */
 export function unmappedGeometry(screen: Screen): string[] {
   const seen = new Set<string>();

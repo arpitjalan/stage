@@ -28,18 +28,15 @@ import TermMockup from "./TermMockup.astro";
       <p>Files, hunks, or single lines, with a vim cursor and range select.</p>
     </div>
 
-    <!-- agent review handoff (upcoming: TODO.md reviewer arc) -->
+    <!-- reviewer arc: line comments in the diff, sent back to the agent -->
     <div class="cell">
-      <div class="vis">
-        <div class="vrow add"><i>23</i><b>+</b><code><span class="kw">return</span> <span class="fn">buildPatch</span>(hunks, keep);</code></div>
-        <div class="comment">
-          <p class="comment-loc">patch.ts:23</p>
-          <p class="comment-body">guard the empty-hunks case here</p>
-        </div>
-        <div class="vis-foot"><kbd>s</kbd> send to agent · <kbd>y</kbd> copy review</div>
-      </div>
-      <h3>Review your agent's diff</h3>
-      <p>Leave line comments, hand them straight back to the agent.</p>
+      <TermMockup
+        shot="review"
+        class="cell-vis"
+        label="a review comment being composed in the diff of src/core/patch.ts, reading guard the empty-hunks case — emptyPlan still writes a header, over a 13-16 · ctrl+s save · esc cancel footer"
+      />
+      <h3>Comment on the diff, send it back</h3>
+      <p>Line comments where you're reading. <kbd>s</kbd> hands the review to the agent in the next pane.</p>
     </div>
 
     <!-- working-tree explorer -->
@@ -125,8 +122,6 @@ import TermMockup from "./TermMockup.astro";
     padding: 16px 16px 20px;
     display: flex;
     flex-direction: column;
-    /* so a hand-drawn vignette can size itself the way a captured one does */
-    container-type: inline-size;
   }
   .cell.wide {
     grid-column: span 2;
@@ -142,6 +137,16 @@ import TermMockup from "./TermMockup.astro";
     font-size: 13.5px;
     color: var(--muted);
   }
+  /* A key named in running copy — the same cap as the band, at text size. */
+  .cell p kbd {
+    padding: 1px 5px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--surface-2);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--text);
+  }
 
   /* Captured vignettes carry their own frame (TermMockup); the cell only needs
      to stop them stretching when a taller sibling sets the row height. */
@@ -149,13 +154,11 @@ import TermMockup from "./TermMockup.astro";
     align-self: stretch;
   }
 
-  /* The hand-drawn vignette. Its height is computed the same way a captured grid
-     computes its own — rows x line-height x (cell width / columns / advance
-     ratio) — so it matches its neighbours at any viewport instead of stretching
-     to fill whatever space its caption leaves. */
+  /* The one vignette that is not a capture: the keycaps row, which has no app
+     state behind it. Sized by its own content (.vis.keysrow below) rather than
+     the grid formula the captured cells use. */
   .vis {
     flex: none;
-    height: calc(16 * 1.25 * 100cqw / (40 * 0.6));
     border: 1px solid var(--border);
     border-radius: 9px;
     background: var(--surface);
@@ -165,71 +168,8 @@ import TermMockup from "./TermMockup.astro";
     line-height: 1.9;
     color: var(--text);
   }
-    .vis-foot {
-    padding: 2px 12px;
-    border-top: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--muted);
-    font-size: 11px;
-    white-space: nowrap;
-    overflow: hidden;
-  }
-  .vis-foot kbd {
-    color: var(--accent);
-  }
 
-  .vrow {
-    display: flex;
-    align-items: center;
-    padding: 0 12px 0 0;
-    white-space: pre;
-    overflow: hidden;
-  }
-  .vrow i {
-    flex: 0 0 30px;
-    text-align: right;
-    padding-right: 9px;
-    font-style: normal;
-    color: var(--faint);
-  }
-  .vrow b {
-    flex: 0 0 13px;
-    font-weight: 400;
-    color: var(--faint);
-  }
-  .vrow.add {
-    background: var(--add-bg);
-  }
-          .kw {
-    color: var(--tok-kw);
-  }
-  .fn {
-    color: var(--tok-fn);
-  }
-
-  /* review comment card */
-  .comment {
-    margin: 6px 12px 8px 40px;
-    padding: 4px 12px 6px;
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--accent);
-    border-radius: 8px;
-    background: var(--surface-2);
-  }
-  .comment p {
-    margin: 0;
-  }
-  .comment-loc {
-    font-size: 10.5px;
-    color: var(--faint);
-  }
-  .comment-body {
-    font-size: 12px;
-    color: var(--text);
-    font-family: var(--sans);
-  }
-
-  /* keycaps band */
+  /* keycaps band — span 2, so it completes the row the narrow cell starts. */
   .cell.band {
     grid-column: 1 / -1;
     flex-direction: row;
@@ -247,8 +187,6 @@ import TermMockup from "./TermMockup.astro";
     margin: 0;
   }
   .vis.keysrow {
-    /* Not a vignette — no grid to match, so it keeps its content height. */
-    height: auto;
     display: flex;
     align-items: center;
     justify-content: center;

@@ -125,6 +125,53 @@ export const SHOTS: Shot[] = [
     note: "The inline / filter, subsequence-matched by fff.",
   },
   {
+    id: "review",
+    // Narrow for the same reason codenav is — a one-third bento cell — and by
+    // the same arithmetic: the sidebar floors at 30 columns and the divider
+    // takes 1, which leaves the main pane at exactly NARROW_COLS.
+    cols: 71,
+    // Tall enough for the WHOLE diff plus the card to render without the pane
+    // scrolling — only then can the crop sit wherever it likes, with code both
+    // above and below the comment. A pane that has to scroll pins the card to
+    // its bottom edge (it scrolls the minimum that keeps the cursor visible),
+    // and no crop can put code after it. The app's full-width footer is far
+    // below the crop; the save/cancel hints in frame are the composer's OWN
+    // footer, rendered inside the pane.
+    rows: 34,
+    // STACKED, not split: two columns inside a 40-column pane leave about 17
+    // characters of code each, which is unreadable at cell size. wrap:false for
+    // codenav's reason — clipping reads as a viewport into wider code, where
+    // wrapping breaks every line in two.
+    config: { ...LANDING_CONFIG, diffLayout: "stack", wrap: false },
+    setup: [
+      { keys: ["text:l"], waitFor: "scroll", label: "focus the diff" },
+      { keys: ["text:v"], waitFor: "yank", label: "v — line select mode" },
+      // Four rows down is the first line of the added `if` block; v anchors
+      // there and three more carry the range to 13-16, the whole addition.
+      ...Array.from({ length: 4 }, () => ({ keys: ["text:j"], settleMs: 220, label: "down" })),
+      { keys: ["text:v"], settleMs: 320, label: "anchor the range" },
+      ...Array.from({ length: 3 }, () => ({ keys: ["text:j"], settleMs: 220, label: "extend" })),
+      { keys: ["text:c"], waitFor: "save comment", label: "c — compose at the line" },
+      // Sized to wrap to exactly TWO rows in a 40-column pane (~35 characters
+      // each): three pushed the trailing context out of the crop, one reads as
+      // an afterthought next to the diff it sits in.
+      {
+        keys: ["text:guard the empty-hunks case — emptyPlan still writes a header"],
+        settleMs: 320,
+        label: "type the comment",
+      },
+    ],
+    // Captured with the composer still OPEN, not saved: the card carries its own
+    // `ctrl+s save · esc cancel` footer while composing, which is the half of
+    // the arc a saved note cannot show.
+    steps: [{ keys: [], settleMs: 500, label: "composing the comment inline" }],
+    // y=4 opens the frame on the collapsed-context marker, so the 16 rows read
+    // top to bottom as: unchanged lines · context · the change · the comment ·
+    // more code. Starting at 0 would spend three rows on the pane's file header.
+    crop: { x: 31, y: 4, cols: NARROW_COLS, rows: NARROW_ROWS },
+    note: "The real reviewer arc: v to select lines, c to compose at the line.",
+  },
+  {
     id: "codenav",
     // Narrow on purpose: this vignette sits in a one-third bento cell, and a
     // 90-column crop would scale to ~6px there. 70 is the app's own minimum
