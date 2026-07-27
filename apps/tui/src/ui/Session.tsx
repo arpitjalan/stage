@@ -101,9 +101,11 @@ export function Session(props: AppProps) {
   }, []);
 
   return (
+    // `key` before the spread: after it, Bun drops this element to the classic
+    // JSX runtime. AppProps cannot carry a key, so nothing can shadow it.
     <App
-      {...props}
       key={current.repo.root}
+      {...props}
       repo={current.repo}
       initialNotice={current.notice}
       onSwitchRepo={switchRepo}

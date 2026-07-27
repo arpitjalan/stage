@@ -40,11 +40,21 @@ beforeAll(async () => {
     // Without it the Linux binary ships with NO search engine — palette/grep
     // degrade silently and this suite is the only guard. Harmless on macOS
     // (darwin branch ignores the define). All release runners are glibc.
+    // Both NODE_ENV flags are load-bearing, and it takes both: --production
+    // alone loses to an ambient NODE_ENV (bun test sets NODE_ENV=test, which
+    // bakes "test" and still resolves dev React), and the define alone crashes
+    // at boot (it moves resolution but not the JSX transform, and react's
+    // jsx-dev-runtime production build exports `jsxDEV = void 0`). Without both,
+    // the binary ships dev React, whose per-commit performance.measure() calls
+    // accumulate in a timeline nothing clears.
     [
       BUN,
       "build",
       "--compile",
       "--minify",
+      "--production",
+      "--define",
+      'process.env.NODE_ENV="production"',
       "--sourcemap",
       "--define",
       'FFF_LIBC="gnu"',
@@ -123,6 +133,16 @@ async function launchStage(
 }
 
 describe("stage in a real pseudo-terminal", () => {
+  // Only the artifact records which React SHIPS — bun test loads the dev
+  // reconciler through node_modules however the binary was built. Strings below
+  // are unique to react-reconciler.production.js; booleans, not toContain,
+  // which would print the whole ~100MB binary on failure.
+  test("the shipped binary can reach PRODUCTION React, not only the dev build", () => {
+    const bundle = fs.readFileSync(binaryPath, "latin1");
+    expect(bundle.includes("Minified React error #")).toBe(true);
+    expect(bundle.includes("https://react.dev/errors/")).toBe(true);
+  }, 20000);
+
   test("outside a repo: prompts to init, y boots the app in the fresh repo", async () => {
     // Pre-renderer stdin territory (isTTY is what gates the prompt), so this
     // belongs to the PTY layer — the in-process harness never runs main.tsx.
