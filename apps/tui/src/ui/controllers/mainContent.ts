@@ -943,8 +943,53 @@ export async function buildMainContent(
 // caching the built MainContent lets a revisit repaint with zero git spawns.
 // The KEY is the correctness surface, see mainContentCacheKey.
 
+// Entry-count backstop only; the row budget below is the real bound (same split
+// as the highlight cache's MAX_CACHE_ENTRIES/MAX_CACHE_ROWS).
 const CONTENT_CACHE_MAX = 30;
+
+/**
+ * Retained-row budget. A cached view holds its parsed patch AND transitively
+ * pins the measured geometry of any file the user scrolled — SECTION_GEOMETRY_CACHE
+ * is a WeakMap keyed by the internal file, which INTERNAL_FILE_CACHE keys off the
+ * public file held strongly here — so eviction is what releases ~3.1KB/row
+ * (measured). 30k ≈ two full MAX_DIFF_VIEW_LINES views, and never fires for
+ * normal diffs. Trade-off: revisiting very large files re-spawns git.
+ */
+const CONTENT_CACHE_MAX_ROWS = 30_000;
+
 const contentCache = new Map<string, MainContent>();
+// Kept in lockstep with contentCache so eviction never re-walks a view's files.
+const contentCacheRows = new Map<string, number>();
+let contentCacheTotalRows = 0;
+
+/** Body rows one view retains, summed over every file it holds. */
+function contentRowCount(content: MainContent): number {
+  const files =
+    content.kind === "diff"
+      ? content.sections.flatMap((section) => section.files)
+      : content.kind === "commit"
+        ? content.files
+        : [];
+  let rows = 0;
+  for (const file of files) {
+    rows += (file.metadata.deletionLines?.length ?? 0) + (file.metadata.additionLines?.length ?? 0);
+  }
+  return rows;
+}
+
+function setContentCacheEntry(key: string, content: MainContent, rows: number) {
+  contentCache.set(key, content);
+  contentCacheRows.set(key, rows);
+  contentCacheTotalRows += rows;
+}
+
+function deleteContentCacheEntry(key: string) {
+  if (!contentCache.delete(key)) {
+    return;
+  }
+  contentCacheTotalRows -= contentCacheRows.get(key) ?? 0;
+  contentCacheRows.delete(key);
+}
 
 /** The identity of one selection, mirroring the shell effect's dependency set. */
 function selectionKey(source: PanelId, inputs: MainContentInputs): string {
@@ -1017,6 +1062,7 @@ export function mainContentCacheKey(
 export function readMainContentCache(key: string): MainContent | undefined {
   const hit = contentCache.get(key);
   if (hit !== undefined) {
+    // Refresh LRU order only — the row accounting is unchanged.
     contentCache.delete(key);
     contentCache.set(key, hit);
   }
@@ -1025,17 +1071,34 @@ export function readMainContentCache(key: string): MainContent | undefined {
 
 /** Store a SUCCESSFUL build; empty/error placeholders are never cached (cheap
  *  to rebuild, and an error must re-attempt on the next selection). Oldest
- *  entry evicts past the cap. */
+ *  entries evict past EITHER cap — the entry count or the row budget. */
 export function cacheMainContent(key: string, content: MainContent): void {
   if (content.kind === "empty") {
     return;
   }
-  contentCache.delete(key);
-  contentCache.set(key, content);
-  if (contentCache.size > CONTENT_CACHE_MAX) {
-    const oldest = contentCache.keys().next().value;
-    if (oldest !== undefined) {
-      contentCache.delete(oldest);
+  deleteContentCacheEntry(key);
+  setContentCacheEntry(key, content, contentRowCount(content));
+  // Insertion order = LRU order. The entry just inserted is never evicted: a
+  // view bigger than the whole budget must still be served.
+  for (const oldest of contentCache.keys()) {
+    if (contentCache.size <= CONTENT_CACHE_MAX && contentCacheTotalRows <= CONTENT_CACHE_MAX_ROWS) {
+      break;
     }
+    if (oldest === key) {
+      break;
+    }
+    deleteContentCacheEntry(oldest);
   }
+}
+
+/** Cache occupancy, for tests. */
+export function mainContentCacheStats(): { entries: number; rows: number } {
+  return { entries: contentCache.size, rows: contentCacheTotalRows };
+}
+
+/** Drop every entry — test isolation only (the cache is module state). */
+export function clearMainContentCache(): void {
+  contentCache.clear();
+  contentCacheRows.clear();
+  contentCacheTotalRows = 0;
 }

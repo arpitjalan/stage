@@ -8,8 +8,20 @@
  */
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mainContentCacheKey } from "../src/ui/controllers/mainContent";
-import { setIgnoreWhitespace, setRenameThreshold } from "../src/core/diffs";
+import {
+  cacheMainContent,
+  clearMainContentCache,
+  mainContentCacheKey,
+  mainContentCacheStats,
+  readMainContentCache,
+  type MainContent,
+} from "../src/ui/controllers/mainContent";
+import {
+  newDiffViewBudget,
+  patchToDiffFiles,
+  setIgnoreWhitespace,
+  setRenameThreshold,
+} from "../src/core/diffs";
 import {
   claimTempConfigHome,
   createFixtureRepo,
@@ -87,5 +99,91 @@ test("commit cache key folds in the rename threshold and whitespace toggle", () 
   } finally {
     setRenameThreshold(null);
     setIgnoreWhitespace(false);
+  }
+});
+
+function viewOfRows(rows: number, id: string): MainContent {
+  const body = Array.from({ length: rows }, (_, i) => `+const v${i} = ${i};`).join("\n");
+  const patch = [
+    `diff --git a/${id}.ts b/${id}.ts`,
+    `--- a/${id}.ts`,
+    `+++ b/${id}.ts`,
+    `@@ -0,0 +1,${rows} @@`,
+    body,
+    "",
+  ].join("\n");
+  const files = patchToDiffFiles(patch, id, newDiffViewBudget(200_000));
+  return { kind: "diff", title: id, sections: [{ files }] };
+}
+
+// A 30-entry cap counted a 12k-row view and a one-line view the same, so a few
+// huge views set the memory plateau. Rows are the real bound.
+test("cache evicts by ROW budget, not just entry count", () => {
+  clearMainContentCache();
+  try {
+    // Small views: the entry cap governs and the row budget never fires.
+    for (let i = 0; i < 40; i += 1) {
+      cacheMainContent(`small:${i}`, viewOfRows(20, `s${i}`));
+    }
+    const small = mainContentCacheStats();
+    expect(small.entries).toBe(30);
+    expect(small.rows).toBeLessThan(30_000);
+    expect(readMainContentCache("small:39")).toBeDefined();
+    expect(readMainContentCache("small:0")).toBeUndefined();
+
+    // Big views: the row budget evicts long before 30 entries.
+    clearMainContentCache();
+    for (let i = 0; i < 12; i += 1) {
+      cacheMainContent(`big:${i}`, viewOfRows(12_000, `b${i}`));
+    }
+    const big = mainContentCacheStats();
+    expect(big.entries).toBeLessThan(4);
+    expect(big.rows).toBeLessThanOrEqual(30_000);
+    expect(readMainContentCache("big:11")).toBeDefined();
+    expect(readMainContentCache("big:0")).toBeUndefined();
+  } finally {
+    clearMainContentCache();
+  }
+});
+
+// Else every repaint of it re-spawns git — the cost this cache exists to avoid.
+test("a single over-budget view is still cached", () => {
+  clearMainContentCache();
+  try {
+    cacheMainContent("huge", viewOfRows(50_000, "huge"));
+    const stats = mainContentCacheStats();
+    expect(stats.entries).toBe(1);
+    expect(stats.rows).toBeGreaterThan(30_000);
+    expect(readMainContentCache("huge")).toBeDefined();
+  } finally {
+    clearMainContentCache();
+  }
+});
+
+// A hit re-inserts to refresh LRU order; double-counting rows there would evict
+// the whole cache.
+test("cache hits leave the row accounting unchanged", () => {
+  clearMainContentCache();
+  try {
+    cacheMainContent("a", viewOfRows(1000, "a"));
+    const before = mainContentCacheStats();
+    for (let i = 0; i < 5; i += 1) {
+      expect(readMainContentCache("a")).toBeDefined();
+    }
+    expect(mainContentCacheStats()).toEqual(before);
+  } finally {
+    clearMainContentCache();
+  }
+});
+
+test("re-caching one key does not accumulate rows", () => {
+  clearMainContentCache();
+  try {
+    cacheMainContent("a", viewOfRows(1000, "a"));
+    const first = mainContentCacheStats().rows;
+    cacheMainContent("a", viewOfRows(1000, "a"));
+    expect(mainContentCacheStats()).toEqual({ entries: 1, rows: first });
+  } finally {
+    clearMainContentCache();
   }
 });
