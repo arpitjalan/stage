@@ -283,23 +283,38 @@ describe("rebase-base mark (B)", () => {
 
   test("a stale mark (rewritten away) clears with a notice; the menu opens unmarked", async () => {
     const repo = seedFeatureAhead({ advanceMain: true });
-    harness = await launchApp(repo);
-    await harness.waitForText("feature three");
+    // A local, not the module `harness`: bun cannot cancel a promise, so a
+    // timed-out body keeps running past afterEach and would dereference the
+    // nulled module variable, turning one timeout into a second, unrelated
+    // "null is not an object" error attributed between tests.
+    const app = await launchApp(repo);
+    harness = app;
+    await app.waitForText("feature three");
 
-    await harness.press("4");
-    await harness.press("j"); // feature two
-    await harness.type("B");
-    await harness.waitForText("rebase from here");
+    await app.press("4");
+    await app.press("j"); // feature two
+    await app.type("B");
+    await app.waitForText("rebase from here");
 
     // Rewrite the marked commit off the branch (drop feature two/three): its sha
     // is no longer an ancestor of HEAD.
     repo.git("reset --hard HEAD~2"); // feature now tips at feature one
 
-    await selectBranch(harness, "main");
-    await harness.press("r");
-    await harness.waitForText("marked commit is gone from this branch — mark cleared");
+    // The mark only reads as STALE once the app has reloaded the commit list.
+    // Force a full refresh rather than racing fs.watch's debounce — losing that
+    // race means `r` still sees a live mark, no notice is ever emitted, and the
+    // wait below hangs to the test timeout (the flake this replaced). Refresh is
+    // R (shift+r) and the branches panel shadows it with rename, so it is sent
+    // from the files panel; selectBranch moves to branches afterwards anyway.
+    await app.press("2");
+    await app.press("R");
+    await app.waitForGone("feature three");
+
+    await selectBranch(app, "main");
+    await app.press("r");
+    await app.waitForText("marked commit is gone from this branch — mark cleared");
     // The menu opened in the UNMARKED form (onto, not from).
-    await harness.waitForText("Rebase feature onto main");
-    expect(harness.screen()).not.toContain("Rebase feature from");
+    await app.waitForText("Rebase feature onto main");
+    expect(app.screen()).not.toContain("Rebase feature from");
   });
 });
