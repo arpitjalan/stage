@@ -2,6 +2,12 @@
 // its own agent, survivors fixed. Assumes the work is already built and
 // green — a separate build workflow owns that.
 //
+// EVERY survivor is fixed, LOWs included — severity orders the queue, it does
+// not gate it. The filter that used to park LOWs was dropped: it made the
+// verifier's severity call a scheduling decision, so a defect scored LOW but
+// genuinely user-visible got recorded and shipped. Declining a fix is still
+// possible, but as the fix agent's own per-finding judgment (gate.skipped).
+//
 //   Workflow({ name: 'review-protocol',
 //              args: { designDoc: 'path/to/design.md', feature: 'reflog-tab',
 //                      worktree: '/abs/path', openConcerns: '...',
@@ -17,7 +23,7 @@ export const meta = {
   phases: [
     { title: "Review", detail: "correctness, tests, regression, performance", model: "opus" },
     { title: "Verify", detail: "one verifier per reviewer", model: "sonnet" },
-    { title: "Fix", detail: "apply confirmed findings, re-run the suite", model: "opus" },
+    { title: "Fix", detail: "apply every verified finding, re-run the suite", model: "opus" },
   ],
 };
 
@@ -210,10 +216,12 @@ const shardResults = await parallel(
      construct yourself from the code.
      If two describe the same underlying defect, set duplicateOf.
 
-     Severity decides what happens next: HIGH/MED get fixed now, LOW is
-     recorded in TODO.md and left. Correct it where the reviewer mis-scaled
-     — a LOW a user actually hits is not LOW, and a HIGH that needs a
-     contrived setup is not HIGH.
+     Severity no longer decides WHETHER a finding is fixed — everything that
+     survives here gets fixed. It orders the queue and tells the human how
+     much to care, so still correct a mis-scaled one: a LOW a user actually
+     hits is not LOW, and a HIGH that needs a contrived setup is not HIGH.
+     Scoring something LOW does not park it, so score it honestly rather
+     than defensively.
 
      ${JSON.stringify(items, null, 2)}
 
@@ -240,13 +248,17 @@ const judged = distinct.map((f) => ({
 }));
 
 const survived = judged.filter((f) => !f.refuted && !f.duplicateOf);
-const confirmed = survived.filter((f) => f.severity !== "LOW");
-const recorded = survived.filter((f) => f.severity === "LOW");
+// Severity ORDERS the work, it does not gate it. Everything that survived an
+// adversarial refutation is a real defect, and the cheapest moment to fix one is
+// while the context is already loaded — deferring a LOW means re-deriving it
+// later, or shipping it. The fix agent still declines individually (`skipped`),
+// which is the judgment that belongs at the fix, not in a severity filter.
+const RANK = { HIGH: 0, MED: 1, LOW: 2 };
+const confirmed = [...survived].sort((a, b) => RANK[a.severity] - RANK[b.severity]);
 const refuted = judged.filter((f) => f.refuted);
+const lows = confirmed.filter((f) => f.severity === "LOW").length;
 
-log(
-  `${confirmed.length} confirmed → fix; ${recorded.length} LOW recorded; ${refuted.length} refuted`,
-);
+log(`${confirmed.length} confirmed → fix (${lows} LOW); ${refuted.length} refuted`);
 
 // -------------------------------------------------------------------- fix
 
@@ -264,6 +276,13 @@ if (confirmed.length) {
      those into a single fix rather than patching the same thing twice.
      If you believe any finding is wrong, skip it and say why. Do not fix
      blindly.
+
+     The list is ordered HIGH → MED → LOW and INCLUDES the LOWs; they are
+     real defects that survived refutation, not a wishlist. Keep each fix
+     PROPORTIONATE to its severity: the smallest change that removes the
+     defect, with no refactor riding along. A LOW that cannot be fixed
+     without a disproportionate change is a skip with that reason, not a
+     sprawling diff.
      When done, re-run \`bun run lint\` and \`bun run test\` and report the
      verbatim tail.`,
     { label: "fix", schema: FIX, model: "opus", effort: "high" },
@@ -279,7 +298,8 @@ return {
   lensesRun: LENSES.map((l) => l.key),
   lensesSkipped: skipped,
   findings: confirmed,
-  recorded,
+  // Nothing is parked by severity any more, so the only findings NOT fixed are
+  // the ones the fix agent declined — they are in gate.skipped, with reasons.
   refuted,
   trace: {
     reviewers: LENSES.map((l) => ({ key: l.key, prompt: l.prompt })),
@@ -288,7 +308,7 @@ return {
       distinct: distinct.length,
       shards: buckets.length,
       confirmed: confirmed.length,
-      recorded: recorded.length,
+      low: lows,
       refuted: refuted.length,
     },
   },
