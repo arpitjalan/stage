@@ -64,6 +64,21 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      # install.sh REFUSES to install without a matching checksums.txt entry,
+      # so the digests ship with the binaries or the installer is broken for
+      # this tag. Bare filenames (not artifacts/stage-…) because the installer
+      # matches "<sha>  stage-<target>".
+      - name: checksum the release binaries
+        working-directory: artifacts
+        run: |
+          count=$(ls stage-* 2>/dev/null | wc -l)
+          if [ "$count" -ne 4 ]; then
+            echo "expected 4 platform binaries, found $count" >&2
+            ls -la >&2
+            exit 1
+          fi
+          sha256sum stage-* > checksums.txt
+          cat checksums.txt
       # gh is preinstalled on runners and uses GITHUB_TOKEN — no third-party
       # release action needed.
       - env:
@@ -72,4 +87,4 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             --title "stage ${GITHUB_REF_NAME}" \
             --generate-notes \
-            artifacts/stage-*
+            artifacts/stage-* artifacts/checksums.txt
