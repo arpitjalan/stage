@@ -13,6 +13,7 @@ import {
   seedBasicRepo,
   seedCommit,
   seedMergeConflict,
+  seedSshSigning,
   type AppHarness,
 } from "./harness";
 
@@ -1188,5 +1189,35 @@ describe("select branch commits (*)", () => {
     await harness.type("*");
     await harness.waitForText("no commits on top of main");
     expect(harness.screen()).not.toContain("selected");
+  });
+});
+
+describe("commit signature display", () => {
+  test("a signed commit names its signer; the unsigned one below carries no row", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // "initial commit", unsigned
+    seedSshSigning(repo);
+    seedCommit(repo, "signed.txt", "s\n", "signed commit");
+    harness = await launchApp(repo);
+    await harness.waitForText("signed commit");
+
+    await harness.press("4"); // commits panel: signed commit / initial commit
+    await harness.waitForText("Author:"); // the commit view's meta box
+    await harness.waitForText("Signed: good — probe@stage");
+    // Position, not just presence: the row belongs directly under Date:, and
+    // its label lines up with its neighbours (all three pad to 8 columns).
+    // Without the adjacency check a JSX reorder that drops the row below the
+    // body keeps every geometry assertion green — the meta box is as tall
+    // either way.
+    const rows = harness.screen().split("\n");
+    const dateIndex = rows.findIndex((row) => row.includes("Date:"));
+    const signedIndex = rows.findIndex((row) => row.includes("Signed:"));
+    expect(signedIndex).toBe(dateIndex + 1);
+    expect(rows[signedIndex]!.indexOf("Signed:")).toBe(rows[dateIndex]!.indexOf("Date:"));
+
+    await harness.press("j"); // the unsigned parent
+    await harness.waitForText("— initial commit"); // its view's pane title
+    expect(harness.screen()).toContain("Author:");
+    expect(harness.screen()).not.toContain("Signed:");
   });
 });

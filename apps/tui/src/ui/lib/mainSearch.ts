@@ -13,6 +13,7 @@ import {
   type HunkDiffFile,
   type InlineNotesByFile,
 } from "../../hunkdiff/opentui";
+import type { SignatureStatus } from "../../core/types";
 import { sectionPlacements, showFileHeadersFor } from "./mainSelectView";
 
 /** The MainContent fields search reads (structural: ui/lib must not import
@@ -26,7 +27,9 @@ export interface SearchableContent {
   pathTitled?: true;
   sections?: Array<{ label?: string; files: HunkDiffFile[] }>;
   files?: HunkDiffFile[];
-  details?: { body: string };
+  /** `signature` is here because the sectionPlacements walk reads it for the
+   *  meta box's height — omitting it silently measures an unsigned header. */
+  details?: { body: string; signature?: SignatureStatus };
   truncation?: unknown;
   note?: string;
 }

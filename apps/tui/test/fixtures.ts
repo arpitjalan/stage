@@ -45,6 +45,31 @@ export function seedCommit(repo: FixtureRepo, file: string, content: string, mes
 }
 
 /**
+ * Turn on ssh commit signing (gpg may not be installed anywhere this suite
+ * runs; ssh-keygen is stock and needs no agent). Commits seeded AFTER this call
+ * verify as `G` with signer "probe@stage". The key lives outside the worktree
+ * so `add -A` cannot commit it, and the fixture's own dispose removes it.
+ */
+export function seedSshSigning(repo: FixtureRepo) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-signing-"));
+  const key = path.join(dir, "key");
+  execSync(`ssh-keygen -t ed25519 -N "" -f ${JSON.stringify(key)} -C probe@stage`, {
+    stdio: "ignore",
+  });
+  const allowedSigners = path.join(dir, "allowed_signers");
+  fs.writeFileSync(allowedSigners, `probe@stage ${fs.readFileSync(`${key}.pub`, "utf8").trim()}\n`);
+  repo.git("config gpg.format ssh");
+  repo.git(`config user.signingkey ${JSON.stringify(`${key}.pub`)}`);
+  repo.git(`config gpg.ssh.allowedSignersFile ${JSON.stringify(allowedSigners)}`);
+  repo.git("config commit.gpgsign true");
+  const disposeRepo = repo.dispose;
+  repo.dispose = () => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    disposeRepo();
+  };
+}
+
+/**
  * Tag `ref` (default HEAD); a message makes it annotated. Simple names and
  * messages only — repo.git interpolates into a shell, so anything adversarial
  * belongs in a core test seeded through createTag() instead.

@@ -3,6 +3,8 @@ import { useRenderer } from "@opentui/react";
 import { HunkReviewStream, measureFocusLineTop, type AppTheme } from "../../hunkdiff/opentui";
 import { memo, useEffect, useMemo, type RefObject } from "react";
 import type { DiffViewTruncation } from "../../core/diffs";
+import type { CommitDetails } from "../../core/types";
+import { commitSignatureLine } from "../lib/commitSignature";
 import { useScrollViewport } from "../lib/scrollViewport";
 import { useScrollRowIntoView } from "../lib/scroll";
 import {
@@ -100,6 +102,26 @@ const ASSUMED_FIRST_VIEWPORT_ROWS = 200;
 
 // commitBodyLines moved to lib/mainSelectView: the JSX here, the windowing
 // offsets, AND the mouse-copy content map must all count the SAME lines.
+
+/**
+ * The commit header's `Signed: …` row, absent for an unsigned commit — the
+ * conditional row commitHeaderRowCount reports to the geometry walk.
+ */
+function SignatureRow({
+  details,
+  theme,
+  width,
+}: {
+  details: CommitDetails;
+  theme: StageTheme;
+  width: number;
+}) {
+  const line = commitSignatureLine(details.signature, details.signer, theme);
+  if (!line) {
+    return null;
+  }
+  return <text fg={line.fg}>{fitText(line.text, width)}</text>;
+}
 
 /**
  * Section label row rendered above each diff group, hunk-file-header adjacent.
@@ -904,6 +926,7 @@ function MainPaneComponent({
               <text fg={theme.text}>
                 {fitText(`Date:   ${content.details.date}`, contentWidth)}
               </text>
+              <SignatureRow details={content.details} theme={theme} width={contentWidth} />
               <text> </text>
               {commitBodyLines(content.details.body, wrap === true, contentWidth).map(
                 (line, index) => (

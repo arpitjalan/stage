@@ -31,6 +31,7 @@ export {
   seedBasicRepo,
   seedCommit,
   seedMergeConflict,
+  seedSshSigning,
   seedTag,
   type FixtureRepo,
 } from "./fixtures";

@@ -26,6 +26,8 @@ import {
 // column mapping has to reproduce, not part of the renderer's public surface.
 import { resolveSplitPaneWidths } from "../../hunkdiff/ui/diff/codeColumns";
 import { wrapText } from "../../lib/text";
+import type { SignatureStatus } from "../../core/types";
+import { commitHeaderRowCount } from "./commitSignature";
 import type { AnchorLine } from "./reviewText";
 
 /** Which column of the diff the cursor addresses. Stack rows carry both sides
@@ -995,7 +997,7 @@ export function commitBodyLines(body: string, wrap: boolean, contentWidth: numbe
 /** Structural content shape for the mouse-copy map (MainContent satisfies). */
 export interface CopyableMainContent extends SelectableContent {
   files?: HunkDiffFile[];
-  details?: { body: string };
+  details?: { body: string; signature?: SignatureStatus };
 }
 
 interface MappedChromeRow {
@@ -1073,9 +1075,11 @@ export function sectionPlacements(
     cursor += 1;
   }
   if (content.kind === "commit") {
-    // Meta box: 3 header lines + 1 blank + body lines + its bottom padding.
+    // Meta box: header lines (the signature row is conditional) + 1 blank +
+    // body lines + its bottom padding.
     cursor +=
-      4 +
+      commitHeaderRowCount(content.details?.signature) +
+      1 +
       commitBodyLines(content.details?.body ?? "", options.wrapLines === true, options.width)
         .length +
       1;

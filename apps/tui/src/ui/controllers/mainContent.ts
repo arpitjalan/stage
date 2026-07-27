@@ -3,7 +3,7 @@ import { PANEL_DEFS } from "../panels";
 import { fileLabelParts, toInternalDiffFile, type HunkDiffFile } from "../../hunkdiff/opentui";
 import { readBlobAt, readWorktreeFile } from "../../core/blob";
 import { isGitAbortError } from "../../core/gitRunner";
-import { loadCommitDetails, loadCommits } from "../../core/commits";
+import { loadCommitDetails, loadCommits, objectExists } from "../../core/commits";
 import {
   FULL_DIFF_VIEW_LINES,
   FULL_FILE_CONTEXT,
@@ -915,7 +915,12 @@ export async function buildMainContent(
           throw error;
         }
         // A 500-deep entry can outlive its object under gc's unreachable-expiry
-        // — an honest empty pane, not the red error surface.
+        // — an honest empty pane, not the red error surface. ONLY that case:
+        // this catch also sees signature-verification and other read failures,
+        // and calling a present, readable object gone would be a lie.
+        if (await objectExists(root, entry.sha, signal)) {
+          throw error;
+        }
         return { kind: "empty", title, message: "object no longer exists" };
       }
     }

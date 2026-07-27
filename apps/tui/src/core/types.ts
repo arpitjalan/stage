@@ -173,12 +173,23 @@ export interface Commit {
   author: string;
 }
 
+/**
+ * git's `%G?` verification status: G good, B bad, U good-but-untrusted-key,
+ * X good-but-expired-signature, Y good-but-expired-key, R good-but-revoked-key,
+ * E cannot check, N no signature.
+ */
+export type SignatureStatus = "G" | "B" | "U" | "X" | "Y" | "R" | "E" | "N";
+
 export interface CommitDetails {
   hash: string;
   author: string;
   email: string;
   date: string;
   body: string;
+  /** %G? verification status; "N" when the commit carries no signature. */
+  signature: SignatureStatus;
+  /** %GS — the signer's identity; EMPTY for several valid statuses (U, B). */
+  signer: string;
 }
 
 export interface StashEntry {

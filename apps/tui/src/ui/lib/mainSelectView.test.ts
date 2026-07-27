@@ -20,8 +20,10 @@ import {
   sectionPlacements,
   showFileHeadersFor,
   streamFiles,
+  type CopyableMainContent,
   type SelectableContent,
 } from "./mainSelectView";
+import type { SignatureStatus } from "../../core/types";
 
 const theme = resolveTheme("github-dark-default", null) as AppTheme;
 const CONTENT_WIDTH = 80;
@@ -63,6 +65,30 @@ const searchParams: SearchGeometryParams = {
   diffLayout: "stack",
   notes: undefined,
 };
+
+describe("the commit meta box, counted the same way by every consumer", () => {
+  const commitContent = (signature?: SignatureStatus): CopyableMainContent => ({
+    kind: "commit",
+    files: [patchFile("a.ts")],
+    details: { body: "subject line", ...(signature ? { signature } : {}) },
+  });
+  const streamTop = (content: CopyableMainContent) =>
+    sectionPlacements(content, streamOptions(content))[0]!.top;
+  const bodyTop = (content: CopyableMainContent) =>
+    streamFiles(content, CONTENT_WIDTH, false, theme, undefined, undefined)[0]!.bodyTop;
+
+  test("the rendered Signed: row pushes the stream down exactly one row", () => {
+    // MainPane paints that row only for a signed commit; a walk that missed it
+    // would resolve every click/drag/search row in a signed commit view one
+    // line off, and nothing about the paint would show it.
+    expect(streamTop(commitContent("G"))).toBe(streamTop(commitContent("N")) + 1);
+    expect(bodyTop(commitContent("G"))).toBe(bodyTop(commitContent("N")) + 1);
+  });
+
+  test("an unsigned commit and a signature-less caller measure identically", () => {
+    expect(streamTop(commitContent(undefined))).toBe(streamTop(commitContent("N")));
+  });
+});
 
 describe("showFileHeadersFor", () => {
   test("pathTitled drops the file headers; a file view drops them either way", () => {

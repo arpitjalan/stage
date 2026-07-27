@@ -3,19 +3,66 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadCommitDetails, loadCommits } from "./commits";
+import { loadCommitDetails, loadCommits, objectExists, parseSignatureStatus } from "./commits";
+import type { SignatureStatus } from "./types";
 
 let root: string;
 const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
 
-function commitWithMessage(message: string) {
+function commitWithMessage(message: string, sign = false) {
   fs.appendFileSync(path.join(root, "f.txt"), "x\n");
   git("add -A");
   // -F keeps control bytes intact (git only forbids NUL).
   const messagePath = path.join(root, ".msg");
   fs.writeFileSync(messagePath, message);
-  git(`commit -q -F ${JSON.stringify(messagePath)}`);
+  git(`${sign ? "-c commit.gpgsign=true " : ""}commit -q -F ${JSON.stringify(messagePath)}`);
   fs.rmSync(messagePath);
+}
+
+/**
+ * ssh signing, not gpg: ssh-keygen is stock everywhere this suite runs and
+ * needs no agent/keyring. The key lives outside the worktree so `add -A`
+ * cannot commit it.
+ */
+let signingDir: string | null = null;
+function enableSshSigning() {
+  signingDir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-signing-"));
+  const key = path.join(signingDir, "key");
+  execSync(`ssh-keygen -t ed25519 -N "" -f ${JSON.stringify(key)} -C probe@stage`, {
+    stdio: "ignore",
+  });
+  const allowedSigners = path.join(signingDir, "allowed_signers");
+  fs.writeFileSync(allowedSigners, `probe@stage ${fs.readFileSync(`${key}.pub`, "utf8").trim()}\n`);
+  git("config gpg.format ssh");
+  git(`config user.signingkey ${JSON.stringify(`${key}.pub`)}`);
+  git(`config gpg.ssh.allowedSignersFile ${JSON.stringify(allowedSigners)}`);
+}
+
+/**
+ * Rewrite HEAD as a commit carrying a PGP signature header, so git invokes
+ * gpg.program to verify it. The signature is nonsense on purpose — this exists
+ * to reach the gpg code path, not to produce a valid signature, and no gnupg
+ * is installed anywhere this suite runs.
+ */
+function graftPgpSignature() {
+  const object = git("cat-file -p HEAD");
+  const lines: string[] = [];
+  for (const line of object.split("\n")) {
+    lines.push(line);
+    if (line.startsWith("committer ")) {
+      lines.push(
+        "gpgsig -----BEGIN PGP SIGNATURE-----",
+        " ",
+        " iQIzBAABCgAdFiEEnotarealsignature==",
+        " -----END PGP SIGNATURE-----",
+      );
+    }
+  }
+  const objectPath = path.join(root, ".grafted");
+  fs.writeFileSync(objectPath, lines.join("\n"));
+  const sha = git(`hash-object -t commit -w ${JSON.stringify(objectPath)}`).trim();
+  fs.rmSync(objectPath);
+  git(`reset -q --soft ${sha}`);
 }
 
 beforeEach(() => {
@@ -23,10 +70,18 @@ beforeEach(() => {
   git("init -q -b main");
   git("config user.email t@t");
   git("config user.name t");
+  // Without this a developer's global commit.gpgsign=true would sign these
+  // commits, so "unsigned reads N" would assert the machine, not the code.
+  git("config commit.gpgsign false");
 });
 
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
+  if (signingDir) {
+    fs.rmSync(signingDir, { recursive: true, force: true });
+    signingDir = null;
+  }
+  delete process.env["STAGE_SIGNATURE_TIMEOUT_MS"];
 });
 
 describe("log parsing is immune to control bytes in messages", () => {
@@ -49,6 +104,177 @@ describe("log parsing is immune to control bytes in messages", () => {
     const details = await loadCommitDetails(root, "HEAD");
     expect(details.body).toContain("body before");
     expect(details.body).toContain("body after");
+  });
+});
+
+describe("signature fields (%G? / %GS)", () => {
+  test("a signed commit with an allowed signer reads G plus the signer", async () => {
+    enableSshSigning();
+    commitWithMessage("signed commit", true);
+
+    const details = await loadCommitDetails(root, "HEAD");
+    expect(details.signature).toBe("G");
+    expect(details.signer).toBe("probe@stage");
+  });
+
+  test("an unsigned commit reads N with no signer", async () => {
+    commitWithMessage("plain commit");
+
+    const details = await loadCommitDetails(root, "HEAD");
+    expect(details.signature).toBe("N");
+    expect(details.signer).toBe("");
+  });
+
+  test("a signature from an unlisted key reads U with an EMPTY signer", async () => {
+    enableSshSigning();
+    commitWithMessage("signed commit", true);
+    // git verifies the signature but cannot name the key: %GS is empty here,
+    // which is why the display mapping must not render a dangling "— ".
+    git("config gpg.ssh.allowedSignersFile /dev/null");
+
+    const details = await loadCommitDetails(root, "HEAD");
+    expect(details.signature).toBe("U");
+    expect(details.signer).toBe("");
+  });
+
+  test("a status this git version doesn't define reads as cannot-verify, not unsigned", () => {
+    // "N" asserts "no signature"; saying that about a commit whose status we
+    // don't understand would be a lie.
+    expect(parseSignatureStatus("Q")).toBe("E");
+    expect(parseSignatureStatus("GG")).toBe("E");
+    const known: SignatureStatus[] = ["G", "B", "U", "X", "Y", "R", "E", "N"];
+    for (const status of known) {
+      expect(parseSignatureStatus(status)).toBe(status);
+    }
+    // An absent field claims nothing at all.
+    expect(parseSignatureStatus(undefined)).toBe("N");
+  });
+
+  test("an unverifiable signing config still renders the commit, as cannot-verify", async () => {
+    enableSshSigning();
+    commitWithMessage("signed subject\n\nsigned body", true);
+    // Uppercase is invalid (git wants lowercase) — the typo a developer with
+    // global signing config makes. git validates gpg.format only when asked to
+    // CHECK a signature, so %G? alone turns this `show -s` into exit 128.
+    git("config gpg.format SSH");
+
+    const details = await loadCommitDetails(root, "HEAD");
+    expect(details.signature).toBe("E");
+    expect(details.signer).toBe("");
+    // The point of the fallback: message and metadata survive a config typo.
+    expect(details.body).toBe("signed subject\n\nsigned body");
+    expect(details.author).toBe("t");
+  });
+
+  test("the commits LIST never asks git to verify a signature", async () => {
+    // Verification costs a subprocess PER COMMIT: measured 0.02s → 3.0s for 300
+    // signed commits, and loadCommits also backs branch previews. There is no
+    // way to assert "%G? is absent" from the outside, so this leans on the same
+    // git behavior the fallback above exists for — an invalid gpg.format makes
+    // a signature-checking format exit 128, so a %G? that crept into
+    // loadCommits' format would throw here instead of listing the commit.
+    enableSshSigning();
+    commitWithMessage("signed commit", true);
+    git("config gpg.format SSH");
+
+    const commits = await loadCommits(root);
+    expect(commits).toHaveLength(1);
+    expect(commits[0]!.subject).toBe("signed commit");
+  });
+
+  test("a verification that blocks is cut loose, and the commit still renders", async () => {
+    // gpg can block for seconds (cold agent, hardware token, keyserver lookup)
+    // and the diff racing this read needs no signature data. Stand in for it
+    // with a gpg.program that never answers — no gnupg required.
+    const blocker = path.join(root, "hang.sh");
+    fs.writeFileSync(blocker, "#!/bin/sh\nsleep 30\n");
+    fs.chmodSync(blocker, 0o755);
+    commitWithMessage("signed subject\n\nsigned body");
+    graftPgpSignature();
+    git(`config gpg.program ${JSON.stringify(blocker)}`);
+
+    process.env["STAGE_SIGNATURE_TIMEOUT_MS"] = "150";
+    const started = performance.now();
+    const details = await loadCommitDetails(root, "HEAD");
+    const elapsed = performance.now() - started;
+
+    expect(details.signature).toBe("E");
+    // Bounded by the budget, not by the blocker's 30s.
+    expect(elapsed).toBeLessThan(10_000);
+    // The whole point: the commit renders anyway.
+    expect(details.body).toBe("signed subject\n\nsigned body");
+    expect(details.author).toBe("t");
+  });
+
+  test("a verdict is reused per object, so a rebuild runs no second verification", async () => {
+    // Reflog views take the refresh-scoped cache key, so this read repeats on
+    // every watcher tick for a fact that cannot change per sha.
+    enableSshSigning();
+    commitWithMessage("signed commit", true);
+    const sha = git("rev-parse HEAD").trim();
+
+    const first = await loadCommitDetails(root, sha);
+    expect(first.signature).toBe("G");
+    // Break verification AFTER the verdict is known. A re-verifying read would
+    // now fall back to "E"; the remembered verdict must survive, and the rest
+    // of the record must still come from git.
+    git("config gpg.format SSH");
+    const second = await loadCommitDetails(root, sha);
+    expect(second.signature).toBe("G");
+    expect(second.signer).toBe("probe@stage");
+    expect(second.body).toBe("signed commit");
+  });
+
+  test("a FALLBACK verdict is never remembered", async () => {
+    // "cannot verify" means we could not ask — freezing it onto the object
+    // would outlive the broken config that caused it.
+    enableSshSigning();
+    commitWithMessage("signed commit", true);
+    const sha = git("rev-parse HEAD").trim();
+
+    git("config gpg.format SSH");
+    expect((await loadCommitDetails(root, sha)).signature).toBe("E");
+    git("config gpg.format ssh");
+    expect((await loadCommitDetails(root, sha)).signature).toBe("G");
+  });
+
+  test("a ref is never used as a verdict key", async () => {
+    // "HEAD" names a different commit after every write; caching on it would
+    // report the old commit's verdict for the new one.
+    enableSshSigning();
+    commitWithMessage("signed commit", true);
+    expect((await loadCommitDetails(root, "HEAD")).signature).toBe("G");
+
+    git("config commit.gpgsign false");
+    commitWithMessage("unsigned tip");
+    expect((await loadCommitDetails(root, "HEAD")).signature).toBe("N");
+  });
+
+  test("a SIGNED commit's control-byte body still parses whole", async () => {
+    // The field ordering is the point: %GS is free-form too, so placing it
+    // after %B would let this body swallow the signer (or the signer's own
+    // text fracture the body).
+    enableSshSigning();
+    commitWithMessage("signed subject\n\nbody before \x1f\x1e body after", true);
+
+    const details = await loadCommitDetails(root, "HEAD");
+    expect(details.signature).toBe("G");
+    expect(details.signer).toBe("probe@stage");
+    expect(details.body).toContain("body before");
+    expect(details.body).toContain("body after");
+    expect(details.body.startsWith("signed subject")).toBe(true);
+  });
+});
+
+describe("objectExists", () => {
+  test("tells a present object from a missing one by exit code", async () => {
+    // The reflog pane leans on this to decide whether "object no longer exists"
+    // is the truth or a lie about a read that failed for some other reason.
+    commitWithMessage("present");
+    const sha = git("rev-parse HEAD").trim();
+
+    expect(await objectExists(root, sha)).toBe(true);
+    expect(await objectExists(root, "0".repeat(40))).toBe(false);
   });
 });
 
