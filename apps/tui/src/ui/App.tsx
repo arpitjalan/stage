@@ -3795,23 +3795,15 @@ export function App({
 
   // ── layout ──────────────────────────────────────────────────────────────────
 
-  if (terminal.width < MIN_TERMINAL_WIDTH || terminal.height < MIN_TERMINAL_HEIGHT) {
-    return (
-      <box
-        style={{
-          width: "100%",
-          height: "100%",
-          backgroundColor: theme.background,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <text fg={theme.muted}>
-          {`terminal too small (need ${MIN_TERMINAL_WIDTH}x${MIN_TERMINAL_HEIGHT})`}
-        </text>
-      </box>
-    );
-  }
+  // Computed here, RETURNED at the very bottom — never as an early return.
+  // Every hook below this point must still run when the terminal is too small:
+  // returning here instead made App render six fewer hooks (activeHints,
+  // cmdlogVersion and the three slot-tab memos), so SHRINKING past the
+  // threshold crashed React with "Rendered fewer hooks than expected". Mounting
+  // small was fine — the count was merely lower and consistent — which is why
+  // this only ever bit on a resize, and why a split pane surfaced it.
+  const terminalTooSmall =
+    terminal.width < MIN_TERMINAL_WIDTH || terminal.height < MIN_TERMINAL_HEIGHT;
 
   // Derived, not an effect: appears whenever the last status parse dropped
   // records (files may be missing from the sidebar) and clears on the next
@@ -3994,6 +3986,24 @@ export function App({
     () => ({ items: visibleItems, group: sidebarGroup }),
     [visibleItems, sidebarGroup],
   );
+
+  if (terminalTooSmall) {
+    return (
+      <box
+        style={{
+          width: "100%",
+          height: "100%",
+          backgroundColor: theme.background,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <text fg={theme.muted}>
+          {`terminal too small (need ${MIN_TERMINAL_WIDTH}x${MIN_TERMINAL_HEIGHT})`}
+        </text>
+      </box>
+    );
+  }
 
   return (
     <box

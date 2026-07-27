@@ -315,4 +315,25 @@ describe("refresh", () => {
     await app.type("R");
     await app.waitForText("zzexternalmark", 120);
   });
+  test("shrinking below the minimum size shows the notice instead of crashing", async () => {
+    // REGRESSION: the too-small guard used to be an EARLY RETURN placed above
+    // six of App's hooks (activeHints, cmdlogVersion, the slot-tab memos).
+    // Rendering it therefore skipped those hooks, so SHRINKING past the
+    // threshold made App render fewer hooks than the previous pass and React
+    // killed the process with "Rendered fewer hooks than expected". Mounting
+    // small never tripped it — the count was lower but consistent — so only a
+    // resize showed it, which is why a split terminal pane surfaced it in
+    // normal use. The guard now returns from the bottom, below every hook.
+    const app = await launchDirtyRepo();
+    await app.waitForText("[1] Status");
+
+    // 70x14 is the minimum; 60 is under it on the width axis.
+    await app.resize(60);
+    await app.waitForText("terminal too small");
+
+    // …and it is a RENDER, not a corpse: widening brings the app back. A crash
+    // here would have torn the renderer down and this would never repaint.
+    await app.resize(120);
+    await app.waitForText("[1] Status");
+  });
 });
