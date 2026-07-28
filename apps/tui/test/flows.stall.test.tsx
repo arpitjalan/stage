@@ -13,8 +13,7 @@ let harness: AppHarness | null = null;
 
 /** Sign with a stub that blocks, then (optionally) answers with a fake but
  *  well-formed signature — git accepts any bytes once the status fd says
- *  SIG_CREATED. `exec` for the endless variant so the recorded pid IS the
- *  sleeping process and cleanup cannot miss it.
+ *  SIG_CREATED.
  *
  *  With `whileLocked`, the block happens only while the lock file exists —
  *  which is how a test plays "the agent got unlocked": remove the file and the
@@ -36,6 +35,19 @@ function useStubSigner(
   // Appended, not overwritten: an unlock spawns a SECOND signer, and cleanup
   // must be able to reach either one.
   const recordPid = `echo $$ >> ${JSON.stringify(pidFile(repo))}`;
+  // Bounded by the FIXTURE REPO'S LIFE, not by `seconds` alone. A signer that
+  // outlives its test keeps git parked on it, and that git holds the
+  // module-global mutation queue every test file in this bun process shares —
+  // one leak wedges the whole shard (2026-07-28: it took all 19 patchBuild
+  // verbs down at their timeouts). dispose removes the repo, so the release is
+  // automatic instead of riding on the pid sweep landing.
+  const block = [
+    "i=0",
+    `while [ "$i" -lt ${seconds * 5} ] && [ -d ${JSON.stringify(path.join(repo.root, ".git"))} ]; do`,
+    "  sleep 0.2",
+    "  i=$((i + 1))",
+    "done",
+  ];
   // The pid is recorded INSIDE the locked branch, after the test that commits
   // this invocation to blocking: a test waits for it before releasing the lock,
   // and that ordering is what proves the blocked write is really parked in the
@@ -45,12 +57,15 @@ function useStubSigner(
     ? [
         `if [ -f ${JSON.stringify(lockFile(repo))} ]; then`,
         `  ${recordPid}`,
-        `  exec sleep ${seconds}`,
+        ...block.map((line) => `  ${line}`),
+        // Never falls through to the signing lines below: a locked agent that
+        // waited out its block answered nothing.
+        "  exit 1",
         "fi",
         recordPid,
         ...(answer ? sign : []),
       ]
-    : [recordPid, `${answer ? "" : "exec "}sleep ${seconds}`, ...(answer ? sign : [])];
+    : [recordPid, ...block, ...(answer ? sign : ["exit 1"])];
   fs.writeFileSync(script, ["#!/bin/sh", ...body, ""].join("\n"), { mode: 0o755 });
   if (whileLocked) {
     fs.writeFileSync(lockFile(repo), "");
@@ -91,27 +106,41 @@ async function unlockStubAgent(app: AppHarness, repo: ReturnType<typeof createFi
 }
 
 afterEach(async () => {
-  const pids = harness ? pidFile(harness.repo) : null;
+  // READ BEFORE DISPOSE: the pid file lives inside the fixture repo, which
+  // dispose deletes — checking the path afterwards always found nothing, so
+  // this sweep was dead code and every signer a test left blocked survived it.
+  const pids = harness ? readStubPids(harness.repo) : [];
   await harness?.dispose();
   harness = null;
   delete process.env["STAGE_STALL_MS"];
   delete process.env["GPG_TTY"];
-  // Never leave a blocked signer behind.
-  if (pids && fs.existsSync(pids)) {
-    for (const line of fs.readFileSync(pids, "utf8").trim().split("\n")) {
-      const pid = Number(line.trim());
-      if (Number.isInteger(pid) && pid > 0) {
-        try {
-          // The stub is IN git's group, not its own: -pid names nothing, so the
-          // direct kill is the one that lands when a test ended before aborting.
-          process.kill(pid, "SIGKILL");
-        } catch {
-          // Already gone with its group.
-        }
-      }
+  // Never leave a blocked signer behind. Two tests end with a write still
+  // parked in one on purpose (the refused unlock, the healthy-write guard), so
+  // this is the normal path, not the exception.
+  for (const pid of pids) {
+    try {
+      // The stub is IN git's group, not its own: -pid names nothing, so the
+      // direct kill is the one that lands when a test ended before aborting.
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone — dispose's repo removal releases the block on its own.
     }
   }
 });
+
+/** Every signer pid this test's stub recorded, read while the repo still exists. */
+function readStubPids(repo: ReturnType<typeof createFixtureRepo>): number[] {
+  const file = pidFile(repo);
+  if (!fs.existsSync(file)) {
+    return [];
+  }
+  return fs
+    .readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => Number(line.trim()))
+    .filter((pid) => Number.isInteger(pid) && pid > 0);
+}
 
 describe("a write the queue is stuck on", () => {
   test("the modal explains it, x aborts, and nothing is committed", async () => {
