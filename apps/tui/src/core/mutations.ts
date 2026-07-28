@@ -1,8 +1,17 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { runLogged } from "./cmdlog";
+import { lastActionLabel, runLogged } from "./cmdlog";
 import type { PullMode } from "./config";
-import { GitError, runGit, runGitText } from "./gitRunner";
+import {
+  createWriteKillToken,
+  GitAbortError,
+  GitError,
+  killStalledWrite,
+  runGit,
+  runGitText,
+  runKillable,
+  type WriteKillToken,
+} from "./gitRunner";
 import {
   isRebaseInProgress,
   runApplyCustomPatch,
@@ -38,15 +47,108 @@ import type { RepoActivity, StatusEntry } from "./types";
  */
 let mutationChain: Promise<unknown> = Promise.resolve();
 
+/**
+ * A write that has run past the budget without settling. git blocked on a
+ * locked signing agent never returns, and one serialized queue means it stops
+ * every other git action too — so the stall must explain itself and offer the
+ * only honest way out.
+ */
+export interface StalledWrite {
+  /** The user-level operation ("committing"), never the git command — the
+   *  command log already carries the command. */
+  label: string;
+  /** Kill the write's process group. Loses the work in progress, so only the
+   *  user's explicit answer to the modal may call it. */
+  abort: () => void;
+}
+
+// A module-level subscription rather than a callback src/ui installs: core must
+// not import ui. The cmdlog precedent — a no-op when nobody is listening.
+const stallListeners = new Set<(stall: StalledWrite | null) => void>();
+// Whose stall is currently reported — a settle retracts only its own.
+let stalledToken: WriteKillToken | null = null;
+
+/** Subscribe to stall/settle transitions; returns the unsubscribe. */
+export function subscribeStalledWrite(listener: (stall: StalledWrite | null) => void) {
+  stallListeners.add(listener);
+  return () => {
+    stallListeners.delete(listener);
+  };
+}
+
+function notifyStall(next: StalledWrite | null, token: WriteKillToken | null) {
+  stalledToken = token;
+  for (const listener of stallListeners) {
+    // A throwing subscriber must degrade to a missed modal, never take down
+    // the git write it was narrating (cmdlog shipped this same fix).
+    try {
+      listener(next);
+    } catch {
+      // Display-side failure only.
+    }
+  }
+}
+
+/** How long a write may run before it is reported as stalled. Read PER CALL so
+ *  a test can shorten it without import-order games.
+ *
+ *  Tuned for the WEDGE, not for slowness: a locked signing agent never returns,
+ *  so a few extra seconds cost that case nothing, while 3s fired routinely on
+ *  healthy pushes over a slow link. Nothing here can distinguish the two, which
+ *  is also why the modal's wording never claims the write is stuck. */
+function stallBudgetMs() {
+  const override = Number(process.env["STAGE_STALL_MS"]);
+  return Number.isFinite(override) && override > 0 ? override : 8_000;
+}
+
 function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  // Captured at ENQUEUE time, not at start: by the time a queued task runs, a
+  // later action may already have logged its own label (see lastActionLabel).
+  const label = lastActionLabel() ?? "a git write";
   // runLogged: every queued task runs inside the command-log context, so the
   // log's "every mutation shows" claim holds by the same construction as the
-  // queue's own invariant — a new write cannot forget to opt in.
-  const wrapped = () => runLogged(operation);
+  // queue's own invariant — a new write cannot forget to opt in. runKillable
+  // does the same for the stall abort's reach into the live subprocess.
+  const wrapped = () => {
+    const token = createWriteKillToken();
+    const timer = setTimeout(() => {
+      notifyStall({ label, abort: () => killStalledWrite(token) }, token);
+    }, stallBudgetMs());
+    return runLogged(() => runKillable(token, operation))
+      .catch((error) => {
+        // The user killed it, so the failure is a cancellation — surfacing
+        // git's own "exited with code 143" (or the signer's complaint) as an
+        // error would blame the tool for what the user just asked for.
+        throw token.killed ? new GitAbortError("git write aborted") : error;
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        // Retract only OUR OWN stall notice.
+        if (stalledToken === token) {
+          notifyStall(null, null);
+        }
+      });
+  };
   const next = mutationChain.then(wrapped, wrapped);
   // Keep the chain alive after failures; callers still see their own rejection.
   mutationChain = next.catch(() => undefined);
   return next;
+}
+
+/**
+ * Is there genuinely no commit yet? The `git rm --cached` fallbacks below wipe
+ * index entries, so "the command failed" is nowhere near enough of a reason to
+ * reach them: an unwritable worktree file, a corrupt object, index.lock
+ * contention — and, since the stall abort exists, a SIGTERM'd git — all raise
+ * the same GitError as a missing HEAD. HEAD resolves (exit 0) once a commit
+ * exists, so a real repo says no.
+ */
+async function isUnbornHead(root: string) {
+  const head = await runGit(["rev-parse", "-q", "--verify", "HEAD"], {
+    cwd: root,
+    acceptExitCodes: [0, 1],
+  });
+  return head.exitCode !== 0;
 }
 
 /** Stage one file (tracked or untracked). */
@@ -60,9 +162,10 @@ export function unstageFile(root: string, entry: StatusEntry) {
     try {
       return await runGit(["restore", "--staged", "--", entry.path], { cwd: root });
     } catch (error) {
-      if (error instanceof GitError) {
-        // `restore --staged` needs a HEAD to restore from; before the first
-        // commit the equivalent is dropping the path from the index entirely.
+      // `restore --staged` needs a HEAD to restore from; before the first
+      // commit the equivalent is dropping the path from the index entirely.
+      // Any OTHER failure must not reach that (see isUnbornHead).
+      if (error instanceof GitError && (await isUnbornHead(root))) {
         return runGit(["rm", "--cached", "-q", "--", entry.path], { cwd: root });
       }
       throw error;
@@ -81,7 +184,8 @@ export function unstageAll(root: string) {
     try {
       return await runGit(["reset", "-q"], { cwd: root });
     } catch (error) {
-      if (error instanceof GitError) {
+      // Unborn HEAD only — this fallback empties the whole index.
+      if (error instanceof GitError && (await isUnbornHead(root))) {
         return runGit(["rm", "-r", "--cached", "-q", "--", "."], { cwd: root });
       }
       throw error;
@@ -124,15 +228,9 @@ export function discardAllChanges(root: string) {
         throw error;
       }
       // ONLY an unborn HEAD (no commit to reset onto) is a tolerable reset
-      // failure. Any other reason — an unwritable worktree file, a corrupt
-      // object, index.lock contention — must NOT fall through to the index
-      // wipe + clean below, which would delete the whole tracked tree. HEAD
-      // resolves (exit 0) once a commit exists, so a real repo rethrows.
-      const head = await runGit(["rev-parse", "-q", "--verify", "HEAD"], {
-        cwd: root,
-        acceptExitCodes: [0, 1],
-      });
-      if (head.exitCode === 0) {
+      // failure: anything else must NOT fall through to the index wipe + clean
+      // below, which would delete the whole tracked tree.
+      if (!(await isUnbornHead(root))) {
         throw error;
       }
       // 128 tolerated: an empty index (untracked-only unborn repo) has nothing

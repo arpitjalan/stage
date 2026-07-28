@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { logAction } from "../../core/cmdlog";
 import {
   FULL_DIFF_VIEW_LINES,
   loadRawStagedPatch,
@@ -232,6 +233,10 @@ export function useStagingController(
         unsplittableNotice(selections, "stage");
         return;
       }
+      // The editor writes straight to the engine (no runAction), so it logs its
+      // own action label — the command log groups under it, and the stall
+      // watchdog names THIS write instead of whatever ran before it.
+      logAction(operation === "stage" ? "staging" : "unstaging");
       await applyPatch(ctx.repo.root, patch, { cached: true, reverse: operation === "unstage" });
       ctx.bumpRefresh();
       await reloadStaging(staging);
@@ -262,6 +267,7 @@ export function useStagingController(
       `Permanently revert the selected lines in ${state.path}.`,
       async () => {
         try {
+          logAction("discarding");
           await applyPatch(ctx.repo.root, patch, { reverse: true });
           ctx.bumpRefresh();
           await reloadStaging(state);

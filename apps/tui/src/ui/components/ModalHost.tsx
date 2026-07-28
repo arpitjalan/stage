@@ -16,6 +16,7 @@ import {
   IdentityModal,
   InputModal,
   MenuModal,
+  StalledModal,
   TagModal,
   TypeaheadModal,
 } from "./Modals";
@@ -129,6 +130,19 @@ export function ModalHost({
           terminalWidth={terminalWidth}
           theme={theme}
           onCancel={onClose}
+        />
+      ) : null}
+
+      {modal?.kind === "stalled" ? (
+        <StalledModal
+          label={modal.label}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          // NOT the bare close: dismissing a stall is an answer ("keep
+          // waiting"), and the shell has to record it — a backdrop click that
+          // silently dropped the fact would lose the only route to the abort.
+          onCancel={modal.onKeepWaiting}
         />
       ) : null}
 

@@ -31,8 +31,11 @@ import {
   setIdentity,
   skipOperation,
   stashPushMode,
+  unstageAll,
+  unstageFile,
 } from "./mutations";
 import { readRepoActivity } from "./repo";
+import type { StatusEntry } from "./types";
 
 let dir: string;
 let root: string;
@@ -908,6 +911,67 @@ describe("discard / clean whole-tree mutations", () => {
     expect(fs.existsSync(path.join(root, "f.txt"))).toBe(true);
     expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).toBe("base\ndirty\n");
     expect(fs.existsSync(path.join(root, "untracked.txt"))).toBe(true);
+  });
+
+  test("unstageAll rethrows a non-unborn reset failure — the index is NOT emptied", async () => {
+    // Same hazard as discardAllChanges above, one function over: the unborn-HEAD
+    // fallback is `git rm -r --cached -- .`, which stages a DELETION of every
+    // tracked file. A held index.lock stands in for any reason `reset` can fail
+    // in a repo that does have commits (a killed write is another).
+    commit("base");
+    fs.writeFileSync(path.join(root, "f.txt"), "base\nstaged\n");
+    git("add f.txt");
+    const lock = path.join(root, ".git", "index.lock");
+    fs.writeFileSync(lock, "");
+
+    let failure: unknown;
+    try {
+      await unstageAll(root);
+    } catch (error) {
+      failure = error;
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+
+    expect(failure).toBeInstanceOf(GitError);
+    // Still STAGED, not staged-as-deleted: the wipe never ran.
+    expect(git("status --porcelain").trim()).toBe("M  f.txt");
+    expect(git("ls-files").trim()).toBe("f.txt");
+  });
+
+  test("unstageFile rethrows a non-unborn restore failure — the path stays indexed", async () => {
+    commit("base");
+    fs.writeFileSync(path.join(root, "f.txt"), "base\nstaged\n");
+    git("add f.txt");
+    const lock = path.join(root, ".git", "index.lock");
+    fs.writeFileSync(lock, "");
+
+    let failure: unknown;
+    try {
+      await unstageFile(root, { path: "f.txt" } as StatusEntry);
+    } catch (error) {
+      failure = error;
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+
+    expect(failure).toBeInstanceOf(GitError);
+    expect(git("status --porcelain").trim()).toBe("M  f.txt");
+    expect(git("ls-files").trim()).toBe("f.txt");
+  });
+
+  test("unstaging in an unborn repo still falls back to dropping the index entry", async () => {
+    // The fallback the guard must keep: no commit at all, so `restore --staged`
+    // and `reset` have no HEAD to work from.
+    fs.writeFileSync(path.join(root, "a.txt"), "a\n");
+    fs.writeFileSync(path.join(root, "b.txt"), "b\n");
+    git("add -A");
+
+    await unstageFile(root, { path: "a.txt" } as StatusEntry);
+    expect(git("status --porcelain")).toContain("?? a.txt");
+
+    await unstageAll(root);
+    expect(git("ls-files").trim()).toBe("");
   });
 
   test("discardUnstagedChanges keeps the staged blob and untracked files", async () => {

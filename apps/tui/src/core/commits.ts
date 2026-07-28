@@ -1,5 +1,6 @@
 import { GitError, runGitText } from "./gitRunner";
 import { parseDelimited } from "./parse";
+import { commitIsSigned, signerAvailable } from "./signer";
 import type { Commit, CommitDetails, SignatureStatus } from "./types";
 
 // Records are NUL-separated (%x00 — a byte that cannot appear inside a commit
@@ -165,6 +166,18 @@ export async function loadCommitDetails(
   // the blocked child (reads are killable by construction — writes are the ones
   // that must never be half-killed), and the commit re-reads without the
   // signature fields. Slow is reported as "cannot verify", never as unsigned.
+  // "N" from a box that cannot RUN the signer is not "no signature": git says
+  // so (on stderr, which we may not read) and still exits 0, so only the object
+  // can tell the two apart — and on such a box EVERY commit reports N. Started
+  // WITH the metadata read, never serialized behind it. A resolvable signer
+  // spawns nothing at all; without one, commitIsSigned answers the browsable
+  // commits from a single indexing pass rather than a read per commit.
+  const signatureHeader = signerAvailable(root, signal)
+    .then((available) => (available ? false : commitIsSigned(root, hash, signal)))
+    // Its own failure is never the commit's failure — the verdict just stays
+    // whatever git said.
+    .catch(() => false);
+
   const verifyAbort = new AbortController();
   let verifyTimedOut = false;
   const verifyTimer = setTimeout(() => {
@@ -198,12 +211,19 @@ export async function loadCommitDetails(
   }
 
   const fields = raw.split("\0");
-  const verdict = verified
+  let verdict = verified
     ? {
         signature: parseSignatureStatus(fields[COMMIT_META_FIELDS.length]),
         signer: fields[COMMIT_META_FIELDS.length + 1] ?? "",
       }
     : { signature: "E" as const, signer: "" };
+
+  // The corrected verdict is remembered like any other: it is read from the
+  // object plus a session-long fact, not from a verification that failed to
+  // complete.
+  if (verdict.signature === "N" && (await signatureHeader)) {
+    verdict = { signature: "E", signer: "" };
+  }
 
   if (verified && cacheKey !== null) {
     if (signatureCache.size >= SIGNATURE_CACHE_MAX) {

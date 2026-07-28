@@ -25,6 +25,8 @@ import {
   continueOperation,
   drainMutations,
   skipOperation,
+  subscribeStalledWrite,
+  type StalledWrite,
 } from "../core/mutations";
 import type { CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
@@ -164,6 +166,7 @@ import {
   isEscapeKey,
   isHelpKey,
   isQuitKey,
+  isStallAbortKey,
   matchesBindingId,
   matchesKey,
   matchKeySpec,
@@ -576,6 +579,11 @@ export function App({
   };
 
   const reportError = (error: unknown) => {
+    // A cancellation is not a failure: the aborted read's caller already stays
+    // quiet, and an aborted WRITE's notice is the one the abort itself showed.
+    if (isGitAbortError(error)) {
+      return;
+    }
     // A failing pull/fetch front-loads transfer noise ("From <url>…") before
     // the real failure line — prefer git's own fatal:/error: line over line 1.
     // Deliberately GLOBAL (every GitError notice): safe because runGit pins
@@ -1395,6 +1403,85 @@ export function App({
   };
   const closeModal = () => applyModal(() => null);
 
+  // The stalled-write watchdog (core/mutations). A write blocked on a locked
+  // signing agent stops the whole serialized queue, so it has to say so and
+  // offer the abort.
+  //
+  // The stall is a FACT that lasts until the write settles, not a one-shot
+  // modal, for two reasons. It must never TAKE the single modal slot from a
+  // modal that owns something — the commit editor's typed text lives in the
+  // component, so evicting it destroys the message the "never dismiss on
+  // failure" guarantee exists to keep, and a picker's onCancel is teardown
+  // (useReviewController's send guard), not decoration. And dismissing it must
+  // not be one-way: the watchdog fires once per write, so a modal that only
+  // ever closes would take the ONLY route to the abort with it and leave the
+  // queue silently wedged — the very failure this exists to end.
+  const stalledWriteRef = useRef<StalledWrite | null>(null);
+  // "keep waiting" (esc/q/backdrop): the fact survives, but a freed slot must
+  // not pop the modal straight back up. Asking for another git action clears it.
+  const stallDismissedRef = useRef(false);
+
+  /** Show the pending stall if there is one and nothing else owns the slot. */
+  const showStalledWrite = () => {
+    const stall = stalledWriteRef.current;
+    if (!stall || stallDismissedRef.current || activeModalRef.current !== null) {
+      return false;
+    }
+    openModal({
+      kind: "stalled",
+      label: stall.label,
+      onAbort: () => {
+        stall.abort();
+        stalledWriteRef.current = null;
+        closeModal();
+        showNotice(`aborted ${stall.label}`);
+        // An interrupted merge/rebase leaves its marker file: the refresh
+        // hands that to readRepoActivity, which already owns the paused
+        // state and its continue/abort verbs.
+        bumpRefresh();
+      },
+      onKeepWaiting: () => {
+        stallDismissedRef.current = true;
+        closeModal();
+        showNotice(`still ${stall.label} — queued behind it; the next action offers the abort`);
+      },
+    });
+    return true;
+  };
+
+  // The null notification is the write settling on its own — the modal must go
+  // away by itself then, or it strands the user on a prompt for something that
+  // already finished.
+  useEffect(
+    () =>
+      subscribeStalledWrite((stall) => {
+        stalledWriteRef.current = stall;
+        stallDismissedRef.current = false;
+        if (!stall) {
+          if (activeModalRef.current?.kind === "stalled") {
+            closeModal();
+          }
+          return;
+        }
+        if (!showStalledWrite()) {
+          // Another modal owns the slot: say it where nothing is destroyed, and
+          // let the slot's release (or the next action) offer the abort.
+          showNotice(`${stall.label} is taking a while — other git actions stay queued`);
+        }
+      }),
+    // Subscribed once for the session: the handler reaches state only through
+    // refs and setters, so it cannot go stale.
+    [],
+  );
+
+  // The deferred stall: whatever held the slot is gone, so the abort can be
+  // offered at last. A dismissed stall stays dismissed (showStalledWrite).
+  useEffect(() => {
+    if (activeModal === null) {
+      showStalledWrite();
+    }
+  }, [activeModal]);
+
   /** Dismiss a menu: clear the slot FIRST, then let the opener restore whatever
    *  the picker evicted (the review list behind the send picker). The reverse
    *  order would reopen that modal and then immediately null it again. */
@@ -1452,6 +1539,13 @@ export function App({
         showNotice(text);
       }
     };
+    // Asking for another git action while a write is stalled is the moment the
+    // queue's silence would bite: this one goes behind the blocked write and
+    // does nothing, so re-offer the abort the user may have waved away.
+    if (stalledWriteRef.current) {
+      stallDismissedRef.current = false;
+      showStalledWrite();
+    }
     // The command log's action line (lazygit's yellow grouping row): the same
     // label the notice shows, so the log and the notice tell one story.
     logAction(progress);
@@ -3677,6 +3771,18 @@ export function App({
           } else if (isConfirmNoKey(key)) {
             gateModal.onCancel?.();
             closeModal();
+          }
+          return;
+        }
+        case "stalled": {
+          // Fixed matchers, like confirm's y/n: this modal opens on its own,
+          // over any context, and aborting LOSES work — so it takes a
+          // deliberate `x` and never Enter. esc/q keep waiting (the write runs
+          // on; the modal returns nothing to answer).
+          if (isStallAbortKey(key)) {
+            gateModal.onAbort();
+          } else if (isEscapeKey(key) || isQuitKey(key)) {
+            gateModal.onKeepWaiting();
           }
           return;
         }

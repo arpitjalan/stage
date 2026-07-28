@@ -40,6 +40,22 @@ export type ActiveModal =
        *  "… and N more"; height grows with the list. */
       detail?: string[];
     }
+  // A write the queue has been waiting on past the stall budget. Deliberately
+  // NOT a confirm: this one AUTO-DISMISSES when the write settles on its own
+  // (the agent gets unlocked elsewhere and the commit lands), and stranding the
+  // user on a stale prompt would be worse than the stall.
+  | {
+      kind: "stalled";
+      /** The blocked operation ("committing"). */
+      label: string;
+      /** Kill it. Loses the work in progress, so the modal takes a deliberate
+       *  key — never Enter. */
+      onAbort: () => void;
+      /** Dismiss WITHOUT touching the write (esc/q/backdrop). The stall itself
+       *  outlives the modal — App re-offers the abort on the next action, since
+       *  the watchdog fires only once per write. */
+      onKeepWaiting: () => void;
+    }
   | {
       kind: "commit";
       mode: "commit" | "amend" | "reword";

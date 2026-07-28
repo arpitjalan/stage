@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { formatCommandLine, isLogging, logCommand } from "./cmdlog";
 
 export interface RunGitOptions {
@@ -37,8 +38,8 @@ export interface GitResult {
  * cancellation is swallowed silently while real git failures still surface.
  */
 export class GitAbortError extends Error {
-  constructor() {
-    super("git read aborted");
+  constructor(message = "git read aborted") {
+    super(message);
     this.name = "GitAbortError";
   }
 }
@@ -99,8 +100,21 @@ function spawnGit(args: string[], options: RunGitOptions) {
   if (isLogging()) {
     logCommand(formatCommandLine(["git", ...args]));
   }
+  const token = writeKillContext.getStore();
+  // A killed write's task keeps running (the kill reaches processes, not the
+  // async function), and its next step must NOT run: unstage's unborn-HEAD
+  // fallback would turn the user's abort into `git rm --cached`, staging a
+  // deletion of what they asked to leave alone.
+  if (token?.killed) {
+    throw new GitAbortError("git write aborted");
+  }
   spawnCounter += 1;
-  return Bun.spawn(["git", ...args], {
+  // NOT `detached: true`: on POSIX that is setsid, and a git child without the
+  // controlling terminal can no longer prompt — a push over https with no
+  // credential helper, or an ssh key with a passphrase and no agent, dies with
+  // "Device not configured" instead of asking. Descendants are reached by
+  // walking the process table instead (killWithDescendants).
+  const proc = Bun.spawn(["git", ...args], {
     cwd: options.cwd,
     stdin: options.input !== undefined ? Buffer.from(options.input, "utf8") : "ignore",
     stdout: "pipe",
@@ -113,9 +127,116 @@ function spawnGit(args: string[], options: RunGitOptions) {
     // racing a concurrent `git add` into "Unable to create index.lock".
     env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", ...options.env },
   });
+  if (token) {
+    token.procs.add(proc);
+    const forget = () => token.procs.delete(proc);
+    void proc.exited.then(forget, forget);
+  }
+  return proc;
 }
 
 type Subprocess = ReturnType<typeof spawnGit>;
+
+/**
+ * Every live descendant of `root`, parents before children. Read from the
+ * process table because git children deliberately stay in OUR process group
+ * (see spawnGit): a group signal would be one syscall, but it costs every git
+ * child its controlling terminal, which the interactive push/pull prompts need.
+ */
+function descendantPids(root: number): number[] {
+  if (root <= 1) {
+    return [];
+  }
+  let table: string;
+  try {
+    const ps = Bun.spawnSync(["ps", "-A", "-o", "pid=,ppid="]);
+    if (!ps.success) {
+      return [];
+    }
+    table = ps.stdout.toString();
+  } catch {
+    // No ps (a stripped container): the direct kill is all we have.
+    return [];
+  }
+  const children = new Map<number, number[]>();
+  for (const line of table.split("\n")) {
+    const fields = line.trim().split(/\s+/);
+    const pid = Number(fields[0]);
+    const parent = Number(fields[1]);
+    if (!Number.isInteger(pid) || !Number.isInteger(parent) || fields.length < 2) {
+      continue;
+    }
+    const siblings = children.get(parent);
+    if (siblings) {
+      siblings.push(pid);
+    } else {
+      children.set(parent, [pid]);
+    }
+  }
+  const found: number[] = [];
+  const queue = [root];
+  while (queue.length > 0) {
+    for (const child of children.get(queue.shift()!) ?? []) {
+      // Cycles are impossible in a process tree, but a reparented pid read from
+      // a racing table must not loop the walk forever.
+      if (!found.includes(child)) {
+        found.push(child);
+        queue.push(child);
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Kill a git child AND everything it spawned. The descendants are the point:
+ * `kill(pid)` alone leaves a blocked gpg running (measured — the grandchild
+ * survives, still holding its passphrase prompt).
+ */
+function killWithDescendants(proc: Subprocess) {
+  for (const pid of descendantPids(proc.pid)) {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // Already gone — its parent's death is enough.
+    }
+  }
+  proc.kill();
+}
+
+/**
+ * A queued write's kill handle. Writes deliberately have no AbortSignal (a
+ * half-killed write is the index corruption the queue exists to prevent), so
+ * this is a SEPARATE channel with exactly one caller: the user answering the
+ * stalled-write modal. Nothing here may cancel a write that is progressing.
+ */
+export interface WriteKillToken {
+  /** Children spawned inside this token's scope that are still running. */
+  readonly procs: Set<Subprocess>;
+  /** Set once the user aborted, so the queue can report the task's failure as
+   *  a cancellation rather than as git's own error. */
+  killed: boolean;
+}
+
+const writeKillContext = new AsyncLocalStorage<WriteKillToken>();
+
+export function createWriteKillToken(): WriteKillToken {
+  return { procs: new Set(), killed: false };
+}
+
+/** Run a queued write inside `token`'s scope; spawns inside it become killable.
+ *  The same AsyncLocalStorage idiom as runLogged — one context per queued task. */
+export function runKillable<T>(token: WriteKillToken, operation: () => Promise<T>): Promise<T> {
+  return writeKillContext.run(token, operation);
+}
+
+/** Kill the token's live children (and their signers). USER-TRIGGERED ONLY. */
+export function killStalledWrite(token: WriteKillToken) {
+  token.killed = true;
+  for (const proc of token.procs) {
+    killWithDescendants(proc);
+  }
+}
 
 /** The raw process outcome, before any acceptExitCodes verdict. */
 interface RawResult {

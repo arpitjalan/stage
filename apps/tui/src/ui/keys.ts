@@ -1556,11 +1556,16 @@ const YES_SPEC = ch("y");
 const NO_SPEC = ch("n");
 const HELP_SPEC = ch("?");
 const QUIT_SPECS = [ch("q"), ctrl("c")];
+// The stalled-write abort: `x` matches the abort verb the conflict/rebase
+// banners already teach, and it is fixed for the same reason — the modal it
+// answers can appear while any other context is live.
+const STALL_ABORT_SPEC = ch("x");
 
 export const isConfirmYesKey = (key: KeyEvent) => matchKeySpec(YES_SPEC, key) || isEnterKey(key);
 export const isConfirmNoKey = (key: KeyEvent) => isEscapeKey(key) || matchKeySpec(NO_SPEC, key);
 export const isHelpKey = (key: KeyEvent) => matchKeySpec(HELP_SPEC, key);
 export const isQuitKey = (key: KeyEvent) => QUIT_SPECS.some((spec) => matchKeySpec(spec, key));
+export const isStallAbortKey = (key: KeyEvent) => matchKeySpec(STALL_ABORT_SPEC, key);
 
 /**
  * Map a matched global.jump key to its panel: the spec's position in the live

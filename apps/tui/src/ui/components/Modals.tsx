@@ -163,6 +163,55 @@ export function ConfirmModal({
   );
 }
 
+/**
+ * A write the mutation queue is stuck on (App owns the keys). Dismissal is
+ * "keep waiting" — the write is untouched — and the backdrop routes to the
+ * SAME answer as esc rather than a bare close, because the shell has to record
+ * it: the stall outlives this modal, and the next action offers the abort
+ * again. Only the explicit abort key kills anything.
+ */
+export function StalledModal({
+  label,
+  terminalHeight,
+  terminalWidth,
+  theme,
+  onCancel,
+}: ModalProps & { label: string }) {
+  const textWidth = modalTextWidth(60, terminalWidth);
+
+  return (
+    <ModalFrame
+      borderColor={theme.modified}
+      width={60}
+      height={9}
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      onDismiss={onCancel}
+    >
+      {/* NOT "is stuck": a slow push over a bad link reaches this modal too, and
+          nothing here can tell a wedged write from a working one. Say only what
+          is true either way — the wait and the queue behind it. */}
+      <text fg={theme.modified}>{padText(`${label} is taking a while`, textWidth)}</text>
+      <text> </text>
+      <text fg={theme.text}>
+        {fitText("every other git action is queued behind it.", textWidth)}
+      </text>
+      <text fg={theme.muted}>
+        {fitText("a signing agent waiting for a passphrase does this —", textWidth)}
+      </text>
+      <text fg={theme.muted}>{fitText("unlock it and this finishes by itself.", textWidth)}</text>
+      <text> </text>
+      <text>
+        <span fg={theme.removed}>x</span>
+        <span fg={theme.muted}> abort it (loses the work) </span>
+        <span fg={theme.accent}>esc</span>
+        <span fg={theme.muted}> keep waiting</span>
+      </text>
+    </ModalFrame>
+  );
+}
+
 export interface MenuItem {
   label: string;
   description?: string;

@@ -68,6 +68,24 @@ export function logAction(label: string) {
   append("action", label);
 }
 
+/**
+ * The newest action label, or null before any action ran. The stall watchdog
+ * names the blocked operation with it, which only works because every write is
+ * issued IMMEDIATELY after its own logAction — App's runAction covers most of
+ * them, and the writes that bypass it (the commit and push controllers, the
+ * staging editor's apply/discard) log their own. A write that forgets would be
+ * NAMED after the previous action; that is the standard this must hold to, not
+ * a cosmetic one.
+ */
+export function lastActionLabel(): string | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    if (entries[index]!.kind === "action") {
+      return entries[index]!.text;
+    }
+  }
+  return null;
+}
+
 /** Log one command line (already display-formatted). */
 export function logCommand(text: string) {
   append("command", text);

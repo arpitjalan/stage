@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadCommitDetails, loadCommits, objectExists, parseSignatureStatus } from "./commits";
+import { gitSpawnCount } from "./gitRunner";
+import { clearSignerAvailability } from "./signer";
 import type { SignatureStatus } from "./types";
 
 let root: string;
@@ -82,6 +84,9 @@ afterEach(() => {
     signingDir = null;
   }
   delete process.env["STAGE_SIGNATURE_TIMEOUT_MS"];
+  // Availability is resolved once per root and these roots are throwaway, but
+  // a stale entry would silently decide the next test's signature verdicts.
+  clearSignerAvailability();
 });
 
 describe("log parsing is immune to control bytes in messages", () => {
@@ -263,6 +268,74 @@ describe("signature fields (%G? / %GS)", () => {
     expect(details.body).toContain("body before");
     expect(details.body).toContain("body after");
     expect(details.body.startsWith("signed subject")).toBe(true);
+  });
+
+  test("a signed commit on a box that cannot RUN the signer reads E, not N", async () => {
+    // git reports a missing gpg on stderr — which we may not parse — and still
+    // exits 0 with %G? = N, indistinguishable from an unsigned commit. Saying
+    // "not signed" about a commit that carries a signature is the lie this
+    // closes; the signer's absence is what makes N unbelievable.
+    commitWithMessage("signed subject\n\nsigned body");
+    graftPgpSignature();
+    git(`config gpg.program ${JSON.stringify(path.join(root, "no-such-gpg"))}`);
+
+    const details = await loadCommitDetails(root, "HEAD");
+    expect(details.signature).toBe("E");
+    expect(details.signer).toBe("");
+    expect(details.body).toBe("signed subject\n\nsigned body");
+  });
+
+  test("an unsigned commit reads N, and a resolvable signer costs it no extra read", async () => {
+    // /bin/sh stands in for an installed gpg: it is never RUN (git invokes the
+    // signer only when there is a signature to check), it just has to exist.
+    git("config gpg.program /bin/sh");
+    commitWithMessage("first");
+    // Warms the session-long availability fact, so the count below measures the
+    // per-commit cost, not the one-time config read.
+    expect((await loadCommitDetails(root, "HEAD")).signature).toBe("N");
+
+    commitWithMessage("second");
+    const before = gitSpawnCount();
+    const details = await loadCommitDetails(root, "HEAD");
+    expect(details.signature).toBe("N");
+    expect(details.signer).toBe("");
+    // Exactly the one `show` — no object read behind it.
+    expect(gitSpawnCount() - before).toBe(1);
+  });
+
+  test("with NO signer, the browsable commits cost one indexing pass, not a read each", async () => {
+    // The honest answer needs the OBJECT, but not one spawn per commit: a
+    // single --pretty=raw pass indexes every commit the panel can reach, and
+    // only a commit outside it pays for itself.
+    git(`config gpg.program ${JSON.stringify(path.join(root, "no-such-gpg"))}`);
+    commitWithMessage("one");
+    commitWithMessage("two");
+    commitWithMessage("three");
+    const shas = git("log --format=%H").trim().split("\n");
+
+    // First view pays the pass; every later one is answered from it.
+    expect((await loadCommitDetails(root, shas[0]!)).signature).toBe("N");
+    const before = gitSpawnCount();
+    for (const sha of shas.slice(1)) {
+      expect((await loadCommitDetails(root, sha)).signature).toBe("N");
+    }
+    // One `show` per commit and NOTHING else — no cat-file behind any of them.
+    expect(gitSpawnCount() - before).toBe(shas.length - 1);
+  });
+
+  test("a commit the indexing pass never saw is still read individually", async () => {
+    // The index is not a sampled gate: absence means "not looked at", so a
+    // commit outside it must not be reported as unsigned by omission.
+    git(`config gpg.program ${JSON.stringify(path.join(root, "no-such-gpg"))}`);
+    commitWithMessage("scanned");
+    expect((await loadCommitDetails(root, "HEAD")).signature).toBe("N");
+
+    // Committed AFTER the pass ran, so the index cannot know about it — and it
+    // is signed, which the pass would otherwise have to guess wrong.
+    commitWithMessage("later signed subject");
+    graftPgpSignature();
+    const sha = git("rev-parse HEAD").trim();
+    expect((await loadCommitDetails(root, sha)).signature).toBe("E");
   });
 });
 
