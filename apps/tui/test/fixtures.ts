@@ -95,15 +95,20 @@ export function seedBareRemote(repo: FixtureRepo, name: string): string {
   return dir;
 }
 
+let configHomeClaims = 0;
+
 /**
- * Sandbox XDG_CONFIG_HOME in a fresh temp dir (config reads/writes stay out of
- * the real ~/.config). Returns the cleanup that restores the previous value.
+ * Sandbox XDG_CONFIG_HOME in a fresh temp dir (config and state reads/writes
+ * stay out of the real ~/.config). Returns the cleanup that restores the
+ * previous value.
  */
 export function claimTempConfigHome(prefix = "stage-xdg-") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const previous = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = dir;
+  configHomeClaims += 1;
   return () => {
+    configHomeClaims -= 1;
     if (previous === undefined) {
       delete process.env.XDG_CONFIG_HOME;
     } else {
@@ -111,6 +116,13 @@ export function claimTempConfigHome(prefix = "stage-xdg-") {
     }
     fs.rmSync(dir, { recursive: true, force: true });
   };
+}
+
+/** True while a claim above is live. The harness pins a sandbox for EVERY
+ *  launch (recording the open repo into state.json fires on every Session
+ *  mount), and must not shadow the dir a test claimed for its own assertions. */
+export function configHomeClaimed() {
+  return configHomeClaims > 0;
 }
 
 /**

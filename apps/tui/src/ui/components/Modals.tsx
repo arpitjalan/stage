@@ -435,8 +435,13 @@ export function TypeaheadModal({
       onSubmit(hits[highlight] ?? hits[0]!);
       return;
     }
-    // No hits: submit the typed literal (git DWIMs a ref/sha the corpus lacked).
-    onSubmit(trimmed);
+    // No hits, PROMPT: submit the typed literal (git DWIMs a ref/sha the corpus
+    // lacked). A PICKER has no such fallback — its consumers map the value back
+    // through their own corpus and can only reject a stranger — so Enter stays
+    // inert and the modal stays open, which is what its hint promises.
+    if (!picker) {
+      onSubmit(trimmed);
+    }
   };
 
   return (
@@ -496,7 +501,9 @@ export function TypeaheadModal({
       </box>
       <text> </text>
       {noHits ? (
-        <text fg={theme.muted}>{fitText("no matches — enter uses the typed text", textWidth)}</text>
+        <text fg={theme.muted}>
+          {fitText(picker ? "no matches" : "no matches — enter uses the typed text", textWidth)}
+        </text>
       ) : (
         shown.map((hit, index) => {
           const absolute = start + index;

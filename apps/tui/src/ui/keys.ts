@@ -1148,6 +1148,12 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         footer: false,
         help: false,
       },
+      // lazygit's openRecentRepos. commits.resetPick claims ctrl+r first in
+      // commits/log/reflog, and that IS lazygit's behavior, not a collision to
+      // "fix": its openRecentRepos is registered with ViewName: "" (global)
+      // while resetCherryPick sits on the commits controller, and its <c-R>
+      // lowercases to the very same key through GetKey.
+      { id: "global.recentRepos", keys: [ctrl("r")], label: "recent repos", footer: false },
       { id: "global.settings", keys: [ch(",")], label: "settings", footer: false },
       { id: "global.help", keys: [ch("?")], label: "help" },
       { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", display: "q" },

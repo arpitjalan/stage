@@ -123,6 +123,7 @@ import { useRemoteActions } from "./controllers/useRemoteActions";
 import { useUndoActions } from "./controllers/useUndoActions";
 import { useTagActions } from "./controllers/useTagActions";
 import { useWorktreeActions } from "./controllers/useWorktreeActions";
+import { useRecentRepos } from "./controllers/useRecentRepos";
 import { useSubmoduleActions } from "./controllers/useSubmoduleActions";
 import { useCommitController } from "./controllers/useCommitController";
 import { useCustomCommands } from "./controllers/useCustomCommands";
@@ -364,9 +365,11 @@ export function App({
   initialServices?: Record<string, string>;
   /** Gitignored entries (greyed) in the explorer; settings row toggles live. */
   initialExplorerIgnored?: boolean;
-  /** Session's switch: re-points the whole App at another worktree (remount).
-   *  Returns an error message instead of switching when the target is bad. */
-  onSwitchRepo?: (path: string, label: string) => Promise<string | null>;
+  /** Session's switch: re-points the whole App at another worktree — or, for
+   *  the recent-repos picker, another repository — (remount). Returns an error
+   *  message instead of switching when the target is bad; `notice` overrides
+   *  the worktree wording of the new session's initial notice. */
+  onSwitchRepo?: (path: string, label: string, notice?: string) => Promise<string | null>;
   /** Session's descent into a submodule: pushes the current root and re-points
    *  the App (remount). Returns an error message instead of entering on failure. */
   onEnterRepo?: (path: string, label: string) => Promise<string | null>;
@@ -2138,6 +2141,11 @@ export function App({
     switchRepo: onSwitchRepo,
   });
 
+  const recentRepos = useRecentRepos(ctx, {
+    patchActive: () => patchCtl.isActive(),
+    switchRepo: onSwitchRepo,
+  });
+
   const submoduleActions = useSubmoduleActions(ctx, {
     selectedSubmodule: () => selectedSubmodule,
     patchActive: () => patchCtl.isActive(),
@@ -2964,6 +2972,7 @@ export function App({
     ...stashActions.handlers,
     ...remoteActions.handlers,
     ...worktreeActions.handlers,
+    ...recentRepos.handlers,
     ...submoduleActions.handlers,
     ...tagActions.handlers,
     ...undoActions.handlers,

@@ -5,6 +5,20 @@ import type { RepoActivity, RepoInfo } from "./types";
 
 /** Locate the repository containing cwd, or null when outside any work tree. */
 export async function detectRepo(cwd: string): Promise<RepoInfo | null> {
+  // A cwd we cannot spawn INTO is "not a repository", not a crash: posix_spawn
+  // fails BEFORE git runs — ENOENT (removed), ENOTDIR (a file took the name),
+  // EACCES (unsearchable dir) — with a raw error that is not a GitError and
+  // would escape the catch below. Probed for all three. Kept as an explicit
+  // pre-check rather than a broadened catch: a MISSING git binary also spawns
+  // ENOENT, and that must stay a crash, not read as "not a repository".
+  try {
+    if (!fs.statSync(cwd).isDirectory()) {
+      return null;
+    }
+    fs.accessSync(cwd, fs.constants.X_OK);
+  } catch {
+    return null;
+  }
   try {
     const result = await runGit(
       [

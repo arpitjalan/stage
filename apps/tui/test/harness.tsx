@@ -26,6 +26,7 @@ process.env["STAGE_HOST_SUBMIT_SETTLE_MS"] = "0";
 export {
   claimTempCacheHome,
   claimTempConfigHome,
+  configHomeClaimed,
   createFixtureRepo,
   seedBareRemote,
   seedBasicRepo,
@@ -35,7 +36,7 @@ export {
   seedTag,
   type FixtureRepo,
 } from "./fixtures";
-import { type FixtureRepo } from "./fixtures";
+import { claimTempConfigHome, configHomeClaimed, type FixtureRepo } from "./fixtures";
 import { act } from "react";
 
 // The real fs watcher and git loaders legitimately update state between act()
@@ -48,8 +49,9 @@ console.error = (...args: unknown[]) => {
   originalConsoleError(...args);
 };
 import { clearEntries as clearCmdlogEntries } from "../src/core/cmdlog";
-import type { PullMode } from "../src/core/config";
+import { flushConfigWrites, type PullMode } from "../src/core/config";
 import { detectRepo } from "../src/core/repo";
+import { flushStateWrites } from "../src/core/state";
 import { Session } from "../src/ui/Session";
 import type { CompiledCommand } from "../src/ui/customCommands";
 import { resolveThemeSelection } from "../src/ui/theme";
@@ -137,6 +139,39 @@ function runAct(body: () => Promise<void> | void): Promise<void> {
   return next;
 }
 
+// The per-launch XDG sandbox, REFERENCE-COUNTED. Mounting <Session> records the
+// open repo into state.json, so without a sandbox every TUI test would write
+// temp fixture paths into the developer's real ~/.config. Two live harnesses
+// share one dir, and only the LAST dispose unpins it — a bare "is a claim live"
+// check would let the first dispose restore the real ~/.config and rm -rf the
+// dir the second is still writing into. Skipped entirely when the TEST claimed
+// its own sandbox: its assertions read that dir.
+let harnessConfigHome: { release: () => void; refs: number } | null = null;
+function claimHarnessConfigHome(): (() => void) | null {
+  if (harnessConfigHome === null) {
+    if (configHomeClaimed()) {
+      return null;
+    }
+    harnessConfigHome = { release: claimTempConfigHome("stage-harness-"), refs: 0 };
+  }
+  const owned = harnessConfigHome;
+  owned.refs += 1;
+  let released = false;
+  return () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    owned.refs -= 1;
+    if (owned.refs === 0) {
+      owned.release();
+      if (harnessConfigHome === owned) {
+        harnessConfigHome = null;
+      }
+    }
+  };
+}
+
 /** Render the real App against a fixture repo inside the test renderer. */
 export async function launchApp(
   repo: FixtureRepo,
@@ -163,37 +198,46 @@ export async function launchApp(
   } = {},
 ): Promise<AppHarness> {
   const initialCwd = process.cwd();
-  const info = await detectRepo(repo.root);
-  if (!info) {
-    throw new Error("fixture repo not detected");
-  }
-  // The command log is module-global (one process = one session in prod);
-  // each launched App is a fresh session, so earlier tests' entries must not
-  // bleed into this one's strip.
-  clearCmdlogEntries();
+  const releaseConfigHome = claimHarnessConfigHome();
   let quit = false;
   let disposed = false;
   let setup!: Awaited<ReturnType<typeof testRender>>;
-  await runAct(async () => {
-    setup = await testRender(
-      <Session
-        repo={info}
-        // Startup resolution mirrors main.tsx: the test renderer never answers
-        // OSC 11, so "auto" starts as the quiet dark fallback.
-        theme={resolveThemeSelection(options.themeSelection ?? "github-dark-default", null)}
-        initialThemeSelection={options.themeSelection}
-        keyOverrides={options.keyOverrides}
-        initialCustomCommands={options.customCommands}
-        initialCommandLog={options.commandLog}
-        initialCommitGraph={options.commitGraph}
-        initialAutoFetch={options.autoFetch ?? false}
-        initialAutoFetchInterval={options.autoFetchInterval}
-        initialPullMode={options.pullMode}
-        onQuit={() => (quit = true)}
-      />,
-      { width: options.width ?? 120, height: options.height ?? 34 },
-    );
-  });
+  // Everything up to a LIVE harness runs under the claim: a throw here (a bad
+  // fixture, a render failure) must not leak it, or every later launch in the
+  // shard silently shares one sandbox with no owner left to release it.
+  try {
+    const info = await detectRepo(repo.root);
+    if (!info) {
+      throw new Error("fixture repo not detected");
+    }
+    // The command log is module-global (one process = one session in prod);
+    // each launched App is a fresh session, so earlier tests' entries must not
+    // bleed into this one's strip.
+    clearCmdlogEntries();
+    await runAct(async () => {
+      setup = await testRender(
+        <Session
+          repo={info}
+          // Startup resolution mirrors main.tsx: the test renderer never answers
+          // OSC 11, so "auto" starts as the quiet dark fallback.
+          theme={resolveThemeSelection(options.themeSelection ?? "github-dark-default", null)}
+          initialThemeSelection={options.themeSelection}
+          keyOverrides={options.keyOverrides}
+          initialCustomCommands={options.customCommands}
+          initialCommandLog={options.commandLog}
+          initialCommitGraph={options.commitGraph}
+          initialAutoFetch={options.autoFetch ?? false}
+          initialAutoFetchInterval={options.autoFetchInterval}
+          initialPullMode={options.pullMode}
+          onQuit={() => (quit = true)}
+        />,
+        { width: options.width ?? 120, height: options.height ?? 34 },
+      );
+    });
+  } catch (error) {
+    releaseConfigHome?.();
+    throw error;
+  }
 
   const settle = async (sleepMs = 0) => {
     if (disposed) {
@@ -342,6 +386,13 @@ export async function launchApp(
       // restore BEFORE the rm below so the process never sits in a deleted
       // directory, and later tests never inherit the switched cwd.
       process.chdir(initialCwd);
+      // Drain the state AND config writes BEFORE the sandbox goes away: a
+      // straggler would land in the next test's dir, or — worse for config,
+      // whose save is a read-modify-write — REPLACE the developer's real
+      // ~/.config/stage/config.json with the merge of an empty sandbox read.
+      await flushStateWrites();
+      await flushConfigWrites().catch(() => {});
+      releaseConfigHome?.();
       repo.dispose();
     },
   };

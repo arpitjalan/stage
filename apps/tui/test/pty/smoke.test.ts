@@ -75,6 +75,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await driver.close();
   fs.rmSync(binaryDir, { recursive: true, force: true });
+  fs.rmSync(CONFIG_HOME, { recursive: true, force: true });
 });
 
 /**
@@ -118,7 +119,12 @@ async function waitForProcessExit(session: Session, timeoutMs: number) {
  * switch, but the documented single-file form (`bun test test/pty/smoke.test.ts`)
  * does not go through that script, so every launch sets it itself.
  */
-const NO_HOST_ENV = { STAGE_NO_HOST: "1" } as const;
+// XDG_CONFIG_HOME rides along for the same class of reason: this layer runs
+// main.tsx for real, and mounting the session RECORDS the fixture repo into
+// state.json — the developer's own ~/.config/stage without a sandbox. It also
+// keeps their config.json (theme, key overrides) out of these assertions.
+const CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "stage-pty-xdg-"));
+const NO_HOST_ENV = { STAGE_NO_HOST: "1", XDG_CONFIG_HOME: CONFIG_HOME } as const;
 
 async function launchStage(
   repo: FixtureRepo,

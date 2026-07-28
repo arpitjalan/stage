@@ -1,16 +1,10 @@
 import os from "node:os";
 import path from "node:path";
-import { useRef } from "react";
 import { editFileCommand, guessEditorCommand } from "../../core/editor";
-import {
-  addWorktree,
-  deleteBranch,
-  drainMutations,
-  isBranchMerged,
-  removeWorktree,
-} from "../../core/mutations";
+import { addWorktree, deleteBranch, isBranchMerged, removeWorktree } from "../../core/mutations";
 import { worktreeForBranch, worktreeRemoveBlocker } from "../../core/worktrees";
 import type { Branch, Remote, StatusModel, Worktree } from "../../core/types";
+import { makeRepoSwitch } from "../lib/repoSwitch";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /**
@@ -40,8 +34,7 @@ export function useWorktreeActions(
     switchRepo?: (path: string, label: string) => Promise<string | null>;
   },
 ) {
-  // True while a switch is in flight (drain + detect are real awaits).
-  const switchingRef = useRef(false);
+  const beginSwitch = makeRepoSwitch({ showNotice: ctx.showNotice, patchActive: deps.patchActive });
 
   const resolveAgainstRoot = (value: string) => {
     // lazygit's ExpandTilde: only a bare "~" or a "~/" prefix expands —
@@ -362,39 +355,7 @@ export function useWorktreeActions(
       ctx.showNotice("worktree directory is missing");
       return;
     }
-    // The one in-memory thing a remount would silently destroy. A PAUSED
-    // rebase/merge is fine — it is the OLD worktree's on-disk state, exactly
-    // what you expect to find when you switch back (lazygit allows it too;
-    // its guard is against in-FLIGHT commands, which the drain covers).
-    if (deps.patchActive?.()) {
-      ctx.showNotice("custom patch active — apply or reset it first (ctrl+p)");
-      return;
-    }
-    // Re-entrancy: the drain/detect awaits leave the old App interactive, so
-    // a second space (possibly on a DIFFERENT row) could race two switches —
-    // last setCurrent vs last chdir need not agree (review-caught).
-    if (switchingRef.current) {
-      return;
-    }
-    switchingRef.current = true;
-    void (async () => {
-      try {
-        // Flush every PRE-EXISTING write before re-pointing. A write enqueued
-        // during these awaits can still straddle the remount — harmless:
-        // linked worktrees have separate index files, common-dir writes are
-        // per-ref locked, and the watcher refresh self-corrects (the same
-        // TOCTOU lazygit's busy-check has).
-        await drainMutations();
-        const error = await deps.switchRepo?.(worktree.path, worktree.name);
-        if (error !== null && error !== undefined) {
-          ctx.showNotice(`✗ ${error}`);
-        }
-        // Success needs no notice here: the NEW App mounts with Session's
-        // "switched to worktree …" as its initial notice.
-      } finally {
-        switchingRef.current = false;
-      }
-    })();
+    beginSwitch(() => deps.switchRepo?.(worktree.path, worktree.name) ?? Promise.resolve(null));
   };
 
   const openInEditor = async (worktree: Worktree) => {

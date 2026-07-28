@@ -1,7 +1,9 @@
 import { basename } from "node:path";
-import { useCallback, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { detectRepo } from "../core/repo";
+import { recordRecentRepo } from "../core/state";
 import { App } from "./App";
+import { REPO_GONE_ERROR } from "./lib/repoSwitch";
 
 type AppProps = ComponentProps<typeof App>;
 
@@ -35,29 +37,42 @@ export function Session(props: AppProps) {
   const currentRootRef = useRef(current.repo.root);
   currentRootRef.current = current.repo.root;
 
+  // Every root this session points at, recorded most-recent-first. Session's
+  // initial state IS the boot repo, so this one site covers boot, worktree
+  // switches, submodule descents and pops. Fire-and-forget: recording is best
+  // effort and must never reach the render path.
+  const root = current.repo.root;
+  useEffect(() => {
+    void recordRecentRepo(root);
+  }, [root]);
+
   /** Re-point the session; returns an error message instead of switching when
-   *  the target is not usable (the caller shows it — no remount happens). */
-  const switchRepo = useCallback(async (path: string, label: string): Promise<string | null> => {
-    const next = await detectRepo(path);
-    if (!next) {
-      // lazygit's ErrWorktreeMovedOrRemoved case: the dir vanished or its
-      // gitfile no longer resolves.
-      return "not a repository — worktree moved or removed?";
-    }
-    try {
-      // Keep the process cwd honest: $EDITOR spawns and custom commands
-      // inherit it (lazygit chdirs too).
-      process.chdir(next.root);
-    } catch {
-      return "cannot enter the worktree directory";
-    }
-    // A worktree is a flat re-root, not a submodule descent: leaving the tree
-    // drops the way back to any superproject.
-    stackRef.current = [];
-    setStackDepth(0);
-    setCurrent({ repo: next, notice: `switched to worktree ${label}` });
-    return null;
-  }, []);
+   *  the target is not usable (the caller shows it — no remount happens).
+   *  `notice` overrides the worktree wording for a plain repo hop. */
+  const switchRepo = useCallback(
+    async (path: string, label: string, notice?: string): Promise<string | null> => {
+      const next = await detectRepo(path);
+      if (!next) {
+        // lazygit's ErrWorktreeMovedOrRemoved case: the dir vanished or its
+        // gitfile no longer resolves.
+        return REPO_GONE_ERROR;
+      }
+      try {
+        // Keep the process cwd honest: $EDITOR spawns and custom commands
+        // inherit it (lazygit chdirs too).
+        process.chdir(next.root);
+      } catch {
+        return "cannot enter the worktree directory";
+      }
+      // A worktree is a flat re-root, not a submodule descent: leaving the tree
+      // drops the way back to any superproject.
+      stackRef.current = [];
+      setStackDepth(0);
+      setCurrent({ repo: next, notice: notice ?? `switched to worktree ${label}` });
+      return null;
+    },
+    [],
+  );
 
   /** Descend into a submodule: push the CURRENT root, then re-point. Returns an
    *  error string (caller notices) and pushes nothing when the target is bad. */
