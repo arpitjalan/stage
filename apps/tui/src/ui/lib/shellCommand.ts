@@ -1,4 +1,31 @@
 /**
+ * The device path of the terminal stage is attached to ("/dev/ttys004"), or
+ * null when there is none (a piped run, the test renderer). `tty` reads the
+ * name of ITS OWN stdin, which is ours by inheritance — the shell idiom
+ * `GPG_TTY=$(tty)` verbatim, and the only portable answer: node exposes
+ * isatty(), never ttyname(), and /proc/self/fd is Linux-only.
+ */
+export function currentTtyPath(): string | null {
+  if (process.stdin.isTTY) {
+    try {
+      const result = Bun.spawnSync(["tty"], { stdin: "inherit", stdout: "pipe", stderr: "ignore" });
+      const name = result.stdout.toString().trim();
+      if (result.exitCode === 0 && name.startsWith("/dev/")) {
+        return name;
+      }
+    } catch {
+      // No `tty` binary: fall through to whatever the environment claims.
+    }
+  }
+  // Our stdin is a pipe, so we cannot name the terminal — but a shell that
+  // exports GPG_TTY (gpg's own documented setup) already named one, and
+  // pinentry opens that device directly rather than through our fds, so it is
+  // still an answer. Preferred SECOND because an inherited value can be stale.
+  const inherited = process.env["GPG_TTY"];
+  return inherited !== undefined && inherited.startsWith("/dev/") ? inherited : null;
+}
+
+/**
  * Run a resolved custom command attached to the REAL terminal (interactive
  * output mode) — for `gh`, an editor, a pager, anything that needs a tty. Like
  * the config-editor session, the CALLER suspends/resumes the renderer around

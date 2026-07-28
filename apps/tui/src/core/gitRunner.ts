@@ -189,12 +189,14 @@ function descendantPids(root: number): number[] {
 }
 
 /**
- * Kill a git child AND everything it spawned. The descendants are the point:
- * `kill(pid)` alone leaves a blocked gpg running (measured — the grandchild
- * survives, still holding its passphrase prompt).
+ * Kill a git child AND everything it spawned, returning the descendants it
+ * signalled. The descendants are the point: `kill(pid)` alone leaves a blocked
+ * gpg running (measured — the grandchild survives, still holding its passphrase
+ * prompt), and they are returned because "signalled" is not "gone".
  */
-function killWithDescendants(proc: Subprocess) {
-  for (const pid of descendantPids(proc.pid)) {
+function killWithDescendants(proc: Subprocess): number[] {
+  const descendants = descendantPids(proc.pid);
+  for (const pid of descendants) {
     try {
       process.kill(pid, "SIGTERM");
     } catch {
@@ -202,6 +204,20 @@ function killWithDescendants(proc: Subprocess) {
     }
   }
   proc.kill();
+  return descendants;
+}
+
+/** Resolve once `pid` has left the process table, or the deadline passes.
+ *  signal 0 is the portable liveness probe — it delivers nothing. */
+async function waitForPidGone(pid: number, deadline: number) {
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    await Bun.sleep(10);
+  }
 }
 
 /**
@@ -230,12 +246,42 @@ export function runKillable<T>(token: WriteKillToken, operation: () => Promise<T
   return writeKillContext.run(token, operation);
 }
 
-/** Kill the token's live children (and their signers). USER-TRIGGERED ONLY. */
-export function killStalledWrite(token: WriteKillToken) {
+/**
+ * How long the kill waits for the children to actually be gone. A process that
+ * ignores SIGTERM must not wedge the caller in place of the write it just
+ * ended — after this, the caller proceeds on the (rarer) risk instead.
+ */
+const KILL_SETTLE_MS = 2_000;
+
+/**
+ * Kill the token's live children (and their signers), resolving once they have
+ * actually exited. USER-TRIGGERED ONLY.
+ *
+ * The WAIT is load-bearing for the signer unlock, which spawns a second gpg the
+ * moment this resolves: gpg-agent serializes pinentry, so a client asking while
+ * the killed one still holds that lock blocks inside a BLOCKING spawnSync with
+ * the renderer already suspended — an unanswerable frozen TUI. git is the
+ * signer's parent and reaps it, so git's own exit is the signer's death.
+ */
+export async function killStalledWrite(token: WriteKillToken) {
   token.killed = true;
+  const deadline = Date.now() + KILL_SETTLE_MS;
+  const gone: Promise<unknown>[] = [];
   for (const proc of token.procs) {
-    killWithDescendants(proc);
+    // The DESCENDANTS are waited on, not just git: a git that dies first
+    // reparents its signer, which the signal still reaches but not instantly.
+    for (const pid of killWithDescendants(proc)) {
+      gone.push(waitForPidGone(pid, deadline));
+    }
+    gone.push(proc.exited);
   }
+  await Promise.race([
+    Promise.all(gone),
+    new Promise<void>((resolve) => {
+      // unref: a pending settle timer must not hold the process open on quit.
+      setTimeout(resolve, KILL_SETTLE_MS).unref();
+    }),
+  ]);
 }
 
 /** The raw process outcome, before any acceptExitCodes verdict. */

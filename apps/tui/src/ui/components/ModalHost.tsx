@@ -38,6 +38,7 @@ export function ModalHost({
   terminalHeight,
   theme,
   stagedCount,
+  signingConfigured,
   customCommands,
   settings,
   aboutRows,
@@ -61,6 +62,8 @@ export function ModalHost({
   terminalHeight: number;
   theme: StageTheme;
   stagedCount: number;
+  /** Whether git is set up to sign here — the commit editor's unlock hint. */
+  signingConfigured: boolean;
   customCommands: CompiledCommand[];
   settings: ReturnType<typeof useSettings>;
   /** The about tab's derived diagnostics (owned by the shell's useAbout). */
@@ -264,6 +267,7 @@ export function ModalHost({
           }
           ctaLabel={COMMIT_KIND_META[modal.mode].cta}
           initialMessage={modal.initial}
+          signingConfigured={signingConfigured}
           terminalHeight={terminalHeight}
           terminalWidth={terminalWidth}
           theme={theme}

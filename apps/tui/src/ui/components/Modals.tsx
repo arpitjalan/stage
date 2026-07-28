@@ -183,7 +183,7 @@ export function StalledModal({
     <ModalFrame
       borderColor={theme.modified}
       width={60}
-      height={9}
+      height={10}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -202,6 +202,14 @@ export function StalledModal({
       </text>
       <text fg={theme.muted}>{fitText("unlock it and this finishes by itself.", textWidth)}</text>
       <text> </text>
+      {/* The unlock ENDS this write — it hands the terminal to the signer's own
+          passphrase prompt, and a second gpg cannot ask an agent that is still
+          holding this one's pinentry. Say so: a stuck write is replaced, never
+          resumed, and the user re-issues it afterwards. */}
+      <text>
+        <span fg={theme.accent}>u</span>
+        <span fg={theme.muted}> unlock the signer (ends this write)</span>
+      </text>
       <text>
         <span fg={theme.removed}>x</span>
         <span fg={theme.muted}> abort it (loses the work) </span>
@@ -770,6 +778,7 @@ export function IdentityModal({
 function TextareaModal({
   caret = "start",
   ctaLabel,
+  extraHint,
   height,
   initialValue,
   onEmpty,
@@ -785,6 +794,9 @@ function TextareaModal({
    *  a commit message being prefixed; "end" suits prose being continued. */
   caret?: "start" | "end";
   ctaLabel: string;
+  /** One more key on the hint row. The KEY itself is the shell's (modal-local
+   *  fixed matchers live in App's gate); this is only its advertisement. */
+  extraHint?: { keys: string; label: string };
   height: number;
   initialValue: string;
   onEmpty: "cancel" | "ignore";
@@ -870,6 +882,8 @@ function TextareaModal({
         <span fg={theme.muted}>{` ${ctaLabel}   `}</span>
         <span fg={theme.accent}>esc</span>
         <span fg={theme.muted}> cancel</span>
+        {extraHint ? <span fg={theme.accent}>{`   ${extraHint.keys}`}</span> : null}
+        {extraHint ? <span fg={theme.muted}>{` ${extraHint.label}`}</span> : null}
       </text>
     </ModalFrame>
   );
@@ -878,6 +892,7 @@ function TextareaModal({
 export function CommitModal({
   ctaLabel,
   initialMessage,
+  signingConfigured,
   terminalHeight,
   terminalWidth,
   theme,
@@ -887,12 +902,17 @@ export function CommitModal({
 }: ModalProps & {
   ctaLabel: string;
   initialMessage: string;
+  /** Advertise the signer unlock (ctrl+g, App's gate). Only where git is set up
+   *  to sign — everywhere else the key is live but meaningless, and a hint for
+   *  it would be noise on every commit. */
+  signingConfigured: boolean;
   title: string;
   onSubmit: (message: string) => void;
 }) {
   return (
     <TextareaModal
       ctaLabel={ctaLabel}
+      extraHint={signingConfigured ? { keys: "ctrl+g", label: "unlock signer" } : undefined}
       height={14}
       initialValue={initialMessage}
       onEmpty="ignore"

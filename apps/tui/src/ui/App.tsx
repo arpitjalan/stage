@@ -134,6 +134,7 @@ import { useRebaseMark } from "./controllers/useRebaseMark";
 import { useIdentityController } from "./controllers/useIdentityController";
 import { filterThemeIds, IDENTITY_SCOPES, useSettings } from "./controllers/useSettings";
 import { useSettingsModal } from "./controllers/useSettingsModal";
+import { useSignerUnlock } from "./controllers/useSignerUnlock";
 import { useRebasePlanController } from "./controllers/useRebasePlanController";
 import { useSearchController } from "./controllers/useSearchController";
 import { useResolveController } from "./controllers/useResolveController";
@@ -167,6 +168,8 @@ import {
   isHelpKey,
   isQuitKey,
   isStallAbortKey,
+  isStallUnlockKey,
+  isUnlockSignerKey,
   matchesBindingId,
   matchesKey,
   matchKeySpec,
@@ -1420,6 +1423,32 @@ export function App({
   // "keep waiting" (esc/q/backdrop): the fact survives, but a freed slot must
   // not pop the modal straight back up. Asking for another git action clears it.
   const stallDismissedRef = useRef(false);
+  // The signer unlock, reachable from the stall modal. Held in a ref because
+  // its controller needs `ctx`, which is built below this block — while
+  // runAction, above it, already re-offers the stall.
+  const unlockSignerRef = useRef<(options?: { confirmAbandon?: boolean }) => void>(() => {});
+
+  /** Kill the write the queue is stuck on and forget the fact, returning its
+   *  label and a promise for the kill LANDING. The kill reaches the blocked
+   *  signer too (killWithDescendants), so the agent is left free for whatever
+   *  the user does next — but only once it has actually exited, which is why
+   *  `settled` exists (the unlock awaits it before spawning its own gpg). */
+  const abortStalledWrite = () => {
+    const stall = stalledWriteRef.current;
+    if (!stall) {
+      return null;
+    }
+    const settled = stall.abort();
+    stalledWriteRef.current = null;
+    if (activeModalRef.current?.kind === "stalled") {
+      closeModal();
+    }
+    // An interrupted merge/rebase leaves its marker file: the refresh hands
+    // that to readRepoActivity, which already owns the paused state and its
+    // continue/abort verbs.
+    bumpRefresh();
+    return { label: stall.label, settled };
+  };
 
   /** Show the pending stall if there is one and nothing else owns the slot. */
   const showStalledWrite = () => {
@@ -1431,15 +1460,12 @@ export function App({
       kind: "stalled",
       label: stall.label,
       onAbort: () => {
-        stall.abort();
-        stalledWriteRef.current = null;
-        closeModal();
-        showNotice(`aborted ${stall.label}`);
-        // An interrupted merge/rebase leaves its marker file: the refresh
-        // hands that to readRepoActivity, which already owns the paused
-        // state and its continue/abort verbs.
-        bumpRefresh();
+        showNotice(`aborted ${abortStalledWrite()?.label ?? stall.label}`);
       },
+      // The unlock ends this write on its way past (the modal says so): the
+      // signer cannot prompt while the blocked gpg still holds the agent's
+      // pinentry. The controller reports both halves in one notice.
+      onUnlock: () => unlockSignerRef.current(),
       onKeepWaiting: () => {
         stallDismissedRef.current = true;
         closeModal();
@@ -1599,6 +1625,16 @@ export function App({
       recording: false,
     });
   const identityCtl = useIdentityController(ctx, reopenSettingsAbout);
+
+  // Unlocking the signing agent by handing the terminal to gpg's own pinentry
+  // (ctrl+g in the commit editor, `u` on the stall modal).
+  const signerUnlock = useSignerUnlock(ctx, {
+    abortStalledWrite,
+    stalledWriteLabel: () => stalledWriteRef.current?.label ?? null,
+  });
+  // Never a bare floating promise: an unhandled rejection here is a hard crash
+  // (main.tsx's handler), and this one runs from a keypress.
+  unlockSignerRef.current = (options) => void signerUnlock.unlockSigner(options).catch(reportError);
 
   // The settings modal's whole behavior (transitions, recorder, config-editor
   // session, its keyboard gate) — see useSettingsModal.
@@ -3738,6 +3774,20 @@ export function App({
         case "input":
         case "typeahead":
         case "tag":
+          // Modal-local and fixed, like confirm's y/n: inside the commit
+          // editor every printable key belongs to the message, so the signer
+          // unlock takes a chord — and the whole point is that the typed
+          // message survives it (the editor is never unmounted for it).
+          if (gateModal.kind === "commit" && isUnlockSignerKey(key)) {
+            // confirmAbandon: unlike the stall modal — whose own line says
+            // "(ends this write)" — nothing here has told the user that a write
+            // in flight is about to be killed, and ctrl+g is readline's cancel,
+            // so it arrives by accident. The confirmation is a second press,
+            // because the confirm MODAL would evict this editor and take the
+            // typed message with it.
+            unlockSignerRef.current({ confirmAbandon: true });
+            return;
+          }
           // The focused textarea/input owns every key; esc/submit are inline.
           // Escape ALSO closes here: when healthy this doubles the component's
           // own esc-cancel (closeModal is idempotent), but when the modal has
@@ -3781,6 +3831,8 @@ export function App({
           // on; the modal returns nothing to answer).
           if (isStallAbortKey(key)) {
             gateModal.onAbort();
+          } else if (isStallUnlockKey(key)) {
+            gateModal.onUnlock();
           } else if (isEscapeKey(key) || isQuitKey(key)) {
             gateModal.onKeepWaiting();
           }
@@ -4373,6 +4425,7 @@ export function App({
         terminalHeight={terminal.height}
         theme={theme}
         stagedCount={stagedCount}
+        signingConfigured={signerUnlock.signingConfigured}
         customCommands={customCommands}
         settings={settings}
         aboutRows={aboutRows}

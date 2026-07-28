@@ -14,55 +14,100 @@ let harness: AppHarness | null = null;
 /** Sign with a stub that blocks, then (optionally) answers with a fake but
  *  well-formed signature — git accepts any bytes once the status fd says
  *  SIG_CREATED. `exec` for the endless variant so the recorded pid IS the
- *  sleeping process and cleanup cannot miss it. */
+ *  sleeping process and cleanup cannot miss it.
+ *
+ *  With `whileLocked`, the block happens only while the lock file exists —
+ *  which is how a test plays "the agent got unlocked": remove the file and the
+ *  NEXT signer invocation answers straight away. */
 function useStubSigner(
   repo: ReturnType<typeof createFixtureRepo>,
   seconds: number,
   answer: boolean,
+  whileLocked = false,
 ) {
   const script = path.join(repo.root, "signer.sh");
-  fs.writeFileSync(
-    script,
-    [
-      "#!/bin/sh",
-      `echo $$ > ${JSON.stringify(path.join(repo.root, "signer.pid"))}`,
-      `${answer ? "" : "exec "}sleep ${seconds}`,
-      ...(answer
-        ? [
-            'echo "[GNUPG:] SIG_CREATED B" >&2',
-            "echo '-----BEGIN PGP SIGNATURE-----'",
-            "echo",
-            "echo 'aGVsbG8K'",
-            "echo '-----END PGP SIGNATURE-----'",
-          ]
-        : []),
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
+  const sign = [
+    'echo "[GNUPG:] SIG_CREATED B" >&2',
+    "echo '-----BEGIN PGP SIGNATURE-----'",
+    "echo",
+    "echo 'aGVsbG8K'",
+    "echo '-----END PGP SIGNATURE-----'",
+  ];
+  // Appended, not overwritten: an unlock spawns a SECOND signer, and cleanup
+  // must be able to reach either one.
+  const recordPid = `echo $$ >> ${JSON.stringify(pidFile(repo))}`;
+  // The pid is recorded INSIDE the locked branch, after the test that commits
+  // this invocation to blocking: a test waits for it before releasing the lock,
+  // and that ordering is what proves the blocked write is really parked in the
+  // signer rather than still on its way there (where clearing the lock would
+  // unblock the write the test means to leave stuck).
+  const body = whileLocked
+    ? [
+        `if [ -f ${JSON.stringify(lockFile(repo))} ]; then`,
+        `  ${recordPid}`,
+        `  exec sleep ${seconds}`,
+        "fi",
+        recordPid,
+        ...(answer ? sign : []),
+      ]
+    : [recordPid, `${answer ? "" : "exec "}sleep ${seconds}`, ...(answer ? sign : [])];
+  fs.writeFileSync(script, ["#!/bin/sh", ...body, ""].join("\n"), { mode: 0o755 });
+  if (whileLocked) {
+    fs.writeFileSync(lockFile(repo), "");
+  }
+  // The sibling every real gnupg installation ships beside its gpg — as a
+  // no-op here, because the unlock resolves it NEXT TO the configured program
+  // and a PATH fallback would repoint (and start) this box's real gpg-agent.
+  fs.writeFileSync(path.join(repo.root, "gpg-connect-agent"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
   repo.git(`config gpg.program ${JSON.stringify(script)}`);
   repo.git("config commit.gpgsign true");
   repo.git("config user.signingkey ABCD1234");
   // The stub is untracked noise in the worktree; ignore it so it cannot show up
   // in the files panel and shift the selection under the test.
-  fs.appendFileSync(path.join(repo.root, ".git", "info", "exclude"), "signer.sh\nsigner.pid\n");
+  fs.appendFileSync(
+    path.join(repo.root, ".git", "info", "exclude"),
+    "signer.sh\nsigner.pid\nsigner.locked\ngpg-connect-agent\n",
+  );
+}
+
+/** Present while the stub signer plays a LOCKED agent. */
+const lockFile = (repo: ReturnType<typeof createFixtureRepo>) =>
+  path.join(repo.root, "signer.locked");
+
+/** One line per signer invocation, appended by the stub. */
+const pidFile = (repo: ReturnType<typeof createFixtureRepo>) => path.join(repo.root, "signer.pid");
+
+/**
+ * Release the locked agent, but only once the write really is parked in its
+ * signer. Without the wait, the stall (a 200ms budget) fires while git is still
+ * doing its pre-signing work, and removing the lock then unblocks the ORIGINAL
+ * write — which races the unlock and can commit before the abort lands.
+ */
+async function unlockStubAgent(app: AppHarness, repo: ReturnType<typeof createFixtureRepo>) {
+  await app.waitUntil(() => fs.existsSync(pidFile(repo)), "the blocked write to reach its signer");
+  fs.rmSync(lockFile(repo));
 }
 
 afterEach(async () => {
-  const pidFile = harness ? path.join(harness.repo.root, "signer.pid") : null;
+  const pids = harness ? pidFile(harness.repo) : null;
   await harness?.dispose();
   harness = null;
   delete process.env["STAGE_STALL_MS"];
+  delete process.env["GPG_TTY"];
   // Never leave a blocked signer behind.
-  if (pidFile && fs.existsSync(pidFile)) {
-    const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
-    if (Number.isInteger(pid) && pid > 0) {
-      try {
-        // The stub is IN git's group, not its own: -pid names nothing, so the
-        // direct kill is the one that lands when a test ended before aborting.
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // Already gone with its group.
+  if (pids && fs.existsSync(pids)) {
+    for (const line of fs.readFileSync(pids, "utf8").trim().split("\n")) {
+      const pid = Number(line.trim());
+      if (Number.isInteger(pid) && pid > 0) {
+        try {
+          // The stub is IN git's group, not its own: -pid names nothing, so the
+          // direct kill is the one that lands when a test ended before aborting.
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already gone with its group.
+        }
       }
     }
   }
@@ -167,6 +212,148 @@ describe("a write the queue is stuck on", () => {
     // and failed ~1 run in 3. The abort's own notice is asserted by the
     // sibling test, where nothing is queued to overwrite it.
     await harness.press("x");
+    expect(repo.git("log --oneline").trim().split("\n")).toHaveLength(1);
+  }, 30_000);
+
+  test("the modal's third answer unlocks the signer and ends the stalled write", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // Locked while the marker exists; the unlock's own signer runs after the
+    // test removes it, which is what "the user answered pinentry" looks like
+    // from git's side.
+    useStubSigner(repo, 300, true, true);
+    process.env["STAGE_STALL_MS"] = "200";
+    // The test renderer's stdin is a pipe, so stage cannot name a tty; the
+    // handover honors an exported GPG_TTY exactly as it would in a shell.
+    process.env["GPG_TTY"] = "/dev/ttys999";
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("t");
+    await harness.waitForText("Revert commit");
+    await harness.press("y");
+    const stalled = await harness.waitForText("x abort it");
+    // The offer states its cost: the stuck write is replaced, never resumed.
+    expect(stalled).toContain("u unlock the signer (ends this write)");
+
+    await unlockStubAgent(harness, repo);
+    // No second press here, unlike the editor's ctrl+g: this modal's own line
+    // already stated the cost, which is what a confirmation is for.
+    await harness.press("u");
+    const done = await harness.waitForText("signer unlocked");
+    expect(done).toContain("was abandoned");
+    // The stall is over: no lingering abort offer for a write that is gone.
+    await harness.waitForGone("x abort it");
+    // The revert never committed (the index it staged is the abort's own
+    // aftermath, which arc 2 already covers).
+    expect(repo.git("log --oneline").trim().split("\n")).toHaveLength(1);
+  }, 30_000);
+
+  test("ctrl+g in the commit editor unlocks and the typed message survives", async () => {
+    // The whole point of the arc: the editor is never unmounted for the
+    // handover, so re-submitting is one keypress with the message intact.
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    useStubSigner(repo, 300, true, true);
+    repo.write("src/app.ts", "const changed = 1;\n");
+    process.env["STAGE_STALL_MS"] = "200";
+    process.env["GPG_TTY"] = "/dev/ttys999";
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    await harness.press(" ");
+    await harness.waitForText("1 staged");
+    await harness.press("c");
+    const editor = await harness.waitForText("Commit 1 staged file");
+    // The hint is advertised only where git is set up to sign.
+    expect(editor).toContain("ctrl+g unlock signer");
+    await harness.type("a message worth keeping");
+    await harness.press("s", { ctrl: true });
+    await harness.waitForText("committing is taking a while");
+
+    await unlockStubAgent(harness, repo);
+    // The first ctrl+g only NAMES what it would destroy: nothing in the editor
+    // said the unlock ends a write in flight, and ctrl+g is readline's cancel,
+    // so it arrives by accident. The confirm modal cannot be used here — it
+    // would evict this editor and take the typed message with it.
+    await harness.press("g", { ctrl: true });
+    const warned = await harness.waitForText("ctrl+g again");
+    expect(warned).toContain("committing is still in flight");
+    expect(repo.git("log --oneline").trim().split("\n")).toHaveLength(1);
+
+    await harness.press("g", { ctrl: true });
+    const unlocked = await harness.waitForText("signer unlocked");
+    expect(unlocked).toContain("committing was abandoned");
+    // Editor and message intact — nothing was retyped.
+    expect(unlocked).toContain("Commit 1 staged file");
+    expect(unlocked).toContain("a message worth keeping");
+
+    await harness.press("s", { ctrl: true });
+    await harness.waitForText("committed: a message worth keeping");
+    expect(repo.git("log --oneline").trim().split("\n")).toHaveLength(2);
+    expect(repo.git("cat-file -p HEAD")).toContain("gpgsig");
+  }, 30_000);
+
+  test("a REFUSED unlock costs the stalled write nothing", async () => {
+    // Ordering, asserted here because only a comment held it before: the plan
+    // is built BEFORE anything is killed, so a refusal must leave the stalled
+    // write exactly as it was — still stalled, still abortable, not silently
+    // destroyed on the way to a "no".
+    //
+    // The refusal is "no terminal" (GPG_TTY deliberately unset), NOT ssh
+    // signing: ssh routes git to ssh-keygen instead of gpg.program, so the stub
+    // never runs and there would be no stalled write left to protect.
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    useStubSigner(repo, 300, false);
+    process.env["STAGE_STALL_MS"] = "200";
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("t");
+    await harness.waitForText("Revert commit");
+    await harness.press("y");
+    await harness.waitForText("x abort it");
+
+    await harness.press("u");
+    await harness.waitForText("no terminal to hand over");
+    // The write it would have ended is still there, and still offers the abort.
+    await harness.waitForText("x abort it");
+    expect(repo.git("log --oneline").trim().split("\n")).toHaveLength(1);
+  }, 30_000);
+
+  test("unlock refuses while a healthy write is running, instead of killing it", async () => {
+    // The guard exists because the handover BLOCKS: sharing the agent with a
+    // write that is merely slow would freeze the TUI, and killing it on a
+    // keypress would lose work nobody offered up. A write with no stall fact
+    // yet is exactly that case — the budget here never elapses.
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    useStubSigner(repo, 300, false);
+    repo.write("src/app.ts", "const changed = 1;\n");
+    // Long enough that no stall is ever reported: the write is "healthy".
+    process.env["STAGE_STALL_MS"] = "60000";
+    process.env["GPG_TTY"] = "/dev/ttys999";
+    harness = await launchApp(repo);
+    await harness.waitForText("src/app.ts");
+
+    await harness.press(" ");
+    await harness.waitForText("1 staged");
+    await harness.press("c");
+    await harness.waitForText("Commit 1 staged file");
+    await harness.type("still going");
+    await harness.press("s", { ctrl: true });
+    // No stall modal and no notice — just a write in progress.
+    await harness.waitForGone("is taking a while", 400);
+
+    await harness.press("g", { ctrl: true });
+    const refused = await harness.waitForText("unlock once it settles");
+    expect(refused).toContain("committing is still running");
+    // Refused, not killed: the editor and its message are untouched, and no
+    // commit was made either way.
+    expect(refused).toContain("still going");
     expect(repo.git("log --oneline").trim().split("\n")).toHaveLength(1);
   }, 30_000);
 

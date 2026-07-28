@@ -1560,12 +1560,20 @@ const QUIT_SPECS = [ch("q"), ctrl("c")];
 // banners already teach, and it is fixed for the same reason — the modal it
 // answers can appear while any other context is live.
 const STALL_ABORT_SPEC = ch("x");
+// The stalled modal's third answer, fixed for the same reason as its abort.
+const STALL_UNLOCK_SPEC = ch("u");
 
 export const isConfirmYesKey = (key: KeyEvent) => matchKeySpec(YES_SPEC, key) || isEnterKey(key);
 export const isConfirmNoKey = (key: KeyEvent) => isEscapeKey(key) || matchKeySpec(NO_SPEC, key);
 export const isHelpKey = (key: KeyEvent) => matchKeySpec(HELP_SPEC, key);
 export const isQuitKey = (key: KeyEvent) => QUIT_SPECS.some((spec) => matchKeySpec(spec, key));
 export const isStallAbortKey = (key: KeyEvent) => matchKeySpec(STALL_ABORT_SPEC, key);
+export const isStallUnlockKey = (key: KeyEvent) => matchKeySpec(STALL_UNLOCK_SPEC, key);
+/** The commit editor's unlock. A CHORD because every printable key there
+ *  belongs to the message; ctrl+g in particular is unbound in opentui's
+ *  textarea (its binding table), so it shadows no editing key. */
+export const isUnlockSignerKey = (key: KeyEvent) =>
+  key.ctrl && (key.name === "g" || key.sequence === "\u0007");
 
 /**
  * Map a matched global.jump key to its panel: the spec's position in the live

@@ -51,6 +51,10 @@ export type ActiveModal =
       /** Kill it. Loses the work in progress, so the modal takes a deliberate
        *  key — never Enter. */
       onAbort: () => void;
+      /** Hand the terminal to the signing agent's own passphrase prompt. Ends
+       *  the stalled write first (the modal says so): a second gpg cannot ask
+       *  the agent while this one still holds its pinentry. */
+      onUnlock: () => void;
       /** Dismiss WITHOUT touching the write (esc/q/backdrop). The stall itself
        *  outlives the modal — App re-offers the abort on the next action, since
        *  the watchdog fires only once per write. */

@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  activeWriteLabel,
   commit,
   mergeBranch,
   stageAll,
@@ -86,16 +87,6 @@ function alive(pid: number) {
   }
 }
 
-async function waitForExit(pid: number) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (!alive(pid)) {
-      return true;
-    }
-    await Bun.sleep(25);
-  }
-  return false;
-}
-
 /** Collect stall notifications for the duration of one test. */
 function watchStalls() {
   const seen: (StalledWrite | null)[] = [];
@@ -167,10 +158,16 @@ describe("the stalled-write watchdog", () => {
     const pid = await signerPid();
     expect(alive(pid)).toBe(true);
 
-    stall.abort();
+    await stall.abort();
     // The whole point of killing git's DESCENDANTS: killing git alone ORPHANS
     // the signer, which keeps holding its passphrase prompt forever.
-    expect(await waitForExit(pid)).toBe(true);
+    //
+    // Asserted WITHOUT waiting, because the abort resolves on the kill LANDING
+    // rather than on the signal being sent: the signer unlock spawns a second
+    // gpg the moment it does, and gpg-agent serializes pinentry — a client
+    // asking while the killed one still held that lock would block inside a
+    // BLOCKING spawnSync, with the renderer already suspended.
+    expect(alive(pid)).toBe(false);
 
     // The queue reports the user's cancellation, not git's exit code.
     const error = await pending.then(
@@ -187,6 +184,26 @@ describe("the stalled-write watchdog", () => {
     expect(stalls.seen.at(-1)).toBeNull();
   }, 30_000);
 
+  test("the queue names the write it is running, and nothing while idle", async () => {
+    // The signer unlock reads this before handing the terminal to gpg: a
+    // second gpg asking an agent that still holds the first one's pinentry
+    // would block inside a BLOCKING spawnSync, freezing the whole TUI.
+    expect(activeWriteLabel()).toBeNull();
+    useStubSigner();
+    fs.appendFileSync(path.join(root, "f.txt"), "two\n");
+    await stageAll(root);
+    expect(activeWriteLabel()).toBeNull();
+    logAction("committing");
+    const pending = commit(root, "signed commit");
+
+    const stall = await stalls.next();
+    expect(activeWriteLabel()).toBe("committing");
+
+    await stall.abort();
+    await pending.catch(() => undefined);
+    expect(activeWriteLabel()).toBeNull();
+  }, 30_000);
+
   test("the queue recovers: a write queued behind the aborted one still runs", async () => {
     useStubSigner();
     fs.appendFileSync(path.join(root, "f.txt"), "two\n");
@@ -198,7 +215,7 @@ describe("the stalled-write watchdog", () => {
     const behind = stageAll(root);
 
     const stall = await stalls.next();
-    stall.abort();
+    await stall.abort();
     await blocked.catch(() => undefined);
 
     await behind;
@@ -223,7 +240,7 @@ describe("the stalled-write watchdog", () => {
     const pending = mergeBranch(root, "feature", "no-ff");
     const stall = await stalls.next();
     expect(stall.label).toBe("merging");
-    stall.abort();
+    await stall.abort();
     await pending.catch(() => undefined);
 
     // A paused merge, not damage: MERGE_HEAD is the marker readRepoActivity
@@ -258,7 +275,7 @@ describe("the stalled-write watchdog", () => {
     const pending = unstageAll(root);
     const stall = await stalls.next();
     expect(stall.label).toBe("unstaging");
-    stall.abort();
+    await stall.abort();
 
     const error = await pending.then(
       () => null,

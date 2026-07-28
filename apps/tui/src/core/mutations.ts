@@ -57,9 +57,11 @@ export interface StalledWrite {
   /** The user-level operation ("committing"), never the git command — the
    *  command log already carries the command. */
   label: string;
-  /** Kill the write's process group. Loses the work in progress, so only the
-   *  user's explicit answer to the modal may call it. */
-  abort: () => void;
+  /** Kill the write's process group, resolving once its children are really
+   *  gone. Loses the work in progress, so only the user's explicit answer to
+   *  the modal may call it — and the signer unlock must AWAIT it before asking
+   *  the same agent (see killStalledWrite). */
+  abort: () => Promise<void>;
 }
 
 // A module-level subscription rather than a callback src/ui installs: core must
@@ -101,6 +103,20 @@ function stallBudgetMs() {
   return Number.isFinite(override) && override > 0 ? override : 8_000;
 }
 
+// The label of the write the chain is running RIGHT NOW (one at a time, by
+// construction), or null while it is idle.
+let runningWrite: string | null = null;
+
+/**
+ * What the queue is running, for the one caller that must not run alongside a
+ * write: the signer unlock hands the terminal to gpg, and a second gpg asking
+ * the agent while the first still holds its pinentry would block inside a
+ * BLOCKING spawnSync — freezing the TUI with nothing left to answer.
+ */
+export function activeWriteLabel(): string | null {
+  return runningWrite;
+}
+
 function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   // Captured at ENQUEUE time, not at start: by the time a queued task runs, a
   // later action may already have logged its own label (see lastActionLabel).
@@ -111,6 +127,7 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   // does the same for the stall abort's reach into the live subprocess.
   const wrapped = () => {
     const token = createWriteKillToken();
+    runningWrite = label;
     const timer = setTimeout(() => {
       notifyStall({ label, abort: () => killStalledWrite(token) }, token);
     }, stallBudgetMs());
@@ -123,6 +140,9 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
       })
       .finally(() => {
         clearTimeout(timer);
+        // The next task runs strictly after this finally (it is chained onto
+        // it), so clearing unconditionally cannot erase a successor's label.
+        runningWrite = null;
         // Retract only OUR OWN stall notice.
         if (stalledToken === token) {
           notifyStall(null, null);
