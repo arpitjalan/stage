@@ -68,6 +68,7 @@ import { activeSearchClient, destroySearchClients, getSearchClient } from "../se
 import { destroyLspClients } from "../lsp/lspClient";
 import { clampIndex } from "../lib/list";
 import { copyToClipboard } from "./lib/clipboard";
+import { makeRepoSwitch } from "./lib/repoSwitch";
 import type { PatchRow } from "./lib/patchLayout";
 import { listIgnoredEntries, listRepoFiles } from "../core/blob";
 import { fffFilterEntries } from "./lib/fffFilter";
@@ -2937,33 +2938,14 @@ export function App({
   const mainPage = () => Math.max(1, (mainScrollRef.current?.viewport.height ?? 21) - 1);
 
   // The esc-fallback pop back to a superproject: fires ONLY when nothing else
-  // consumed esc (it is the last branch of list.clearFilter). Same guards as
-  // the worktree switch — refuse over a live patch, drain first, and a
-  // re-entrancy ref, since drain/detect leave the old App interactive.
-  const poppingRef = useRef(false);
+  // consumed esc (it is the last branch of list.clearFilter). The guards are
+  // the shared re-root prelude's — nothing about popping is special.
+  const beginPop = makeRepoSwitch({ showNotice, patchActive: patchCtl.isActive });
   const popRepoBack = () => {
     if (repoStackDepth <= 0 || !onPopRepo) {
       return;
     }
-    if (patchCtl.isActive()) {
-      showNotice("custom patch active — apply or reset it first (ctrl+p)");
-      return;
-    }
-    if (poppingRef.current) {
-      return;
-    }
-    poppingRef.current = true;
-    void (async () => {
-      try {
-        await drainMutations();
-        const error = await onPopRepo();
-        if (error !== null && error !== undefined) {
-          showNotice(`✗ ${error}`);
-        }
-      } finally {
-        poppingRef.current = false;
-      }
-    })();
+    beginPop(onPopRepo);
   };
 
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {

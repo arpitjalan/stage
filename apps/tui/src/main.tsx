@@ -10,7 +10,7 @@ import {
   DEFAULT_SIDEBAR_WIDTH,
   loadConfig,
 } from "./core/config";
-import { runGit } from "./core/gitRunner";
+import { clearInheritedGitLocation, runGit } from "./core/gitRunner";
 import { detectRepo } from "./core/repo";
 import { detectHost } from "./host";
 import { Session } from "./ui/Session";
@@ -77,12 +77,24 @@ async function main() {
     process.exit(0);
   }
 
+  // Before ANY git runs: an inherited GIT_DIR/GIT_INDEX_FILE would point the
+  // session's reads and writes at a repository other than the one cwd names.
+  const clearedGitLocation = clearInheritedGitLocation();
+
   let repo = await detectRepo(process.cwd());
   if (!repo) {
+    // The env-var bare-repo workflow (GIT_DIR=~/dot.git GIT_WORK_TREE=~) lands
+    // here now that we ignore those: cwd is a directory the user believes IS a
+    // work tree, so offering `git init` would create a .git that shadows their
+    // real repo for every plain git command afterwards. Name what we ignored
+    // and exit — the accepted cost is "stops working", not "eats your home".
+    const ignored = clearedGitLocation.filter(
+      (name) => name === "GIT_DIR" || name === "GIT_WORK_TREE",
+    );
     // lazygit's notARepository prompt: offer to init, interactively only —
     // this runs BEFORE the renderer exists, so it is a plain stdin line read.
     // Non-TTY (scripts, pipes) keeps the hard exit.
-    if (process.stdin.isTTY && process.stdout.isTTY) {
+    if (ignored.length === 0 && process.stdin.isTTY && process.stdout.isTTY) {
       process.stdout.write("stage: not a git repository — create one here? [y/N] ");
       const answer = await readStdinLine();
       // "y" or "yes" — the full word is what many people type at [y/N].
@@ -93,7 +105,11 @@ async function main() {
       }
     }
     if (!repo) {
-      process.stderr.write("stage: not a git repository (run inside a work tree)\n");
+      process.stderr.write(
+        ignored.length > 0
+          ? `stage: not a git repository (ignored inherited ${ignored.join(", ")} — run stage inside a work tree)\n`
+          : "stage: not a git repository (run inside a work tree)\n",
+      );
       process.exit(1);
     }
   }

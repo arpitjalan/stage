@@ -1,18 +1,17 @@
 import path from "node:path";
-import { useRef } from "react";
 import {
   addSubmodule,
   bulkDeinitSubmodules,
   bulkInitSubmodules,
   bulkUpdateRecursiveSubmodules,
   bulkUpdateSubmodules,
-  drainMutations,
   initSubmodule,
   removeSubmodule,
   setSubmoduleUrl,
   updateSubmodule,
 } from "../../core/mutations";
 import type { Submodule } from "../../core/types";
+import { makeRepoSwitch } from "../lib/repoSwitch";
 import type { BindingHandlers, ControllerContext } from "./context";
 
 /**
@@ -35,40 +34,18 @@ export function useSubmoduleActions(
     enterRepo?: (path: string, label: string) => Promise<string | null>;
   },
 ) {
-  // True while an enter is in flight (drain + detect are real awaits).
-  const enteringRef = useRef(false);
+  const beginSwitch = makeRepoSwitch({ showNotice: ctx.showNotice, patchActive: deps.patchActive });
 
   const enter = (submodule: Submodule) => {
+    // The one DOMAIN pre-check — the shared prelude owns everything after it.
     if (submodule.state === "uninitialized") {
       ctx.showNotice("not initialized — u to update");
       return;
     }
-    // The one in-memory thing the remount would silently destroy (the
-    // worktree-switch precedent).
-    if (deps.patchActive?.()) {
-      ctx.showNotice("custom patch active — apply or reset it first (ctrl+p)");
-      return;
-    }
-    // Re-entrancy: the drain/detect awaits leave the old App interactive, so a
-    // second space could race two descents (the worktree-switch precedent).
-    if (enteringRef.current) {
-      return;
-    }
-    enteringRef.current = true;
-    void (async () => {
-      try {
-        await drainMutations();
-        const target = path.resolve(ctx.repo.root, submodule.path);
-        const error = await deps.enterRepo?.(target, submodule.name);
-        if (error !== null && error !== undefined) {
-          ctx.showNotice(`✗ ${error}`);
-        }
-        // Success needs no notice here: the NEW App mounts with Session's
-        // "entered submodule …" as its initial notice.
-      } finally {
-        enteringRef.current = false;
-      }
-    })();
+    beginSwitch(() => {
+      const target = path.resolve(ctx.repo.root, submodule.path);
+      return deps.enterRepo?.(target, submodule.name) ?? Promise.resolve(null);
+    });
   };
 
   const confirmRemove = (submodule: Submodule) => {

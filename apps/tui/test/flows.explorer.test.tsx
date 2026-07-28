@@ -413,10 +413,13 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("Search");
     await harness.type("clipNeedle");
     await harness.press("RETURN");
-    await harness.waitForText("…"); // the cut marker
+    // Sync on the HIT itself. "…" is not a hit signal — `loading…` in the
+    // neighbouring pane carries one, so waiting on it raced fff and read the
+    // frame while the panel still said "no matches".
+    await harness.waitForText(".tsx:1"); // the tail — filename AND line — survived
 
     const screen = harness.screen();
-    expect(screen).toContain(".tsx:1"); // the tail — filename AND line — survived
+    expect(screen).toMatch(/…\S*\.tsx:1/); // the cut marker sits before that tail
     expect(screen).not.toContain("deeply/nested"); // the head was dropped, not the tail
   });
 

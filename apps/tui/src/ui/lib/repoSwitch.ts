@@ -12,11 +12,12 @@ export const REPO_GONE_ERROR = "not a repository — worktree moved or removed?"
 let switching = false;
 
 /**
- * The prelude every session re-root shares (the worktrees panel's space, the
- * recent-repos picker): refuse over a live custom patch, refuse a second
- * switch while one is in flight, drain the mutation queue, and report a
- * failure as a notice. Extracted so the re-entrancy fix cannot drift between
- * callers.
+ * The prelude every session re-root shares — ALL FOUR of them (the worktrees
+ * panel's space, the recent-repos picker, a submodule descent, the esc pop back
+ * to a superproject): refuse over a live custom patch, refuse a second switch
+ * while one is in flight, drain the mutation queue, and report a failure as a
+ * notice. Only DOMAIN pre-checks belong at the call sites; every path here is
+ * one guard, so the re-entrancy fix and the catch cannot drift between them.
  */
 export function makeRepoSwitch(deps: {
   showNotice: (text: string) => void;

@@ -266,4 +266,71 @@ describe("submodules panel (files slot tab)", () => {
     await harness.waitForText("returned to stage-tui-test-");
     await harness.waitForText("initial commit"); // the superproject's log is back
   });
+
+  /** Build a custom patch off the SELECTED commit and leave it alive: picker →
+   *  whole file in → esc back out (the flows.history recipe). The pane TITLE is
+   *  the mode observable rather than the picker's footer hints — a descent
+   *  notice owns the footer line here, and space outside the picker mode is the
+   *  commits panel's checkout. */
+  async function buildLivePatch(app: AppHarness) {
+    await app.press("p", { ctrl: true });
+    await app.waitForText("Custom patch @");
+    await app.press(" ");
+    await app.waitForText("●", 300);
+    await app.press("ESCAPE");
+    await app.waitForGone("Custom patch @");
+    await app.waitForText("patch @"); // the commits-panel indicator: still building
+  }
+
+  // Both halves of the shared re-root prelude, on the two paths that used to
+  // hand-roll it: the patch is in MEMORY only, and either remount would drop it.
+  test("a live custom patch refuses the descent instead of dropping itself", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const source = makeSource(repo, "subworkdistinct");
+    addSubmodule(repo, source, "vendor");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("4");
+    await harness.press("j"); // off add-submodule, onto a commit with real files
+    await buildLivePatch(harness);
+
+    await harness.press("2");
+    await harness.press("]");
+    await harness.press("]");
+    await harness.waitForText("vendor");
+    const cwdBefore = process.cwd();
+    await harness.press(" ");
+    await harness.waitForText("custom patch active");
+    await harness.waitForText("patch @"); // refused, still building
+    expect(process.cwd()).toBe(cwdBefore); // no descent happened
+  }, 60000);
+
+  test("a live custom patch refuses the esc pop back out of a submodule", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const source = makeSource(repo, "subworkdistinct");
+    addSubmodule(repo, source, "vendor");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("2");
+    await harness.press("]");
+    await harness.press("]");
+    await harness.waitForText("vendor");
+    await harness.press(" ");
+    await harness.waitForText("entered submodule vendor");
+    await harness.waitForText("subworkdistinct");
+
+    // The patch belongs to the submodule session — popping would remount away.
+    await harness.press("4");
+    await buildLivePatch(harness);
+
+    const cwdInside = process.cwd();
+    await harness.press("ESCAPE");
+    await harness.waitForText("custom patch active");
+    expect(process.cwd()).toBe(cwdInside); // still in the submodule
+    expect(harness.screen()).not.toContain("returned to");
+  }, 60000);
 });

@@ -83,6 +83,44 @@ export const DIFF_PREFIX_ARGS = [
   "diff.dstPrefix=b/",
 ];
 
+/**
+ * The variables that redirect WHICH REPOSITORY git acts on. Every spawn
+ * inherits process.env (see spawnGit), so an inherited one splits the session
+ * in two: cwd still decides the work tree while GIT_DIR decides the refs and
+ * objects — stage names one repo and commits into another. git exports GIT_DIR
+ * and GIT_INDEX_FILE inside every hook, so launching stage from one is enough.
+ * Identity/behavior vars (GIT_AUTHOR_*, GIT_EDITOR, …) are the user's and stay;
+ * stage overrides what it needs per call through options.env.
+ */
+const GIT_LOCATION_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_COMMON_DIR",
+];
+
+/**
+ * Drop them, once, before the first repo detection (main.tsx) — which covers
+ * boot AND every later re-root, since the session only ever moves by cwd.
+ * lazygit does the same in its switch dispatcher (env.UnsetGitLocationEnvVars).
+ * ACCEPTED COST: deliberately pointing stage at a bare repo via GIT_DIR +
+ * GIT_WORK_TREE stops working — stage cannot represent that anyway. Returns the
+ * names that were actually set, so the caller can tell "no repo here" from "no
+ * repo here BECAUSE we ignored your GIT_DIR" (main.tsx must not offer to init
+ * inside what the user believes is a work tree).
+ */
+export function clearInheritedGitLocation(): string[] {
+  const cleared: string[] = [];
+  for (const name of GIT_LOCATION_VARS) {
+    if (process.env[name] !== undefined) {
+      cleared.push(name);
+    }
+    delete process.env[name];
+  }
+  return cleared;
+}
+
 // Every child process this session spawns. Test-only observability: the dedup
 // suite asserts two concurrent identical reads share ONE spawn by watching this
 // counter, so it must increment at the single real spawn site below.

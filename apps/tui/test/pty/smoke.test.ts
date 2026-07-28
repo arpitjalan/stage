@@ -12,7 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { TerminalControl, type Session } from "@kitlangton/terminal-control";
-import { createFixtureRepo, seedBasicRepo, type FixtureRepo } from "../fixtures";
+import { createFixtureRepo, seedBasicRepo, seedCommit, type FixtureRepo } from "../fixtures";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../..");
 const ENTRYPOINT = path.join(REPO_ROOT, "src/main.tsx");
@@ -128,13 +128,13 @@ const NO_HOST_ENV = { STAGE_NO_HOST: "1", XDG_CONFIG_HOME: CONFIG_HOME } as cons
 
 async function launchStage(
   repo: FixtureRepo,
-  options: { command?: [string, ...string[]] } = {},
+  options: { command?: [string, ...string[]]; env?: Record<string, string> } = {},
 ): Promise<Session> {
   return driver.launch({
     command: options.command ?? [binaryPath],
     cwd: repo.root,
     viewport: { cols: 120, rows: 34 },
-    env: NO_HOST_ENV,
+    env: { ...NO_HOST_ENV, ...options.env },
   });
 }
 
@@ -187,6 +187,58 @@ describe("stage in a real pseudo-terminal", () => {
       expect(fs.existsSync(path.join(dir, ".git"))).toBe(false);
     } finally {
       await session.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 45000);
+
+  test("an inherited GIT_DIR does not follow the binary into the cwd's repo", async () => {
+    // The ONLY coverage of main.tsx's clearInheritedGitLocation() CALL SITE and
+    // its position before the first detectRepo — the unit tests invoke the
+    // helper themselves, and the in-process harness never runs main(). Drop or
+    // hoist that line and stage (launched from a hook, where git exports
+    // GIT_DIR + GIT_INDEX_FILE) shows the other repo's history here.
+    const other = createFixtureRepo();
+    seedCommit(other, "other.txt", "other\n", "other repo history");
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const session = await launchStage(repo, {
+      env: {
+        GIT_DIR: path.join(other.root, ".git"),
+        GIT_INDEX_FILE: path.join(other.root, ".git/index"),
+      },
+    });
+    try {
+      await session.screen.waitForText("[2] Files", { timeoutMs: 15000 });
+      const text = await session.screen.text();
+      expect(text).toContain("initial commit");
+      expect(text).not.toContain("other repo history");
+    } finally {
+      await session.stop();
+      repo.dispose();
+      other.dispose();
+    }
+  }, 45000);
+
+  test("outside a repo with GIT_DIR set: exits, never offers to init", async () => {
+    // The bare-dotfiles env workflow: cwd is the user's work tree, so an init
+    // offer here would create a .git that shadows their real repo.
+    const other = createFixtureRepo();
+    seedBasicRepo(other);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-norepo-"));
+    const session = await driver.launch({
+      command: [binaryPath],
+      cwd: dir,
+      viewport: { cols: 120, rows: 34 },
+      env: { ...NO_HOST_ENV, GIT_DIR: path.join(other.root, ".git"), GIT_WORK_TREE: other.root },
+    });
+    try {
+      const exit = await waitForProcessExit(session, 15000);
+      expect(exit.code).not.toBe(0);
+      expect(await session.logs.text()).toContain("ignored inherited GIT_DIR, GIT_WORK_TREE");
+      expect(fs.existsSync(path.join(dir, ".git"))).toBe(false);
+    } finally {
+      await session.stop();
+      other.dispose();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 45000);
