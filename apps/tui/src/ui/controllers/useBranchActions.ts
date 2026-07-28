@@ -34,6 +34,7 @@ import {
   push,
   rebaseBranch,
   renameBranch,
+  renameStash,
   stashApply,
   stashDrop,
   stashDropMany,
@@ -1027,6 +1028,8 @@ export function useStashActions(
     selectedRangeStashes?: () => StashEntry[] | null;
     /** Drop the active range (called when a range verb actually runs). */
     clearRange?: () => void;
+    /** Put the cursor on stash@{0} — where a rename lands its entry. */
+    selectTop?: () => void;
   },
 ) {
   const handlers: BindingHandlers = {
@@ -1045,6 +1048,30 @@ export function useStashActions(
           stashPop(ctx.repo.root, stash.ref),
         );
       }
+    },
+    "stash.rename": () => {
+      const stash = deps.selectedStash();
+      if (!stash) {
+        return;
+      }
+      ctx.openModal({
+        kind: "input",
+        title: `Rename ${stash.ref}`,
+        // The raw summary, "On <branch>: " and all: the rename writes the
+        // message verbatim, so what the modal shows IS what the list will say.
+        initial: stash.summary,
+        placeholder: "stash message",
+        onSubmit: (message) => {
+          ctx.closeModal();
+          if (message.trim() === stash.summary) {
+            return;
+          }
+          void ctx.runAction("renaming stash", "renamed — now stash@{0}", async () => {
+            await renameStash(ctx.repo.root, stash, message);
+            deps.selectTop?.();
+          });
+        },
+      });
     },
     "stash.drop": () => {
       const range = deps.selectedRangeStashes?.() ?? null;

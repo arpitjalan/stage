@@ -321,6 +321,16 @@ const DIFFING_MENU_ROW: KeyBinding = {
 };
 
 // The cherry-pick copy buffer's reset (ctrl+r): clear the buffer entirely.
+// lazygit's -/= (its Files section; we bind them in BOTH tree panels). ONE id
+// per verb, spread like TAB_ROWS: a config override that moves "collapse all"
+// must move it in every tree, not just the one the user was looking at. The
+// shell's handler dispatches on the focused panel. Both are no-ops where no
+// folds exist — flat mode, and under a `/` query, which flattens the rows.
+const TREE_FOLD_ROWS: KeyBinding[] = [
+  { id: "list.collapseAll", keys: [ch("-")], label: "collapse all", footer: false },
+  { id: "list.expandAll", keys: [ch("=")], label: "expand all", footer: false },
+];
+
 // Spread into the three copy-source contexts (commits, log, reflog) under one
 // id so a config override moves every copy — the TAB_ROWS/DIFFING_MENU_ROW shape.
 const RESET_PICK_ROW: KeyBinding = {
@@ -771,6 +781,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's toggle key. Enter doubles as expand/collapse on directory
       // rows (the shell branches on the selected row's kind).
       { id: "files.toggleTree", keys: [ch("`")], label: "tree view", footer: false },
+      ...TREE_FOLD_ROWS,
       // lazygit's o/e split: o = the OS opener (background), e = the editor.
       { id: "files.open", keys: [ch("o")], label: "open", footer: false },
       { id: "files.edit", keys: [ch("e")], label: "edit", footer: false },
@@ -796,6 +807,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // directly (no prompt) and focus the commits panel. Same id family as
       // commits.filterPath but a distinct cross-domain handler in the shell.
       { id: "files.filterPath", keys: [ctrl("s")], label: "filter log by file", footer: false },
+      // lazygit's <c-b> (Files.OpenStatusFilter): narrow the panel to one
+      // status class. A radio MENU rather than a cycle — five states are not
+      // guessable from one keypress, and the menu names them all at once.
+      { id: "files.statusFilter", keys: [ctrl("b")], label: "filter by status", footer: false },
       ...TAB_ROWS,
     ],
 
@@ -862,6 +877,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's branches f: fast-forward the SELECTED branch without
       // checking it out. Fetch-all moved to the files panel's f (also lazygit).
       { id: "branches.fastForward", keys: [ch("f")], label: "fast-forward" },
+      // lazygit's s: the sort-order menu (recency / alphabetical / date),
+      // persisted like every other pref. Same id family as remotes.sortOrder,
+      // but a distinct handler — the two panels sort different ref spaces.
+      { id: "branches.sortOrder", keys: [ch("s")], label: "sort order", footer: false },
       // lazygit's -: back to the branch checked out before this one (@{-1}).
       { id: "branches.previous", keys: [ch("-")], label: "prev branch", footer: false },
       // Forge browser/PR verbs (lazygit's o/O/<c-y>): create-PR page, the PR
@@ -902,6 +921,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "remotes.delete", keys: [ch("d")], label: "delete" },
       { id: "remotes.edit", keys: [ch("e")], label: "edit remote" },
       { id: "remotes.fetch", keys: [ch("f")], label: "fetch" },
+      // lazygit's remotes s: no recency here — the reflog records local
+      // checkouts only, so there is nothing to order remote branches by.
+      { id: "remotes.sortOrder", keys: [ch("s")], label: "sort order", footer: false },
       DIFFING_MENU_ROW,
       WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
@@ -1035,6 +1057,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "stash.apply", keys: [ch("a")], label: "apply" },
       { id: "stash.pop", keys: [ch("p")], label: "pop" },
       { id: "stash.drop", keys: [ch("d")], label: "drop" },
+      // lazygit's r. git has no rename, so the entry is re-stored and lands at
+      // stash@{0} — renameStash's header has the why; the cursor follows it.
+      { id: "stash.rename", keys: [ch("r")], label: "rename" },
       DIFFING_MENU_ROW,
       WORKTREE_FROM_REF_ROW,
     ],
@@ -1046,6 +1071,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Footer label rewritten live per state; the static label (help modal)
       // describes the whole cycle.
       { id: "explorer.viewFile", keys: [ch("v")], label: "cycle view" },
+      ...TREE_FOLD_ROWS,
       // Dispatch-wise global.jump already covers these keys; this row exists
       // so the footer TELLS you the way back while the git panels (and their
       // jump badges) are off screen. Same handler behavior.

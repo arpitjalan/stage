@@ -566,7 +566,7 @@ test("code nav: the settings row toggles off, persists, and disables g", async (
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("[ options ]");
-  // Code nav is the LAST options row (index 14): walk down to it and confirm
+  // Code nav is at options index 14 (Branch sort / Remote sort follow it) (index 14): walk down to it and confirm
   // the walk landed before toggling.
   for (let i = 0; i < 14; i += 1) {
     await harness.press("j");

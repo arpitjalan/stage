@@ -19,6 +19,8 @@ import {
   type DiffLayoutMode,
   type PullMode,
 } from "../../core/config";
+import { BRANCH_SORTS, type BranchSort } from "../../core/branches";
+import { REMOTE_BRANCH_SORTS, type RemoteBranchSort } from "../../core/remotes";
 import { allBindingIds, bindingDisplayById } from "../keys";
 import {
   AUTO_THEME_ID,
@@ -67,7 +69,9 @@ export type SettingsRowId =
   | "explorerIgnored"
   | "autoFetch"
   | "pullMode"
-  | "codeNav";
+  | "codeNav"
+  | "branchSort"
+  | "remoteBranchSort";
 
 export interface SettingsRow {
   id: SettingsRowId;
@@ -140,6 +144,8 @@ export interface InitialSettings {
   autoFetch: boolean;
   autoFetchInterval: number;
   pullMode: PullMode;
+  branchSort: BranchSort;
+  remoteBranchSort: RemoteBranchSort;
   /** Code navigation (LSP go-to-definition / jump-to-symbol) master switch. */
   codeNav: boolean;
   /** Default parent dir for new worktrees (config-file only, no row). */
@@ -201,6 +207,10 @@ export function useSettings(
   const autoFetchInterval = useSettingState(initial.autoFetchInterval);
   // Read at pull time via the ref (the handler lives in a controller).
   const pullMode = useSettingState(initial.pullMode);
+  // Panel ORDER, so the batch refresh reads these refs when it reloads the
+  // branch lists; the `s` menus write them through the same setters.
+  const branchSort = useSettingState(initial.branchSort);
+  const remoteBranchSort = useSettingState(initial.remoteBranchSort);
   // The code-nav master switch. useCodeNav reads the ref for the session-level
   // short-circuit; the lazy config read stays the spawn layer's source of truth.
   const codeNav = useSettingState(initial.codeNav);
@@ -209,6 +219,17 @@ export function useSettings(
   const worktreeDefaultPath = useSettingState(initial.worktreeDefaultPath);
   // Config-file only (custom forge hosts): here so a reload applies it live.
   const services = useSettingState(initial.services);
+
+  /** Set + persist the branch orders. The `s` menus and the options rows
+   *  share these write paths, the toggleFileTree precedent. */
+  const setBranchSort = (next: BranchSort) => {
+    branchSort.set(next);
+    void saveConfig({ branchSort: next }).catch(onSaveError);
+  };
+  const setRemoteBranchSort = (next: RemoteBranchSort) => {
+    remoteBranchSort.set(next);
+    void saveConfig({ remoteBranchSort: next }).catch(onSaveError);
+  };
 
   /** Flip the files-panel tree view and persist — the ` binding and the
    *  options row share this one write path. */
@@ -280,6 +301,8 @@ export function useSettings(
     autoFetch.set(config.autoFetch ?? true);
     autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
     pullMode.set(config.pullMode ?? "auto");
+    branchSort.set(config.branchSort ?? "date");
+    remoteBranchSort.set(config.remoteBranchSort ?? "date");
     codeNav.set(config.codeNav ?? true);
     worktreeDefaultPath.set(config.worktreeDefaultPath);
     services.set(config.services);
@@ -334,6 +357,10 @@ export function useSettings(
     // Appended LAST: the settings TUI tests navigate options by hard-coded j
     // counts, so a new row anywhere but the end shifts them.
     { id: "codeNav", label: "Code nav", value: codeNav.value ? "on" : "off" },
+    { id: "branchSort", label: "Branch sort", value: branchSort.value },
+    // "Remote sort" not "Remote branch sort": the label column clamps past ~13
+    // cells (the "Rename sim." precedent above).
+    { id: "remoteBranchSort", label: "Remote sort", value: remoteBranchSort.value },
   ];
 
   // Keys-tab rows: EVERY binding with its LIVE display (bindingDisplayById —
@@ -432,6 +459,17 @@ export function useSettings(
       const next = PULL_MODES[(index + direction + PULL_MODES.length) % PULL_MODES.length]!;
       pullMode.set(next);
       void saveConfig({ pullMode: next }).catch(onSaveError);
+    } else if (row.id === "branchSort") {
+      const index = BRANCH_SORTS.indexOf(branchSort.ref.current);
+      const next = BRANCH_SORTS[(index + direction + BRANCH_SORTS.length) % BRANCH_SORTS.length]!;
+      setBranchSort(next);
+    } else if (row.id === "remoteBranchSort") {
+      const index = REMOTE_BRANCH_SORTS.indexOf(remoteBranchSort.ref.current);
+      const next =
+        REMOTE_BRANCH_SORTS[
+          (index + direction + REMOTE_BRANCH_SORTS.length) % REMOTE_BRANCH_SORTS.length
+        ]!;
+      setRemoteBranchSort(next);
     } else if (row.id === "codeNav") {
       // Owns `codeNav` — NOT the `lsp` section — so an off/on cycle can't
       // clobber a user's per-server map.
@@ -468,6 +506,10 @@ export function useSettings(
     autoFetch,
     autoFetchInterval,
     pullMode,
+    branchSort,
+    setBranchSort,
+    remoteBranchSort,
+    setRemoteBranchSort,
     codeNav,
     worktreeDefaultPath,
     services,

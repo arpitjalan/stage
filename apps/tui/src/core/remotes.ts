@@ -15,8 +15,11 @@ import type { Remote } from "./types";
  * come from one `for-each-ref refs/remotes` pass and attach to their remote by
  * name; stale refs whose remote is gone from config are dropped.
  */
-export async function loadRemotes(root: string): Promise<Remote[]> {
-  const [remotes, refs] = await Promise.all([remotesFromConfig(root), remoteRefs(root)]);
+export async function loadRemotes(
+  root: string,
+  sort: RemoteBranchSort = "date",
+): Promise<Remote[]> {
+  const [remotes, refs] = await Promise.all([remotesFromConfig(root), remoteRefs(root, sort)]);
 
   // Attach branches by LONGEST matching remote name, not first-slash: git
   // accepts a remote named "a/b" (its refs live under refs/remotes/a/b/…),
@@ -81,14 +84,28 @@ async function remotesFromConfig(root: string): Promise<Remote[]> {
   return [...byName.values()];
 }
 
-/** All refs under refs/remotes, path relative to it, newest commit first.
- *  Deliberate divergence: lazygit defaults remote branches to refname
- *  (alphabetical) order; -committerdate keeps both branch tabs telling the
- *  one sorting story this app has. */
-async function remoteRefs(root: string): Promise<Array<{ path: string; date: string }>> {
+/** lazygit's remote-branch orders (its remotes `s` menu — no recency there,
+ *  the reflog only records LOCAL checkouts). */
+export type RemoteBranchSort = "alphabetical" | "date";
+
+export const REMOTE_BRANCH_SORTS: readonly RemoteBranchSort[] = ["alphabetical", "date"];
+
+const REMOTE_SORT_ARGS: Record<RemoteBranchSort, string> = {
+  date: "-committerdate",
+  alphabetical: "refname",
+};
+
+/** All refs under refs/remotes, path relative to it. Default is newest commit
+ *  first: lazygit defaults remote branches to refname order, but -committerdate
+ *  keeps both branch tabs telling one sorting story until the user says
+ *  otherwise. */
+async function remoteRefs(
+  root: string,
+  sort: RemoteBranchSort,
+): Promise<Array<{ path: string; date: string }>> {
   const format = "%(refname)%00%(committerdate:relative)";
   const raw = await runGitText(
-    ["for-each-ref", "refs/remotes", "--sort=-committerdate", `--format=${format}`],
+    ["for-each-ref", "refs/remotes", `--sort=${REMOTE_SORT_ARGS[sort]}`, `--format=${format}`],
     { cwd: root },
   );
   const prefix = "refs/remotes/";

@@ -27,6 +27,7 @@ import {
   push,
   pushTag,
   rebaseBranch,
+  renameStash,
   revertCommit,
   setIdentity,
   skipOperation,
@@ -411,6 +412,113 @@ describe("stash variants (the S menu)", () => {
     await stashPushMode(root, "", "all");
     expect(fs.readFileSync(path.join(root, "f.txt"), "utf8")).not.toContain("tracked edit");
     expect(fs.existsSync(path.join(root, "loose.txt"))).toBe(true);
+  });
+});
+
+describe("renameStash", () => {
+  /** Three stashes, newest first: stash@{0} = three … stash@{2} = one. */
+  function seedThree() {
+    commit("base");
+    for (const name of ["one", "two", "three"]) {
+      fs.appendFileSync(path.join(root, "f.txt"), `${name}\n`);
+      git(`stash push -qm "${name}"`);
+    }
+  }
+
+  /** The entry the panel would hand the mutation — ref, summary AND hash. */
+  const entryAt = (index: number) => ({
+    ref: `stash@{${index}}`,
+    summary: git(`log -g --format=%gs -1 stash@{${index}}`).trim(),
+    hash: git(`rev-parse stash@{${index}}`).trim(),
+  });
+
+  test("renames in place of the old entry and keeps its content", async () => {
+    seedThree();
+    const before = git("rev-parse stash@{1}").trim();
+
+    await renameStash(root, entryAt(1), "renamed two");
+
+    const list = git("stash list");
+    // The renamed entry moves to the TOP (store pushes onto the reflog) and
+    // loses the "On <branch>:" prefix — both documented consequences.
+    expect(list.split("\n")[0]).toContain("renamed two");
+    expect(list).not.toContain("On main: two");
+    expect(list.split("\n").filter(Boolean)).toHaveLength(3);
+    // Same commit, so the stashed work itself is untouched.
+    expect(git("rev-parse stash@{0}").trim()).toBe(before);
+    expect(git("stash show -p stash@{0}")).toContain("+two");
+  });
+
+  test("the other stashes survive, in order", async () => {
+    seedThree();
+    await renameStash(root, entryAt(1), "renamed two");
+    const refs = git("stash list --format=%gs").split("\n").filter(Boolean);
+    expect(refs).toEqual(["renamed two", "On main: three", "On main: one"]);
+  });
+
+  test("renames stash@{0} — the cursor's default row — leaving it in place", async () => {
+    seedThree();
+    const before = git("rev-parse stash@{0}").trim();
+    await renameStash(root, entryAt(0), "top entry");
+    // The case store-then-drop could not do: `stash store` is a NO-OP when
+    // refs/stash already points at that commit, so the drop has to come first.
+    expect(git("stash list --format=%gs").split("\n").filter(Boolean)).toEqual([
+      "top entry",
+      "On main: two",
+      "On main: one",
+    ]);
+    expect(git("rev-parse stash@{0}").trim()).toBe(before);
+  });
+
+  // The hole a summary check cannot close: `git stash` with no message writes
+  // "WIP on <branch>: <sha> <subject>", identical for two stashes on one base.
+  test("identifies the entry by hash, so duplicate summaries cannot misfire", async () => {
+    commit("base");
+    fs.appendFileSync(path.join(root, "f.txt"), "first\n");
+    git("stash push -q");
+    fs.appendFileSync(path.join(root, "f.txt"), "second\n");
+    git("stash push -q");
+    const summaries = git("stash list --format=%gs").split("\n").filter(Boolean);
+    expect(summaries[0]).toBe(summaries[1]!); // the premise
+
+    const older = entryAt(1);
+    // An external stash shifts the older entry from 1 to 2; a summary-matching
+    // check would compare stash@{1}'s IDENTICAL text and rename the wrong one.
+    fs.appendFileSync(path.join(root, "f.txt"), "third\n");
+    git("stash push -q");
+    const failure = await renameStash(root, older, "renamed").catch((error: unknown) => error);
+    expect(String(failure)).toMatch(/changed underneath/);
+    expect(git("stash list")).not.toContain("renamed");
+  });
+
+  test("refuses a ref that is not a stash selector", async () => {
+    seedThree();
+    const failure = await renameStash(root, { ...entryAt(0), ref: "refs/stash" }, "nope").catch(
+      (error: unknown) => error,
+    );
+    expect(String(failure)).toMatch(/unrecognized stash ref/);
+    expect(git("stash list").split("\n").filter(Boolean)).toHaveLength(3);
+  });
+
+  test("refuses when the list moved underneath the selection", async () => {
+    seedThree();
+    const target = entryAt(1);
+    // The panel showed "two" at stash@{1}; an external stash renumbered it.
+    fs.appendFileSync(path.join(root, "f.txt"), "four\n");
+    git('stash push -qm "four"');
+
+    const failure = await renameStash(root, target, "renamed two").catch((error: unknown) => error);
+    expect(String(failure)).toMatch(/changed underneath/);
+    // Nothing was written: all four stashes intact, none renamed.
+    expect(git("stash list").split("\n").filter(Boolean)).toHaveLength(4);
+    expect(git("stash list")).not.toContain("renamed two");
+  });
+
+  test("refuses an empty message rather than storing git's default", async () => {
+    seedThree();
+    const failure = await renameStash(root, entryAt(0), "   ").catch((error: unknown) => error);
+    expect(String(failure)).toMatch(/cannot be empty/);
+    expect(git("stash list").split("\n").filter(Boolean)).toHaveLength(3);
   });
 });
 

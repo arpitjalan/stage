@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { buildFileTreeRows, fileRowKey, flatFileRows, type FileTreeRow } from "./fileTree";
+import {
+  allDirPaths,
+  buildFileTreeRows,
+  fileRowKey,
+  flatFileRows,
+  type FileTreeRow,
+} from "./fileTree";
 
 const item = (path: string) => ({ path });
 const NONE: ReadonlySet<string> = new Set();
@@ -296,5 +302,26 @@ describe("extraDirs compression boundary (review-caught)", () => {
       extraDirs: new Set(["vendor", "vendor/node_modules"]),
     });
     expect(sketch(rows)).toEqual(["dir:vendor@0", "dir:vendor/node_modules@1"]);
+  });
+});
+
+describe("allDirPaths", () => {
+  test("every level of every path, files excluded", () => {
+    const dirs = allDirPaths([{ path: "src/ui/lib/scroll.ts" }, { path: "README.md" }]);
+    expect([...dirs].sort()).toEqual(["src", "src/ui", "src/ui/lib"]);
+  });
+
+  test("extraDirs count as dirs themselves, ancestors included", () => {
+    const dirs = allDirPaths([], ["dist/chunks"]);
+    expect([...dirs].sort()).toEqual(["dist", "dist/chunks"]);
+  });
+
+  test("collapsing with it hides everything below the top level", () => {
+    const items = [{ path: "src/ui/panel.ts" }, { path: "docs/notes.md" }];
+    const rows = buildFileTreeRows(items, { collapsedDirs: allDirPaths(items) });
+    // Compression is irrelevant here: a folded top-level dir emits one row and
+    // no descendants, so what is left IS the top level.
+    expect(rows.every((row) => row.depth === 0)).toBe(true);
+    expect(rows.every((row) => row.kind === "dir")).toBe(true);
   });
 });

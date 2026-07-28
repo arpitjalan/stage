@@ -170,3 +170,24 @@ test("a selected dir shows its aggregate diff; `/` filtering flattens the rows",
   await harness.waitForGone("1/1");
   await harness.waitForText("▾  src/");
 });
+
+test("- folds every dir at once and = unfolds them again", async () => {
+  const repo = seedNestedRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("src/app.ts");
+  await harness.press("`");
+  await harness.waitForText("▾  src/");
+
+  await harness.press("-");
+  const folded = await harness.waitForText("▸  src/");
+  expect(folded).toContain("▸  docs/");
+  // Nested dirs fold too, not just the top level: expanding src/ again must
+  // reveal a COLLAPSED ui/, never a subtree that stayed open underneath.
+  await harness.press("RETURN");
+  const reopened = await harness.waitForText("▾  src/");
+  expect(reopened).toContain("▸  ui/");
+
+  await harness.press("=");
+  const unfolded = await harness.waitForText("▾  ui/");
+  expect(unfolded).toContain("▾  docs/");
+});

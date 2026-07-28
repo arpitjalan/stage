@@ -2,7 +2,7 @@ import nodePath from "node:path";
 import type { KeyEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { branchCommitHashes, loadBranches } from "../core/branches";
+import { BRANCH_SORTS, branchCommitHashes, loadBranches, type BranchSort } from "../core/branches";
 import {
   getEntries as getCmdlogEntries,
   getVersion as getCmdlogVersion,
@@ -15,7 +15,7 @@ import {
 // identity per render would make useSyncExternalStore resubscribe endlessly).
 const subscribeNothing = () => () => {};
 import { loadTags } from "../core/tags";
-import { loadRemotes } from "../core/remotes";
+import { REMOTE_BRANCH_SORTS, loadRemotes, type RemoteBranchSort } from "../core/remotes";
 import { loadCommits } from "../core/commits";
 import { GitError, isGitAbortError, runGit } from "../core/gitRunner";
 import {
@@ -73,7 +73,12 @@ import { makeRepoSwitch } from "./lib/repoSwitch";
 import type { PatchRow } from "./lib/patchLayout";
 import { listIgnoredEntries, listRepoFiles } from "../core/blob";
 import { fffFilterEntries } from "./lib/fffFilter";
-import { buildFileTreeRows, flatFileRows } from "./lib/fileTree";
+import { allDirPaths, buildFileTreeRows, flatFileRows } from "./lib/fileTree";
+import {
+  FILE_STATUS_FILTERS,
+  matchesStatusFilter,
+  type FileStatusFilter,
+} from "./lib/fileStatusFilter";
 import { buildRemoteRows, defaultRemoteExpansion, remoteBranchFullName } from "./lib/remoteRows";
 import { buildReflogRows, reflogRowAsCommit } from "./lib/reflogRows";
 import {
@@ -196,6 +201,13 @@ const MIN_TERMINAL_WIDTH = 70;
 const MIN_TERMINAL_HEIGHT = 14;
 /** Above this many columns of diff area, render side-by-side like hunk's auto mode. */
 const SPLIT_LAYOUT_MIN_WIDTH = 100;
+// What each sort actually does, in the menu's muted column — lazygit shows the
+// git flag itself, which is the honest description for two of the three.
+const BRANCH_SORT_HINTS: Record<string, string> = {
+  recency: "last checked out first",
+  alphabetical: "--sort=refname",
+  date: "--sort=-committerdate",
+};
 const NOTICE_TIMEOUT_MS = 3000;
 
 /**
@@ -312,6 +324,8 @@ export function App({
   initialAutoFetch = true,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
   initialPullMode = "auto",
+  initialBranchSort = "date",
+  initialRemoteBranchSort = "date",
   initialCodeNav = true,
   initialWorktreeDefaultPath,
   initialServices,
@@ -359,6 +373,8 @@ export function App({
   initialAutoFetchInterval?: number;
   /** How pull integrates upstream work; "auto" defers to git's own config. */
   initialPullMode?: PullMode;
+  initialBranchSort?: BranchSort;
+  initialRemoteBranchSort?: RemoteBranchSort;
   /** Code navigation master switch (the settings "Code nav" row toggles live). */
   initialCodeNav?: boolean;
   /** Default parent dir offered for new worktrees (config-file only). */
@@ -667,6 +683,8 @@ export function App({
       autoFetch: initialAutoFetch,
       autoFetchInterval: initialAutoFetchInterval,
       pullMode: initialPullMode,
+      branchSort: initialBranchSort,
+      remoteBranchSort: initialRemoteBranchSort,
       codeNav: initialCodeNav,
       worktreeDefaultPath: initialWorktreeDefaultPath,
       services: initialServices,
@@ -758,6 +776,18 @@ export function App({
     }
     renameThresholdApplied.current = true;
   }, [settings.renameThreshold.value, bumpRefresh]);
+
+  // The branch orders are loader ARGS read through refs at spawn time, so a
+  // change made anywhere but the `s` menus — the settings rows, a config-editor
+  // reload — would sit invisible until some unrelated refresh happened to fire.
+  // Same shape as renameThreshold above: the mount pass only seeds.
+  const branchSortApplied = useRef(false);
+  useEffect(() => {
+    if (branchSortApplied.current) {
+      bumpRefresh();
+    }
+    branchSortApplied.current = true;
+  }, [settings.branchSort.value, settings.remoteBranchSort.value, bumpRefresh]);
 
   // ── highlighter memory reclaim after a theme-picker crawl ────────────────
   // Every previewed theme and scrolled-past language stays resident FOREVER in
@@ -915,8 +945,10 @@ export function App({
             nextSubmodules,
           ] = await Promise.all([
             loadStatus(repo.root),
-            loadBranches(repo.root),
-            loadRemotes(repo.root),
+            // Refs, not values: the batch runs on a timer/debounce, so a sort
+            // picked between two refreshes must apply to THIS load.
+            loadBranches(repo.root, settings.branchSort.ref.current),
+            loadRemotes(repo.root, settings.remoteBranchSort.ref.current),
             loadTags(repo.root),
             // Only this batch call is path-scoped; the mainContent.ts ref
             // previews stay unfiltered. enter/exit bump the refresh (cause
@@ -1112,6 +1144,10 @@ export function App({
   // file view. A sticky MODE (session-only), so j/k browses files once
   // cycled; dir rows keep their aggregate diff throughout.
   const [filesViewMode, setFilesViewMode] = useState<"diff" | "hints" | "inplace">("diff");
+  // lazygit's <c-b>: narrow the panel to one status class. Unlike the tree
+  // fold this is REAL narrowing — it must reach filesFiltered() below, or
+  // "toggle all" would act on files the user cannot see.
+  const [filesStatusFilter, setFilesStatusFilter] = useState<FileStatusFilter>("all");
   /** Collapse folds the row's path; expand clears EVERY path the row
    *  represents (a compressed row may be folded via a stale prefix from an
    *  earlier tree shape — deleting only the final path would leave the fold
@@ -1133,24 +1169,31 @@ export function App({
     [],
   );
   const fileRows = useMemo(() => {
+    // The status filter narrows the CORPUS, so it composes with `/` and with
+    // the tree the same way a smaller dirty tree would.
+    const narrowed =
+      filesStatusFilter === "all"
+        ? files
+        : files.filter((entry) => matchesStatusFilter(entry, filesStatusFilter));
     const needle = panelFilters.files.trim();
     if (needle !== "") {
       // fff matcher ∩ porcelain corpus + substring floor — see fffFilterEntries.
       const client = activeSearchClient(repo.root);
       if (client) {
-        return flatFileRows(fffFilterEntries(client, needle, files));
+        return flatFileRows(fffFilterEntries(client, needle, narrowed));
         // search.scanVersion (deps): fuller index once the warm-up lands.
       }
-      return flatFileRows(files); // degrade: generic substring downstream
+      return flatFileRows(narrowed); // degrade: generic substring downstream
     }
     return settings.fileTree.value
-      ? buildFileTreeRows(files, {
+      ? buildFileTreeRows(narrowed, {
           collapsedDirs,
           statsOf: (entry) => status?.statsByPath.get(entry.path),
         })
-      : flatFileRows(files);
+      : flatFileRows(narrowed);
   }, [
     files,
+    filesStatusFilter,
     settings.fileTree.value,
     panelFilters.files,
     collapsedDirs,
@@ -2047,7 +2090,9 @@ export function App({
       visibleItems.files.flatMap((row) =>
         row.kind === "file" ? [row.item] : row.collapsed ? row.items : [],
       ),
-    filesFiltered: () => panelFilters.files !== "",
+    // Either narrowing counts: under a status filter "toggle all" must mean
+    // the visible files, never the whole-repo stageAll/unstageAll shortcut.
+    filesFiltered: () => panelFilters.files !== "" || filesStatusFilter !== "all",
     activity: () => activity,
     selectedRangeRows: () => rangeItems("files"),
     clearRange: () => clearRange("files"),
@@ -2121,6 +2166,7 @@ export function App({
     selectedStash: () => selectedStash,
     selectedRangeStashes: () => rangeItems("stash"),
     clearRange: () => clearRange("stash"),
+    selectTop: () => setSelection((current) => ({ ...current, stash: 0 })),
   });
 
   const remoteActions = useRemoteActions(ctx, {
@@ -3207,6 +3253,85 @@ export function App({
       }
     },
     "files.toggleTree": () => settings.toggleFileTree(),
+    // lazygit's two sort menus. Deliberately NOT lazygit's SetSelection(0):
+    // this app remaps the cursor by item identity after every load
+    // (restoreSelection), so the branch stays selected while the rows move
+    // around it. Forcing 0 here would be worse than a no-op — the restore
+    // effect reads the item at the CURRENT index, so it would retarget the
+    // cursor to whatever happened to be first before the re-sort.
+    "branches.sortOrder": () =>
+      openModal({
+        kind: "menu",
+        title: "Sort local branches",
+        selectedIndex: Math.max(0, BRANCH_SORTS.indexOf(settings.branchSort.value)),
+        items: BRANCH_SORTS.map((sort) => ({
+          label: `${sort === settings.branchSort.value ? "✓" : " "} ${sort}`,
+          description: BRANCH_SORT_HINTS[sort],
+        })),
+        onPick: (index) => {
+          closeModal();
+          const picked = BRANCH_SORTS[index];
+          if (picked && picked !== settings.branchSort.value) {
+            settings.setBranchSort(picked);
+            bumpRefresh();
+          }
+        },
+      }),
+    "remotes.sortOrder": () =>
+      openModal({
+        kind: "menu",
+        title: "Sort remote branches",
+        selectedIndex: Math.max(0, REMOTE_BRANCH_SORTS.indexOf(settings.remoteBranchSort.value)),
+        items: REMOTE_BRANCH_SORTS.map((sort) => ({
+          label: `${sort === settings.remoteBranchSort.value ? "✓" : " "} ${sort}`,
+          description: BRANCH_SORT_HINTS[sort],
+        })),
+        onPick: (index) => {
+          closeModal();
+          const picked = REMOTE_BRANCH_SORTS[index];
+          if (picked && picked !== settings.remoteBranchSort.value) {
+            settings.setRemoteBranchSort(picked);
+            bumpRefresh();
+          }
+        },
+      }),
+    // Folds are presentation, so these only mean anything where folds exist:
+    // tree mode with no `/` narrowing (a filter flattens the rows).
+    // One id, two trees (TREE_FOLD_ROWS): dispatch on which one is focused.
+    // The files panel only has folds in tree mode, and neither has them under
+    // a `/` query — the explorer's own guard lives in its controller.
+    "list.collapseAll": () => {
+      if (focus === "explorer") {
+        explorerCtl.collapseAll();
+      } else if (settings.fileTree.value && panelFilters.files === "") {
+        setCollapsedDirs(allDirPaths(files));
+      }
+    },
+    "list.expandAll": () => {
+      if (focus === "explorer") {
+        explorerCtl.expandAll();
+      } else if (settings.fileTree.value && panelFilters.files === "") {
+        setCollapsedDirs(new Set());
+      }
+    },
+    "files.statusFilter": () =>
+      openModal({
+        kind: "menu",
+        title: "Filter files by status",
+        selectedIndex: Math.max(0, FILE_STATUS_FILTERS.indexOf(filesStatusFilter)),
+        items: FILE_STATUS_FILTERS.map((filter) => ({
+          label: `${filter === filesStatusFilter ? "✓" : " "} ${filter}`,
+        })),
+        onPick: (index) => {
+          closeModal();
+          const picked = FILE_STATUS_FILTERS[index];
+          if (picked) {
+            // No cursor reset: restoreSelection keeps the selected FILE while
+            // the list narrows, and clamps when that file is filtered out.
+            setFilesStatusFilter(picked);
+          }
+        },
+      }),
     "files.viewFile": () =>
       setFilesViewMode((mode) =>
         mode === "diff" ? "hints" : mode === "hints" ? "inplace" : "diff",
@@ -4238,6 +4363,7 @@ export function App({
           explorerStats={explorerCtl.stats}
           reviewCounts={reviewCtl.countsByPath}
           explorerTitle={explorerRev ? `Explorer @ ${explorerRev.label}` : undefined}
+          filesNote={filesStatusFilter === "all" ? undefined : `status: ${filesStatusFilter}`}
           explorerLoading={explorerRev !== null && explorerCtl.activeRevListing === null}
           status={status}
           activity={activity}

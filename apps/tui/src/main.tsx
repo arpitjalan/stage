@@ -215,6 +215,8 @@ async function main() {
       initialAutoFetch={config.autoFetch ?? true}
       initialAutoFetchInterval={config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL}
       initialPullMode={config.pullMode ?? "auto"}
+      initialBranchSort={config.branchSort ?? "date"}
+      initialRemoteBranchSort={config.remoteBranchSort ?? "date"}
       initialCodeNav={config.codeNav ?? true}
       initialWorktreeDefaultPath={config.worktreeDefaultPath}
       initialServices={config.services}

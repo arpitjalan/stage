@@ -33,6 +33,8 @@ interface ListPanelProps<T> {
   tabs?: Array<{ title: string; active: boolean }>;
   /** Title override (the commits panel appends the custom-patch indicator). */
   title?: string;
+  /** A narrowing this panel is under, shown as its own row (files: ctrl+b). */
+  note?: string;
   items: T[];
   selectedIndex: number;
   /** Live `/` filter state, as primitives so memoized panels compare by value. */
@@ -196,6 +198,7 @@ function StatusPanelComponent({
 function ListPanelComponent<Id extends ListPanelId>({
   id,
   title,
+  note,
   emptyText,
   focused,
   hotkey,
@@ -215,6 +218,10 @@ function ListPanelComponent<Id extends ListPanelId>({
   id: Id;
   /** Overrides the registry title (the explorer's revision lens). */
   title?: string;
+  /** A narrowing this panel is under, shown as its own row. Not the title:
+   *  a slot with tabs drops its title row entirely, and a narrowed list that
+   *  looks like a short one is the failure mode this row exists to prevent. */
+  note?: string;
   /** Overrides the registry's empty text (Files shows "loading…" pre-status). */
   emptyText?: string;
   focused: boolean;
@@ -254,6 +261,11 @@ function ListPanelComponent<Id extends ListPanelId>({
       flexGrow={def.flexGrow}
       onFocus={onFocus}
     >
+      {note ? (
+        <box style={{ width: "100%", height: 1, paddingLeft: 2, flexDirection: "row" }}>
+          <text fg={theme.accent}>{fitText(note, Math.max(1, width - 4))}</text>
+        </box>
+      ) : null}
       {filterActive ? (
         <box style={{ width: "100%", height: 1, paddingLeft: 2, flexDirection: "row" }}>
           <text fg={theme.accent}>/</text>
@@ -276,7 +288,9 @@ function ListPanelComponent<Id extends ListPanelId>({
           // An explicit override outranks the filter-active placeholder: a
           // degraded search must say WHY it is empty ("grep needs fff"), and
           // a still-loading files panel is "loading…", not "no matches".
-          text={filterActive ? (emptyText ?? "no matches") : (emptyText ?? def.emptyText)}
+          // A `note` narrows too, so it owes the same honesty: "working tree
+          // clean" under a status filter would be a lie about the repo.
+          text={filterActive || note ? (emptyText ?? "no matches") : (emptyText ?? def.emptyText)}
           theme={theme}
           width={width}
         />

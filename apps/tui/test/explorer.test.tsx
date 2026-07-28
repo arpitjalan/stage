@@ -137,3 +137,25 @@ test("mid-merge, the conflict continue/abort hints survive in the explorer foote
   expect(explorer).toContain("x abort");
   expect(explorer).toContain("UU README.md"); // and the conflict is decorated
 });
+
+test("= unfolds the whole explorer tree, - folds it back", async () => {
+  const repo = seedExplorerRepo();
+  repo.write("src/ui/panel.ts", "export const p = 1;\n");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText(".M src/app.ts");
+  await harness.press("6");
+  await harness.waitForText("▸  src/");
+
+  // Default-collapsed is the explorer's whole point, so = is the only way to
+  // see every level without walking it dir by dir.
+  await harness.press("=");
+  const unfolded = await harness.waitForText("▾  src/");
+  expect(unfolded).toContain("▾  ui/");
+  expect(unfolded).toContain("panel.ts");
+  expect(unfolded).toContain("▾  docs/");
+
+  await harness.press("-");
+  const folded = await harness.waitForText("▸  src/");
+  expect(folded).toContain("▸  docs/");
+  expect(folded).not.toContain("panel.ts");
+});

@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { BRANCH_SORTS, type BranchSort } from "./branches";
+import { REMOTE_BRANCH_SORTS, type RemoteBranchSort } from "./remotes";
 
 export type DiffLayoutMode = "auto" | "split" | "stack";
 
@@ -99,6 +101,12 @@ export interface StageConfig {
    *  (it removed git.pull.mode for exactly this reason). The explicit modes
    *  exist for control from stage without touching git config. */
   pullMode?: PullMode;
+  /** Local-branch order in the branches panel (lazygit's `s` menu /
+   *  git.localBranchSortOrder). "recency" = last checked out first. */
+  branchSort?: BranchSort;
+  /** Remote-branch order in the remotes tab (lazygit's remoteBranchSortOrder);
+   *  no "recency" — the reflog only records local checkouts. */
+  remoteBranchSort?: RemoteBranchSort;
   /** Background `git fetch` on an interval (lazygit's git.autoFetch; default on).
    *  Quiet on failure and constructionally unable to prompt for credentials. */
   autoFetch?: boolean;
@@ -346,6 +354,12 @@ export async function loadConfig(): Promise<StageConfig> {
     fileTree: typeof raw.fileTree === "boolean" ? raw.fileTree : undefined,
     pullMode: PULL_MODES.includes(raw.pullMode as PullMode)
       ? (raw.pullMode as PullMode)
+      : undefined,
+    branchSort: BRANCH_SORTS.includes(raw.branchSort as BranchSort)
+      ? (raw.branchSort as BranchSort)
+      : undefined,
+    remoteBranchSort: REMOTE_BRANCH_SORTS.includes(raw.remoteBranchSort as RemoteBranchSort)
+      ? (raw.remoteBranchSort as RemoteBranchSort)
       : undefined,
     commandLog: typeof raw.commandLog === "boolean" ? raw.commandLog : undefined,
     commitGraph: typeof raw.commitGraph === "boolean" ? raw.commitGraph : undefined,

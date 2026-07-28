@@ -66,7 +66,8 @@ test("the settings keys tab shows override state with live displays", async () =
   await harness.press("TAB"); // theme → options → keys
   await harness.waitForText("[ keys ]");
 
-  // 77 bindings window past one screen; the filter narrows to the two rows.
+  // The bindings window past one screen; the filter narrows to the files.sta*
+  // rows (stage, stash, statusFilter — table order, not alphabetical).
   await harness.type("/files.sta");
   const frame = await harness.waitForText("files.stage");
   expect(frame).toContain("custom"); // the override marker
@@ -76,7 +77,7 @@ test("the settings keys tab shows override state with live displays", async () =
 
   await harness.press("RETURN"); // keep the filter
   await harness.press(">"); // list.last inside the narrowed rows
-  await harness.waitForText("▌ files.stash");
+  await harness.waitForText("▌ files.statusFilter");
 
   await harness.press("ESCAPE"); // clears the kept filter
   await harness.waitForGone("/files.sta"); // settle: back-to-back escapes merge

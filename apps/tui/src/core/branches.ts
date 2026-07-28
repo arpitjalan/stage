@@ -1,13 +1,27 @@
 import { runGit, runGitText } from "./gitRunner";
 import { parseDelimited } from "./parse";
+import { loadCheckoutOrder } from "./reflog";
 import type { Branch } from "./types";
 
 // NUL fields / newline records: ref names and generated dates cannot contain
 // either byte, unlike %x1f which may appear in commit subjects.
 const FIELD_SEP = "\0";
 
-/** Load local branches, most recently committed first (like lazygit). */
-export async function loadBranches(root: string): Promise<Branch[]> {
+/** lazygit's three local-branch orders (its `s` menu, git.localBranchSortOrder). */
+export type BranchSort = "recency" | "alphabetical" | "date";
+
+export const BRANCH_SORTS: readonly BranchSort[] = ["recency", "alphabetical", "date"];
+
+/** for-each-ref's part. recency shares date's ref order and is REORDERED
+ *  below — lazygit's mapping (branch_loader.go), not a coincidence. */
+const BRANCH_SORT_ARGS: Record<BranchSort, string> = {
+  recency: "-committerdate",
+  date: "-committerdate",
+  alphabetical: "refname",
+};
+
+/** Load local branches. Default `date` = most recently committed first. */
+export async function loadBranches(root: string, sort: BranchSort = "date"): Promise<Branch[]> {
   const format = [
     "%(HEAD)",
     "%(refname:short)",
@@ -17,11 +31,11 @@ export async function loadBranches(root: string): Promise<Branch[]> {
   ].join("%00");
 
   const raw = await runGitText(
-    ["for-each-ref", "refs/heads", "--sort=-committerdate", `--format=${format}`],
+    ["for-each-ref", "refs/heads", `--sort=${BRANCH_SORT_ARGS[sort]}`, `--format=${format}`],
     { cwd: root },
   );
 
-  const branches = parseDelimited(raw, "\n", FIELD_SEP).flatMap(
+  const parsed = parseDelimited(raw, "\n", FIELD_SEP).flatMap(
     ([head, name, upstream, track, date]) => {
       if (!name || date === undefined) {
         return [];
@@ -38,6 +52,8 @@ export async function loadBranches(root: string): Promise<Branch[]> {
     },
   );
 
+  const branches = sort === "recency" ? await byCheckoutRecency(root, parsed) : parsed;
+
   if (branches.some((branch) => branch.isHead)) {
     return branches;
   }
@@ -46,6 +62,36 @@ export async function loadBranches(root: string): Promise<Branch[]> {
   // saying why, and nothing would offer the way back.
   const standIn = await syntheticHeadBranch(root);
   return standIn ? [standIn, ...branches] : branches;
+}
+
+/**
+ * lazygit's recency order: branches HEAD has checked out, most recent first,
+ * then everything the reflog never names. The tail sorts ALPHABETICALLY, not
+ * by date — lazygit's own reason is determinism, and a stable tail also stops
+ * new commits from shuffling rows the user has not visited.
+ */
+async function byCheckoutRecency(root: string, branches: Branch[]): Promise<Branch[]> {
+  const reflogOrder = await loadCheckoutOrder(root);
+  if (reflogOrder.length === 0) {
+    return branches;
+  }
+  // HEAD leads, unconditionally (lazygit moves it to 0 in every mode). Without
+  // this a branch RENAMED since its checkout has no reflog entry under its
+  // current name and would drop into the alphabetical tail — the branch you are
+  // standing on, sorted last. Review-caught.
+  const head = branches.find((branch) => branch.isHead);
+  const order = head ? [head.name, ...reflogOrder] : reflogOrder;
+  const byName = new Map(branches.map((branch) => [branch.name, branch]));
+  const recent: Branch[] = [];
+  for (const name of order) {
+    const branch = byName.get(name);
+    if (branch) {
+      recent.push(branch);
+      byName.delete(name);
+    }
+  }
+  const rest = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...recent, ...rest];
 }
 
 /**

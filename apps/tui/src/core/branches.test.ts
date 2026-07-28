@@ -204,3 +204,66 @@ describe("branchCommitHashes", () => {
     expect(await branchCommitHashes(root)).toBeNull();
   });
 });
+
+describe("sort order (lazygit's `s` menu)", () => {
+  /** Committer dates are SECOND-granular and ties fall back to refname, so
+   *  each commit gets its own explicit timestamp. alpha (oldest), zulu, mid —
+   *  checked out in that order, so date, alphabetical and recency each give a
+   *  different list. */
+  function commitAt(subject: string, when: string) {
+    fs.appendFileSync(path.join(root, "f.txt"), `${subject}\n`);
+    git("add -A");
+    execSync(`git commit -qm "${subject}"`, {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when },
+    });
+  }
+
+  function seedThree() {
+    commitAt("base", "2026-01-01T00:00:00Z");
+    git("checkout -qb alpha");
+    commitAt("alpha work", "2026-01-02T00:00:00Z");
+    git("checkout -qb zulu");
+    commitAt("zulu work", "2026-01-03T00:00:00Z");
+    git("checkout -qb mid");
+    commitAt("mid work", "2026-01-04T00:00:00Z");
+    git("checkout -q alpha"); // most recent checkout
+  }
+
+  test("date is newest commit first", async () => {
+    seedThree();
+    const names = (await loadBranches(root, "date")).map((branch) => branch.name);
+    expect(names).toEqual(["mid", "zulu", "alpha", "main"]);
+  });
+
+  test("alphabetical is refname order", async () => {
+    seedThree();
+    const names = (await loadBranches(root, "alphabetical")).map((branch) => branch.name);
+    expect(names).toEqual(["alpha", "main", "mid", "zulu"]);
+  });
+
+  test("recency is last-checked-out first", async () => {
+    seedThree();
+    const names = (await loadBranches(root, "recency")).map((branch) => branch.name);
+    // alpha was checked out last, then mid, zulu, alpha, main — the reflog's
+    // checkout targets, newest first, deduped.
+    expect(names).toEqual(["alpha", "mid", "zulu", "main"]);
+  });
+
+  test("recency puts branches the reflog never names last, alphabetically", async () => {
+    seedThree();
+    // Created without checking out: no reflog entry can mention them.
+    git("branch never-visited-b main");
+    git("branch never-visited-a main");
+    const names = (await loadBranches(root, "recency")).map((branch) => branch.name);
+    expect(names.slice(-2)).toEqual(["never-visited-a", "never-visited-b"]);
+  });
+
+  test("default is date — the order every other caller already got", async () => {
+    seedThree();
+    expect((await loadBranches(root)).map((branch) => branch.name)).toEqual(
+      (await loadBranches(root, "date")).map((branch) => branch.name),
+    );
+  });
+});

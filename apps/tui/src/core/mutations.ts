@@ -38,7 +38,7 @@ import {
 import { runRewriteAuthors, type AuthorChange } from "./author";
 import { REDO_REFLOG_ACTION, UNDO_REFLOG_ACTION } from "./reflog";
 import { readRepoActivity } from "./repo";
-import type { RepoActivity, StatusEntry } from "./types";
+import type { RepoActivity, StashEntry, StatusEntry } from "./types";
 
 /**
  * Every repo-mutating command is serialized through one promise chain so two key
@@ -1963,6 +1963,57 @@ export function stashPop(root: string, ref: string) {
 
 export function stashDrop(root: string, ref: string) {
   return enqueue(() => runGit(["stash", "drop", "-q", ref], { cwd: root }));
+}
+
+/**
+ * Rename a stash. git has no such command: the entry is dropped and re-`store`d
+ * under the new message. Two visible consequences, both lazygit's too, that the
+ * caller must own: the entry lands at stash@{0} (store pushes onto the reflog),
+ * and `store -m` writes the message VERBATIM, so the "On <branch>:" prefix
+ * `stash push` generates is gone.
+ *
+ * DROP THEN STORE, lazygit's order, and the order is forced: `stash store` is a
+ * NO-OP when refs/stash already points at that commit (update-ref writes no
+ * reflog entry for an unchanged value), so storing first silently fails to
+ * rename stash@{0} — the cursor's default row. Probed, not assumed.
+ *
+ * The window between the two steps is why this holds ONE queue slot: mid-dance
+ * the stash exists only as a dangling commit. A store that fails is caught and
+ * retried under the ORIGINAL message, so the work is recoverable from the list
+ * rather than from `fsck`.
+ *
+ * The entry is identified by HASH, never by its positional ref or its summary:
+ * an external `git stash` renumbers every selector, and two no-message stashes
+ * on one base share a summary exactly.
+ */
+export function renameStash(root: string, entry: StashEntry, message: string) {
+  const trimmed = message.trim();
+  if (!/^stash@\{\d+\}$/.test(entry.ref)) {
+    return Promise.reject(new Error("unrecognized stash ref"));
+  }
+  if (trimmed === "") {
+    return Promise.reject(new Error("a stash message cannot be empty"));
+  }
+  return enqueue(async () => {
+    const current = await runGit(["rev-parse", entry.ref], {
+      cwd: root,
+      acceptExitCodes: [0, 128], // 128 = the selector no longer resolves
+    });
+    if (current.exitCode !== 0 || current.stdout.trim() !== entry.hash) {
+      throw new Error("stash list changed underneath the selection — reselect and retry");
+    }
+    await runGit(["stash", "drop", "-q", entry.ref], { cwd: root });
+    try {
+      await runGit(["stash", "store", "-m", trimmed, entry.hash], { cwd: root });
+    } catch (error) {
+      // Put it back under its old message rather than leave the work reachable
+      // only as a dangling commit.
+      await runGit(["stash", "store", "-m", entry.summary, entry.hash], { cwd: root }).catch(
+        () => undefined,
+      );
+      throw error;
+    }
+  });
 }
 
 /**

@@ -365,3 +365,30 @@ test("pushTag publishes to the NAMED remote, not a hardcoded origin", async () =
   expect(git("tag -l", fork).trim()).toBe("v2");
   expect(git("tag -l", origin).trim()).toBe("");
 });
+
+test("remote branch sort: date is newest first, alphabetical is refname order", async () => {
+  git("commit -q --allow-empty -m base");
+  git(`remote add origin ${JSON.stringify(root)}`);
+  // Explicit committer dates: same-second commits tie and fall back to
+  // refname, which would make the two orders identical and the test hollow.
+  const at = (when: string, message: string) =>
+    execSync(`git commit -q --allow-empty -m ${message}`, {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when },
+    });
+  at("2026-01-02T00:00:00Z", "alpha-work");
+  git("update-ref refs/remotes/origin/alpha HEAD");
+  at("2026-01-03T00:00:00Z", "zulu-work");
+  git("update-ref refs/remotes/origin/zulu HEAD");
+  at("2026-01-04T00:00:00Z", "mid-work");
+  git("update-ref refs/remotes/origin/mid HEAD");
+
+  const names = async (sort: "date" | "alphabetical" | undefined) =>
+    (await loadRemotes(root, sort))[0]!.branches.map((branch) => branch.name);
+
+  expect(await names("date")).toEqual(["mid", "zulu", "alpha"]);
+  expect(await names("alphabetical")).toEqual(["alpha", "mid", "zulu"]);
+  // Default stays what every existing caller already got.
+  expect(await names(undefined)).toEqual(await names("date"));
+});

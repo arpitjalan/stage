@@ -202,6 +202,40 @@ export function flatFileRows<T extends TreeItem>(items: readonly T[]): FileTreeR
   }));
 }
 
+/**
+ * Every directory path in a corpus — what collapse-all/expand-all fold or
+ * unfold (lazygit's `-`/`=`). EVERY level, not just the top: compression means
+ * a row can stand for `a/b/c`, and expanding it must not leave `a/b` recorded
+ * as folded from an earlier tree shape. `extraDirs` carries dirs that have no
+ * item of their own (the explorer's lazily-read ignored dirs).
+ */
+export function allDirPaths(
+  items: readonly TreeItem[],
+  extraDirs: Iterable<string> = [],
+): Set<string> {
+  const dirs = new Set<string>();
+  // Walks the separators instead of split+slice+join per level: that shape is
+  // quadratic in DEPTH (it rebuilds every prefix from scratch), and this runs
+  // over the whole repo inside one keypress.
+  const addAncestors = (path: string, includeSelf: boolean) => {
+    let cut = path.indexOf("/");
+    while (cut >= 0) {
+      dirs.add(path.slice(0, cut));
+      cut = path.indexOf("/", cut + 1);
+    }
+    if (includeSelf && path !== "") {
+      dirs.add(path);
+    }
+  };
+  for (const item of items) {
+    addAncestors(item.path, false);
+  }
+  for (const dir of extraDirs) {
+    addAncestors(dir, true);
+  }
+  return dirs;
+}
+
 /** Row identity for selection restore and React keys. A file and a dir can
  *  briefly share a path (a dir replaced by a file mid-status), so the kind
  *  participates. */

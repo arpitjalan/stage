@@ -4,7 +4,7 @@ import { loadRevStats } from "../../core/diffs";
 import type { FileStats, StatusEntry } from "../../core/types";
 import { activeSearchClient } from "../../search/fffClient";
 import { fffFilterEntries } from "../lib/fffFilter";
-import { buildFileTreeRows, flatFileRows } from "../lib/fileTree";
+import { allDirPaths, buildFileTreeRows, flatFileRows } from "../lib/fileTree";
 
 /** The explorer's pinned revision (the lens). base undefined = a commit lens
  *  (decorate what the commit touched); base "HEAD" = a branch lens (decorate
@@ -186,7 +186,9 @@ export function useExplorerController(deps: {
   // lens's own stats (commit touches / branch divergence) when pinned.
   const stats = explorerRev ? (activeRevListing?.stats ?? undefined) : statusStats;
 
-  const rows = useMemo(() => {
+  // The corpus (entries + grafted dirs) is its own memo so expand-all folds
+  // exactly what the rows are built from — a second derivation would drift.
+  const corpus = useMemo(() => {
     let entries: StatusEntry[];
     if (explorerRev) {
       // At a rev everything is a plain tree entry; decorations come from
@@ -253,6 +255,19 @@ export function useExplorerController(deps: {
     // localeCompare, matching the DIR sort fileTree always used, instead of
     // ls-files' bytewise order ("bun.lock" before "CLAUDE.md", like VS Code).
     entries.sort((a, b) => a.path.localeCompare(b.path));
+    return { entries, extraDirs };
+  }, [
+    explorerRev,
+    activeRevListing,
+    repoPaths,
+    files,
+    ignoredEnabled,
+    ignoredListing,
+    ignoredChildren,
+  ]);
+
+  const rows = useMemo(() => {
+    const { entries, extraDirs } = corpus;
     if (filterQuery.trim() !== "") {
       // fff serves the explorer's filter (the UX-redesign uniform rule):
       // whole-repo typo-tolerant hits — collapsed subtrees included — mapped
@@ -277,20 +292,30 @@ export function useExplorerController(deps: {
       statsOf: (entry) => stats?.get(entry.path),
       extraDirs,
     });
-  }, [
-    explorerRev,
-    activeRevListing,
-    repoPaths,
-    files,
-    filterQuery,
-    expanded,
-    stats,
-    ignoredEnabled,
-    ignoredListing,
-    ignoredChildren,
-    root,
-    scanVersion,
-  ]);
+  }, [corpus, explorerRev, filterQuery, expanded, stats, root, scanVersion]);
 
-  return { toggleDir, ignoredChildren, activeRevListing, stats, rows };
+  /**
+   * lazygit's `-`/`=`. Both no-op under a committed `/` query, the files
+   * panel's rule: the rows are FLAT there, so the keys would paint nothing
+   * while silently rewriting the fold state the user returns to.
+   *
+   * Expand-all deliberately skips `extraDirs` — the gitignored graft. Those
+   * dirs read one level of children per expand (the effect above), so
+   * unfolding them all would turn every later refresh into a readdir sweep of
+   * node_modules: measured ~966 readdirs after three presses on this repo.
+   * Ignored dirs still expand one at a time, by hand.
+   */
+  const filtered = () => filterQuery.trim() !== "";
+  const expandAll = useCallback(() => {
+    if (!filtered()) {
+      setExpanded(allDirPaths(corpus.entries));
+    }
+  }, [corpus, filterQuery]);
+  const collapseAll = useCallback(() => {
+    if (!filtered()) {
+      setExpanded(new Set());
+    }
+  }, [filterQuery]);
+
+  return { toggleDir, expandAll, collapseAll, ignoredChildren, activeRevListing, stats, rows };
 }

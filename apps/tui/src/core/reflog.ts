@@ -55,6 +55,32 @@ const CHECKOUT = /^checkout: moving from (\S+) to (\S+)/;
 const COMMIT_ISH = /^commit|^reset: moving to|^pull/;
 
 /**
+ * Branch names in the order HEAD last moved to them, newest first — lazygit's
+ * branch "recency" (branch_loader.go obtainReflogBranches). Subjects only, so
+ * it stays one cheap spawn next to loadReflog's richer per-commit parse; 128
+ * (unborn HEAD, no reflog) is simply "no recency data".
+ */
+export async function loadCheckoutOrder(root: string, limit = 500): Promise<string[]> {
+  const result = await runGit(["reflog", "--format=%gs", "-n", String(limit)], {
+    cwd: root,
+    acceptExitCodes: [0, 128],
+  });
+  if (result.exitCode !== 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  for (const line of result.stdout.split("\n")) {
+    const target = CHECKOUT.exec(line)?.[2];
+    // A detached checkout records a sha as the target; it is simply never a
+    // branch name, so the caller's membership test drops it.
+    if (target) {
+      seen.add(target);
+    }
+  }
+  return [...seen];
+}
+
+/**
  * The HEAD reflog, newest first. 128 tolerated: an unborn HEAD has no reflog
  * yet ("does not have any commits"), which is simply "nothing to undo".
  */

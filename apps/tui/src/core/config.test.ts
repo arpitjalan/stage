@@ -199,6 +199,23 @@ describe("config", () => {
     }
   });
 
+  test("branch sort orders round-trip; invalid values load as undefined", async () => {
+    await saveConfig({ branchSort: "recency", remoteBranchSort: "alphabetical" });
+    const loaded = await loadConfig();
+    expect(loaded.branchSort).toBe("recency");
+    expect(loaded.remoteBranchSort).toBe("alphabetical");
+    // "recency" is meaningless for remotes (the reflog records local checkouts
+    // only), so it must be rejected there while staying valid for branches.
+    for (const bad of ["recent", "recency", true, 1, null]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ remoteBranchSort: bad }));
+      expect((await loadConfig()).remoteBranchSort).toBeUndefined();
+    }
+    for (const bad of ["newest", false, 2, null]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ branchSort: bad }));
+      expect((await loadConfig()).branchSort).toBeUndefined();
+    }
+  });
+
   test("sidebarWidth round-trips; out-of-bounds and non-numeric values are dropped", async () => {
     await saveConfig({ sidebarWidth: 0.35 });
     expect((await loadConfig()).sidebarWidth).toBe(0.35);

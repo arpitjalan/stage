@@ -193,7 +193,12 @@ export interface CommitDetails {
 }
 
 export interface StashEntry {
-  /** Reflog selector like "stash@{0}". */
+  /** Reflog selector like "stash@{0}" — an INDEX: it names a different entry
+   *  the moment anything pushes or drops a stash. */
   ref: string;
   summary: string;
+  /** The stash commit. The entry's only stable identity: two no-message
+   *  stashes on one base share a summary byte for byte, so a write that must
+   *  hit the entry the panel showed verifies this, not the ref or the text. */
+  hash: string;
 }

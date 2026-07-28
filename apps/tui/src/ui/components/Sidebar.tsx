@@ -54,6 +54,7 @@ export function Sidebar({
   explorerStats,
   reviewCounts,
   explorerTitle,
+  filesNote,
   explorerLoading,
   status,
   activity,
@@ -93,6 +94,8 @@ export function Sidebar({
   /** Review comments per path — the files/explorer rows' `(N)` badge. */
   reviewCounts: ReadonlyMap<string, number> | undefined;
   explorerTitle: string | undefined;
+  /** The files panel's status narrowing, shown as its own row (ctrl+b). */
+  filesNote: string | undefined;
   explorerLoading: boolean;
   status: StatusModel | null;
   activity: RepoActivity;
@@ -202,6 +205,7 @@ export function Sidebar({
               <FilesPanel
                 focused={focus === "files"}
                 hotkey={panelHotkey("files")}
+                note={filesNote}
                 tabs={filesSlotTabs}
                 items={items.files}
                 selectedIndex={selection.files}

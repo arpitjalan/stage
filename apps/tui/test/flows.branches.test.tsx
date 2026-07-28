@@ -9,7 +9,9 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { configPath, flushConfigWrites } from "../src/core/config";
 import {
+  claimTempConfigHome,
   createFixtureRepo,
   launchApp,
   seedBareRemote,
@@ -1205,6 +1207,110 @@ describe("paper cuts: fast-forward, stash menu, universal yank", () => {
     expect(repo.git("stash list").trim()).not.toBe("");
     expect(repo.git("diff --cached --name-only").trim()).toBe("");
     expect(fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8")).toBe("worktree edit\n");
+  });
+
+  test("s sorts branches, persists the choice, and the cursor keeps its branch", async () => {
+    const restoreConfigHome = claimTempConfigHome("stage-branchsort-");
+    try {
+      await runBranchSortFlow();
+    } finally {
+      restoreConfigHome();
+    }
+  });
+
+  async function runBranchSortFlow() {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // Committer dates are SECOND-granular and ties fall back to refname, so
+    // without explicit ones date order WOULD EQUAL alphabetical and this test
+    // would pass with the sort doing nothing. Dated in the past, main's own
+    // initial commit stays newest: date order is main · zulu · alpha,
+    // alphabetical is alpha · main · zulu.
+    // execSync with an EXPLICIT env: under bun, mutating process.env does not
+    // reach an already-inheriting child, so repo.git cannot carry the dates.
+    const commitAt = (message: string, when: string) =>
+      execSync(`git commit -q --allow-empty -m ${message}`, {
+        cwd: repo.root,
+        encoding: "utf8",
+        env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when },
+      });
+    repo.git("checkout -qb alpha");
+    commitAt("alpha", "2026-01-02T00:00:00Z");
+    repo.git("checkout -qb zulu");
+    commitAt("zulu", "2026-01-03T00:00:00Z");
+    harness = await launchApp(repo);
+    await harness.waitForText("zulu");
+
+    await harness.press("3");
+    await harness.press("s");
+    await harness.waitForText("Sort local branches");
+    // recency · alphabetical · date, cursor on the active one (date).
+    await harness.waitForText("--sort=refname");
+    await harness.press("k"); // date → alphabetical
+    await harness.press("RETURN");
+
+    // The re-sorted list arrives through the refresh, NOT with the keypress:
+    // the row count is unchanged, so any frame-count wait would pass on the
+    // stale order. Wait for the order itself. (Branch ROWS carry a relative
+    // date; the status panel's "zulu (no upstream)" header does not.)
+    const branchRows = () =>
+      (harness?.screen() ?? "")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => /(alpha|main|zulu).*ago/.test(line));
+    await harness.waitUntil(
+      () => branchRows()[0]?.includes("alpha") ?? false,
+      "branches re-sorted alphabetically",
+    );
+    const rows = branchRows();
+    expect(rows[1]).toContain("main");
+    expect(rows[2]).toContain("zulu");
+    // The cursor FOLLOWS its branch through the re-sort (restoreSelection),
+    // rather than resetting to the top as lazygit does: main was row 1 under
+    // date order and is row 2 under alphabetical. PTY-caught — forcing 0 here
+    // made the restore effect track whatever had been first instead.
+    expect(harness.screen()).toContain("2/3");
+    // The pick persists like every other pref (settings.test.tsx owns the
+    // options-row path; this pins the MENU's write).
+    await flushConfigWrites();
+    expect(JSON.parse(fs.readFileSync(configPath(), "utf8"))).toMatchObject({
+      branchSort: "alphabetical",
+    });
+  }
+
+  test("r renames a stash, which lands it at the top with the cursor on it", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "first\n");
+    repo.git("stash push -q -m one");
+    repo.write("src/app.ts", "second\n");
+    repo.git("stash push -q -m two");
+    harness = await launchApp(repo);
+    await harness.waitForText("On main: two");
+
+    // Rename the OLDER stash (row 2): the interesting case, since re-storing
+    // it moves it past the newer one.
+    await harness.press("5");
+    await harness.press("j");
+    await harness.press("r");
+    await harness.waitForText("Rename stash@{1}");
+    // The prompt prefills the summary; clear it and type a new one.
+    for (let i = 0; i < 20; i += 1) {
+      await harness.press("BACKSPACE");
+    }
+    for (const char of "parked work") {
+      await harness.press(char);
+    }
+    await harness.press("RETURN");
+    await harness.waitForText("renamed — now stash@{0}");
+
+    const list = repo.git("stash list --format=%gs").split("\n").filter(Boolean);
+    expect(list).toEqual(["parked work", "On main: two"]);
+    // The panel's own reload is the settle signal — the git assertion above
+    // lands before the refresh repaints the list.
+    const frame = await harness.waitForText("parked work");
+    // The cursor followed the entry to the top rather than staying on row 2.
+    expect(frame).toContain("1/2");
   });
 
   test("y yanks the registry text in branches, stash, and files", async () => {
