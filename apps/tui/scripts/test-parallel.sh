@@ -60,6 +60,14 @@ export STAGE_NO_HOST=1
 export STAGE_HOST_SUBMIT_SETTLE_MS=0
 TEST_TIMEOUT=30000
 
+# A whole-run deadline, because an overrun is never just slowness here: the
+# suite lands in ~170s, and the way it blows past that is a WEDGE — one test
+# leaking a blocked git write parks the module-global mutation queue, and every
+# later enqueue in that shard's process then burns its full 30s timeout
+# (d453872). Agents run this gate inside a 5-minute tool budget, where a hang
+# costs the whole run rather than one red line, so fail loudly at 4m40 instead.
+DEADLINE_SECS="${TEST_DEADLINE_SECS:-280}"
+
 pids=()
 for s in $(seq 0 $((WORKERS - 1))); do
   [ -f "$shard_dir/$s" ] || continue
@@ -68,12 +76,21 @@ for s in $(seq 0 $((WORKERS - 1))); do
   pids+=($!)
 done
 
+timed_out="$shard_dir/timed-out"
+# SIGKILL, not TERM: `bun test` IGNORES SIGTERM mid-run (probed — the shard
+# kept going and the deadline did nothing), which is the whole reason this
+# watchdog needs a signal the runner cannot decline.
+( sleep "$DEADLINE_SECS"; : > "$timed_out"; kill -9 "${pids[@]}" 2>/dev/null ) &
+watchdog=$!
+
 status=0
 for idx in "${!pids[@]}"; do
   if ! wait "${pids[$idx]}"; then
     status=1
   fi
 done
+kill "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
 
 # One combined tally; on failure, replay the failing shard's log.
 for s in $(seq 0 $((WORKERS - 1))); do
@@ -85,4 +102,51 @@ for s in $(seq 0 $((WORKERS - 1))); do
     tail -4 "$shard_dir/$s.log" | grep -E "pass|fail|Ran" | head -3 | sed "s/^/shard $s: /"
   fi
 done
+
+# The failing tests BY NAME, last so the replay above cannot bury them and a
+# `tail`ed gate log still carries them. bun prints "(fail) <name>" per failure
+# and nothing per pass, so this is the whole list — and it is printed on the
+# deadline path too, where the shard that died still names what it managed to
+# fail on the way.
+failing=$(
+  for s in $(seq 0 $((WORKERS - 1))); do
+    [ -f "$shard_dir/$s.log" ] || continue
+    grep '^(fail)' "$shard_dir/$s.log" | sed "s/^/shard $s: /"
+  done
+)
+if [ -n "$failing" ]; then
+  echo "=== FAILING TESTS ==="
+  echo "$failing"
+fi
+
+if [ -f "$timed_out" ]; then
+  status=1
+  echo "=== GATE ABORTED after ${DEADLINE_SECS}s — treat this as a FAILURE, not slowness ==="
+  echo "The suite finishes in ~170s, so an overrun means something is STUCK:"
+  echo "the usual cause is a test leaving a git write in flight, which parks"
+  echo "the mutation queue for every later file in that shard's process."
+  # Counted, not collected: an empty array expanded under `set -u` is fatal on
+  # bash 3.2 (macOS ships it), and the deadline CAN land as the last shard
+  # finishes.
+  unfinished=0
+  for s in $(seq 0 $((WORKERS - 1))); do
+    [ -f "$shard_dir/$s" ] || continue
+    grep -q "^Ran " "$shard_dir/$s.log" 2>/dev/null || unfinished=$((unfinished + 1))
+  done
+  if [ "$unfinished" -eq "$WORKERS" ]; then
+    # Nothing finished, so nothing points at one bad file: that reads as a
+    # machine too slow (or a deadline set too low) rather than a wedge.
+    echo "every shard was still running — if this box is genuinely that slow,"
+    echo "raise the budget with TEST_DEADLINE_SECS=<seconds>."
+  else
+    # A killed shard's log stops mid-run, so name its FILES — that is the
+    # search space for the wedge, and the shard dir is gone once this exits.
+    for s in $(seq 0 $((WORKERS - 1))); do
+      [ -f "$shard_dir/$s" ] || continue
+      if ! grep -q "^Ran " "$shard_dir/$s.log" 2>/dev/null; then
+        echo "shard $s DID NOT FINISH: $(tr '\n' ' ' < "$shard_dir/$s")"
+      fi
+    done
+  fi
+fi
 exit $status
