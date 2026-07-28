@@ -1,31 +1,40 @@
 /**
- * Rank `candidates` against a typed `query` into three tiers — prefix match,
- * then substring match, then fuzzy subsequence (the query's chars appear in
- * order, not necessarily adjacent) — case-insensitive, corpus order preserved
- * within each tier, each candidate placed by its BEST tier only. An empty or
+ * Rank `items` against a typed `query` into three tiers — prefix match, then
+ * substring match, then fuzzy subsequence (the query's chars appear in order,
+ * not necessarily adjacent) — case-insensitive, corpus order preserved within
+ * each tier, each item placed by its BEST tier only. An empty or
  * whitespace-only query returns the corpus unchanged.
  *
  * No scoring library: the tier IS the whole ranking. Powers the typeahead modal.
+ *
+ * Generic over the item so multi-column ROWS rank as themselves against their
+ * own filter text — mapping rows down to strings and back would merge two rows
+ * that share one filter text (two repos both named `repo`).
  */
-export function filterTypeahead(candidates: string[], query: string): string[] {
+export function rankTypeahead<T>(items: T[], query: string, key: (item: T) => string): T[] {
   const needle = query.trim().toLowerCase();
   if (needle === "") {
-    return candidates;
+    return items;
   }
-  const prefix: string[] = [];
-  const substring: string[] = [];
-  const subsequence: string[] = [];
-  for (const candidate of candidates) {
-    const hay = candidate.toLowerCase();
+  const prefix: T[] = [];
+  const substring: T[] = [];
+  const subsequence: T[] = [];
+  for (const item of items) {
+    const hay = key(item).toLowerCase();
     if (hay.startsWith(needle)) {
-      prefix.push(candidate);
+      prefix.push(item);
     } else if (hay.includes(needle)) {
-      substring.push(candidate);
+      substring.push(item);
     } else if (isSubsequence(needle, hay)) {
-      subsequence.push(candidate);
+      subsequence.push(item);
     }
   }
   return [...prefix, ...substring, ...subsequence];
+}
+
+/** rankTypeahead over a plain string corpus, where a candidate IS its own key. */
+export function filterTypeahead(candidates: string[], query: string): string[] {
+  return rankTypeahead(candidates, query, (candidate) => candidate);
 }
 
 /** Every char of `needle` appears in `hay` in order (gaps allowed). */

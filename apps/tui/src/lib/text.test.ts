@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fitText, measureTextWidth, padText, sanitizeLine, wrapText } from "./text";
+import { fitText, fitTextEnd, measureTextWidth, padText, sanitizeLine, wrapText } from "./text";
 
 describe("sanitizeLine", () => {
   test("strips C0 and C1 control bytes that could corrupt the terminal grid", () => {
@@ -34,6 +34,16 @@ describe("cell-width math", () => {
     const fitted = fitText("日本語テスト", 5);
     expect(measureTextWidth(fitted)).toBeLessThanOrEqual(5);
     expect(fitted.endsWith(".")).toBe(true);
+  });
+
+  test("fitTextEnd keeps the tail and marks the cut in front", () => {
+    // The whole point: the basename survives, the parents are what go.
+    expect(fitTextEnd("~/code/stage-review-playground/repo", 12)).toBe("…ground/repo");
+    expect(fitTextEnd("~/code/repo", 20)).toBe("~/code/repo");
+    const fitted = fitTextEnd("日本語テスト/repo", 8);
+    expect(measureTextWidth(fitted)).toBeLessThanOrEqual(8);
+    expect(fitted.startsWith("…")).toBe(true);
+    expect(fitted.endsWith("repo")).toBe(true);
   });
 
   test("padText yields exactly the requested width", () => {

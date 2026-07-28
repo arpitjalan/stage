@@ -15,9 +15,18 @@ export interface FixtureRepo {
   dispose: () => void;
 }
 
-/** A throwaway repo with deterministic identity/config for fixtures. */
-export function createFixtureRepo(): FixtureRepo {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "stage-tui-test-"));
+/**
+ * A throwaway repo with deterministic identity/config for fixtures. `name`
+ * fixes the repo directory's BASENAME (inside a fresh temp parent) — for the
+ * tests where the basename is the thing under test: it is what the
+ * recent-repos picker's first column shows, and two repos may share one.
+ */
+export function createFixtureRepo(name?: string): FixtureRepo {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "stage-tui-test-"));
+  const root = name === undefined ? parent : path.join(parent, name);
+  if (name !== undefined) {
+    fs.mkdirSync(root);
+  }
   const git = (args: string) =>
     execSync(`git ${args}`, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git("init -q -b main");
@@ -33,7 +42,7 @@ export function createFixtureRepo(): FixtureRepo {
     root,
     git,
     write,
-    dispose: () => fs.rmSync(root, { recursive: true, force: true }),
+    dispose: () => fs.rmSync(parent, { recursive: true, force: true }),
   };
 }
 

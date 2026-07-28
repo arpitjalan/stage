@@ -267,7 +267,7 @@ test("a resize across the split threshold keeps the search and its walk", async 
   await harness.waitForText("[2] Files");
   await harness.press("1"); // the working-tree diff, which honors the layout
   await harness.waitForText("UNSTAGED CHANGES"); // the content, not the sidebar
-  await harness.press("RETURN");
+  await harness.press("l");
   await harness.press("/");
   await harness.waitForText("jump");
   await harness.type("NEEDLEWORD");
@@ -341,7 +341,7 @@ test("v after an old-side match opens select mode in the LEFT column (split)", a
   await harness.waitForText("[2] Files");
   await harness.press("1"); // the working-tree diff honors the layout setting
   await harness.waitForText("OLDNEEDLE goes here");
-  await harness.press("RETURN");
+  await harness.press("l");
   await harness.press("/");
   await harness.waitForText("jump");
   await harness.type("OLDNEEDLE"); // only on the deletion row
@@ -381,7 +381,7 @@ test("committing a query lands on the match at the viewport top, in split order"
   await harness.waitForText("[2] Files");
   await harness.press("1");
   await harness.waitForText("NEEDLE del 01");
-  await harness.press("RETURN");
+  await harness.press("l");
   // Scroll well into the change block, then read which deletion is on top.
   await harness.press("d", { ctrl: true });
   await harness.press("d", { ctrl: true });

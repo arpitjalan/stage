@@ -2144,6 +2144,9 @@ export function App({
   const recentRepos = useRecentRepos(ctx, {
     patchActive: () => patchCtl.isActive(),
     switchRepo: onSwitchRepo,
+    // The key Enter shadows on the Status panel — handed over so an empty
+    // corpus falls through to it instead of eating the press.
+    focusDiff: () => setFocus("main"),
   });
 
   const submoduleActions = useSubmoduleActions(ctx, {

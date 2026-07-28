@@ -91,6 +91,7 @@ export type KeyContext =
   | "main"
   | "mainSelect"
   | "mainSearch"
+  | "status"
   | "files"
   | "worktrees"
   | "submodules"
@@ -739,6 +740,17 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         help: false,
       },
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+    ],
+
+    // The Status panel exists as a context only for this one row (its other
+    // keys are the generic list ones): lazygit binds its recent-repos menu to
+    // Enter here as well as to <c-r> (status_controller.go). Enter therefore
+    // SHADOWS list.open's "focus diff" while status is focused — the
+    // commits.createFixup-over-global.grep idiom.
+    status: [
+      // footer: true, unlike the global <c-r> row — advertising the switcher
+      // is the whole point of the second entry point.
+      { id: "status.recentRepos", keys: [sp("enter")], label: "recent repos" },
     ],
 
     files: [
@@ -1694,9 +1706,9 @@ export function contextChain(state: {
   if (state.focus === "main") {
     chain.push(state.mainIsReferences ? "references" : state.mainIsLog ? "log" : "main");
   } else {
-    if (state.focus !== "status") {
-      chain.push(state.focus);
-    }
+    // Every panel — status included, since it acquired a binding of its own —
+    // is its own context above the shared list bindings.
+    chain.push(state.focus);
     chain.push("list");
   }
   chain.push("global");
@@ -1769,6 +1781,10 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
   { title: "Global", context: "global" },
   { title: "Panels (shared)", context: "list" },
   { title: "Filter input (/ in a panel)", context: "filter" },
+  // The title carries the shadow: helpGroups renders each section's own
+  // context, so "Panels (shared)" lists enter as focus-diff regardless — only
+  // this line tells the reader which of the two wins while status is focused.
+  { title: "Status panel (its enter replaces focus diff)", context: "status" },
   { title: "Files panel", context: "files" },
   { title: "Worktrees panel (] from files)", context: "worktrees" },
   { title: "Submodules panel (] ] from files)", context: "submodules" },

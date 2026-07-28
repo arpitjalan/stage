@@ -1,10 +1,10 @@
 import type { KeyEvent, TextareaRenderable } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { fitText, padText } from "../../lib/text";
+import { fitText, fitTextEnd, measureTextWidth, padText } from "../../lib/text";
 import { isEscapeKey } from "../keys";
 import { selectionDragged } from "../lib/mouseDrag";
-import { filterTypeahead } from "../lib/typeaheadFilter";
+import { rankTypeahead } from "../lib/typeaheadFilter";
 import type { StageTheme } from "../theme";
 
 function modalGeometry(
@@ -371,9 +371,64 @@ export function InputModal({
 const TYPEAHEAD_VISIBLE_MAX = 8;
 
 /**
+ * A suggestion whose display, filter text and submitted value differ — the
+ * recent-repos picker shows `basename · branch · path` but hands back the
+ * absolute root. A plain string suggestion stays a plain string: one cell,
+ * filtering on itself, which is what the ref prompts want.
+ */
+export interface TypeaheadRow {
+  /** Handed to onSubmit. */
+  value: string;
+  /** Cells left-to-right. The LAST cell is truncated from the LEFT. */
+  columns: string[];
+  /** What the filter matches. */
+  filterText: string;
+}
+
+function toTypeaheadRow(suggestion: string | TypeaheadRow): TypeaheadRow {
+  return typeof suggestion === "string"
+    ? { value: suggestion, columns: [suggestion], filterText: suggestion }
+    : suggestion;
+}
+
+/** Cell width caps for the LEADING columns, in order; the last column takes
+ *  whatever remains, since it is the one that disambiguates. */
+const TYPEAHEAD_CELL_CAPS = [18, 14];
+/** Cells between columns. */
+const TYPEAHEAD_CELL_GAP = 2;
+
+/**
+ * Size the columns to their content, capped, with the last taking the
+ * remainder. Sized from the WHOLE corpus rather than the visible hits so the
+ * columns don't shift under the eye as the query narrows the list. A column
+ * that is empty in every row gets width 0 and renders as nothing at all (a
+ * corpus of repos none of whose branches are readable keeps its gap-free look).
+ */
+function typeaheadColumnWidths(rows: TypeaheadRow[], available: number): number[] {
+  const count = rows.reduce((max, row) => Math.max(max, row.columns.length), 1);
+  if (count <= 1) {
+    return [available];
+  }
+  const widths: number[] = [];
+  let used = 0;
+  for (let index = 0; index < count - 1; index += 1) {
+    const cap = TYPEAHEAD_CELL_CAPS[index] ?? TYPEAHEAD_CELL_CAPS.at(-1) ?? available;
+    const content = rows.reduce(
+      (max, row) => Math.max(max, measureTextWidth(row.columns[index] ?? "")),
+      0,
+    );
+    const width = Math.min(content, cap);
+    widths.push(width);
+    used += width === 0 ? 0 : width + TYPEAHEAD_CELL_GAP;
+  }
+  widths.push(Math.max(1, available - used));
+  return widths;
+}
+
+/**
  * One-line prompt with a live-filtered suggestion list (checkout-by-name and,
  * later, worktree/ref prompts). Generic: the corpus is passed in and ranked by
- * `filterTypeahead` as the user types; the top hit is auto-selected fzf-style.
+ * `rankTypeahead` as the user types; the top hit is auto-selected fzf-style.
  * Enter submits the highlighted hit, or — with no hits — the typed literal
  * (git's own DWIM resolves a ref/sha the corpus didn't list).
  */
@@ -392,17 +447,20 @@ export function TypeaheadModal({
    *  ActiveModal.typeahead doc). Prompts leave this false. */
   picker?: boolean;
   placeholder: string;
-  suggestions: string[];
+  suggestions: Array<string | TypeaheadRow>;
   title: string;
   onSubmit: (value: string) => void;
 }) {
   const [value, setValue] = useState("");
   const [highlight, setHighlight] = useState(0);
   const textWidth = modalTextWidth(60, terminalWidth);
+  const rows = useMemo(() => suggestions.map(toTypeaheadRow), [suggestions]);
   // Ranking scans the whole corpus (O(N) per candidate); memoize so an
   // arrow-key re-render — which changes `highlight` but not `value` — reuses
   // the last result instead of re-scanning a large path corpus every frame.
-  const hits = useMemo(() => filterTypeahead(suggestions, value), [suggestions, value]);
+  const hits = useMemo(() => rankTypeahead(rows, value, (row) => row.filterText), [rows, value]);
+  const rowWidth = Math.max(1, textWidth - 2); // the cursor gutter
+  const cellWidths = useMemo(() => typeaheadColumnWidths(rows, rowWidth), [rows, rowWidth]);
 
   // Every value edit resets the auto-selection to the top hit (fzf-style).
   const changeValue = (next: string) => {
@@ -423,16 +481,16 @@ export function TypeaheadModal({
       // PICKER: the corpus IS the choice, so a bare Enter takes the highlighted
       // row (arrow down, Enter — no typing required).
       if (picker && hits.length > 0) {
-        onSubmit(hits[highlight] ?? hits[0]!);
+        onSubmit((hits[highlight] ?? hits[0]!).value);
       }
       // PROMPT: empty input does nothing (allowEmpty=false idiom).
-      // filterTypeahead returns the WHOLE corpus for an empty/whitespace query,
+      // rankTypeahead returns the WHOLE corpus for an empty/whitespace query,
       // so without this guard a bare Enter would check out the top corpus row —
       // the most-recently-committed branch, not necessarily the current one.
       return;
     }
     if (hits.length > 0) {
-      onSubmit(hits[highlight] ?? hits[0]!);
+      onSubmit((hits[highlight] ?? hits[0]!).value);
       return;
     }
     // No hits, PROMPT: submit the typed literal (git DWIMs a ref/sha the corpus
@@ -493,7 +551,11 @@ export function TypeaheadModal({
               key.stopPropagation();
               const hit = hits[highlight];
               if (hit !== undefined) {
-                changeValue(hit); // copy into the input without submitting
+                // The LAST cell: for a string row that is the row itself, and
+                // for a columnar one it is the disambiguating cell (the path),
+                // which the row's filterText contains — so the completion still
+                // matches the row it came from.
+                changeValue(hit.columns.at(-1) ?? hit.value); // no submit
               }
             }
           }}
@@ -520,9 +582,37 @@ export function TypeaheadModal({
             >
               <text>
                 <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
-                <span fg={selected ? theme.text : theme.muted}>
-                  {fitText(hit, Math.max(1, textWidth - 2))}
-                </span>
+                {cellWidths.length === 1 ? (
+                  <span fg={selected ? theme.text : theme.muted}>
+                    {fitText(hit.columns[0] ?? hit.value, rowWidth)}
+                  </span>
+                ) : (
+                  cellWidths.map((width, cell) => {
+                    if (width === 0) {
+                      return null;
+                    }
+                    const last = cell === cellWidths.length - 1;
+                    const text = hit.columns[cell] ?? "";
+                    return (
+                      <span
+                        key={cell}
+                        fg={
+                          last
+                            ? theme.muted
+                            : cell === 0
+                              ? selected
+                                ? theme.text
+                                : theme.muted
+                              : theme.accent
+                        }
+                      >
+                        {last
+                          ? fitTextEnd(text, width)
+                          : `${padText(text, width)}${" ".repeat(TYPEAHEAD_CELL_GAP)}`}
+                      </span>
+                    );
+                  })
+                )}
               </text>
             </box>
           );

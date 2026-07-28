@@ -1,4 +1,4 @@
-import type { MenuItem } from "../components/Modals";
+import type { MenuItem, TypeaheadRow } from "../components/Modals";
 import type { RepoInfo } from "../../core/types";
 import type { SettingsTab } from "./useSettings";
 
@@ -99,8 +99,10 @@ export type ActiveModal =
       kind: "typeahead";
       title: string;
       placeholder: string;
-      /** The full corpus; the component filters/ranks it as the user types. */
-      suggestions: string[];
+      /** The full corpus; the component filters/ranks it as the user types.
+       *  Strings render as one cell and filter on themselves; TypeaheadRows
+       *  carry their own columns, filter text and submitted value. */
+      suggestions: string[] | TypeaheadRow[];
       /**
        * PICKER semantics: the corpus is the point (a symbol list), so a bare
        * Enter takes the highlighted row — arrow down, Enter, done, no typing.

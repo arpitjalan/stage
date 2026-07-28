@@ -283,7 +283,7 @@ test("tab moves to the other column in split and drops the range with it", async
   await harness.waitForText("[2] Files");
   await harness.press("1"); // the working-tree diff honors the layout setting
   await harness.waitForText("NEWPHRASE here");
-  await harness.press("RETURN");
+  await harness.press("l");
   await harness.press("v");
   await harness.waitForText("v anchor");
   await harness.press("v"); // anchor a range in the right column
@@ -302,7 +302,7 @@ test("a layout flip re-anchors the select cursor by line", async () => {
   await harness.waitForText("[2] Files");
   await harness.press("1");
   await harness.waitForText("NEWPHRASE here");
-  await harness.press("RETURN");
+  await harness.press("l");
   await harness.press("v");
   await harness.waitForText("v anchor");
   // Down to "keep two" (new line 3). Stack sequences the change block as
@@ -340,7 +340,7 @@ test("a flip off a deletion row keeps the cursor on the DELETED line", async () 
   await harness.waitForText("[2] Files");
   await harness.press("1");
   await harness.waitForText("DELETEME");
-  await harness.press("RETURN");
+  await harness.press("l");
   await harness.press("v");
   await harness.waitForText("v anchor");
   await harness.type("jjj"); // aa1 → bb2 → cc3 → the deletion row (old line 4)
@@ -376,7 +376,7 @@ test("v on a pure-deletion file opens the LEFT column in a SPLIT render", async 
   await harness.waitForText("[2] Files");
   await harness.press("1");
   await harness.waitForText("STAGED CHANGES");
-  await harness.press("RETURN");
+  await harness.press("l");
   // Split has no right column here at all. Entry must fall back to the left one
   // (decision 7) rather than report "nothing to select" over a screen full of
   // visible deleted code — the controller wiring of entrySelectSide, not just
@@ -400,7 +400,7 @@ test("a whole-file deletion re-anchors into split's LEFT pane on the flip", asyn
   await harness.waitForText("[2] Files");
   await harness.press("1");
   await harness.waitForText("STAGED CHANGES"); // the content, not the sidebar
-  await harness.press("RETURN");
+  await harness.press("l");
   await harness.press("v");
   await harness.waitForText("v anchor");
 
@@ -418,7 +418,7 @@ test("a stack range spanning both columns closes the mode on the flip, loudly", 
   await harness.waitForText("[2] Files");
   await harness.press("1");
   await harness.waitForText("NEWPHRASE here");
-  await harness.press("RETURN");
+  await harness.press("l");
   await harness.press("v");
   await harness.waitForText("v anchor");
   await harness.press("j"); // the deletion row — an OLD-side line
@@ -450,7 +450,7 @@ test("a file dirty in BOTH sections keeps the mode across an unrelated refresh",
   await harness.waitForText("[2] Files");
   await harness.press("1");
   await harness.waitForText("mm six");
-  await harness.press("RETURN");
+  await harness.press("l");
   await harness.press("v");
   await harness.waitForText("v anchor");
 
@@ -494,7 +494,7 @@ test("j at a file boundary clamps with a notice while a range is anchored", asyn
   await harness.waitForText("[2] Files");
   await harness.press("1"); // status: the whole working tree, several files
   await harness.waitForText("# fixture changed");
-  await harness.press("RETURN"); // focus the diff — v lives in the main context
+  await harness.press("l"); // focus the diff — v lives in the main context
 
   await harness.press("v");
   await harness.waitForText("v anchor");

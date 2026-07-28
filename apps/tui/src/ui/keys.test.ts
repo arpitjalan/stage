@@ -62,7 +62,7 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
   const handlerIds = new Set(
     [
       ...(appSource + controllerSources).matchAll(
-        /"((?:staging|resolve|plan|filter|cmdlog|pbfiles|pbedit|files|worktrees|submodules|branches|remotes|tags|commits|reflog|stash|explorer|search|list|mainSelect|mainSearch|references|review|noteEdit|main|log|global|op|diff)\.[a-zA-Z]+)":/g,
+        /"((?:staging|resolve|plan|filter|cmdlog|pbfiles|pbedit|status|files|worktrees|submodules|branches|remotes|tags|commits|reflog|stash|explorer|search|list|mainSelect|mainSearch|references|review|noteEdit|main|log|global|op|diff)\.[a-zA-Z]+)":/g,
       ),
     ].map((match) => match[1]!),
   );
@@ -363,6 +363,8 @@ describe("contextChain", () => {
         inConflict: false,
       }),
     ).toEqual(["files", "list", "global"]);
+    // Status is no exception since it acquired a binding: its own context must
+    // precede "list", or its Enter would never outrank list.open's focus-diff.
     expect(
       contextChain({
         staging: false,
@@ -371,7 +373,7 @@ describe("contextChain", () => {
         mainIsReferences: false,
         inConflict: false,
       }),
-    ).toEqual(["list", "global"]);
+    ).toEqual(["status", "list", "global"]);
   });
 
   test("main pane becomes the log context when a branch log is shown", () => {
@@ -477,6 +479,26 @@ describe("footerHints (the footer can never lie)", () => {
     expect(focusDiff!.label).toBe("focus diff");
     expect(focusDiff!.keys).toContain("l");
     expect(focusDiff!.keys).not.toMatch(/enter/i);
+  });
+
+  test("the status panel advertises its enter — the switcher's discoverability", () => {
+    // The second entry point exists to be SEEN (the global <c-r> row is
+    // footer: false); a silent footer would leave it as good as unbound.
+    const hints = footerHints(
+      contextChain({
+        staging: false,
+        focus: "status",
+        mainIsLog: false,
+        mainIsReferences: false,
+        inConflict: false,
+      }),
+    );
+    const recent = hints.find((hint) => hint.id === "status.recentRepos");
+    expect(recent).toBeDefined();
+    expect(recent!.keys).toBe("enter");
+    expect(recent!.label).toBe("recent repos");
+    // …and list.open, whose enter it claims, keeps advertising its free keys.
+    expect(hints.find((hint) => hint.id === "list.open")?.keys).not.toMatch(/enter/i);
   });
 });
 

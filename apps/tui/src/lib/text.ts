@@ -64,6 +64,26 @@ export function fitText(text: string, width: number) {
   return fitSanitizedText(sanitizeLine(text), width);
 }
 
+/**
+ * Clamp text to a fixed width keeping its TAIL, marking the cut with a leading
+ * "…". For text whose identity lives at the end — a path, where the basename is
+ * what tells two rows apart and a right-clamp deletes exactly that.
+ */
+export function fitTextEnd(text: string, width: number) {
+  const safe = sanitizeLine(text);
+  if (width <= 0) {
+    return "";
+  }
+  const full = measureTextWidth(safe);
+  if (full <= width) {
+    return safe;
+  }
+  if (width === 1) {
+    return "…";
+  }
+  return `…${sliceTextByWidth(safe, full - (width - 1), width - 1).text}`;
+}
+
 /** Clamp and then right-pad text to an exact cell width. */
 export function padText(text: string, width: number) {
   const trimmed = fitText(text, width);
