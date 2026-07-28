@@ -129,7 +129,7 @@ const ALL_LENSES = [
     key: "tests",
     always: true,
     prompt:
-      "TEST ADEQUACY. The build agent wrote its own tests AND self-reported the gate, so verify both. Re-run `bun run lint` and `bun run test` yourself and say whether they are actually green. Then: does each new test fail without the change? Which behavior the design specifies has NO test? Read test/harness.tsx and an existing flows file first — a test that passes for the wrong reason is worse than a missing one.",
+      "TEST ADEQUACY. Which behavior the design specifies has NO test? Do not re-run the full suite. Read test/harness.tsx and an existing flows file first: tests here assert BEHAVIOUR — git's real state afterwards, what the next keypress does — never the frame's incidental surface, which a notice can overwrite. Missing coverage IS the finding.",
   },
   {
     key: "regress",
@@ -243,7 +243,7 @@ const judged = distinct.map((f) => ({
   ...f,
   severity: verdict.get(f.id)?.severity ?? f.severity,
   refuted: verdict.get(f.id)?.refuted === true,
-  refutedWhy: verdict.get(f.id)?.why,
+  verifierWhy: verdict.get(f.id)?.why,
   duplicateOf: verdict.get(f.id)?.duplicateOf,
 }));
 
