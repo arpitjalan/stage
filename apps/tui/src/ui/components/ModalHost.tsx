@@ -187,11 +187,14 @@ export function ModalHost({
           title={modal.title}
           placeholder={modal.placeholder}
           suggestions={modal.suggestions}
+          literalSubmit={modal.literalSubmit === true}
           picker={modal.picker === true}
+          preserveWhitespace={modal.preserveWhitespace === true}
           terminalHeight={terminalHeight}
           terminalWidth={terminalWidth}
           theme={theme}
           onCancel={onClose}
+          onDelete={modal.onDelete}
           onSubmit={(value) => void modal.onSubmit(value)}
         />
       ) : null}

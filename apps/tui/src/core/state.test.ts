@@ -5,8 +5,10 @@ import path from "node:path";
 import {
   flushStateWrites,
   forgetRecentRepo,
+  forgetShellCommand,
   readState,
   recordRecentRepo,
+  recordShellCommand,
   saveState,
   statePath,
 } from "./state";
@@ -117,6 +119,18 @@ describe("state file", () => {
     expect(entries).toEqual(["state.json"]);
   });
 
+  test("shellHistory and recentRepos survive each other's writes", async () => {
+    // They share one file and one write chain: a read-modify-write that
+    // rebuilt the object rather than merging would silently drop the other.
+    await recordShellCommand("git status");
+    await recordRecentRepo("/a");
+    await recordShellCommand("git log");
+    await recordRecentRepo("/b");
+    const state = await readState();
+    expect(state.shellHistory).toEqual(["git log", "git status"]);
+    expect(state.recentRepos).toEqual(["/b", "/a"]);
+  });
+
   test("an unwritable state dir never throws out of a record", async () => {
     // The whole point of the best-effort contract: a repo hop must not fail
     // because the config dir is read-only.
@@ -128,5 +142,60 @@ describe("state file", () => {
     } finally {
       fs.chmodSync(path.dirname(statePath()), 0o700);
     }
+  });
+});
+
+describe("shell command history", () => {
+  test("records most-recent-first, and re-running one moves it without duplicating", async () => {
+    await recordShellCommand("git status");
+    await recordShellCommand("make test");
+    await recordShellCommand("git status");
+    expect((await readState()).shellHistory).toEqual(["git status", "make test"]);
+  });
+
+  test("the list caps at 1000, dropping the oldest", async () => {
+    for (let index = 0; index < 1001; index += 1) {
+      await recordShellCommand(`echo ${index}`);
+    }
+    const history = (await readState()).shellHistory!;
+    expect(history.length).toBe(1000);
+    expect(history[0]).toBe("echo 1000");
+    expect(history).not.toContain("echo 0");
+    expect(history[999]).toBe("echo 1");
+  });
+
+  test("a command typed with a LEADING SPACE is never recorded", async () => {
+    // The shell's ignorespace, and the only privacy affordance the prompt has.
+    await recordShellCommand(" curl -H 'Authorization: Bearer hunter2' example.com");
+    expect((await readState()).shellHistory).toBeUndefined();
+    // …and it does not disturb what is already there.
+    await recordShellCommand("git status");
+    await recordShellCommand("  secret");
+    expect((await readState()).shellHistory).toEqual(["git status"]);
+  });
+
+  test("empty and whitespace-only commands are not recorded", async () => {
+    await recordShellCommand("");
+    await recordShellCommand("\t\n");
+    expect((await readState()).shellHistory).toBeUndefined();
+  });
+
+  test("forgetShellCommand removes exactly the one entry", async () => {
+    await recordShellCommand("git status");
+    await recordShellCommand("deploy --prod");
+    await recordShellCommand("make test");
+    await forgetShellCommand("deploy --prod");
+    expect((await readState()).shellHistory).toEqual(["make test", "git status"]);
+  });
+
+  test("forgetting a command that is not there leaves the list alone", async () => {
+    await recordShellCommand("git status");
+    await forgetShellCommand("never ran");
+    expect((await readState()).shellHistory).toEqual(["git status"]);
+  });
+
+  test("non-string history entries are dropped, not surfaced", async () => {
+    writeRawState(JSON.stringify({ shellHistory: ["ls", 7, null, "pwd"] }));
+    expect((await readState()).shellHistory).toEqual(["ls", "pwd"]);
   });
 });

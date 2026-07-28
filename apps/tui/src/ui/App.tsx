@@ -32,6 +32,7 @@ import type { CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
 import type { IdentityScope } from "../core/identity";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
+import { forgetShellCommand, readState, recordShellCommand } from "../core/state";
 import { loadStashes } from "../core/stash";
 import { loadReflog, type ReflogEntry } from "../core/reflog";
 import { loadWorktrees, worktreeForBranch } from "../core/worktrees";
@@ -2189,6 +2190,19 @@ export function App({
         : undefined,
   });
 
+  // The `:` corpus, read AHEAD of the key rather than on it: openModal has to
+  // run in the SAME tick as the keypress, or every key still in that stdin
+  // chunk (a paste, key repeat, a fast `:q`) dispatches to the global map
+  // while activeModalRef is still null.
+  const shellHistoryRef = useRef<string[]>([]);
+  const reloadShellHistory = async () => {
+    shellHistoryRef.current = (await readState()).shellHistory ?? [];
+  };
+  // Mount only: every later change to the list is made here, and re-read here.
+  useEffect(() => {
+    void reloadShellHistory();
+  }, []);
+
   const undoActions = useUndoActions(ctx, {
     activity: () => activity,
     patchActive: () => patchCtl.isActive(),
@@ -3620,21 +3634,50 @@ export function App({
     "global.refresh": () => bumpRefresh(),
     // lazygit's :. The run reuses the custom-command terminal path — same
     // preview-free semantics as lazygit (its prompt runs on confirm), same
-    // suspend/refresh/log plumbing. History (lazygit keeps 1000 entries in
-    // state.yml) is deliberately absent until a state file exists.
-    "global.shellCommand": () =>
+    // suspend/refresh/log plumbing. The history behind it is lazygit's too:
+    // 1000 entries in the global state file, offered as a filtered suggestion
+    // list rather than bash-style ↑ recall.
+    "global.shellCommand": () => {
+      // For the NEXT open: the file is shared with every other stage process,
+      // and this is the cheapest place to notice their commands. The modal
+      // below takes the corpus as it stands, synchronously.
+      void reloadShellHistory();
       openModal({
-        kind: "input",
+        kind: "typeahead",
         title: "Shell command",
         placeholder: "command",
-        initial: "",
+        suggestions: shellHistoryRef.current,
+        // A PROMPT, not a picker: typing a brand-new command is the common
+        // case, so enter runs what was typed…
+        picker: false,
+        // …even when an old command happens to match it. History is a recall
+        // aid, not a set of valid answers: `git status` has to stay runnable
+        // once `git status --short` is in the list. ↑↓ takes a stored one.
+        literalSubmit: true,
+        // The leading-space rule (core/state.ts) needs the space to survive
+        // the modal.
+        preserveWhitespace: true,
         onSubmit: (command) => {
           closeModal();
           if (command.trim() !== "") {
-            void customCmds.executeCustomCommand(command, "terminal");
+            void (async () => {
+              // Recorded — and on DISK — BEFORE the run, as lazygit does it: a
+              // command that FAILED is the one you most want to recall and
+              // fix, and the run blocks the loop, so a signal arriving during
+              // it would exit with the write still queued.
+              await recordShellCommand(command);
+              await reloadShellHistory();
+              await customCmds.executeCustomCommand(command, "terminal");
+            })();
           }
         },
-      }),
+        onDelete: (command) =>
+          void (async () => {
+            await forgetShellCommand(command);
+            await reloadShellHistory();
+          })(),
+      });
+    },
     // lazygit's <c-z>: hand the terminal back to the shell. SIGCONT (fg)
     // resumes the renderer and repaints via the refresh. SIGSTOP, not
     // lazygit's SIGTSTP: bun swallows TSTP (self-sent AND external — measured

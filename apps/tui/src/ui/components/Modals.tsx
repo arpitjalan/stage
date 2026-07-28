@@ -430,31 +430,61 @@ function typeaheadColumnWidths(rows: TypeaheadRow[], available: number): number[
  * later, worktree/ref prompts). Generic: the corpus is passed in and ranked by
  * `rankTypeahead` as the user types; the top hit is auto-selected fzf-style.
  * Enter submits the highlighted hit, or — with no hits — the typed literal
- * (git's own DWIM resolves a ref/sha the corpus didn't list).
+ * (git's own DWIM resolves a ref/sha the corpus didn't list). `literalSubmit`
+ * flips that default for corpora that are HISTORY rather than valid answers.
  */
 export function TypeaheadModal({
+  literalSubmit = false,
   picker = false,
   placeholder,
+  preserveWhitespace = false,
   suggestions,
   terminalHeight,
   terminalWidth,
   theme,
   title,
   onCancel,
+  onDelete,
   onSubmit,
 }: ModalProps & {
+  /** Enter submits what was TYPED even when the corpus matched it; a stored
+   *  row runs only once ↑↓ has explicitly picked one (tab completes it into
+   *  the input first, so the typed text IS the row). For the `:` prompt, where
+   *  the corpus is history rather than a set of valid answers: `git status`
+   *  must stay runnable once `git status --short` is in it. */
+  literalSubmit?: boolean;
   /** Picker semantics: a bare Enter takes the highlighted row (see the
    *  ActiveModal.typeahead doc). Prompts leave this false. */
   picker?: boolean;
   placeholder: string;
+  /** Submit the RAW typed text rather than a trimmed copy (the `:` prompt's
+   *  leading-space rule). Applies to every literal submit; a picked row
+   *  submits the corpus row's own value either way. */
+  preserveWhitespace?: boolean;
   suggestions: Array<string | TypeaheadRow>;
   title: string;
+  /** Present = the corpus is editable: ctrl+d forgets the highlighted row. */
+  onDelete?: (value: string) => void;
   onSubmit: (value: string) => void;
 }) {
   const [value, setValue] = useState("");
   const [highlight, setHighlight] = useState(0);
+  // ↑↓ has moved onto a row: under literalSubmit that is the ONLY thing that
+  // lets a stored suggestion run in place of the typed text.
+  const [picked, setPicked] = useState(false);
+  // Deletions apply LOCALLY as well as through onDelete: re-opening the modal
+  // with a fresh corpus would remount it (see ModalHost's modalSeq) and throw
+  // away the query the user is mid-way through typing.
+  const [forgotten, setForgotten] = useState<string[]>([]);
+  // The same list as `forgotten`, readable BETWEEN renders: two ctrl+d presses
+  // can arrive in one input chunk (key repeat), and the second must not
+  // resolve to the row the first already removed.
+  const forgottenRef = useRef<string[]>([]);
   const textWidth = modalTextWidth(60, terminalWidth);
-  const rows = useMemo(() => suggestions.map(toTypeaheadRow), [suggestions]);
+  const rows = useMemo(
+    () => suggestions.map(toTypeaheadRow).filter((row) => !forgotten.includes(row.value)),
+    [suggestions, forgotten],
+  );
   // Ranking scans the whole corpus (O(N) per candidate); memoize so an
   // arrow-key re-render — which changes `highlight` but not `value` — reuses
   // the last result instead of re-scanning a large path corpus every frame.
@@ -462,10 +492,12 @@ export function TypeaheadModal({
   const rowWidth = Math.max(1, textWidth - 2); // the cursor gutter
   const cellWidths = useMemo(() => typeaheadColumnWidths(rows, rowWidth), [rows, rowWidth]);
 
-  // Every value edit resets the auto-selection to the top hit (fzf-style).
+  // Every value edit resets the auto-selection to the top hit (fzf-style) —
+  // and un-picks it: the text is the user's again.
   const changeValue = (next: string) => {
     setValue(next);
     setHighlight(0);
+    setPicked(false);
   };
 
   const noHits = value.trim() !== "" && hits.length === 0;
@@ -474,13 +506,21 @@ export function TypeaheadModal({
   const start = Math.max(0, Math.min(highlight - visibleCount + 1, hits.length - visibleCount));
   const shown = hits.slice(start, start + visibleCount);
   const bodyLines = noHits ? 1 : Math.max(1, visibleCount);
+  // The hint is advertised only where the key would do something: an empty (or
+  // fully narrowed-away) corpus has no highlighted row to forget.
+  const canForget = onDelete !== undefined && hits.length > 0;
+
+  // A hit replaces the typed text on Enter unless literalSubmit says the text
+  // wins — there, only an explicit ↑↓ pick does.
+  const takesHit = hits.length > 0 && (!literalSubmit || picked);
 
   const submit = () => {
     const trimmed = value.trim();
     if (trimmed === "") {
       // PICKER: the corpus IS the choice, so a bare Enter takes the highlighted
-      // row (arrow down, Enter — no typing required).
-      if (picker && hits.length > 0) {
+      // row (arrow down, Enter — no typing required). Under literalSubmit a
+      // pick is the same gesture, so recall needs no typing either.
+      if ((picker || picked) && hits.length > 0) {
         onSubmit((hits[highlight] ?? hits[0]!).value);
       }
       // PROMPT: empty input does nothing (allowEmpty=false idiom).
@@ -489,25 +529,44 @@ export function TypeaheadModal({
       // the most-recently-committed branch, not necessarily the current one.
       return;
     }
-    if (hits.length > 0) {
+    if (takesHit) {
       onSubmit((hits[highlight] ?? hits[0]!).value);
       return;
     }
-    // No hits, PROMPT: submit the typed literal (git DWIMs a ref/sha the corpus
-    // lacked). A PICKER has no such fallback — its consumers map the value back
-    // through their own corpus and can only reject a stranger — so Enter stays
-    // inert and the modal stays open, which is what its hint promises.
+    // The typed literal: with no hits git DWIMs a ref/sha the corpus lacked,
+    // and under literalSubmit it is simply what the user asked to run. A
+    // PICKER has no such fallback — its consumers map the value back through
+    // their own corpus and can only reject a stranger — so Enter stays inert
+    // and the modal stays open, which is what its hint promises.
     if (!picker) {
-      onSubmit(trimmed);
+      onSubmit(preserveWhitespace ? value : trimmed);
     }
+  };
+
+  const forgetHighlighted = () => {
+    // `hits` is the last render's, so subtract what a press in this same input
+    // chunk already forgot; the cursor then names the row that moved up into
+    // its place.
+    const live = hits.filter((row) => !forgottenRef.current.includes(row.value));
+    const hit = live[Math.min(highlight, live.length - 1)];
+    if (hit === undefined) {
+      return;
+    }
+    forgottenRef.current = [...forgottenRef.current, hit.value];
+    onDelete?.(hit.value);
+    setForgotten(forgottenRef.current);
+    // The list re-filters against the CURRENT query; only the cursor needs
+    // catching, since the row it sat on is gone.
+    setHighlight(Math.max(0, Math.min(highlight, live.length - 2)));
   };
 
   return (
     <ModalFrame
       borderColor={theme.accent}
-      // title + input(marginTop 1 + 1) + blank + body rows + footer, plus border.
+      // title + input(marginTop 1 + 1) + blank + body rows + footer, plus
+      // border — and the delete hint's own line when there is one.
       width={60}
-      height={7 + bodyLines}
+      height={7 + bodyLines + (canForget ? 1 : 0)}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -541,9 +600,23 @@ export function TypeaheadModal({
               if (hits.length === 0) {
                 return;
               }
+              // Even a press that can't move (row 0, ↑) is a pick: it is how
+              // you take the top suggestion under literalSubmit.
+              setPicked(true);
               setHighlight((current) =>
                 Math.max(0, Math.min(current + (key.name === "down" ? 1 : -1), hits.length - 1)),
               );
+              return;
+            }
+            // lazygit deletes a suggestion with plain `d` (universal.remove),
+            // but only once focus has SWITCHED into its suggestions list. This
+            // modal never moves focus off the input — every printable key
+            // belongs to the text — so `d` is not available: a forced
+            // divergence, and ctrl+d is readline's own delete-char.
+            if (onDelete && key.ctrl && (key.name === "d" || key.sequence === "\u0004")) {
+              key.preventDefault();
+              key.stopPropagation();
+              forgetHighlighted();
               return;
             }
             if (key.name === "tab") {
@@ -628,6 +701,16 @@ export function TypeaheadModal({
         <span fg={theme.accent}>esc</span>
         <span fg={theme.muted}> cancel</span>
       </text>
+      {/* Advertised only where it does something — lazygit shows its own remove
+          key only when HandleDeleteSuggestion is set. Its OWN line because the
+          four hints above already fill the frame's 56 cells: appended, it wraps
+          and eats a suggestion row. */}
+      {canForget ? (
+        <text>
+          <span fg={theme.accent}>ctrl+d</span>
+          <span fg={theme.muted}> forget this suggestion</span>
+        </text>
+      ) : null}
     </ModalFrame>
   );
 }

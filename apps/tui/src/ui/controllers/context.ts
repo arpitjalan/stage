@@ -111,6 +111,21 @@ export type ActiveModal =
        * can't fire the top row as an action (see the branch-checkout test).
        */
       picker?: boolean;
+      /**
+       * Enter runs the TYPED text even when the corpus matched it; a stored
+       * row is taken only after ↑↓ picks one (tab completes it into the input
+       * first). Only the `:` prompt sets it, because only there is the corpus
+       * HISTORY rather than the set of valid answers: matching an old command
+       * must never silently run it in place of the new one.
+       */
+      literalSubmit?: boolean;
+      /** Hand onSubmit the RAW typed text instead of a trimmed copy. Only the
+       *  `:` prompt sets it: its leading-space rule (core/state.ts's
+       *  ignorespace) would be decorative if the space never arrived. */
+      preserveWhitespace?: boolean;
+      /** When present, ctrl+d forgets the highlighted suggestion — and the
+       *  modal advertises the key. Absent means the corpus is not editable. */
+      onDelete?: (value: string) => void;
       onSubmit: (value: string) => void | Promise<void>;
     }
   | {
