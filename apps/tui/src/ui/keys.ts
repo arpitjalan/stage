@@ -173,7 +173,12 @@ export function matchKeySpec(spec: KeySpec, key: KeyEvent): boolean {
     return false;
   }
   if (spec.ctrl) {
-    return key.ctrl === true && key.name === spec.char;
+    // Lowercased because kitty may report ctrl+SHIFT+<letter> as the SHIFTED
+    // codepoint (`\x1b[82;6u` → name "R"), which would match no spec at all and
+    // leave the binding silently dead on those terminals. Legacy encoding
+    // cannot distinguish the two anyway (one control byte, no shift bit), so
+    // treating them alike is what every other terminal already does.
+    return key.ctrl === true && key.name.toLowerCase() === spec.char;
   }
   if (key.ctrl) {
     return false;

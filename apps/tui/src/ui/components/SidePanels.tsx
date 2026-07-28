@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
-import { fitText, measureTextWidth, padText } from "../../lib/text";
+import { fitText, fitTextEnd, measureTextWidth, padText } from "../../lib/text";
 import { type GithubPullRequest, type PullRequestState, shouldShowPr } from "../../core/github";
 import type { RebaseStop } from "../../core/repo";
 import type {
@@ -577,13 +577,7 @@ function SearchPanelComponent({
         measureTextWidth(location),
         Math.max(14, Math.floor((textWidth - ROW_MARGIN_W) * 0.55)),
       );
-      let shownLocation = location;
-      if (measureTextWidth(location) > locationBudget) {
-        while (shownLocation.length > 1 && measureTextWidth(`…${shownLocation}`) > locationBudget) {
-          shownLocation = shownLocation.slice(1);
-        }
-        shownLocation = `…${shownLocation}`;
-      }
+      const shownLocation = fitTextEnd(location, locationBudget);
       const contentWidth = Math.max(1, textWidth - ROW_MARGIN_W - locationBudget - 2);
       // WINDOW the content around the FIRST match (the user-caught miss: a
       // deep match truncated clean off the row leaves nothing to paint) —

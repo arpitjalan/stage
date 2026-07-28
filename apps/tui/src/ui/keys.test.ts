@@ -126,6 +126,20 @@ describe("matchers", () => {
     );
   });
 
+  test("a ctrl binding survives kitty's SHIFTED-codepoint report of ctrl+shift+<letter>", () => {
+    // `\x1b[82;6u` parses to name "R" (the shifted codepoint, 82), not "r" +
+    // shift. Before the lowercase fold that matched NO spec, so the binding was
+    // silently dead on terminals that send this form — probed live: the
+    // cherry-pick buffer survived the sequence untouched.
+    const shiftedCodepoint = key({ name: "R", ctrl: true, shift: true, sequence: "R" });
+    expect(matchesKey(binding("commits.resetPick"), shiftedCodepoint)).toBe(true);
+    // The other kitty form (name "r" + shift) and legacy ctrl+r already worked.
+    expect(
+      matchesKey(binding("commits.resetPick"), key({ name: "r", ctrl: true, shift: true })),
+    ).toBe(true);
+    expect(matchesKey(binding("commits.resetPick"), key({ name: "r", ctrl: true }))).toBe(true);
+  });
+
   test("main pane half-page accepts both d and ctrl+d", () => {
     expect(matchesKey(binding("main.halfDown"), key({ name: "d" }))).toBe(true);
     expect(matchesKey(binding("main.halfDown"), key({ name: "d", ctrl: true }))).toBe(true);

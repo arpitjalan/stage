@@ -396,6 +396,30 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("enter focus diff"); // list footer = navigable
   });
 
+  test("a long hit location clips from the LEFT, keeping the line number", async () => {
+    // The location's identity is its TAIL — a right-clip deletes the line
+    // number, which is the whole point of the row. Repo-RELATIVE paths, so the
+    // width that forces truncation does not depend on the host's tmpdir (the
+    // trap that let an identical regression pass on CI once already).
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("deeply/nested/directories/that/go/on/forever/Component.tsx", "clipNeedle here\n");
+    repo.git("add -A");
+    repo.git('commit -qm "deep file"');
+    harness = await launchApp(repo);
+    await harness.waitForText("deep file");
+
+    await harness.press("F", { shift: true });
+    await harness.waitForText("Search");
+    await harness.type("clipNeedle");
+    await harness.press("RETURN");
+    await harness.waitForText("…"); // the cut marker
+
+    const screen = harness.screen();
+    expect(screen).toContain(".tsx:1"); // the tail — filename AND line — survived
+    expect(screen).not.toContain("deeply/nested"); // the head was dropped, not the tail
+  });
+
   test("j/k re-previews each hit's line; enter focuses main; esc returns", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
