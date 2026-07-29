@@ -1249,32 +1249,29 @@ describe("paper cuts: fast-forward, stash menu, universal yank", () => {
     await harness.press("k"); // date → alphabetical
     await harness.press("RETURN");
 
-    // The re-sorted list arrives through the refresh, NOT with the keypress:
-    // the row count is unchanged, so any frame-count wait would pass on the
-    // stale order. Wait for the order itself. (Branch ROWS carry a relative
-    // date; the status panel's "zulu (no upstream)" header does not.)
-    const branchRows = () =>
-      (harness?.screen() ?? "")
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => /(alpha|main|zulu).*ago/.test(line));
-    // Order AND cursor in ONE wait: the restore effect runs a tick after the
-    // re-sorted data lands, so asserting the cursor on a frame captured the
-    // moment the order changed is a race (it failed once under a loaded gate).
-    await harness.waitUntil(
-      () => (branchRows()[0]?.includes("alpha") ?? false) && harness!.screen().includes("2/3"),
-      "branches re-sorted alphabetically, cursor settled",
-    );
-    const rows = branchRows();
-    expect(rows[1]).toContain("main");
-    expect(rows[2]).toContain("zulu");
-    // Kept as its own assertion too, not only inside the predicate above: a
-    // real cursor-restore regression should fail with a diff, not as a wait
-    // that timed out for an unnamed reason.
-    expect(harness.screen()).toContain("2/3");
-    // 2/3: the cursor FOLLOWS its branch through the re-sort
-    // (restoreSelection) rather than resetting to the top as lazygit does —
-    // main was row 1 under date order and is row 2 under alphabetical.
+    // "2/3" IS the settle signal, and a single-needle wait (the battle-tested
+    // primitive) rather than a compound frame-scrape: the cursor opened on main
+    // at 1/3 (date order = main·zulu·alpha), and it can only read 2/3 AFTER the
+    // re-sort lands AND restoreSelection moves main to row 1 — which is exactly
+    // the cursor-follows-its-branch behaviour under test. So when 2/3 shows, the
+    // order is already alphabetical and scraping it below is race-free.
+    // (A compound "alpha-at-row-0 AND 2/3" waitUntil flaked under the loaded
+    // gate — order correctness itself is golden-tested in branches.test.ts, so
+    // the flow test does not re-verify it in a race.)
+    await harness.waitForText("2/3");
+    const branchRows = harness
+      .screen()
+      .split("\n")
+      .map((line) => line.trim())
+      // A branch ROW is "<name> <n> <unit> ago" — the name DIRECTLY followed by
+      // the date; matching `name.*ago` also caught the status line "zulu (no
+      // upstream) … 1 second ago" once the main pane painted its timestamps.
+      .filter((line) => /^\*?\s*(alpha|main|zulu)\s+\d+\s+\w+\s+ago/.test(line));
+    // main was row 1 under date order and, having followed its branch, is row 2
+    // under alphabetical — alpha·main·zulu.
+    expect(branchRows[0]).toContain("alpha");
+    expect(branchRows[1]).toContain("main");
+    expect(branchRows[2]).toContain("zulu");
     // The pick persists like every other pref (settings.test.tsx owns the
     // options-row path; this pins the MENU's write).
     await flushConfigWrites();

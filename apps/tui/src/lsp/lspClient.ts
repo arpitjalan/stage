@@ -921,15 +921,6 @@ export function activeClientForFile(absFilePath: string, repoRoot: string): LspC
   return clients.get(clientKey(workspaceRoot, def.id)) ?? null;
 }
 
-/** No-create peek at the live clients for a repo (or all). Honors STAGE_NO_LSP
- *  like getLspClient so the escape hatch silences an already-created client. */
-export function activeLspClients(): LspClient[] {
-  if (process.env["STAGE_NO_LSP"] === "1") {
-    return [];
-  }
-  return [...clients.values()];
-}
-
 /**
  * Tear down clients — one repo's workspace servers on a switch, or all of them
  * (no argument) on teardown/tests. Workspace roots are at or under the repo

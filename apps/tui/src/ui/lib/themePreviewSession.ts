@@ -27,5 +27,3 @@ export function createThemePreviewSession() {
     },
   };
 }
-
-export type ThemePreviewSession = ReturnType<typeof createThemePreviewSession>;

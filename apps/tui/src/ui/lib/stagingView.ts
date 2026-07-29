@@ -50,15 +50,29 @@ export function stagingViewWidth(paneWidth: number) {
   return Math.max(20, paneWidth - 1);
 }
 
+/**
+ * The renderer row kinds the staging cursor maps onto PatchRow, as an
+ * ALLOW-LIST rather than a "not collapsed" deny-list — both this predicate's
+ * callers (stagingRows and stagingRowBounds) map positionally onto PatchRow, so
+ * ANY row the mapping does not name would desync it. Collapsed gaps are the
+ * only other type buildStackRows emits today; `note` cards can too, and though
+ * stagingView never supplies notes (staging is structurally note-free), a
+ * future accident would be silently dropped here instead of throwing the count
+ * mismatch in stagingRowBounds. The two callers MUST share this — a deny-list
+ * that drifted between them would count differently and fire that throw
+ * spuriously.
+ */
+export function isStagingMappedRow(row: { type: string }): boolean {
+  return row.type === "hunk-header" || row.type === "stack-line";
+}
+
 /** Renderable stack rows for the staging editor, aligned 1:1 with PatchRow indexes. */
 export function stagingRows(
   file: HunkDiffFile,
   highlight: HighlightedDiffCode | null,
   theme: AppTheme,
 ): DiffRow[] {
-  return buildStackRows(stagingInternalFile(file), highlight, theme).filter(
-    (row) => row.type !== "collapsed",
-  );
+  return buildStackRows(stagingInternalFile(file), highlight, theme).filter(isStagingMappedRow);
 }
 
 /**
@@ -147,7 +161,10 @@ export function stagingRowBounds(
   const bounds: StagingRowBounds[] = [];
   let top = 0;
   for (const [index, planned] of geometry.plannedRows.entries()) {
-    if (planned.row.type === "collapsed") {
+    // The SAME allow-list stagingRows uses (see isStagingMappedRow) — the two
+    // must filter identically or their counts disagree and the check below
+    // throws on rows that are actually aligned.
+    if (!isStagingMappedRow(planned.row)) {
       continue;
     }
     const height = geometry.rowBounds[index]?.height ?? 1;

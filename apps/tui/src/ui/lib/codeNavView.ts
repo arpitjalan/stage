@@ -20,7 +20,7 @@ import {
 // same way): the split panes' widths are a render detail this mapping has to
 // reproduce, not part of the renderer's public surface.
 import { resolveSplitPaneWidths } from "../../hunkdiff/ui/diff/codeColumns";
-import { rawOffsetToRendered, tokenizeIdentifiers, type Identifier } from "./identifiers";
+import { rawOffsetToRendered, tokenizeIdentifiers } from "./identifiers";
 import { rowAtBodyOffset, sideCell } from "./mainSelectView";
 
 /** One new-side line the cursor can rest on: its 1-based file line and raw text. */
@@ -107,12 +107,6 @@ function computeNewSideLines(file: HunkDiffFile): NewSideLine[] {
     }
   }
   return lines;
-}
-
-/** The identifiers on one new-side line, or [] when the line isn't present. */
-export function identifiersOnLine(lines: NewSideLine[], line: number): Identifier[] {
-  const found = lines.find((entry) => entry.line === line);
-  return found ? tokenizeIdentifiers(found.text) : [];
 }
 
 /** The cursor state carried by useCodeNav: a new-side file line + RAW offsets. */

@@ -440,12 +440,6 @@ export function createBranch(root: string, name: string, from: string) {
   return enqueue(() => runGit(["checkout", "-b", name, from], { cwd: root }));
 }
 
-/** Create a branch at `startPoint` WITHOUT checking it out (sibling of
- *  createBranch, which checks out). */
-export function createBranchAt(root: string, name: string, startPoint: string) {
-  return enqueue(() => runGit(["branch", name, startPoint], { cwd: root }));
-}
-
 /**
  * lazygit's `-`: check out the branch you were on before this one. @{-1}
  * resolved via --symbolic-full-name names a BRANCH when the previous checkout
