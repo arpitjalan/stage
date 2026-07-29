@@ -6,6 +6,10 @@ import { REMOTE_BRANCH_SORTS, type RemoteBranchSort } from "./remotes";
 
 export type DiffLayoutMode = "auto" | "split" | "stack";
 
+/** How much room the FOCUSED area gets (lazygit's gui.screenMode + its
+ *  --screen-mode flag). Session state: +/_ never write it back. */
+export type ScreenMode = "normal" | "half" | "full";
+
 export type PullMode = "auto" | "merge" | "rebase" | "ff-only";
 
 /** Where a resolved custom command's output goes. "none" runs it through the
@@ -74,6 +78,8 @@ export interface StageConfig {
   wrap?: boolean;
   /** Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth). */
   sidebarWidth?: number;
+  /** Screen mode the app STARTS in — see ScreenMode. */
+  screenMode?: ScreenMode;
   /** Context lines around view-diff hunks (lazygit's diffContextSize). */
   diffContext?: number;
   /** Rename-detection similarity threshold, percent (lazygit's
@@ -289,6 +295,11 @@ export function configPath() {
 
 export const DIFF_LAYOUTS: readonly DiffLayoutMode[] = ["auto", "split", "stack"];
 
+/** Cycle order for +/_ — WRAPPING in both directions, probed against lazygit
+ *  0.58.1: the third `+` is normal again, so one key alone reaches every mode
+ *  and gets back out. */
+export const SCREEN_MODES: readonly ScreenMode[] = ["normal", "half", "full"];
+
 export const PULL_MODES: readonly PullMode[] = ["auto", "merge", "rebase", "ff-only"];
 
 /** Settings-modal presets; hand-edited values anywhere in the bounds are kept. */
@@ -341,6 +352,9 @@ export async function loadConfig(): Promise<StageConfig> {
       raw.sidebarWidth <= SIDEBAR_WIDTH_MAX
         ? raw.sidebarWidth
         : undefined,
+    screenMode: SCREEN_MODES.includes(raw.screenMode as ScreenMode)
+      ? (raw.screenMode as ScreenMode)
+      : undefined,
     diffContext: integerInRange(raw.diffContext, 0, DIFF_CONTEXT_MAX),
     renameThreshold: integerInRange(
       raw.renameThreshold,

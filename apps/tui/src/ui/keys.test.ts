@@ -286,6 +286,22 @@ describe("setKeyOverrides", () => {
     expect(matchesKey(stage, key({ name: "space", sequence: " " }))).toBe(true);
   });
 
+  // The multi-context rows (screenModeRows) are a FACTORY for exactly this: a
+  // shared module-level object would keep the override after its removal,
+  // because applyKeyTable assigns through to `binding.keys` and
+  // buildKeyBindings never rebuilds a module const. Reverting to a shared row
+  // passes every other test in this file.
+  test("a row spread into many contexts reverts in EVERY context", () => {
+    expect(setKeyOverrides({ "global.nextScreenMode": "y" })).toEqual([]);
+    expect(setKeyOverrides({})).toEqual([]);
+    const plus = key({ name: "+", sequence: "+" });
+    for (const context of ["global", "staging", "mainSelect", "cmdlog"] as const) {
+      const row = KEY_BINDINGS[context].find((entry) => entry.id === "global.nextScreenMode")!;
+      expect(matchesKey(row, plus)).toBe(true);
+      expect(matchesKey(row, key({ name: "y" }))).toBe(false);
+    }
+  });
+
   test("non-string values are loud errors, not silently dropped", () => {
     const errors = setKeyOverrides({ "files.stage": 5 });
     expect(errors).toEqual(['key for "files.stage" must be a string']);

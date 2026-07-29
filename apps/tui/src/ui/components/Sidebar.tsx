@@ -2,7 +2,7 @@ import type { GithubPullRequest } from "../../core/github";
 import type { RebaseStop } from "../../core/repo";
 import type { statusCounts } from "../../core/status";
 import type { FileStats, RepoActivity, StatusModel, Worktree } from "../../core/types";
-import type { FocusArea, PanelId } from "../keys";
+import { slotOf, type FocusArea, type PanelId } from "../keys";
 import { panelHotkey, type ListPanelId, type PanelFilters, type PanelItems } from "../panels";
 import type { StageTheme } from "../theme";
 import { PaneErrorBoundary } from "./ErrorBoundary";
@@ -37,6 +37,7 @@ interface SlotTab {
 export function Sidebar({
   group,
   width,
+  solo,
   theme,
   resetKey,
   focus,
@@ -75,6 +76,9 @@ export function Sidebar({
 }: {
   group: "git" | "explorer" | "search";
   width: number;
+  /** Screen mode's grown sidebar: render only this panel's SLOT (null = the
+   *  stack). Never "main" — a grown main pane hides the sidebar instead. */
+  solo: PanelId | null;
   theme: StageTheme;
   resetKey: unknown;
   focus: FocusArea;
@@ -118,6 +122,13 @@ export function Sidebar({
   commitsMarkedBase: string | undefined;
   graphEnabled: boolean;
 }) {
+  // Compared by SLOT, never by raw id: focus and a slot's active tab can
+  // legitimately disagree (useRebasePlanController's onExit hard-codes
+  // setFocus("commits") while that slot may be showing Reflog), and an
+  // id-to-id gate would then match no panel at all and paint an EMPTY sidebar
+  // — the whole screen in full mode, with nothing on it saying how to get out.
+  const soloSlot = solo === null ? null : slotOf(solo);
+  const show = (id: PanelId) => soloSlot === null || slotOf(id) === soloSlot;
   return (
     <box style={{ width, height: "100%", flexDirection: "column" }}>
       <PaneErrorBoundary label="Sidebar" theme={theme} width={width} resetKey={resetKey}>
@@ -158,18 +169,21 @@ export function Sidebar({
           />
         ) : (
           <>
-            <StatusPanel
-              activity={activity}
-              rebaseStop={rebaseStop}
-              counts={counts}
-              focused={focus === "status"}
-              hotkey={panelHotkey("status")}
-              status={status}
-              theme={theme}
-              width={width}
-              onFocus={panelCallbacks.status.onFocus}
-            />
-            {filesTab === "worktrees" ? (
+            {show("status") ? (
+              <StatusPanel
+                activity={activity}
+                rebaseStop={rebaseStop}
+                counts={counts}
+                focused={focus === "status"}
+                hotkey={panelHotkey("status")}
+                status={status}
+                theme={theme}
+                width={width}
+                grow={solo === "status"}
+                onFocus={panelCallbacks.status.onFocus}
+              />
+            ) : null}
+            {!show(filesTab) ? null : filesTab === "worktrees" ? (
               <WorktreesPanel
                 focused={focus === "worktrees"}
                 hotkey={panelHotkey("worktrees")}
@@ -221,7 +235,7 @@ export function Sidebar({
                 onSelect={onFilesSelect}
               />
             )}
-            {branchesTab === "remotes" ? (
+            {!show(branchesTab) ? null : branchesTab === "remotes" ? (
               <RemotesPanel
                 focused={focus === "remotes"}
                 hotkey={panelHotkey("remotes")}
@@ -272,7 +286,7 @@ export function Sidebar({
                 onSelect={panelCallbacks.branches.onSelect}
               />
             )}
-            {commitsTab === "reflog" ? (
+            {!show(commitsTab) ? null : commitsTab === "reflog" ? (
               <ReflogPanel
                 focused={focus === "reflog"}
                 hotkey={panelHotkey("reflog")}
@@ -314,20 +328,22 @@ export function Sidebar({
                 onSelect={panelCallbacks.commits.onSelect}
               />
             )}
-            <StashPanel
-              focused={focus === "stash"}
-              hotkey={panelHotkey("stash")}
-              items={items.stash}
-              selectedIndex={selection.stash}
-              filterQuery={filters.stash}
-              filterEditing={filterEditing === "stash"}
-              range={rangeOf("stash")}
-              onFilterInput={onFilterInput.stash}
-              theme={theme}
-              width={width}
-              onFocus={panelCallbacks.stash.onFocus}
-              onSelect={panelCallbacks.stash.onSelect}
-            />
+            {show("stash") ? (
+              <StashPanel
+                focused={focus === "stash"}
+                hotkey={panelHotkey("stash")}
+                items={items.stash}
+                selectedIndex={selection.stash}
+                filterQuery={filters.stash}
+                filterEditing={filterEditing === "stash"}
+                range={rangeOf("stash")}
+                onFilterInput={onFilterInput.stash}
+                theme={theme}
+                width={width}
+                onFocus={panelCallbacks.stash.onFocus}
+                onSelect={panelCallbacks.stash.onSelect}
+              />
+            ) : null}
           </>
         )}
       </PaneErrorBoundary>

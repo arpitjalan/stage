@@ -64,7 +64,7 @@ Press `?` in the app for the always-current reference. Highlights:
 
 | Context | Keys |
 |---|---|
-| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `F` grep · `R` refresh · `,` settings · `?` help · `q` quit |
+| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `F` grep · `R` refresh · `+`/`_` screen mode · `,` settings · `?` help · `q` quit |
 | Panels | `/` filter (list narrows as you type) · `enter` keep filter · `esc` clear · backspace past empty dismisses |
 | Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks |
 | Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `y` yank selection · `]/[` hunk · `tab` staged side · `esc` back |
@@ -84,6 +84,7 @@ Press `?` in the app for the always-current reference. Highlights:
   "diffLayout": "auto",
   "wrap": true,
   "sidebarWidth": 0.3,
+  "screenMode": "normal",
   "diffContext": 3,
   "scrollSpeed": 2,
   "confirmOnQuit": false,
@@ -106,8 +107,12 @@ false for lazygit-style clipping).
 `diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
 or `"stack"`. `sidebarWidth` is a fraction of the terminal width (lazygit's
 `sidePanelWidth`), 0.15–0.5, default 0.3; the settings modal cycles 20–40%
-presets, hand-edited values in between are kept. `diffContext` (0–12, default
-3) sets the context lines around hunks in the read-only diff views — the
+presets, hand-edited values in between are kept. `screenMode` is which mode the
+app STARTS in — `"normal"` (default), `"half"` or `"full"`; `+`/`_` cycle it
+live (wrapping both ways) and grow whatever holds focus: a panel takes half or
+all of the screen on its own, while the diff pane instead drops the sidebar.
+`diffContext` (0–12, default 3) sets the context lines around hunks in the
+read-only diff views — the
 staging editor always uses git's default, since its patches feed `git apply`.
 `scrollSpeed` (1–10, default 2) is how many rows `j`/`k` scrolls the diff pane.
 `confirmOnQuit` gates `q` behind a confirm (ctrl+c always quits immediately).

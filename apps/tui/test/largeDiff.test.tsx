@@ -87,7 +87,7 @@ test("the staging editor now OPENS a file it used to refuse, windowed", async ()
   await harness.waitForGone("Staging: big.ts");
 }, 60000);
 
-test("the full-diff escape hatch: banner names the key, + expands, reset re-budgets", async () => {
+test("the full-diff escape hatch: banner names the key, M expands, reset re-budgets", async () => {
   const lines = 9000; // ~18k body rows — past the 15k display budget, under 100k
   const repo = seedHugeDiff(lines);
   harness = await launchApp(repo, { width: 170, height: 40 });
@@ -103,13 +103,13 @@ test("the full-diff escape hatch: banner names the key, + expands, reset re-budg
   // The tail addition is dropped past the budget cut — even scrolled to the
   // truncated end it is absent (row windowing can only mount rows that exist).
   await harness.press("l"); // focus the pane — the hint (binding-table-derived) appears
-  await harness.waitForText("+ for the full diff", 300);
+  await harness.waitForText("M for the full diff", 300);
   await harness.press(">"); // jump to the truncated end
   expect(harness.screen()).not.toContain(`v${lines - 1} = 1 + ${lines - 1}`);
 
-  // + rebuilds THIS view at the circuit-breaker ceiling: 18k < 100k, nothing
+  // M rebuilds THIS view at the circuit-breaker ceiling: 18k < 100k, nothing
   // truncates, and the previously-hidden tail becomes reachable.
-  await harness.press("+");
+  await harness.press("m", { shift: true });
   await harness.waitForGone("diff truncated", 300);
   await harness.press(">"); // the real bottom is reachable now
   await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 400);
@@ -122,7 +122,7 @@ test("the full-diff escape hatch: banner names the key, + expands, reset re-budg
   const rebudgeted = await harness.waitForText("diff truncated", 300);
   expect(rebudgeted).not.toContain("for the full diff"); // panel focus — gated
   await harness.press("l"); // focusing the pane re-offers the hatch
-  await harness.waitForText("+ for the full diff", 300);
+  await harness.waitForText("M for the full diff", 300);
 }, 120000);
 
 test("the circuit breaker still exists for pathological sizes", async () => {

@@ -70,8 +70,10 @@ import {
   DIFF_CONTEXT_MAX,
   RENAME_THRESHOLD_MAX,
   RENAME_THRESHOLD_MIN,
+  SCREEN_MODES,
   type DiffLayoutMode,
   type PullMode,
+  type ScreenMode,
 } from "../core/config";
 import { type RefreshCause, watchRepo } from "../core/watcher";
 import { activeSearchClient, destroySearchClients, getSearchClient } from "../search/fffClient";
@@ -208,6 +210,8 @@ import {
 
 const MIN_TERMINAL_WIDTH = 70;
 const MIN_TERMINAL_HEIGHT = 14;
+/** Sidebar floor: below this, panel chrome (badges, filter rows) breaks up. */
+const SIDEBAR_MIN_COLUMNS = 30;
 /** Above this many columns of diff area, render side-by-side like hunk's auto mode. */
 const SPLIT_LAYOUT_MIN_WIDTH = 100;
 // What each sort actually does, in the menu's muted column — lazygit shows the
@@ -322,6 +326,7 @@ export function App({
   initialDiffLayout = "auto",
   initialWrap = true,
   initialSidebarWidth = DEFAULT_SIDEBAR_WIDTH,
+  initialScreenMode = "normal",
   initialDiffContext = DEFAULT_DIFF_CONTEXT,
   initialRenameThreshold = DEFAULT_RENAME_THRESHOLD,
   initialScrollSpeed = DEFAULT_SCROLL_SPEED,
@@ -359,6 +364,8 @@ export function App({
   initialWrap?: boolean;
   /** Sidebar width as a fraction of the terminal width. */
   initialSidebarWidth?: number;
+  /** Screen mode to START in (config `screenMode`). */
+  initialScreenMode?: ScreenMode;
   /** Context lines around view-diff hunks. */
   initialDiffContext?: number;
   /** Rename-detection similarity threshold, percent (the )/( nudge, settings row). */
@@ -484,6 +491,9 @@ export function App({
   );
 
   const [focus, setFocus] = useState<FocusArea>("files");
+  // Read beside `focus` in the geometry block: together they decide which area
+  // grows and which one is hidden.
+  const [screenMode, setScreenMode] = useState<ScreenMode>(initialScreenMode);
   // The command-log strip's focus is a MODE (isolated key context), not a
   // FocusArea: the sidebar/main focus survives underneath, so esc returns
   // exactly where the user was.
@@ -514,7 +524,7 @@ export function App({
     title: "stage",
     message: "loading repository…",
   });
-  // The full-diff escape hatch (main.fullDiff / the `+` key): when a view is
+  // The full-diff escape hatch (main.fullDiff / the `M` key): when a view is
   // cut at the display budget, rebuild THAT view with the circuit-breaker
   // ceiling. View-scoped — a dedicated effect (below) resets it on any
   // selection/source change, so it applies to the view the user asked to
@@ -758,8 +768,30 @@ export function App({
   // The floor keeps panel chrome (badges, filter rows) intact on small
   // terminals; the configured fraction otherwise wins — no upper cap, the
   // setting would silently lie on wide terminals.
-  const sidebarWidth = Math.max(30, Math.floor(terminal.width * settings.sidebarWidth.value));
-  const mainWidth = terminal.width - sidebarWidth - 1;
+  const normalSidebarWidth = Math.max(
+    SIDEBAR_MIN_COLUMNS,
+    Math.floor(terminal.width * settings.sidebarWidth.value),
+  );
+  // `focus === "main"` covers every main-pane MODE too (staging, resolve, plan,
+  // patch, select all set it on entry). With main focused, half and full are
+  // deliberately identical — that is lazygit's behavior, probed on 0.58.1.
+  const mainFocused = focus === "main";
+  const sidebarVisible = screenMode === "normal" || !mainFocused;
+  const mainVisible = screenMode !== "full" || mainFocused;
+  const sidebarWidth = !sidebarVisible
+    ? 0
+    : !mainVisible
+      ? terminal.width
+      : screenMode === "half"
+        ? Math.max(SIDEBAR_MIN_COLUMNS, Math.floor(terminal.width / 2))
+        : normalSidebarWidth;
+  // A HIDDEN main pane keeps its normal width rather than zero: the content
+  // model (wrap, row windowing, split eligibility, the select cursor's row map)
+  // is built from this whether or not the pane renders, and a zero width makes
+  // every one of those layouts degenerate.
+  const mainWidth = !mainVisible
+    ? terminal.width - normalSidebarWidth - 1
+    : terminal.width - sidebarWidth - (sidebarVisible ? 1 : 0);
   const diffLayout =
     diffLayoutMode === "auto"
       ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
@@ -3073,6 +3105,44 @@ export function App({
   };
 
   const mainScrollBy = (rows: number) => mainScrollRef.current?.scrollBy(rows);
+  const cycleScreenMode = (direction: 1 | -1) => {
+    setScreenMode((current) => {
+      const index = SCREEN_MODES.indexOf(current);
+      return SCREEN_MODES[(index + direction + SCREEN_MODES.length) % SCREEN_MODES.length]!;
+    });
+  };
+  // Full mode UNMOUNTS the main pane, and scroll position lives on the
+  // renderable, so a round trip would drop the reader back at row 1. The
+  // cleanup closes over the BOX, not the ref: React nulls the ref during the
+  // unmount commit, and the renderable outlives it with its scrollTop intact.
+  const hiddenMainScrollTop = useRef(0);
+  useEffect(() => {
+    const box = mainScrollRef.current;
+    if (!mainVisible || !box) {
+      return;
+    }
+    return () => {
+      hiddenMainScrollTop.current = box.scrollTop;
+    };
+  }, [mainVisible]);
+  useEffect(() => {
+    const target = hiddenMainScrollTop.current;
+    if (!mainVisible || target <= 0) {
+      return;
+    }
+    // MainPane's own mount effect scrolls a target-less view to 0 and runs
+    // FIRST (child effects precede the parent's), so this lands after it. The
+    // retries are its idiom too: scrollTo clamps against a scroll range that
+    // yoga has not computed yet on the mount frame.
+    const restore = () => mainScrollRef.current?.scrollTo(target);
+    restore();
+    const retries = [setTimeout(restore, 0), setTimeout(restore, 60)];
+    return () => {
+      for (const timer of retries) {
+        clearTimeout(timer);
+      }
+    };
+  }, [mainVisible]);
   const cmdlogScrollBy = (rows: number) => cmdlogScrollRef.current?.scrollBy(rows);
   const cmdlogPage = () => Math.max(1, (cmdlogScrollRef.current?.viewport.height ?? 8) - 1);
   /** }/{: bounded live diff-context change, announced like lazygit's toast.
@@ -3916,6 +3986,10 @@ export function App({
           })(),
       });
     },
+    // lazygit's +/_: cycle how much room the focused area gets (SCREEN_MODES
+    // owns the order and the wrap).
+    "global.nextScreenMode": () => cycleScreenMode(1),
+    "global.prevScreenMode": () => cycleScreenMode(-1),
     // lazygit's <c-z>: hand the terminal back to the shell. SIGCONT (fg)
     // resumes the renderer and repaints via the refresh. SIGSTOP, not
     // lazygit's SIGTSTP: bun swallows TSTP (self-sent AND external — measured
@@ -4448,218 +4522,229 @@ export function App({
       }}
     >
       <box style={{ flexGrow: 1, flexBasis: 0, width: "100%", flexDirection: "row" }}>
-        <Sidebar
-          group={sidebarGroup}
-          width={sidebarWidth}
-          theme={theme}
-          resetKey={sidebarResetKey}
-          focus={focus}
-          items={visibleItems}
-          selection={selection}
-          filters={panelFilters}
-          filterEditing={filterEditing}
-          onFilterInput={filterInputHandlers}
-          rangeOf={rangeOf}
-          panelCallbacks={panelCallbacks}
-          onExplorerSelect={explorerRowClick}
-          onFilesSelect={filesRowClick}
-          onRemotesSelect={remotesRowClick}
-          searchEmptyText={
-            // Overrides the filter-active "no matches": an EMPTY query
-            // needs guidance, a degraded engine needs naming.
-            panelFilters.search.trim() === ""
-              ? "press / and type to grep"
-              : activeSearchClient(repo.root) === null
-                ? "grep needs fff — engine unavailable"
-                : undefined
-          }
-          explorerStats={explorerCtl.stats}
-          reviewCounts={reviewCtl.countsByPath}
-          explorerTitle={explorerRev ? `Explorer @ ${explorerRev.label}` : undefined}
-          filesNote={filesStatusFilter === "all" ? undefined : `status: ${filesStatusFilter}`}
-          explorerLoading={explorerRev !== null && explorerCtl.activeRevListing === null}
-          status={status}
-          activity={activity}
-          rebaseStop={rebaseStop}
-          counts={counts}
-          worktrees={worktrees}
-          prMap={prMap}
-          filesTab={activeTabOf("files")}
-          branchesTab={activeTabOf("branches")}
-          commitsTab={activeTabOf("commits")}
-          filesSlotTabs={filesSlotTabs}
-          branchSlotTabs={branchSlotTabs}
-          commitsSlotTabs={commitsSlotTabs}
-          commitsTitle={commitsPanelTitle({
-            copiedCount: cherryBuffer.count,
-            rangeBadgeVisible: focus === "commits" && rangeOf("commits") !== null,
-            patchShort:
-              patchCtl.builder && patchCtl.isActive() ? patchCtl.builder.shortHash : undefined,
-            diffLabel: diffCtl.diffing ? diffCtl.diffing.label : undefined,
-            pathFilterLabel: pathFilterCtl.pathFilter?.pathspec,
-            markedBaseShort: rebaseMark.shortHash ?? undefined,
-          })}
-          commitsCopied={cherryBuffer.copiedHashes}
-          commitsMarkedBase={rebaseMark.hash ?? undefined}
-          // A pathspec simplifies history: listed commits' parents are usually
-          // absent, so the graph would draw lanes to nowhere. Off while filtered.
-          graphEnabled={settings.commitGraph.value && pathFilterCtl.pathFilter === null}
-        />
-
-        <box style={{ width: 1, height: "100%", backgroundColor: theme.background }} />
-
-        {/* One boundary for the whole main slot: staging state and content
-            identity both change on every user action, so any keypress that
-            reloads data (r, esc) naturally retries a crashed pane. */}
-        <PaneErrorBoundary
-          label="Main pane"
-          theme={theme}
-          width={mainWidth}
-          resetKey={
-            staging.staging ??
-            resolveCtl.resolve ??
-            planCtl.plan ??
-            patchCtl.edit ??
-            patchCtl.picker ??
-            mainContent
-          }
-          // Modes isolate the key chain (global.refresh is inert): esc is
-          // the working escape hatch and must lead the crash hints.
-          extraHint={
-            staging.staging || resolveCtl.resolve
-              ? ["esc", "closes the editor"]
-              : planCtl.plan
-                ? ["esc", "cancels the plan"]
-                : patchCtl.edit || patchCtl.picker
-                  ? ["esc", "leaves the patch builder"]
+        {sidebarVisible ? (
+          <Sidebar
+            group={sidebarGroup}
+            width={sidebarWidth}
+            // A grown sidebar shows the focused panel's SLOT alone (lazygit's
+            // half/full). The explorer and search groups already render alone,
+            // so this only reaches the stacked git panels. Never "main" — that
+            // case hides the sidebar, so the prop cannot represent it.
+            solo={screenMode !== "normal" && !mainFocused ? focus : null}
+            theme={theme}
+            resetKey={sidebarResetKey}
+            focus={focus}
+            items={visibleItems}
+            selection={selection}
+            filters={panelFilters}
+            filterEditing={filterEditing}
+            onFilterInput={filterInputHandlers}
+            rangeOf={rangeOf}
+            panelCallbacks={panelCallbacks}
+            onExplorerSelect={explorerRowClick}
+            onFilesSelect={filesRowClick}
+            onRemotesSelect={remotesRowClick}
+            searchEmptyText={
+              // Overrides the filter-active "no matches": an EMPTY query
+              // needs guidance, a degraded engine needs naming.
+              panelFilters.search.trim() === ""
+                ? "press / and type to grep"
+                : activeSearchClient(repo.root) === null
+                  ? "grep needs fff — engine unavailable"
                   : undefined
-          }
-        >
-          {patchCtl.edit && patchCtl.builder ? (
-            <StagingPane
-              cursor={patchCtl.edit.cursor}
-              anchor={patchCtl.edit.anchor}
-              path={patchCtl.edit.path}
-              file={patchCtl.edit.file}
-              rowCount={patchCtl.edit.rows.length}
-              wrap={wrapLines}
-              scrollRef={patchScrollRef}
-              side="staged"
-              theme={theme}
-              diffTheme={diffTheme}
-              width={mainWidth}
-              title={`Custom patch @ ${patchCtl.builder.shortHash}: ${patchCtl.edit.path}`}
-              badge={{ label: "PATCH", color: theme.modified }}
-              includedRows={patchCtl.includedEditRows()}
-            />
-          ) : patchCtl.picker && patchCtl.builder ? (
-            <PatchBuildPane
-              rows={patchCtl.pickerRows()}
-              cursor={patchCtl.picker.cursor}
-              title={`Custom patch @ ${patchCtl.builder.shortHash} — ${patchCtl.builder.subject}`}
-              scrollRef={patchScrollRef}
-              theme={theme}
-              width={mainWidth}
-            />
-          ) : planCtl.plan ? (
-            <RebasePlanPane
-              entries={planCtl.plan.entries}
-              cursor={planCtl.plan.cursor}
-              baseArgs={planCtl.plan.baseArgs}
-              scrollRef={planScrollRef}
-              theme={theme}
-              width={mainWidth}
-            />
-          ) : resolveCtl.resolve ? (
-            <ResolvePane
-              path={resolveCtl.resolve.path}
-              file={resolveCtl.resolve.file}
-              bodyRows={resolveCtl.resolve.bodyRows}
-              blockRows={resolveCtl.resolve.blockRows}
-              active={resolveCtl.resolve.active}
-              side={resolveCtl.resolve.side}
-              sideEmpty={resolveSideEmpty(resolveCtl.resolve)}
-              oursLabel={resolveCtl.resolve.oursLabel}
-              theirsLabel={resolveCtl.resolve.theirsLabel}
-              scrollRef={resolveScrollRef}
-              wrap={wrapLines}
-              theme={theme}
-              diffTheme={diffTheme}
-              width={mainWidth}
-            />
-          ) : staging.staging ? (
-            <StagingPane
-              cursor={staging.staging.cursor}
-              anchor={staging.staging.anchor}
-              path={staging.staging.path}
-              file={staging.staging.file}
-              rowCount={staging.staging.rows.length}
-              wrap={wrapLines}
-              scrollRef={stagingScrollRef}
-              side={staging.staging.side}
-              theme={theme}
-              diffTheme={diffTheme}
-              width={mainWidth}
-            />
-          ) : mainContent.kind === "references" ? (
-            <ReferencesPane
-              hits={mainContent.hits}
-              cursor={refCursor}
-              focused={focus === "main"}
-              scrollRef={mainScrollRef}
-              theme={theme}
-              title={mainContent.title}
-              width={mainWidth}
-              onFocus={focusMain}
-            />
-          ) : mainContent.kind === "log" ? (
-            <LogPane
-              commits={mainContent.commits}
-              cursor={logCursor}
-              focused={focus === "main"}
-              scrollRef={mainScrollRef}
-              theme={theme}
-              title={mainContent.title}
-              width={mainWidth}
-              copiedHashes={cherryBuffer.copiedHashes}
-              onFocus={focusMain}
-            />
-          ) : (
-            <MainPane
-              content={mainContent}
-              diffLayout={diffLayout}
-              diffTheme={diffTheme}
-              wrap={wrapLines}
-              focused={focus === "main"}
-              scrollRef={mainScrollRef}
-              select={mainSelectCtl.select}
-              reviewComments={reviewCtl.comments}
-              reviewDraft={reviewCtl.draftNote}
-              noteDraft={reviewCtl.noteDraft}
-              codeNav={codeNav.cursor}
-              onPlaceCursorFromClick={codeNav.placeCursorAtRendered}
-              codeNavDiagnostics={codeNav.diagnostics}
-              info={codeNav.info}
-              mainSearch={mainSearchCtl.view}
-              theme={theme}
-              width={mainWidth}
-              paneHeight={mainPaneHeight}
-              onFocus={focusMain}
-              // Named only while the hatch can still expand THIS view — once
-              // it's already at the full budget, pressing again does nothing,
-              // so the banner drops the hint. Derived from the live binding so
-              // a config override keeps it truthful.
-              fullDiffHint={
-                // Only while the pane is FOCUSED: the binding lives in the
-                // `main` context, so from a panel the key is inert — a hint
-                // that names a dead key is worse than none (review-caught).
-                fullBudget || focus !== "main"
-                  ? undefined
-                  : bindingDisplayById("main.fullDiff") || undefined
-              }
-            />
-          )}
-        </PaneErrorBoundary>
+            }
+            explorerStats={explorerCtl.stats}
+            reviewCounts={reviewCtl.countsByPath}
+            explorerTitle={explorerRev ? `Explorer @ ${explorerRev.label}` : undefined}
+            filesNote={filesStatusFilter === "all" ? undefined : `status: ${filesStatusFilter}`}
+            explorerLoading={explorerRev !== null && explorerCtl.activeRevListing === null}
+            status={status}
+            activity={activity}
+            rebaseStop={rebaseStop}
+            counts={counts}
+            worktrees={worktrees}
+            prMap={prMap}
+            filesTab={activeTabOf("files")}
+            branchesTab={activeTabOf("branches")}
+            commitsTab={activeTabOf("commits")}
+            filesSlotTabs={filesSlotTabs}
+            branchSlotTabs={branchSlotTabs}
+            commitsSlotTabs={commitsSlotTabs}
+            commitsTitle={commitsPanelTitle({
+              copiedCount: cherryBuffer.count,
+              rangeBadgeVisible: focus === "commits" && rangeOf("commits") !== null,
+              patchShort:
+                patchCtl.builder && patchCtl.isActive() ? patchCtl.builder.shortHash : undefined,
+              diffLabel: diffCtl.diffing ? diffCtl.diffing.label : undefined,
+              pathFilterLabel: pathFilterCtl.pathFilter?.pathspec,
+              markedBaseShort: rebaseMark.shortHash ?? undefined,
+            })}
+            commitsCopied={cherryBuffer.copiedHashes}
+            commitsMarkedBase={rebaseMark.hash ?? undefined}
+            // A pathspec simplifies history: listed commits' parents are usually
+            // absent, so the graph would draw lanes to nowhere. Off while filtered.
+            graphEnabled={settings.commitGraph.value && pathFilterCtl.pathFilter === null}
+          />
+        ) : null}
+
+        {sidebarVisible && mainVisible ? (
+          <box style={{ width: 1, height: "100%", backgroundColor: theme.background }} />
+        ) : null}
+
+        {mainVisible ? (
+          /* One boundary for the whole main slot: staging state and content
+           identity both change on every user action, so any keypress that
+           reloads data (r, esc) naturally retries a crashed pane. */
+          <PaneErrorBoundary
+            label="Main pane"
+            theme={theme}
+            width={mainWidth}
+            resetKey={
+              staging.staging ??
+              resolveCtl.resolve ??
+              planCtl.plan ??
+              patchCtl.edit ??
+              patchCtl.picker ??
+              mainContent
+            }
+            // Modes isolate the key chain (global.refresh is inert): esc is
+            // the working escape hatch and must lead the crash hints.
+            extraHint={
+              staging.staging || resolveCtl.resolve
+                ? ["esc", "closes the editor"]
+                : planCtl.plan
+                  ? ["esc", "cancels the plan"]
+                  : patchCtl.edit || patchCtl.picker
+                    ? ["esc", "leaves the patch builder"]
+                    : undefined
+            }
+          >
+            {patchCtl.edit && patchCtl.builder ? (
+              <StagingPane
+                cursor={patchCtl.edit.cursor}
+                anchor={patchCtl.edit.anchor}
+                path={patchCtl.edit.path}
+                file={patchCtl.edit.file}
+                rowCount={patchCtl.edit.rows.length}
+                wrap={wrapLines}
+                scrollRef={patchScrollRef}
+                side="staged"
+                theme={theme}
+                diffTheme={diffTheme}
+                width={mainWidth}
+                title={`Custom patch @ ${patchCtl.builder.shortHash}: ${patchCtl.edit.path}`}
+                badge={{ label: "PATCH", color: theme.modified }}
+                includedRows={patchCtl.includedEditRows()}
+              />
+            ) : patchCtl.picker && patchCtl.builder ? (
+              <PatchBuildPane
+                rows={patchCtl.pickerRows()}
+                cursor={patchCtl.picker.cursor}
+                title={`Custom patch @ ${patchCtl.builder.shortHash} — ${patchCtl.builder.subject}`}
+                scrollRef={patchScrollRef}
+                theme={theme}
+                width={mainWidth}
+              />
+            ) : planCtl.plan ? (
+              <RebasePlanPane
+                entries={planCtl.plan.entries}
+                cursor={planCtl.plan.cursor}
+                baseArgs={planCtl.plan.baseArgs}
+                scrollRef={planScrollRef}
+                theme={theme}
+                width={mainWidth}
+              />
+            ) : resolveCtl.resolve ? (
+              <ResolvePane
+                path={resolveCtl.resolve.path}
+                file={resolveCtl.resolve.file}
+                bodyRows={resolveCtl.resolve.bodyRows}
+                blockRows={resolveCtl.resolve.blockRows}
+                active={resolveCtl.resolve.active}
+                side={resolveCtl.resolve.side}
+                sideEmpty={resolveSideEmpty(resolveCtl.resolve)}
+                oursLabel={resolveCtl.resolve.oursLabel}
+                theirsLabel={resolveCtl.resolve.theirsLabel}
+                scrollRef={resolveScrollRef}
+                wrap={wrapLines}
+                theme={theme}
+                diffTheme={diffTheme}
+                width={mainWidth}
+              />
+            ) : staging.staging ? (
+              <StagingPane
+                cursor={staging.staging.cursor}
+                anchor={staging.staging.anchor}
+                path={staging.staging.path}
+                file={staging.staging.file}
+                rowCount={staging.staging.rows.length}
+                wrap={wrapLines}
+                scrollRef={stagingScrollRef}
+                side={staging.staging.side}
+                theme={theme}
+                diffTheme={diffTheme}
+                width={mainWidth}
+              />
+            ) : mainContent.kind === "references" ? (
+              <ReferencesPane
+                hits={mainContent.hits}
+                cursor={refCursor}
+                focused={focus === "main"}
+                scrollRef={mainScrollRef}
+                theme={theme}
+                title={mainContent.title}
+                width={mainWidth}
+                onFocus={focusMain}
+              />
+            ) : mainContent.kind === "log" ? (
+              <LogPane
+                commits={mainContent.commits}
+                cursor={logCursor}
+                focused={focus === "main"}
+                scrollRef={mainScrollRef}
+                theme={theme}
+                title={mainContent.title}
+                width={mainWidth}
+                copiedHashes={cherryBuffer.copiedHashes}
+                onFocus={focusMain}
+              />
+            ) : (
+              <MainPane
+                content={mainContent}
+                diffLayout={diffLayout}
+                diffTheme={diffTheme}
+                wrap={wrapLines}
+                focused={focus === "main"}
+                scrollRef={mainScrollRef}
+                select={mainSelectCtl.select}
+                reviewComments={reviewCtl.comments}
+                reviewDraft={reviewCtl.draftNote}
+                noteDraft={reviewCtl.noteDraft}
+                codeNav={codeNav.cursor}
+                onPlaceCursorFromClick={codeNav.placeCursorAtRendered}
+                codeNavDiagnostics={codeNav.diagnostics}
+                info={codeNav.info}
+                mainSearch={mainSearchCtl.view}
+                theme={theme}
+                width={mainWidth}
+                paneHeight={mainPaneHeight}
+                onFocus={focusMain}
+                // Named only while the hatch can still expand THIS view — once
+                // it's already at the full budget, pressing again does nothing,
+                // so the banner drops the hint. Derived from the live binding so
+                // a config override keeps it truthful.
+                fullDiffHint={
+                  // Only while the pane is FOCUSED: the binding lives in the
+                  // `main` context, so from a panel the key is inert — a hint
+                  // that names a dead key is worse than none (review-caught).
+                  fullBudget || focus !== "main"
+                    ? undefined
+                    : bindingDisplayById("main.fullDiff") || undefined
+                }
+              />
+            )}
+          </PaneErrorBoundary>
+        ) : null}
       </box>
 
       {commandLogVisible ? (

@@ -118,6 +118,7 @@ function StatusPanelComponent({
   status,
   theme,
   width,
+  grow = false,
   onFocus,
 }: {
   activity: RepoActivity;
@@ -131,6 +132,9 @@ function StatusPanelComponent({
   status: StatusModel | null;
   theme: StageTheme;
   width: number;
+  /** Rendered ALONE (screen mode's solo sidebar): fill the column instead of
+   *  leaving the stack's leftover space blank below a 4-row panel. */
+  grow?: boolean;
   onFocus: () => void;
 }) {
   const textWidth = Math.max(1, width - 3);
@@ -158,7 +162,8 @@ function StatusPanelComponent({
       theme={theme}
       title="Status"
       width={width}
-      height={4}
+      height={grow ? undefined : 4}
+      flexGrow={grow ? 1 : undefined}
       onFocus={onFocus}
     >
       <box style={{ width: "100%", height: 1, paddingLeft: 2, flexDirection: "row" }}>

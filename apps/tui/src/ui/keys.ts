@@ -298,6 +298,44 @@ const TAB_ROWS: KeyBinding[] = [
   { id: "branches.prevTab", keys: [ch("[")], label: "prev tab", footer: false, help: false },
 ];
 
+/**
+ * lazygit's universal nextScreenMode/prevScreenMode (+ and _), spread into the
+ * global context AND into every isolated mode that leaves the panes on screen —
+ * those swallow their whole chain, so they need their own copy or the keys go
+ * dead exactly where the extra room is worth most (the staging editor). The
+ * focused command log is in for the same reason, and because lazygit's own +
+ * works with its extras panel focused (probed on 0.58.1). ONLY the text inputs
+ * (filter, mainSearch, noteEdit) are excluded: printable keys belong to the
+ * input.
+ *
+ * A FACTORY, not a shared const like TAB_ROWS: applyKeyTable assigns through to
+ * `binding.keys`, so one object spread into eight contexts would let a config
+ * override outlive its own removal (a module-level row is not rebuilt by
+ * buildKeyBindings). Fresh objects per context keep the documented
+ * "each call starts from defaults" contract.
+ */
+function screenModeRows(): KeyBinding[] {
+  return [
+    // display names BOTH keys (the p/P, n/N idiom): the reverse row is
+    // help:false, and a user who only learns `+` has no advertised way back
+    // out of a full-screen panel.
+    {
+      id: "global.nextScreenMode",
+      keys: [ch("+")],
+      label: "screen mode",
+      display: "+/_",
+      footer: false,
+    },
+    {
+      id: "global.prevScreenMode",
+      keys: [ch("_")],
+      label: "prev screen mode",
+      footer: false,
+      help: false,
+    },
+  ];
+}
+
 // lazygit's Universal.NewWorktree (w), spread into every ref-bearing context —
 // same one-id shape as TAB_ROWS so a config override moves all copies. The
 // handler dispatches on focus (the ref comes from the focused panel). No
@@ -396,6 +434,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "plan.up", keys: UP, label: "up", footer: false, help: false },
       { id: "plan.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "plan.last", keys: LAST, label: "last", footer: false, help: false },
+      ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
@@ -424,6 +463,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         help: false,
       },
       { id: "resolve.undo", keys: [ch("z")], label: "undo pick" },
+      ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
@@ -498,6 +538,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         display: "w",
         footer: false,
       },
+      ...screenModeRows(),
       // Staging is deliberately isolated from the global context (contextChain);
       // only help and force-quit reach through, mirroring the pre-table behavior.
       { id: "global.help", keys: [ch("?")], label: "help" },
@@ -520,6 +561,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "pbfiles.up", keys: UP, label: "up", footer: false, help: false },
       { id: "pbfiles.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "pbfiles.last", keys: LAST, label: "last", footer: false, help: false },
+      ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
@@ -543,6 +585,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "pbedit.up", keys: UP, label: "up", footer: false, help: false },
       { id: "pbedit.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "pbedit.last", keys: LAST, label: "last", footer: false, help: false },
+      ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
@@ -563,6 +606,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       },
       { id: "cmdlog.first", keys: FIRST, label: "top/bottom", display: "</>" },
       { id: "cmdlog.last", keys: LAST, label: "bottom", footer: false, help: false },
+      ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
@@ -646,12 +690,14 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "main.first", keys: FIRST, label: "top/bottom", display: "</>" },
       { id: "main.last", keys: LAST, label: "bottom", footer: false, help: false },
       // The full-diff escape hatch: when THIS view was cut at the display budget
-      // (MAX_DIFF_VIEW_LINES), rebuild it with the circuit-breaker ceiling. `+`
-      // reads as "show more" and collides with nothing in the diff-view chain
-      // (main + global). footer:false — the row is a no-op unless the view is
-      // truncated, so the TRUNCATION BANNER (which names this key) carries the
-      // discoverability; an always-on footer hint would overstate what works.
-      { id: "main.fullDiff", keys: [ch("+")], label: "full diff", footer: false },
+      // (MAX_DIFF_VIEW_LINES), rebuild it with the circuit-breaker ceiling.
+      // M ("more rows"), free in the whole diff-view chain (main + global, whose
+      // only shifted letters are A/R/F/Z); it held `+` until screen modes took
+      // that key back for lazygit parity. footer:false — the row is a no-op
+      // unless the view is truncated, so the TRUNCATION BANNER (which names this
+      // key from the table) carries the discoverability; an always-on footer
+      // hint would overstate what works.
+      { id: "main.fullDiff", keys: [sh("m")], label: "full diff", footer: false },
       // Select mode's entry: only file views are eligible (a notice explains
       // elsewhere), so footer:false — the footer must not advertise a key
       // that no-ops on commit/branch diffs. The help modal carries it.
@@ -760,6 +806,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "mainSelect.pageUp", keys: PAGE_UP, label: "page up", footer: false, help: false },
       { id: "mainSelect.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "mainSelect.last", keys: LAST, label: "last", footer: false, help: false },
+      ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
       { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
     ],
@@ -1201,6 +1248,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.undo", keys: [ch("z")], label: "undo", footer: false },
       // Z is lazygit's own redo default too (user_config.go) — full parity.
       { id: "global.redo", keys: [sh("z")], label: "redo", footer: false },
+      ...screenModeRows(),
       // lazygit's <c-z>: hand the terminal back to the shell (fg resumes).
       { id: "global.suspend", keys: [ctrl("z")], label: "suspend", footer: false },
       // lazygit's <c-w>: session-only, view diffs only (staging stays exact).

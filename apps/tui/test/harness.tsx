@@ -49,7 +49,7 @@ console.error = (...args: unknown[]) => {
   originalConsoleError(...args);
 };
 import { clearEntries as clearCmdlogEntries } from "../src/core/cmdlog";
-import { flushConfigWrites, type PullMode } from "../src/core/config";
+import { flushConfigWrites, type PullMode, type ScreenMode } from "../src/core/config";
 import { detectRepo } from "../src/core/repo";
 import { flushStateWrites } from "../src/core/state";
 import { Session } from "../src/ui/Session";
@@ -195,6 +195,8 @@ export async function launchApp(
     autoFetchInterval?: number;
     /** How pull integrates upstream work (config pullMode; default auto). */
     pullMode?: PullMode;
+    /** Screen mode to boot in (config screenMode; default normal). */
+    screenMode?: ScreenMode;
   } = {},
 ): Promise<AppHarness> {
   const initialCwd = process.cwd();
@@ -229,6 +231,7 @@ export async function launchApp(
           initialAutoFetch={options.autoFetch ?? false}
           initialAutoFetchInterval={options.autoFetchInterval}
           initialPullMode={options.pullMode}
+          initialScreenMode={options.screenMode}
           onQuit={() => (quit = true)}
         />,
         { width: options.width ?? 120, height: options.height ?? 34 },

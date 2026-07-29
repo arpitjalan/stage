@@ -190,6 +190,15 @@ describe("config", () => {
     expect((await loadConfig()).diffLayout).toBeUndefined();
   });
 
+  test("screenMode round-trips; invalid values load as undefined (normal)", async () => {
+    await saveConfig({ screenMode: "full" });
+    expect((await loadConfig()).screenMode).toBe("full");
+    for (const bad of ["gigantic", true, 1, null]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ screenMode: bad }));
+      expect((await loadConfig()).screenMode).toBeUndefined();
+    }
+  });
+
   test("pullMode round-trips; invalid values load as undefined (auto)", async () => {
     await saveConfig({ pullMode: "rebase" });
     expect((await loadConfig()).pullMode).toBe("rebase");
