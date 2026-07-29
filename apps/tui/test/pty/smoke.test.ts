@@ -253,7 +253,7 @@ describe("stage in a real pseudo-terminal", () => {
     try {
       await session.screen.waitForText("[2] Files", { timeoutMs: 15000 });
       await waitForInputReady(session); // keys before the stdin reader attaches are dropped
-      await sendRaw(session, "F"); // the search panel (live grep)
+      await sendRaw(session, "\x07"); // ctrl+g — the search panel (live grep)
       await session.screen.waitForText("Search", { timeoutMs: 15000 });
       await sendRaw(session, "foxtrot"); // seeded in src/app.ts line 6
       await session.screen.waitForText("src/app.ts:6", { timeoutMs: 15000 });

@@ -64,9 +64,9 @@ test("t on a commit pins the explorer to that rev; esc peels back to the worktre
   expect(hintsView).toContain("▎"); // added-by-this-commit decoration
 
   // v twice: in-place, then the compact diff slice (hunk chrome visible).
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   await harness.waitForText("v view diff", 150); // footer confirms in-place
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   await harness.waitForText("@@ -0,0 +1 @@");
 
   // esc peels: back to hints → lens off (worktree explorer).

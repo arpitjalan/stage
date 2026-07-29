@@ -849,7 +849,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // The FOOTER label is rewritten live to name the cycle's next state;
       // this static label is what the help modal shows, so it must describe
       // the whole 3-state cycle, not one transition.
-      { id: "files.viewFile", keys: [ch("v")], label: "cycle file view" },
+      // <c-v>, not v: v is lazygit's range-select, and this row shadowed
+      // list.rangeToggle here — the one panel whose registry entry has
+      // rangeSelect: true, so the anchor was unreachable while J/K extended.
+      { id: "files.viewFile", keys: [ctrl("v")], label: "cycle file view" },
       // lazygit's toggle key. Enter doubles as expand/collapse on directory
       // rows (the shell branches on the selected row's kind).
       { id: "files.toggleTree", keys: [ch("`")], label: "tree view", footer: false },
@@ -921,9 +924,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // c shadows global.commit while this panel is focused — commit stays
       // reachable from every other panel (the reflog.cherryPick c precedent).
       { id: "branches.checkoutByName", keys: [ch("c")], label: "checkout by name", footer: false },
-      // Force-checkout the SELECTED branch, discarding local changes. DELIBERATE
-      // SHADOW: F shadows global.grep while this panel is focused — grep stays
-      // reachable from every other panel (the commits.createFixup F precedent).
+      // Force-checkout the SELECTED branch, discarding local changes. lazygit's
+      // F; nothing global claims it since grep moved to <c-g>.
       { id: "branches.forceCheckout", keys: [sh("f")], label: "force checkout", footer: false },
       // The revision lens: the explorer pinned to this branch's tree. `b` in
       // every lens context (commits, log too) — `t` went to commits.revert for
@@ -934,7 +936,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Shadows global.refresh (R) while this panel is focused — the same
       // collision lazygit ships (its branches R rename over its global R refresh).
       { id: "branches.rename", keys: [sh("r")], label: "rename" },
-      { id: "branches.merge", keys: [ch("m")], label: "merge" },
+      // lazygit's M. Lowercase m is deliberately left free for the paused-op
+      // menu, so merge's key can't change meaning mid-rebase.
+      { id: "branches.merge", keys: [sh("m")], label: "merge" },
       // lazygit's binding: open the rebase menu (simple / interactive / onto
       // base branch) for the checked-out branch against the selected one.
       { id: "branches.rebase", keys: [ch("r")], label: "rebase" },
@@ -1075,9 +1079,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.fixup", keys: [ch("f")], label: "fixup" },
       // The other half of the fixup workflow (lazygit's F/S): F commits the
       // staged changes as a fixup! targeting the selection; S autosquashes
-      // every fixup above (and onto) it in one rebase. F shadows global.grep
-      // while this panel is focused — deliberate, the amendInto (A) precedent;
-      // grep stays reachable from every other panel.
+      // every fixup above (and onto) it in one rebase.
       { id: "commits.createFixup", keys: [sh("f")], label: "create fixup", footer: false },
       { id: "commits.squashFixups", keys: [sh("s")], label: "squash fixups", footer: false },
       { id: "commits.drop", keys: [ch("d")], label: "drop" },
@@ -1133,8 +1135,11 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     ],
 
     stash: [
-      { id: "stash.apply", keys: [ch("a")], label: "apply" },
-      { id: "stash.pop", keys: [ch("p")], label: "pop" },
+      // lazygit's keys. <space> also restores stage's own "space = the panel's
+      // primary action" pattern, which this panel was the only one to break;
+      // `g` is lazygit's wart (reset everywhere else) taken for parity.
+      { id: "stash.apply", keys: [sp("space")], label: "apply" },
+      { id: "stash.pop", keys: [ch("g")], label: "pop" },
       { id: "stash.drop", keys: [ch("d")], label: "drop" },
       // lazygit's r. git has no rename, so the entry is re-stored and lands at
       // stash@{0} — renameStash's header has the why; the cursor follows it.
@@ -1149,7 +1154,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "explorer.open", keys: [sp("enter")], label: "open" },
       // Footer label rewritten live per state; the static label (help modal)
       // describes the whole cycle.
-      { id: "explorer.viewFile", keys: [ch("v")], label: "cycle view" },
+      // <c-v> to match files.viewFile — the same action must not move key
+      // between the two file panels, even though v is free here (the explorer
+      // has no lazygit counterpart and rangeSelect: false).
+      { id: "explorer.viewFile", keys: [ctrl("v")], label: "cycle view" },
       ...TREE_FOLD_ROWS,
       // Dispatch-wise global.jump already covers these keys; this row exists
       // so the footer TELLS you the way back while the git panels (and their
@@ -1234,8 +1242,11 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.refresh", keys: [sh("r")], label: "refresh", footer: false },
       // lazygit's extrasMenu: show/hide/focus the command-log strip.
       { id: "global.commandLog", keys: [ch("@")], label: "command log", footer: false },
-      // Live content grep (fff-backed; no fallback — honest absence).
-      { id: "global.grep", keys: [sh("f")], label: "grep", footer: false },
+      // Live content grep (fff-backed; no fallback — honest absence). <c-g>,
+      // not F: F is a panel verb in lazygit (force checkout, create fixup) and
+      // was shadowed by both of ours, leaving grep unreachable from branches
+      // and commits. <c-g> is bound in neither tool.
+      { id: "global.grep", keys: [ctrl("g")], label: "grep", footer: false },
       // The review-comment list. Punctuation matches on key.sequence, and #
       // is otherwise unused in every context.
       { id: "global.review", keys: [ch("#")], label: "review comments", footer: false },

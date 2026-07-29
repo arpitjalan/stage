@@ -307,7 +307,7 @@ test("hints-style old-side match: counted, scroll lands on the visible neighbor"
   await harness.waitForText("[2] Files");
   await harness.press("2"); // files panel (mod.txt is the only change)
   await harness.waitForText("mod.txt");
-  await harness.press("v"); // cycle to the hints file view (drops deletion rows)
+  await harness.press("v", { ctrl: true }); // cycle to the hints file view (drops deletion rows)
   await harness.waitForText("mod.txt (file)");
   await harness.press("l"); // focus the main pane
 

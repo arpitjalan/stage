@@ -62,7 +62,7 @@ test("v cycles diff → hints → in-place → diff, sticky across j/k, truthful
 
   // v #1: HINTS — the whole file as an editor; the deleted line is GONE,
   // the changed line carries a gutter bar instead of a diff row.
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   const hints = await harness.waitForText("src/app.ts (file)");
   expect(hints).toContain("const hotel = 1;"); // the WHOLE file
   expect(hints).toContain("const alpha = 2;");
@@ -72,7 +72,7 @@ test("v cycles diff → hints → in-place → diff, sticky across j/k, truthful
   expect(hints).toContain("v view changes"); // footer names the NEXT state
 
   // v #2: IN-PLACE — old and new line both render as diff rows.
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   const inPlace = await harness.waitForText("const alpha = 1;");
   expect(inPlace).toContain("const alpha = 2;");
   expect(inPlace).toContain("v view diff");
@@ -83,7 +83,7 @@ test("v cycles diff → hints → in-place → diff, sticky across j/k, truthful
   await harness.waitForText("# fixture edited");
 
   // v #3: back to the compact diff (title drops the marker).
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   await harness.waitForGone("README.md (file)");
   await harness.waitForText("v view file");
 });
@@ -93,7 +93,7 @@ test("esc leaves the file view (after clearing a filter first)", async () => {
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText(".M src/app.ts");
 
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   await harness.waitForText("src/app.ts (file)");
   await harness.press("ESCAPE");
   await harness.waitForGone("src/app.ts (file)");
@@ -110,7 +110,7 @@ test("deleted, binary, and staged-only files render truthfully in file view", as
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("bin.dat");
 
-  await harness.press("v"); // hints — but a DELETED file forces in-place
+  await harness.press("v", { ctrl: true }); // hints — but a DELETED file forces in-place
   // Rows sort tracked first: README.md (deleted), src/app.ts, then bin.dat.
   await harness.waitForText("README.md (file)");
   await harness.waitForText("# fixture"); // the full deletion, rendered in place
@@ -138,7 +138,7 @@ test("a file emptied to zero bytes forces in-place (hints would render a blank p
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText(".M src/app.ts");
 
-  await harness.press("v"); // hints — but nothing would survive the transform
+  await harness.press("v", { ctrl: true }); // hints — but nothing would survive the transform
   await harness.waitForText("src/app.ts (file)");
   // The deletions render in place instead of an empty pane.
   await harness.waitForText("const alpha = 1;");
@@ -156,7 +156,7 @@ test("hint gutter signs carry their own colors (added green, wedge red)", async 
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText(".M src/app.ts");
 
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   await harness.waitForText("src/app.ts (file)"); // hints view landed…
   await harness.waitForText("▎"); // …with its gutter decoration painted
   const frame = harness.setup.captureSpans();
@@ -182,7 +182,7 @@ test("unborn HEAD: file view falls back to plain content with a note", async () 
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("first.ts");
 
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   await harness.waitForText("first.ts (file)");
   await harness.waitForText("const first = 1;");
   await harness.waitForText("no text diff against HEAD — showing file content");
@@ -195,7 +195,7 @@ test("a mode-only change (chmod) shows the file content, not 'no textual hunks'"
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("README.md");
 
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   await harness.waitForText("README.md (file)");
   // The chmod diff is a hunk-less FILE entry (length 1, no hunks) — the
   // content fallback must fire anyway.
@@ -211,7 +211,7 @@ test("tree mode: file rows honor the mode, dir rows keep their aggregate diff", 
 
   await harness.press("`");
   await harness.waitForText("▾  src/");
-  await harness.press("v"); // selection restored onto app.ts's tree row
+  await harness.press("v", { ctrl: true }); // selection restored onto app.ts's tree row
   await harness.waitForText("src/app.ts (file)");
   await harness.waitForText("const hotel = 1;");
 

@@ -42,7 +42,7 @@ describe("stash panel", () => {
     expect(repo.git("status --porcelain").trim()).toBe("");
 
     await harness.press("5");
-    await harness.press("a");
+    await harness.press(" "); // lazygit's stash apply
     await harness.waitForText("applied stash@{0}");
     expect(repo.git("status --porcelain")).toContain("src/app.ts");
 

@@ -79,14 +79,14 @@ test("enter expands/collapses dirs; a changed file shows changes in place; v fli
   expect(hintsView).toContain("▎");
 
   // v: IN-PLACE — the deleted lines render as red rows.
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   await harness.waitForText("const alpha = 1;");
   expect(harness.screen()).toContain("const hotel = 1;");
-  await harness.press("v");
+  await harness.press("v", { ctrl: true });
   await harness.waitForGone("src/app.ts (file)");
   const diff = await harness.waitForText("UNSTAGED CHANGES");
   expect(diff).toContain("v view file");
-  await harness.press("v"); // full cycle: back to hints
+  await harness.press("v", { ctrl: true }); // full cycle: back to hints
   await harness.waitForText("src/app.ts (file)");
 
   // Enter on the expanded src/ folds it again.

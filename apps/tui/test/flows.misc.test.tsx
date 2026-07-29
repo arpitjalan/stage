@@ -513,7 +513,7 @@ describe("range select", () => {
     expect(fs.existsSync(path.join(repo.root, "c.txt"))).toBe(false);
   });
 
-  test("v in the files panel still cycles the view (its own binding wins)", async () => {
+  test("v anchors a range in the files panel; ctrl+v cycles the view", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     repo.write("src/app.ts", "changed\n");
@@ -521,10 +521,16 @@ describe("range select", () => {
     await harness.waitForText("src/app.ts");
 
     await harness.press("2");
+    // lazygit's v. This panel is the only one with rangeSelect: true, so the
+    // anchor was unreachable while files.viewFile held the key.
     await harness.press("v");
-    // The 3-state view cycle fired — no range anchor appeared.
+    await harness.waitForText("1 selected");
+    expect(harness.screen()).not.toContain("src/app.ts (file)");
+
+    await harness.press("ESCAPE");
+    await harness.waitForGone("1 selected");
+    await harness.press("v", { ctrl: true });
     await harness.waitForText("src/app.ts (file)");
-    expect(harness.screen()).not.toContain("selected");
   });
 
   test("d deletes a branch span, force-flagging the unmerged ones", async () => {

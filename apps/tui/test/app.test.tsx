@@ -211,7 +211,7 @@ describe("conflicts", () => {
     harness = await launchApp(repo);
     await harness.waitForText("UU README.md");
 
-    await harness.press("v"); // files default cycles to HINTS — the lens must
+    await harness.press("v", { ctrl: true }); // files default cycles to HINTS — the lens must
     await harness.waitForText("README.md (file)"); // force in-place instead
     const frame = await harness.waitForText("⊖ HEAD · ⊕ SIDE");
     expect(frame).toContain("# fixture MAIN"); // hints would have hidden this

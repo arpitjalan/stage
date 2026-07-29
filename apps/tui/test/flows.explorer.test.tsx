@@ -376,7 +376,7 @@ describe("search panel (UX redesign stage C)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("long doc");
 
-    await harness.press("F", { shift: true });
+    await harness.press("g", { ctrl: true });
     await harness.waitForText("Search");
     await harness.type("grepNeedle");
     await harness.press("RETURN"); // commit the query (the filter idiom)
@@ -391,7 +391,7 @@ describe("search panel (UX redesign stage C)", () => {
     // digit — Niko's call) and re-entry keeps hits NAVIGABLE (no input).
     await harness.press("1");
     await harness.waitForGone("docs/long.md:61");
-    await harness.press("F", { shift: true });
+    await harness.press("g", { ctrl: true });
     await harness.waitForText("docs/long.md:61"); // same hits, no retype
     await harness.waitForText("enter focus diff"); // list footer = navigable
   });
@@ -409,7 +409,7 @@ describe("search panel (UX redesign stage C)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("deep file");
 
-    await harness.press("F", { shift: true });
+    await harness.press("g", { ctrl: true });
     await harness.waitForText("Search");
     await harness.type("clipNeedle");
     await harness.press("RETURN");
@@ -443,7 +443,7 @@ describe("search panel (UX redesign stage C)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("twins");
 
-    await harness.press("F", { shift: true });
+    await harness.press("g", { ctrl: true });
     await harness.waitForText("Search");
     await harness.type("twinNeedle");
     await harness.press("RETURN");
@@ -481,7 +481,7 @@ describe("search panel (UX redesign stage C)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("two tokens");
 
-    await harness.press("F", { shift: true });
+    await harness.press("g", { ctrl: true });
     await harness.waitForText("Search");
     // The shared prefix matches BOTH files (plain substring).
     await harness.type("zebraToken");
@@ -500,7 +500,7 @@ describe("search panel (UX redesign stage C)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("initial commit");
 
-    await harness.press("F", { shift: true });
+    await harness.press("g", { ctrl: true });
     await harness.waitForText("Search");
     await harness.type("nothinghere");
     await harness.press("RETURN");
@@ -512,7 +512,7 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("working tree clean"); // back among git panels
 
     process.env["STAGE_NO_FFF"] = "1";
-    await harness.press("F", { shift: true });
+    await harness.press("g", { ctrl: true });
     await harness.waitForText("Search");
     await harness.type("anything");
     await harness.press("RETURN");

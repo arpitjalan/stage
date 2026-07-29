@@ -1495,7 +1495,7 @@ describe("merge options menu (m on branches)", () => {
     await harness.press("3");
     await harness.press("j"); // main → side (committerdate-desc; main-work is newest)
     await harness.waitForText("side");
-    await harness.press("m");
+    await harness.press("m", { shift: true });
     await harness.waitForText("squash merge");
     await harness.press("j");
     await harness.press("j"); // merge → --no-ff → squash
@@ -1521,7 +1521,7 @@ describe("merge options menu (m on branches)", () => {
 
     await harness.press("3");
     await harness.press("j");
-    await harness.press("m");
+    await harness.press("m", { shift: true });
     await harness.waitForText("squash merge");
     await harness.press("j");
     await harness.press("j");
@@ -1557,7 +1557,7 @@ describe("merge options menu (m on branches)", () => {
 
     await harness.press("3");
     await harness.press("j");
-    await harness.press("m");
+    await harness.press("m", { shift: true });
     await harness.waitForText("merge --no-ff");
     await harness.press("j"); // merge → --no-ff
     await harness.press("RETURN");
