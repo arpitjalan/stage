@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { KeyEvent } from "@opentui/core";
 import {
+  ALL_PANELS,
   HELP_SECTIONS,
   KEY_BINDINGS,
   allBindingIds,
@@ -18,6 +19,7 @@ import {
   parseKeyNotation,
   setBindingAvailability,
   setKeyOverrides,
+  type KeyContext,
   type KeySpec,
 } from "./keys";
 
@@ -70,7 +72,7 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
 
   test("every table binding has a handler", () => {
     const dead = [...tableIds].filter((id) => !handlerIds.has(id));
-    expect(dead).toEqual([]);
+    expect([...dead]).toEqual([]);
   });
 
   test("every handler id exists in the table", () => {
@@ -624,5 +626,138 @@ describe("primary binding selection (multi-context ids)", () => {
     } finally {
       expect(setKeyOverrides({})).toEqual([]);
     }
+  });
+});
+
+/**
+ * A binding is UNREACHABLE when every one of its keys is claimed by an
+ * earlier binding in the same dispatch chain (contextChain runs panel → list →
+ * global, most specific first). Shadowing is a designed feature — a panel is
+ * meant to be able to claim a key for its own verb, and lazygit's per-view
+ * bindings shadow its globals identically — but a shadow nobody weighed is a
+ * dead binding, and NOTHING in the running app reveals one: footerHints drops
+ * a fully-shadowed row precisely so the footer can never advertise a key that
+ * does something else. Two shipped in the binary before this test existed:
+ * files.viewFile buried list.rangeToggle on `v` (files is the one panel with
+ * rangeSelect: true, so a range could be extended with J/K but never anchored)
+ * and branches.forceCheckout / commits.createFixup buried global.grep on `F`.
+ *
+ * PARTIAL shadowing stays legal and is load-bearing: list.open survives in
+ * files because files.editHunks takes only its enter, leaving 0.
+ */
+describe("no binding is unreachable (dispatch shadowing)", () => {
+  type ChainState = Parameters<typeof contextChain>[0];
+
+  const PANEL_STATE: ChainState = {
+    staging: false,
+    focus: "files",
+    mainIsLog: false,
+    mainIsReferences: false,
+    inConflict: false,
+  };
+
+  const STATES: Array<{ label: string; state: ChainState }> = [
+    ...ALL_PANELS.map((panel) => ({
+      label: panel,
+      state: { ...PANEL_STATE, focus: panel },
+    })),
+    { label: "main", state: { ...PANEL_STATE, focus: "main" } },
+    { label: "main:log", state: { ...PANEL_STATE, focus: "main", mainIsLog: true } },
+    { label: "main:refs", state: { ...PANEL_STATE, focus: "main", mainIsReferences: true } },
+    { label: "staging", state: { ...PANEL_STATE, staging: true } },
+    { label: "resolve", state: { ...PANEL_STATE, resolve: true } },
+    { label: "plan", state: { ...PANEL_STATE, plan: true } },
+    { label: "pbfiles", state: { ...PANEL_STATE, patchPicker: true } },
+    { label: "pbedit", state: { ...PANEL_STATE, patchEdit: true } },
+    { label: "cmdlog", state: { ...PANEL_STATE, cmdlogFocused: true } },
+    { label: "mainSelect", state: { ...PANEL_STATE, mainSelect: true } },
+    { label: "filter", state: { ...PANEL_STATE, filterEditing: true } },
+    { label: "mainSearch", state: { ...PANEL_STATE, mainSearchEditing: true } },
+    { label: "noteEdit", state: { ...PANEL_STATE, composing: true } },
+  ];
+  // Every state again with an operation paused, which prepends `conflict`.
+  const ALL_STATES = [
+    ...STATES,
+    ...STATES.map(({ label, state }) => ({
+      label: `${label}+conflict`,
+      state: { ...state, inConflict: true },
+    })),
+  ];
+
+  /** Canonical identity for one spec — two rows collide when these match. */
+  const specKey = (spec: KeySpec): string =>
+    "special" in spec
+      ? `<${spec.special}${spec.shift ? "+shift" : ""}${spec.alt ? "+alt" : ""}>`
+      : `${spec.ctrl ? "ctrl+" : ""}${spec.shift ? "shift+" : ""}${spec.char}`;
+
+  /**
+   * Shadows that ARE the design, each with the reason it is not a bug. Format
+   * is `${state}:${buried id}`. Kept as data so adding one is a decision
+   * someone wrote down, not a silence.
+   */
+  const INTENDED = new Map<string, string>([
+    // lazygit ships the identical clash in the identical panel.
+    ["branches:global.commit", "branches c = checkout-by-name (lazygit's c)"],
+    ["branches:global.refresh", "branches R = rename (lazygit's R)"],
+    ["commits:global.amend", "commits A = amend-into (lazygit's A)"],
+    ["commits:global.recentRepos", "commits <c-r> = reset picks (lazygit's <c-r>)"],
+    ["reflog:global.recentRepos", "reflog <c-r> = reset picks (lazygit's <c-r>)"],
+    // Stage's own, deliberate.
+    ["reflog:global.commit", "reflog c = cherry-pick; commit stays on every other panel"],
+    ["commits:list.yank", "commits y = its own sha/range yank, richer than the registry one"],
+    ["main:global.nextPanel", "main tab = LSP jump-forward; shift+tab still cycles panels"],
+    ["main:log:global.recentRepos", "the log view carries the reset-picks row, as commits does"],
+    // ── REVIEW ME (KEYBIND.md K-list): stage-specific, no lazygit precedent.
+    [
+      "commits:global.patchOptions",
+      "commits <c-p> = build patch, so the patch OPTIONS menu is unreachable from the very panel that starts a patch",
+    ],
+  ]);
+
+  test("every binding is reachable in some dispatch chain, or intended", () => {
+    const dead = new Set<string>();
+    const hit = new Set<string>();
+    for (const { label, state } of ALL_STATES) {
+      const chain = contextChain(state);
+      const claimedBy = new Map<string, { id: string; context: KeyContext }>();
+      for (const context of chain) {
+        for (const binding of KEY_BINDINGS[context]) {
+          // Empty keys is the `<disabled>` / unavailable-host state, not a shadow.
+          if (binding.keys.length === 0) {
+            continue;
+          }
+          const free = binding.keys.filter((spec) => {
+            const owner = claimedBy.get(specKey(spec));
+            return owner === undefined || owner.id === binding.id;
+          });
+          if (free.length === 0) {
+            // A paused operation deliberately takes C/s/x from every panel
+            // beneath it — one rule, not one whitelist line per panel verb.
+            // KEYBIND.md K1 revisits whether s should stay a bare key.
+            const takenByConflict = binding.keys.every(
+              (spec) => claimedBy.get(specKey(spec))?.context === "conflict",
+            );
+            // A paused op only ADDS conflict claims, so the +conflict twin of
+            // a state is the same shadow: one entry covers both.
+            const entry = `${label.replace("+conflict", "")}:${binding.id}`;
+            if (!takenByConflict) {
+              hit.add(entry);
+              if (!INTENDED.has(entry)) {
+                dead.add(`${entry} (buried by ${claimedBy.get(specKey(binding.keys[0]!))?.id})`);
+              }
+            }
+          }
+          for (const spec of binding.keys) {
+            if (!claimedBy.has(specKey(spec))) {
+              claimedBy.set(specKey(spec), { id: binding.id, context });
+            }
+          }
+        }
+      }
+    }
+    expect([...dead]).toEqual([]);
+    // …and the list cannot rot: an entry that stopped being shadowed must go,
+    // or the next real collision could hide behind a stale exemption.
+    expect([...INTENDED.keys()].filter((entry) => !hit.has(entry))).toEqual([]);
   });
 });
