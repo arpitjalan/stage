@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  difftoolCommand,
+  hasDiffTool,
   FULL_DIFF_VIEW_LINES,
   fileContentToDiffFiles,
   loadCommitPatch,
@@ -540,5 +542,113 @@ describe("rename similarity threshold", () => {
       "old.txt",
     ]);
     expect(split.every((file) => file.previousPath === undefined)).toBe(true);
+  });
+});
+
+describe("difftoolCommand (lazygit's OpenDiffToolCmdObj)", () => {
+  // --end-of-options rides along ONLY with a ref: it is the guard for refs
+  // (which git would read as options), and emitting it always would break
+  // every press on git < 2.24, where the flag does not exist.
+  test("a worktree file is the bare shape, with no ref guard", () => {
+    expect(difftoolCommand({ path: "src/app.ts" })).toBe(
+      "git difftool --no-prompt -- 'src/app.ts'",
+    );
+  });
+
+  test("--cached compares the index; --dir-diff a directory", () => {
+    expect(difftoolCommand({ path: "src/app.ts", staged: true })).toBe(
+      "git difftool --no-prompt --cached -- 'src/app.ts'",
+    );
+    expect(difftoolCommand({ path: "src", directory: true })).toBe(
+      "git difftool --no-prompt --dir-diff -- 'src'",
+    );
+  });
+
+  // lazygit's commit shape: the whole tree between a commit and its parent.
+  test("a commit diffs its parent against it, whole-tree", () => {
+    expect(difftoolCommand({ path: ".", directory: true, from: "abc123^", to: "abc123" })).toBe(
+      "git difftool --no-prompt --dir-diff --end-of-options 'abc123^' 'abc123' -- '.'",
+    );
+  });
+
+  // The ref shape: no left side, so the comparison is against the worktree.
+  test("a ref alone diffs the working copy against it", () => {
+    expect(difftoolCommand({ path: ".", directory: true, to: "refs/remotes/origin/main" })).toBe(
+      "git difftool --no-prompt --dir-diff --end-of-options 'refs/remotes/origin/main' -- '.'",
+    );
+  });
+
+  // -R sits BEFORE --end-of-options: after it, git reads -R as a revision.
+  test("diffing mode supplies the left side, and -R swaps the ends", () => {
+    expect(
+      difftoolCommand({ path: ".", directory: true, from: "main", to: "feature", reverse: true }),
+    ).toBe("git difftool --no-prompt --dir-diff -R --end-of-options 'main' 'feature' -- '.'");
+  });
+
+  /**
+   * A ref beginning with "-" is an OPTION to git however the shell quotes it,
+   * and difftool's options run programs (--extcmd). `git update-ref` creates
+   * such a ref where `git branch` refuses, and a hostile TAG of that shape
+   * survives `git clone` — so this is reachable by cloning someone's repo.
+   * Probed: the pre-fix command really did execute the payload.
+   */
+  test("REFUSES a ref git would read as an option", () => {
+    // ${IFS} is the shell's word separator — the payload needs no literal
+    // space, which git's ref rules would have rejected.
+    const payload = "--extcmd=touch${IFS}/tmp/pwned";
+    expect(difftoolCommand({ path: ".", directory: true, to: payload })).toBeNull();
+    expect(difftoolCommand({ path: ".", directory: true, from: payload, to: "main" })).toBeNull();
+    // A dash INSIDE the name is fine — only a leading one parses as a flag.
+    expect(difftoolCommand({ path: ".", to: "feature-x" })).toContain("'feature-x'");
+  });
+
+  // A path is data, never syntax: the quoting is what stops a filename from
+  // reaching /bin/sh as a command.
+  test("quotes a hostile path", () => {
+    expect(difftoolCommand({ path: "a b/$(touch pwned).ts" })).toBe(
+      "git difftool --no-prompt -- 'a b/$(touch pwned).ts'",
+    );
+    expect(difftoolCommand({ path: "it's.ts" })).toContain(String.raw`'it'\''s.ts'`);
+  });
+
+  test("-- separates a leading-dash path from the flags", () => {
+    expect(difftoolCommand({ path: "-weird.ts" })).toBe("git difftool --no-prompt -- '-weird.ts'");
+  });
+});
+
+describe("hasDiffTool", () => {
+  let toolRoot: string;
+  const at = (args: string) => execSync(`git ${args}`, { cwd: toolRoot, encoding: "utf8" });
+
+  beforeEach(() => {
+    toolRoot = fs.mkdtempSync(path.join(os.tmpdir(), "stage-difftool-"));
+    at("init -q");
+    // The developer's own ~/.gitconfig must not decide these answers.
+    fs.writeFileSync(path.join(toolRoot, "empty-global"), "");
+  });
+
+  afterEach(() => fs.rmSync(toolRoot, { recursive: true, force: true }));
+
+  test("false with nothing configured — the case git answers by walking a candidate list", async () => {
+    expect(await hasDiffTool(toolRoot)).toBe(false);
+  });
+
+  test("every key git can resolve counts, GUI ones included", async () => {
+    // diff.tool and merge.tool are the obvious pair; diff.guitool /
+    // merge.guitool drive `git difftool` too once difftool.guiDefault is on,
+    // and refusing those users would leave the verb unreachable for them.
+    for (const key of ["diff.tool", "merge.tool", "diff.guitool", "merge.guitool"]) {
+      at(`config ${key} faketool`);
+      expect(await hasDiffTool(toolRoot)).toBe(true);
+      at(`config --unset ${key}`);
+      expect(await hasDiffTool(toolRoot)).toBe(false);
+    }
+  });
+
+  test("a tool COMMAND without a tool key is not a configured tool", async () => {
+    // difftool.<name>.cmd alone tells git how to run a tool it has not been
+    // told to use.
+    at("config difftool.faketool.cmd true");
+    expect(await hasDiffTool(toolRoot)).toBe(false);
   });
 });

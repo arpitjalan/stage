@@ -2,7 +2,8 @@ import { getFiletypeFromFileName } from "@pierre/diffs";
 import { createHunkDiffFilesFromPatch, type HunkDiffFile } from "../hunkdiff/opentui";
 import { readWorktreeFile } from "./blob";
 import { conflictLensPatch } from "./conflicts";
-import { DIFF_PREFIX_ARGS, isGitAbortError, runGitText } from "./gitRunner";
+import { DIFF_PREFIX_ARGS, isGitAbortError, runGit, runGitText } from "./gitRunner";
+import { shellQuote } from "./shell";
 import { parseNumstat } from "./status";
 import type { StatusEntry } from "./types";
 
@@ -330,6 +331,114 @@ export function renameThresholdValue(): number | null {
  *  forks from the threshold-aware commit view). */
 export const renameArgs = () =>
   renameThreshold === null ? ["--find-renames"] : [`--find-renames=${renameThreshold}%`];
+
+/** git's empty tree: the left side of a ROOT commit's diff, where `<sha>^`
+ *  does not resolve. Constant since git's inception (it is sha1 of an empty
+ *  tree object) and git resolves it in any repo without it being written. */
+export const EMPTY_TREE_HASH = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/** Whether `rev` has a parent — false for a root commit, where callers must
+ *  diff against EMPTY_TREE_HASH instead of `<rev>^`. */
+export async function hasParent(root: string, rev: string): Promise<boolean> {
+  const result = await runGit(["rev-parse", "--verify", "--quiet", `${rev}^`], {
+    cwd: root,
+    acceptExitCodes: [0, 1], // 1 = no such revision
+  });
+  return result.exitCode === 0;
+}
+
+/** What `git difftool` should open, in git's own terms. */
+export interface DifftoolTarget {
+  /** Repo-relative path, or "." for the whole tree. */
+  path: string;
+  /** --dir-diff: the path is a directory, or the target is a whole commit. */
+  directory?: boolean;
+  /** --cached: compare the INDEX rather than the worktree. Never with refs. */
+  staged?: boolean;
+  /** Left side. Empty = the working copy (or, with `to`, git's default). */
+  from?: string;
+  /** Right side. Empty = the working copy. */
+  to?: string;
+  /** -R: swap the sides (diffing mode's reversed direction). */
+  reverse?: boolean;
+}
+
+/**
+ * The external-difftool command line, a port of lazygit's OpenDiffToolCmdObj
+ * (diff.go:88). `--no-prompt` is load-bearing: without it git asks "Launch
+ * 'tool' [Y/n]?" per file, on a terminal we have suspended and handed away.
+ *
+ * Returns null for a ref that git would read as an OPTION — see below. The
+ * caller must treat null as "refuse", never as "run it unquoted".
+ *
+ * TWO layers of defence, because this string reaches `/bin/sh` AND `git`:
+ *
+ * 1. shellQuote on every VALUE stops the shell reading a path or ref as
+ *    syntax. Flags are ours and go through literally.
+ * 2. Refs are the dangerous half and quoting does NOT help them: git parses a
+ *    leading-dash argument as an option no matter how the shell delivered it,
+ *    and `git difftool` is exactly the command whose options run programs
+ *    (--extcmd/-x/-t). `--` only guards the PATH, which trails it. So refs go
+ *    behind `--end-of-options` (hence -R moving ahead of it) — emitted ONLY
+ *    when a ref is present, so a path-only press still works on git < 2.24,
+ *    where the flag does not exist. A ref that starts with "-" is REFUSED
+ *    outright, which is the layer that covers old git.
+ *
+ * Not hypothetical: `git update-ref` creates refs/heads/--extcmd=… that
+ * `git branch` would refuse, a tag of that shape survives `git clone`, and
+ * cloning a hostile repo is an ordinary thing to do. Probed end to end.
+ */
+export function difftoolCommand(target: DifftoolTarget): string | null {
+  if (target.from?.startsWith("-") || target.to?.startsWith("-")) {
+    return null;
+  }
+  const args = ["difftool", "--no-prompt"];
+  if (target.directory) {
+    args.push("--dir-diff");
+  }
+  if (target.staged) {
+    args.push("--cached");
+  }
+  // Before --end-of-options: after it, git would read -R as a revision.
+  if (target.reverse) {
+    args.push("-R");
+  }
+  // Only when a ref is actually present: refs are the injection vector, and
+  // an unconditional flag would break every press on git < 2.24, where
+  // --end-of-options does not exist.
+  if (target.from || target.to) {
+    args.push("--end-of-options");
+  }
+  if (target.from) {
+    args.push(shellQuote(target.from));
+  }
+  if (target.to) {
+    args.push(shellQuote(target.to));
+  }
+  args.push("--", shellQuote(target.path));
+  return `git ${args.join(" ")}`;
+}
+
+/**
+ * Whether git has an external difftool to open. PROBED, and the reason this
+ * check exists: with NO tool key set, `git difftool --no-prompt` prints a wall
+ * of explanation and then walks a hardcoded candidate list
+ * (opendiff/kompare/emerge/vimdiff/…), launching whichever it finds — on a
+ * terminal we have just suspended and handed over. A notice naming the config
+ * key beats dropping someone into vimdiff they did not ask for.
+ *
+ * Every key git can resolve counts, not just the two obvious ones: with
+ * `difftool.guiDefault=true` a plain `git difftool` resolves diff.guitool →
+ * merge.guitool, so a user configured that way is properly set up and must not
+ * be refused (review-caught; both halves probed against real git).
+ */
+export async function hasDiffTool(root: string): Promise<boolean> {
+  const raw = await runGitText(
+    ["config", "-z", "--get-regexp", String.raw`^(diff|merge)\.(gui)?tool$`],
+    { cwd: root, acceptExitCodes: [0, 1] }, // 1 = no key matched
+  );
+  return raw.split("\0").some((record) => record.includes("\n"));
+}
 
 /**
  * The flags every patch-producing diff shares, rename detection included. A

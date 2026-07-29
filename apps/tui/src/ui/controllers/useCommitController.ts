@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { logAction } from "../../core/cmdlog";
 import { commit, commitMessage, headCommitMessage, rewordCommit } from "../../core/mutations";
+import { headHash } from "../../core/repo";
 import type { Commit } from "../../core/types";
 import type { ControllerContext } from "./context";
 
@@ -25,6 +26,9 @@ export function useCommitController(
     hasCommits: () => boolean;
     /** Reload the staging editor when a commit consumed its content. */
     onCommitted: () => Promise<void>;
+    /** Terminal handover (the shell's runExternal): suspends, blocks, resumes.
+     *  REQUIRED: optional would make a forgotten wiring a silent dead key. */
+    runInTerminal: (command: string, options: { suspend: boolean }) => Promise<void>;
   },
 ) {
   const openBusyRef = useRef(false);
@@ -62,6 +66,51 @@ export function useCommitController(
       return;
     }
     ctx.openModal({ kind: "commit", mode: "commit", initial: "WIP", skipHooks: true });
+  };
+
+  /**
+   * lazygit's C: commit through $EDITOR instead of the modal. git owns the
+   * message from here — which is the point, since commit.template and the
+   * prepare-commit-msg hook's output only ever reach a human this way.
+   *
+   * lazygit cannot tell whether the commit happened (its own comment in
+   * working_tree_helper.go); we can, so we do: HEAD before and after is the
+   * only honest answer when the editor's exit code says nothing about git.
+   *
+   * Runs OUTSIDE the mutation queue, the second sanctioned exception to that
+   * invariant (see runCustomShellCommand): runExternal drains the queue first,
+   * and spawnSync blocks the JS thread for as long as the editor is open, so
+   * no watcher refresh or keypress can enqueue a write underneath it.
+   */
+  const commitInEditor = async () => {
+    if (deps.stagedCount() === 0) {
+      ctx.showNotice("nothing staged to commit");
+      return;
+    }
+    if (openBusyRef.current) {
+      return;
+    }
+    openBusyRef.current = true;
+    try {
+      const before = await headHash(ctx.repo.root);
+      logAction("committing");
+      await deps.runInTerminal("git commit", { suspend: true });
+      const after = await headHash(ctx.repo.root);
+      if (after !== null && after !== before) {
+        const message = await commitMessage(ctx.repo.root, "HEAD");
+        ctx.showNotice(`committed: ${message.split("\n")[0]!.slice(0, 60)}`);
+      } else {
+        // An empty message, :cq, or a failing hook all land here; git already
+        // said which on the terminal it had.
+        ctx.showNotice("commit aborted — nothing committed");
+      }
+      ctx.bumpRefresh();
+      await deps.onCommitted();
+    } catch (error) {
+      ctx.reportError(error);
+    } finally {
+      openBusyRef.current = false;
+    }
   };
 
   const openRewordModal = async (target: Commit) => {
@@ -113,5 +162,5 @@ export function useCommitController(
     }
   };
 
-  return { openCommitModal, openWipCommitModal, openRewordModal, submitCommit };
+  return { openCommitModal, openWipCommitModal, commitInEditor, openRewordModal, submitCommit };
 }

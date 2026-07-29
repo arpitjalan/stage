@@ -136,3 +136,13 @@ export function readRepoActivity(gitDir: string): RepoActivity {
   }
   return "normal";
 }
+
+/** HEAD's commit, or null on an unborn branch (128) — a "did this write land?"
+ *  probe for the paths that hand git the terminal and get no error back. */
+export async function headHash(root: string): Promise<string | null> {
+  const result = await runGit(["rev-parse", "HEAD"], {
+    cwd: root,
+    acceptExitCodes: [0, 128], // 128 = unborn HEAD
+  });
+  return result.exitCode === 0 ? result.stdout.trim() : null;
+}

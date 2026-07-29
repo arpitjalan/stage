@@ -335,4 +335,105 @@ describe("stage in a real pseudo-terminal", () => {
       repo.dispose();
     }
   }, 30000);
+
+  // The one handover case in-process tests cannot own: git honours GIT_EDITOR
+  // over core.editor, and a spawned child gets a SNAPSHOT of the environment
+  // (Bun.spawnSync does not see a later delete), so an in-process fixture
+  // cannot make its editor win — while here the child's env is ours to set.
+  // This is also the layer where "hand the real terminal to another program
+  // and take it back" is the actual subject.
+  test("C hands the terminal to $EDITOR and the commit lands", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const alpha = 2;\n");
+    repo.git("add -A");
+    const editor = path.join(binaryDir, "pty-editor.sh");
+    fs.writeFileSync(editor, `#!/bin/sh\nprintf '%s' 'from the editor' > "$1"\n`, { mode: 0o755 });
+    const session = await launchStage(repo, { env: { GIT_EDITOR: editor } });
+    try {
+      // The STAGED file, not the panel chrome: the guard reads stagedCount,
+      // and "[2] Files" paints before the first status load lands — a C sent
+      // there is refused for having nothing staged.
+      await session.screen.waitForText("1 staged", { timeoutMs: 15000 });
+      await waitForInputReady(session);
+      await sendRaw(session, "C");
+      // The notice comes from HEAD moving, not from the child's exit code.
+      await session.screen.waitForText("committed: from the editor", { timeoutMs: 15000 });
+      expect(repo.git("log -1 --format=%s").trim()).toBe("from the editor");
+      // …and the TUI has the terminal back: a key still reaches the app.
+      // The handover is only complete if the app OWNS the terminal again:
+      // resume() re-attaches raw mode, so settle before proving a key lands.
+      await waitForInputReady(session);
+      await sendRaw(session, "q");
+      const exit = await waitForProcessExit(session, 10000);
+      expect(exit.code).toBe(0);
+    } finally {
+      await session.stop();
+      fs.rmSync(editor, { force: true });
+      repo.dispose();
+    }
+  }, 45000);
+
+  // The abort half of the same flow, here for the same reason: it spawns
+  // `git commit`, and only this layer can pin the child's GIT_EDITOR. An
+  // in-process copy would open the developer's real editor on the test
+  // runner's stdin and block there.
+  test("an editor that saves no message leaves HEAD alone and says so", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const alpha = 2;\n");
+    repo.git("add -A");
+    const before = repo.git("rev-parse HEAD").trim();
+    const editor = path.join(binaryDir, "pty-editor-empty.sh");
+    fs.writeFileSync(editor, `#!/bin/sh\n: > "$1"\n`, { mode: 0o755 });
+    const session = await launchStage(repo, { env: { GIT_EDITOR: editor } });
+    try {
+      await session.screen.waitForText("1 staged", { timeoutMs: 15000 });
+      await waitForInputReady(session);
+      await sendRaw(session, "C");
+      await session.screen.waitForText("commit aborted", { timeoutMs: 15000 });
+      expect(repo.git("rev-parse HEAD").trim()).toBe(before);
+      // The staged work survives for another attempt.
+      expect(repo.git("diff --cached --name-only").trim()).toBe("src/app.ts");
+    } finally {
+      await session.stop();
+      fs.rmSync(editor, { force: true });
+      repo.dispose();
+    }
+  }, 45000);
+
+  // The reason the feature exists (spec §1): a prepare-commit-msg hook and
+  // commit.template only ever reach a human on the editor path. This asserts
+  // BOTH land in the buffer the editor is handed.
+  test("the editor sees commit.template and the prepare-commit-msg hook's output", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("src/app.ts", "const alpha = 2;\n");
+    repo.git("add -A");
+    repo.write(".gitmessage", "TEMPLATE LINE\n");
+    repo.git("config commit.template .gitmessage");
+    fs.writeFileSync(
+      path.join(repo.root, ".git/hooks/prepare-commit-msg"),
+      `#!/bin/sh\nprintf 'HOOK LINE\\n' >> "$1"\n`,
+      { mode: 0o755 },
+    );
+    // Keep whatever git put in the buffer, so the commit records what the
+    // editor was SHOWN — which is the thing under test.
+    const editor = path.join(binaryDir, "pty-editor-keep.sh");
+    fs.writeFileSync(editor, `#!/bin/sh\nexit 0\n`, { mode: 0o755 });
+    const session = await launchStage(repo, { env: { GIT_EDITOR: editor } });
+    try {
+      await session.screen.waitForText("1 staged", { timeoutMs: 15000 });
+      await waitForInputReady(session);
+      await sendRaw(session, "C");
+      await session.screen.waitForText("committed:", { timeoutMs: 15000 });
+      const message = repo.git("log -1 --format=%B");
+      expect(message).toContain("TEMPLATE LINE");
+      expect(message).toContain("HOOK LINE");
+    } finally {
+      await session.stop();
+      fs.rmSync(editor, { force: true });
+      repo.dispose();
+    }
+  }, 45000);
 });

@@ -613,8 +613,12 @@ export function drainMutations(): Promise<void> {
 
 /**
  * Run a resolved custom command (already interpolated + auto-quoted).
- * DELIBERATELY NOT enqueued — the one documented exception to the "every
- * mutation goes through enqueue" invariant: a custom command is user-triggered
+ * DELIBERATELY NOT enqueued — one of TWO documented exceptions to the "every
+ * mutation goes through enqueue" invariant (the other is the terminal-handover
+ * verbs, `C` commit-with-editor and `<c-t>` difftool, which run through the
+ * shell's runExternal for the same reasons and are safe for an extra one:
+ * spawnSync BLOCKS the JS thread, so nothing can enqueue underneath the
+ * child). A custom command is user-triggered
  * (gated by the confirm preview) and may run for a long time (a test suite), so
  * putting it in the write chain would freeze staging/commits, and a hung
  * command (a git editor, a backgrounded daemon) would wedge the chain forever.

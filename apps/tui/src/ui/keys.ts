@@ -320,6 +320,30 @@ const DIFFING_MENU_ROW: KeyBinding = {
   footer: false,
 };
 
+// lazygit's C, in files AND staging (files_controller.go:82 +
+// staging_controller.go:102): commit through $EDITOR rather than the modal —
+// the only path where commit.template and the prepare-commit-msg hook's output
+// are visible before committing. Shift+c, so `conflict`'s own C (continue)
+// still wins mid-operation by chain order.
+const COMMIT_EDITOR_ROW: KeyBinding = {
+  id: "files.commitEditor",
+  keys: [sh("c")],
+  label: "commit w/ editor",
+  footer: false,
+};
+
+// lazygit's universal <c-t>: hand the selection to `git difftool`. Spread
+// under ONE id like DIFFING_MENU_ROW (its sibling — difftool reads the same
+// marked ref), into the panels lazygit binds it in: files, commits, branches,
+// remote branches, tags, plus reflog, our stand-in for its sub-commits
+// context. The shell's handler reads the focused panel.
+const DIFFTOOL_ROW: KeyBinding = {
+  id: "diff.tool",
+  keys: [ctrl("t")],
+  label: "difftool",
+  footer: false,
+};
+
 // The cherry-pick copy buffer's reset (ctrl+r): clear the buffer entirely.
 // lazygit's -/= (its Files section; we bind them in BOTH tree panels). ONE id
 // per verb, spread like TAB_ROWS: a config override that moves "collapse all"
@@ -462,6 +486,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's staging-view e: the editor at the CURSOR's line.
       { id: "staging.edit", keys: [ch("e")], label: "edit at line", footer: false },
       { id: "staging.commit", keys: [ch("c")], label: "commit" },
+      COMMIT_EDITOR_ROW,
       // Code-nav (w/W) only lives on the main-pane read view. Staging is isolated
       // from main, so a bare press was a silent no-op — claim the keys and notice
       // instead. footer:false (press-to-notice, not a permanent hint); help lists
@@ -811,6 +836,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // status class. A radio MENU rather than a cycle — five states are not
       // guessable from one keypress, and the menu names them all at once.
       { id: "files.statusFilter", keys: [ctrl("b")], label: "filter by status", footer: false },
+      DIFFTOOL_ROW,
+      COMMIT_EDITOR_ROW,
       ...TAB_ROWS,
     ],
 
@@ -893,6 +920,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's G: open the EXISTING PR (feature 2, GitHub PR status).
       { id: "branches.openPrInBrowser", keys: [sh("g")], label: "open PR", footer: false },
       DIFFING_MENU_ROW,
+      DIFFTOOL_ROW,
       WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
@@ -925,6 +953,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // checkouts only, so there is nothing to order remote branches by.
       { id: "remotes.sortOrder", keys: [ch("s")], label: "sort order", footer: false },
       DIFFING_MENU_ROW,
+      DIFFTOOL_ROW,
       WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
@@ -938,6 +967,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "tags.push", keys: [sh("p")], label: "push" },
       { id: "tags.reset", keys: [ch("g")], label: "reset to" },
       DIFFING_MENU_ROW,
+      DIFFTOOL_ROW,
       WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
@@ -1022,6 +1052,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.findFixupBase", keys: [ctrl("f")], label: "find fixup base", footer: false },
       RESET_PICK_ROW,
       DIFFING_MENU_ROW,
+      DIFFTOOL_ROW,
       WORKTREE_FROM_REF_ROW,
       // The commits slot gained a Reflog tab (PANEL_TABS): ]/[ cycle to it.
       ...TAB_ROWS,
@@ -1049,6 +1080,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // The revision lens (see branches.tree for why `b`).
       { id: "reflog.tree", keys: [ch("b")], label: "browse tree" },
       DIFFING_MENU_ROW,
+      DIFFTOOL_ROW,
       WORKTREE_FROM_REF_ROW,
       ...TAB_ROWS,
     ],
@@ -1701,8 +1733,9 @@ export function contextChain(state: {
   }
   // Staging swallows everything except its own rows (which include help and
   // ctrl+c). One exception: during a paused conflict, C/x must stay reachable —
-  // the staging editor is exactly where conflicts get resolved. Neither key
-  // collides with a staging binding.
+  // the staging editor is exactly where conflicts get resolved. C IS a staging
+  // row now (commit-with-editor); conflict coming FIRST in the chain is what
+  // keeps it meaning continue while an operation is paused.
   if (state.staging) {
     return state.inConflict ? ["conflict", "staging"] : ["staging"];
   }

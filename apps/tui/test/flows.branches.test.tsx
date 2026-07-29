@@ -1258,18 +1258,23 @@ describe("paper cuts: fast-forward, stash menu, universal yank", () => {
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => /(alpha|main|zulu).*ago/.test(line));
+    // Order AND cursor in ONE wait: the restore effect runs a tick after the
+    // re-sorted data lands, so asserting the cursor on a frame captured the
+    // moment the order changed is a race (it failed once under a loaded gate).
     await harness.waitUntil(
-      () => branchRows()[0]?.includes("alpha") ?? false,
-      "branches re-sorted alphabetically",
+      () => (branchRows()[0]?.includes("alpha") ?? false) && harness!.screen().includes("2/3"),
+      "branches re-sorted alphabetically, cursor settled",
     );
     const rows = branchRows();
     expect(rows[1]).toContain("main");
     expect(rows[2]).toContain("zulu");
-    // The cursor FOLLOWS its branch through the re-sort (restoreSelection),
-    // rather than resetting to the top as lazygit does: main was row 1 under
-    // date order and is row 2 under alphabetical. PTY-caught — forcing 0 here
-    // made the restore effect track whatever had been first instead.
+    // Kept as its own assertion too, not only inside the predicate above: a
+    // real cursor-restore regression should fail with a diff, not as a wait
+    // that timed out for an unnamed reason.
     expect(harness.screen()).toContain("2/3");
+    // 2/3: the cursor FOLLOWS its branch through the re-sort
+    // (restoreSelection) rather than resetting to the top as lazygit does —
+    // main was row 1 under date order and is row 2 under alphabetical.
     // The pick persists like every other pref (settings.test.tsx owns the
     // options-row path; this pins the MENU's write).
     await flushConfigWrites();

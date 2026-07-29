@@ -37,7 +37,16 @@ import { loadStashes } from "../core/stash";
 import { loadReflog, type ReflogEntry } from "../core/reflog";
 import { loadWorktrees, worktreeForBranch } from "../core/worktrees";
 import { loadSubmodules } from "../core/submodules";
-import { diffIgnoresWhitespace, setIgnoreWhitespace, setRenameThreshold } from "../core/diffs";
+import {
+  EMPTY_TREE_HASH,
+  diffIgnoresWhitespace,
+  difftoolCommand,
+  hasDiffTool,
+  hasParent,
+  setIgnoreWhitespace,
+  setRenameThreshold,
+  type DifftoolTarget,
+} from "../core/diffs";
 import { findFixupBase } from "../core/fixup";
 import { loadStatus, sortStatusEntries, statusCounts } from "../core/status";
 import type {
@@ -2023,7 +2032,98 @@ export function App({
     stagedCount: () => stagedCount,
     hasCommits: () => commits.length > 0,
     onCommitted: staging.reloadIfOpen,
+    runInTerminal: (command, options) => runExternal(command, options),
   });
+
+  /**
+   * lazygit's <c-t>: open the focused panel's selection in `git difftool`.
+   *
+   * Target shapes are lazygit's, per context (diff.go + its controllers): a
+   * files row is a PATH, compared against the index when it has no unstaged
+   * changes; a commit is its whole tree against its parent; a ref is its whole
+   * tree against the working copy. Diffing mode replaces the left side either
+   * way and can reverse the ends.
+   */
+  const openDifftool = async () => {
+    try {
+      await runDifftool();
+    } catch (error) {
+      // Dispatched as `void openDifftool()`, and main.tsx turns an unhandled
+      // rejection into a crash — a vanished repo root (ENOENT from the spawn)
+      // or a malformed git config (128 from hasDiffTool) must be a notice.
+      reportError(error);
+    }
+  };
+
+  const runDifftool = async () => {
+    const marked = diffCtl.diffing;
+    const source = focus === "main" ? contentSource : focus;
+    let target: DifftoolTarget | null = null;
+    if (source === "files") {
+      const row = selectedFileRow;
+      if (row) {
+        const entries = row.kind === "file" ? [row.item] : row.items;
+        // git has nothing to hand a difftool for these, and says so by exiting
+        // 0 in silence — on a terminal we suspended and repainted, which reads
+        // as a dead key. Refuse with the reason instead.
+        if (entries.length > 0 && entries.every((entry) => entry.isUntracked)) {
+          showNotice("untracked — no committed side to diff against");
+          return;
+        }
+        if (entries.some((entry) => entry.isUnmerged)) {
+          showNotice("conflicted — resolve it first (difftool has no single side)");
+          return;
+        }
+        // --cached only when nothing is unstaged: otherwise the worktree
+        // comparison is the one the user is looking at (lazygit's rule, and
+        // a dir row answers for every file folded under it). A MARKED ref
+        // replaces the left side, so it cannot ride along with --cached —
+        // git would silently answer "marked ref vs the index", which is
+        // neither what the mark means nor what the main pane is showing.
+        // (lazygit ships that combination; we do not.)
+        const staged =
+          !marked &&
+          entries.length > 0 &&
+          entries.every((entry) => entry.worktree === "." && !entry.isUntracked);
+        target = { path: row.path, directory: row.kind === "dir", staged };
+      }
+    } else {
+      const terminal = focusedDiffTerminals()[0];
+      if (terminal) {
+        // A commit's own diff is against its parent; a REF's is against the
+        // working copy, so it has no left side unless diffing mode marks one.
+        // A ROOT commit has no parent — `<sha>^` is `fatal: bad revision`, and
+        // that message lands on a terminal we immediately repaint — so it
+        // diffs against the EMPTY TREE, which is what "everything this commit
+        // added" means.
+        const isCommit = source === "commits" || source === "reflog";
+        const parentOf = isCommit
+          ? (await hasParent(repo.root, terminal.ref))
+            ? `${terminal.ref}^`
+            : EMPTY_TREE_HASH
+          : "";
+        target = { path: ".", directory: true, from: parentOf, to: terminal.ref };
+      }
+    }
+    if (!target) {
+      showNotice("nothing to open a difftool on here");
+      return;
+    }
+    if (!(await hasDiffTool(repo.root))) {
+      showNotice("✗ no difftool — set diff.tool (or merge.tool) in git config");
+      return;
+    }
+    const command = difftoolCommand(
+      marked ? { ...target, from: marked.ref, reverse: marked.reverse } : target,
+    );
+    if (command === null) {
+      // A ref git would read as an option (see difftoolCommand): refusing is
+      // the only safe answer — difftool's options launch programs.
+      showNotice("✗ refusing a ref that starts with a dash");
+      return;
+    }
+    await runExternal(command, { suspend: true, label: "difftool" });
+  };
 
   /**
    * Run an external file verb (editor, OS opener) — outside the queue like a
@@ -2031,7 +2131,11 @@ export function App({
    * hands the terminal over and blocks (terminal editors); false fires a
    * detached background process (GUI editors, `open`).
    */
-  const runExternal = async (command: string, options: { suspend: boolean }) => {
+  const runExternal = async (command: string, options: { suspend: boolean; label?: string }) => {
+    // What the exit-code notice calls the child. "editor" is the historical
+    // default (this path was the $EDITOR verb); difftool passes its own, so a
+    // failing difftool is not reported as an editor.
+    const label = options.label ?? "editor";
     await drainMutations();
     logCommand(command);
     if (!options.suspend) {
@@ -2074,7 +2178,7 @@ export function App({
       showNotice(`✗ ${result.error}`);
     } else if (result.exitCode !== 0 && result.exitCode !== null) {
       // :cq / a failed editor: say so, in the config-editor session's idiom.
-      showNotice(`✗ editor exited ${result.exitCode}`);
+      showNotice(`✗ ${label} exited ${result.exitCode}`);
     }
     bumpRefresh();
   };
@@ -2107,20 +2211,23 @@ export function App({
     return worktree && !worktree.isCurrent ? worktree : undefined;
   }, []);
 
+  // What the focused panel offers as a diff ref — shared by the diffing menu
+  // (W) and the difftool verb (ctrl+t), which must never disagree about what
+  // "the selection" means.
+  const focusedDiffTerminals = () =>
+    diffTerminalsForPanel(focus === "main" ? contentSource : focus, {
+      files: [],
+      statusLoaded: true,
+      selectedBranch,
+      selectedRemoteRow,
+      selectedTag,
+      selectedCommit,
+      selectedReflogEntry,
+      selectedStash,
+    });
+
   // Diffing mode (W): state + menu only; rendering rides the content effect.
-  const diffCtl = useDiffingMode(ctx, {
-    terminals: () =>
-      diffTerminalsForPanel(focus === "main" ? contentSource : focus, {
-        files: [],
-        statusLoaded: true,
-        selectedBranch,
-        selectedRemoteRow,
-        selectedTag,
-        selectedCommit,
-        selectedReflogEntry,
-        selectedStash,
-      }),
-  });
+  const diffCtl = useDiffingMode(ctx, { terminals: focusedDiffTerminals });
 
   // Path-filter mode (ctrl+s): scopes the commits log to a pathspec. State +
   // the batch refresh (which reads asLogFilter) do the query; esc peels it.
@@ -3252,6 +3359,12 @@ export function App({
         showNotice("no commit selected");
       }
     },
+    "files.commitEditor": () => void commitCtl.commitInEditor(),
+    // lazygit's <c-t>. The TARGET comes from the focused panel: a path in the
+    // files panel, otherwise the ref its diffing terminal already names. The
+    // marked diffing ref replaces the left side, exactly as it does for the
+    // in-app diff (lazygit's GetFromAndReverseArgsForDiff).
+    "diff.tool": () => void openDifftool(),
     "files.toggleTree": () => settings.toggleFileTree(),
     // lazygit's two sort menus. Deliberately NOT lazygit's SetSelection(0):
     // this app remaps the cursor by item identity after every load
