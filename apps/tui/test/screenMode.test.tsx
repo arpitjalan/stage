@@ -214,6 +214,65 @@ test("a slot showing a non-focused tab still renders — no empty sidebar", asyn
   // The focused SLOT renders — showing Reflog, the tab it is actually on.
   await harness.waitUntil(() => !harness!.screen().includes(BRANCHES), "sidebar grown");
   expect(harness.screen()).toContain("Commits Reflog");
+  // 60s, not 30: this drives a menu, a rebase-plan open and two reloads, and it
+  // timed out at exactly 30,008ms under the 5-shard gate while passing alone.
+}, 60000);
+
+/** Split renders the two sides side by side, so ONE frame row holds both texts;
+ *  stack puts them on separate rows. The only layout probe the char frame
+ *  affords — panel widths say nothing about which layout resolved. */
+function sidesShareARow(frame: string): boolean {
+  return frame
+    .split("\n")
+    .some((row) => row.includes("const alpha = 1;") && row.includes("const alpha = 99;"));
+}
+
+/** 130 cols: normal pane ~90 (stack), maximized 130 (split). The fixture's
+ *  8 deletions + 2 additions give a range that can span the sides. */
+async function launchForLayoutFlip() {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("src/app.ts", "const alpha = 99;\nconst bravo = 99;\n");
+  const app = await launchApp(repo, { width: 130, height: 26 });
+  await app.waitForText("src/app.ts");
+  await app.press("l"); // focus the pane
+  await app.waitForText("const alpha = 1;", 300);
+  await app.press("v"); // select mode
+  await app.press("v"); // anchor
+  return app;
+}
+
+test("a cross-side range pins the layout — + cannot flip it away", async () => {
+  harness = await launchForLayoutFlip();
+  // Past the 8 deletions onto an addition: the range now spans both sides,
+  // which split cannot represent at all.
+  for (let index = 0; index < 10; index += 1) {
+    await harness.press("j");
+  }
+  await harness.waitForText("const alpha = 99;", 300);
+  expect(sidesShareARow(harness.screen())).toBe(false); // stack, as launched
+
+  await harness.press("+");
+  await harness.waitUntil(() => !harness!.screen().includes("[2] Files"), "pane maximized");
+  // Maximized to 130 columns, which auto would resolve as split — the pin holds
+  // it in stack instead, and the selection lives.
+  expect(sidesShareARow(harness.screen())).toBe(false);
+  expect(harness.screen()).not.toContain("select closed");
+
+  // Releasing the anchor releases the pin: split arrives with no keypress of
+  // its own, because the width already justified it.
+  await harness.press("v");
+  await harness.waitUntil(() => sidesShareARow(harness!.screen()), "layout re-resolves");
+}, 30000);
+
+test("a same-side range is NOT pinned — it survives the flip, so let it flip", async () => {
+  harness = await launchForLayoutFlip();
+  for (let index = 0; index < 6; index += 1) {
+    await harness.press("j"); // still inside the deletions
+  }
+  await harness.press("+");
+  await harness.waitUntil(() => sidesShareARow(harness!.screen()), "flipped to split");
+  expect(harness.screen()).not.toContain("select closed");
 }, 30000);
 
 test("a full-screen round trip keeps the main pane's scroll position", async () => {

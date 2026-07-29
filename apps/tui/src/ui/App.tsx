@@ -494,6 +494,13 @@ export function App({
   // Read beside `focus` in the geometry block: together they decide which area
   // grows and which one is hidden.
   const [screenMode, setScreenMode] = useState<ScreenMode>(initialScreenMode);
+  // A cross-side select range cannot exist in split (the model addresses
+  // (row, side)), so an INCIDENTAL width change — +/_ or a resize — must not
+  // destroy one: auto layout holds the resolution the range was built under
+  // until it collapses or the mode exits. Written by an effect far below, not
+  // read from the select controller directly: that controller CONSUMES the
+  // geometry resolved here, so reading it here would close the cycle.
+  const [pinnedAutoLayout, setPinnedAutoLayout] = useState<"split" | "stack" | null>(null);
   // The command-log strip's focus is a MODE (isolated key context), not a
   // FocusArea: the sidebar/main focus survives underneath, so esc returns
   // exactly where the user was.
@@ -792,12 +799,11 @@ export function App({
   const mainWidth = !mainVisible
     ? terminal.width - normalSidebarWidth - 1
     : terminal.width - sidebarWidth - (sidebarVisible ? 1 : 0);
-  const diffLayout =
-    diffLayoutMode === "auto"
-      ? mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH
-        ? "split"
-        : "stack"
-      : diffLayoutMode;
+  const autoLayout = mainWidth - 2 >= SPLIT_LAYOUT_MIN_WIDTH ? "split" : "stack";
+  // An explicit split/stack never reads the pin: choosing a layout by hand is a
+  // DECISION, and it wins over a live selection (which the select controller
+  // then closes with its own notice). Only the incidental case defers.
+  const diffLayout = diffLayoutMode === "auto" ? (pinnedAutoLayout ?? autoLayout) : diffLayoutMode;
   const wrapLines = settings.wrap.value;
   const diffContext = settings.diffContext.value;
   const scrollSpeed = settings.scrollSpeed.value;
@@ -1874,6 +1880,19 @@ export function App({
     onComment: (draft) => reviewCtl.beginComment(draft),
     notes: reviewNotes,
   });
+
+  // The pin declared at the top: a range spanning both sides has no
+  // representation in split, so hold the layout it was built under. Same-side
+  // ranges survive the flip and are deliberately NOT pinned — pinning them
+  // would cost the wider view for nothing.
+  const selectSpansSides =
+    mainSelectCtl.select?.anchor != null &&
+    mainSelectCtl.select.anchorLine != null &&
+    mainSelectCtl.select.cursorLine != null &&
+    mainSelectCtl.select.anchorLine.side !== mainSelectCtl.select.cursorLine.side;
+  useEffect(() => {
+    setPinnedAutoLayout((current) => (selectSpansSides ? (current ?? diffLayout) : null));
+  }, [selectSpansSides, diffLayout]);
 
   // In-view content search (/ n N): reads MainContent, drives the scroll +
   // highlight through the shared ui/lib/mainSearch geometry (no git).

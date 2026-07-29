@@ -413,7 +413,7 @@ test("a whole-file deletion re-anchors into split's LEFT pane on the flip", asyn
   await harness.waitForText("yanked 1 line");
 });
 
-test("a stack range spanning both columns closes the mode on the flip, loudly", async () => {
+test("a stack range spanning both columns PINS the layout instead of dying", async () => {
   harness = await launchApp(seedReplacedLineRepo(), { width: 120 });
   await harness.waitForText("[2] Files");
   await harness.press("1");
@@ -426,12 +426,28 @@ test("a stack range spanning both columns closes the mode on the flip, loudly", 
   await harness.waitForText("v clear anchor");
   await harness.press("j"); // the addition row — a NEW-side line
 
-  // Stack sequences the pair, so a range legitimately covers both columns.
-  // Split ranges are column-scoped (decision 1), so this one has no
-  // representation there: exit loudly rather than silently drop half of it.
+  // Stack sequences the pair, so a range legitimately covers both columns, and
+  // split (ranges are column-scoped, decision 1) cannot represent it. This USED
+  // to exit loudly — decision 1 weighed that against silently dropping half the
+  // range, and loud was right of those two. Revisited 2026-07-29 with a third
+  // option: hold the layout the range was built under, so nothing is lost and
+  // the situation never arises. Measured cost of the old behavior: the mode
+  // exited entirely (cursor gone, not just the anchor) AND the flip re-laid the
+  // diff out, moving the lines being selected off screen.
   await harness.resize(170);
-  await harness.waitForText("select closed — layout changed");
-  await harness.waitForGone("v anchor");
+  await harness.waitForText("v clear anchor");
+  expect(harness.screen()).not.toContain("select closed");
+  // Auto re-resolves the moment the range stops spanning sides: 170 columns
+  // justified split all along, and clearing the anchor releases the pin.
+  await harness.press("v");
+  await harness.waitUntil(
+    () =>
+      harness!
+        .screen()
+        .split("\n")
+        .some((row) => row.includes("OLDPHRASE here") && row.includes("NEWPHRASE here")),
+    "layout re-resolves to split",
+  );
 });
 
 test("a file dirty in BOTH sections keeps the mode across an unrelated refresh", async () => {
