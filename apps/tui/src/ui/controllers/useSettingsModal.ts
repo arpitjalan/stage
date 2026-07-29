@@ -1,7 +1,12 @@
 import type { KeyEvent } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
 import { useRef } from "react";
-import { flushConfigWrites, loadConfig, saveKeyOverrides } from "../../core/config";
+import {
+  flushConfigWrites,
+  loadConfig,
+  saveKeyOverrides,
+  type ScreenMode,
+} from "../../core/config";
 import { clampIndex } from "../../lib/list";
 import { compileCustomCommands, type CompiledCommand } from "../customCommands";
 import { configFileIsParseable, openConfigInEditor } from "../lib/configEditor";
@@ -68,6 +73,10 @@ export function useSettingsModal(
     themeMode: () => "light" | "dark" | null;
     /** A config reload that hides the command-log strip must drop its focus. */
     onCommandLogHidden: () => void;
+    /** Screen mode is App state, not a persisted setting, so applyLoadedConfig
+     *  cannot reach it — without this the reload's "config.json applied" would
+     *  be false for the one key it skipped. */
+    onScreenMode: (mode: ScreenMode) => void;
     setCustomCommands: (commands: CompiledCommand[]) => void;
     /** Open the identity editor for one scope (reads current values first, then
      *  opens — owned by the shell's identity controller). About-tab enter/click. */
@@ -340,6 +349,7 @@ export function useSettingsModal(
       ctx.showNotice("config.json applied");
     }
     settings.applyLoadedConfig(config);
+    deps.onScreenMode(config.screenMode ?? "normal");
     // A reload that hides the strip must also drop its focus, or the isolated
     // key mode survives on an invisible strip (same guard as the @ menu's hide).
     if (!(config.commandLog ?? false)) {

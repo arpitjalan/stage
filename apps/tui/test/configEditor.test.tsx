@@ -155,6 +155,32 @@ test("a reload without a theme key keeps the session theme (not the default)", a
   expect(harness.screen()).toContain("‹ off ›"); // the reload did land
 });
 
+test("a reload applies screenMode — App state, not a persisted setting", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  // screenMode lives in App state (the +/_ cycle never persists), so it is the
+  // one key applyLoadedConfig cannot reach; without its own callback the
+  // reload's "config.json applied" would be false for exactly this edit.
+  installEditor(repo.root, `printf '{ "screenMode": "full" }' > "$1"`);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[3] Branches"); // the normal stacked sidebar
+
+  await harness.press(",");
+  await harness.waitForText("Settings");
+  await harness.press("e");
+  await harness.waitForText("config.json applied");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+
+  // Full: the focused panel is alone and the main pane is gone.
+  await harness.waitUntil(() => !harness!.screen().includes("[3] Branches"), "grown by the reload");
+  expect(harness.screen()).toContain("[2] Files");
+
+  // Still a live cycle afterwards, not a pinned layout.
+  await harness.press("+");
+  await harness.waitUntil(() => harness!.screen().includes("[3] Branches"), "cycles after reload");
+});
+
 test("a config left as invalid JSON is refused — no silent reset to defaults", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);

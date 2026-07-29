@@ -7,7 +7,8 @@ import { REMOTE_BRANCH_SORTS, type RemoteBranchSort } from "./remotes";
 export type DiffLayoutMode = "auto" | "split" | "stack";
 
 /** How much room the FOCUSED area gets (lazygit's gui.screenMode + its
- *  --screen-mode flag). Session state: +/_ never write it back. */
+ *  --screen-mode flag). Session state: +/_ never write it back, and the config
+ *  value drives it only at startup and on a config-editor reload. */
 export type ScreenMode = "normal" | "half" | "full";
 
 export type PullMode = "auto" | "merge" | "rebase" | "ff-only";
@@ -78,7 +79,7 @@ export interface StageConfig {
   wrap?: boolean;
   /** Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth). */
   sidebarWidth?: number;
-  /** Screen mode the app STARTS in — see ScreenMode. */
+  /** Screen mode the app starts in, and returns to on a reload — see ScreenMode. */
   screenMode?: ScreenMode;
   /** Context lines around view-diff hunks (lazygit's diffContextSize). */
   diffContext?: number;

@@ -107,10 +107,12 @@ false for lazygit-style clipping).
 `diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
 or `"stack"`. `sidebarWidth` is a fraction of the terminal width (lazygit's
 `sidePanelWidth`), 0.15–0.5, default 0.3; the settings modal cycles 20–40%
-presets, hand-edited values in between are kept. `screenMode` is which mode the
-app STARTS in — `"normal"` (default), `"half"` or `"full"`; `+`/`_` cycle it
+presets, hand-edited values in between are kept. `screenMode` is the mode the
+app starts in — `"normal"` (default), `"half"` or `"full"`; `+`/`_` cycle it
 live (wrapping both ways) and grow whatever holds focus: a panel takes half or
 all of the screen on its own, while the diff pane instead drops the sidebar.
+The cycling is session-only and never written back, but editing `screenMode`
+through `,` → `e` re-applies it like every other key.
 `diffContext` (0–12, default 3) sets the context lines around hunks in the
 read-only diff views — the
 staging editor always uses git's default, since its patches feed `git apply`.

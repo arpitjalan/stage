@@ -364,7 +364,7 @@ export function App({
   initialWrap?: boolean;
   /** Sidebar width as a fraction of the terminal width. */
   initialSidebarWidth?: number;
-  /** Screen mode to START in (config `screenMode`). */
+  /** Screen mode to start in (config `screenMode`). */
   initialScreenMode?: ScreenMode;
   /** Context lines around view-diff hunks. */
   initialDiffContext?: number;
@@ -1735,6 +1735,7 @@ export function App({
     bumpHints: () => setHintsVersion((version) => version + 1),
     themeMode: () => themeModeRef.current,
     onCommandLogHidden: () => setCmdlogFocused(false),
+    onScreenMode: setScreenMode,
     setCustomCommands,
     openIdentityForm: identityCtl.openIdentityForm,
   });
