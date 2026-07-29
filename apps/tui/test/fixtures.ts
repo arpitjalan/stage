@@ -10,7 +10,9 @@ import path from "node:path";
 
 export interface FixtureRepo {
   root: string;
-  git: (args: string) => string;
+  /** `env` exists for GIT_COMMITTER_DATE: git timestamps are second-granular,
+   *  so two commits seeded back to back TIE on any date sort. */
+  git: (args: string, env?: Record<string, string>) => string;
   write: (relative: string, content: string) => void;
   dispose: () => void;
 }
@@ -27,8 +29,13 @@ export function createFixtureRepo(name?: string): FixtureRepo {
   if (name !== undefined) {
     fs.mkdirSync(root);
   }
-  const git = (args: string) =>
-    execSync(`git ${args}`, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const git = (args: string, env?: Record<string, string>) =>
+    execSync(`git ${args}`, {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: env ? { ...process.env, ...env } : process.env,
+    });
   git("init -q -b main");
   git("config user.email test@example.com");
   git("config user.name Test");

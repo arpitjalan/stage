@@ -208,7 +208,11 @@ test("a marked diffing ref becomes the left side, and W's swap reverses it", asy
   repo.git("checkout -qb other");
   repo.write("src/app.ts", "OTHER BRANCH\n");
   repo.git("add -A");
-  repo.git('commit -qm "other work"');
+  // Dated into the past so the `-committerdate` branch sort is DETERMINISTIC.
+  // Seeded back to back these two tie at second granularity, and the tie broke
+  // by refname (main first) — until the clock happened to tick between them,
+  // which put `other` first and made the j below mark the wrong branch.
+  repo.git('commit -qm "other work"', { GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z" });
   repo.git("checkout -q main");
   repo.write("src/app.ts", "MAIN WORKTREE\n"); // the files panel needs a row
   const recorded = fakeDifftool(repo);
