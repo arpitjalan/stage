@@ -109,7 +109,7 @@ test("with the main pane focused, a grown mode hides the sidebar and hands it th
   await harness.waitForText(DIFF_BODY, 300);
   const stats = harness.locateText(MAIN_STATS).x;
 
-  await harness.press("l"); // focus the diff pane
+  await harness.press("0"); // focus the diff pane
   await harness.press("+");
   await harness.waitUntil(() => !harness!.screen().includes(FILES), "sidebar hidden");
   await harness.waitForText(DIFF_BODY, 300);
@@ -235,7 +235,7 @@ async function launchForLayoutFlip() {
   repo.write("src/app.ts", "const alpha = 99;\nconst bravo = 99;\n");
   const app = await launchApp(repo, { width: 130, height: 26 });
   await app.waitForText("src/app.ts");
-  await app.press("l"); // focus the pane
+  await app.press("0"); // focus the pane
   await app.waitForText("const alpha = 1;", 300);
   await app.press("v"); // select mode
   await app.press("v"); // anchor
@@ -284,7 +284,7 @@ test("a full-screen round trip keeps the main pane's scroll position", async () 
   harness = await launchApp(repo, { width: WIDTH, height: 40 });
   await harness.waitForText("src/app.ts");
 
-  await harness.press("l"); // focus the pane
+  await harness.press("0"); // focus the pane
   await harness.pressUntil(">", () => harness!.screen().includes("const line119"), "scroll to end");
   expect(harness.screen()).not.toContain("const line0 = 0;");
 

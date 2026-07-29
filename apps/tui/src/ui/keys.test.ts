@@ -492,8 +492,9 @@ describe("footerHints (the footer can never lie)", () => {
   });
 
   test("partially shadowed multi-key bindings still advertise their free keys", () => {
-    // files.editHunks claims enter; list.open's l/→ must stay in the footer so
-    // keyboard-only users can discover "focus diff" (required before w hops).
+    // files.editHunks claims enter; list.open's 0 (lazygit's focusMainView)
+    // must stay in the footer so keyboard-only users can discover "focus diff"
+    // (required before w hops) — l/→ moved to panel navigation.
     const hints = footerHints(
       contextChain({
         staging: false,
@@ -507,7 +508,7 @@ describe("footerHints (the footer can never lie)", () => {
     const focusDiff = hints.find((hint) => hint.id === "list.open");
     expect(focusDiff).toBeDefined();
     expect(focusDiff!.label).toBe("focus diff");
-    expect(focusDiff!.keys).toContain("l");
+    expect(focusDiff!.keys).toContain("0");
     expect(focusDiff!.keys).not.toMatch(/enter/i);
   });
 
@@ -527,8 +528,10 @@ describe("footerHints (the footer can never lie)", () => {
     expect(recent).toBeDefined();
     expect(recent!.keys).toBe("enter");
     expect(recent!.label).toBe("recent repos");
-    // …and list.open, whose enter it claims, keeps advertising its free keys.
-    expect(hints.find((hint) => hint.id === "list.open")?.keys).not.toMatch(/enter/i);
+    // …and list.open, whose enter it claims, keeps advertising its free key.
+    const focusDiff = hints.find((hint) => hint.id === "list.open");
+    expect(focusDiff?.keys).toBe("0");
+    expect(focusDiff?.keys).not.toMatch(/enter/i);
   });
 });
 

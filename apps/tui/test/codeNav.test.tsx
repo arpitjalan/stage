@@ -270,7 +270,7 @@ test("clicking a non-identifier target (hunk header, off-token column) is a sile
   await harness.waitForText("[2] Files");
   await harness.press("2"); // files panel
   await harness.waitForText("main.ts");
-  await harness.press("l"); // list.open → focus the main pane on the compact diff
+  await harness.press("0"); // list.open → focus the main pane on the compact diff
   await harness.waitForText("UNSTAGED CHANGES");
 
   await harness.press("w");
@@ -304,7 +304,7 @@ test("a SPLIT-rendered compact diff navigates: w places, a left-pane click does 
   await harness.waitForText("[2] Files");
   await harness.press("2"); // files panel
   await harness.waitForText("main.ts");
-  await harness.press("l"); // focus the main pane on the compact diff
+  await harness.press("0"); // focus the main pane on the compact diff
   await harness.waitForText("UNSTAGED CHANGES");
 
   await harness.press("w");
@@ -1087,7 +1087,7 @@ test("the identifier cursor activates and navigates on a compact diff", async ()
   // via list.open (l/right), NOT enter (which opens the staging editor).
   await harness.press("2"); // files panel
   await harness.waitForText("main.ts");
-  await harness.press("l"); // list.open → focus the main pane on the compact diff
+  await harness.press("0"); // list.open → focus the main pane on the compact diff
   await harness.waitForText("UNSTAGED CHANGES"); // the compact diff's section label
 
   // w activates on the top visible token of the compact diff: navTargetOf
@@ -1119,7 +1119,7 @@ test("a SAME-FILE definition from a compact diff moves the cursor (not just the 
 
   await harness.press("2"); // files panel
   await harness.waitForText("main.ts");
-  await harness.press("l"); // focus the main pane on the compact diff
+  await harness.press("0"); // focus the main pane on the compact diff
   await harness.waitForText("UNSTAGED CHANGES");
 
   await harness.press("w");

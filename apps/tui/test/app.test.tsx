@@ -49,7 +49,7 @@ describe("boot", () => {
     expect(frame).toContain("notes.txt");
     // Footer is generated from the keymap table for the files context.
     expect(frame).toContain("space stage/unstage");
-    expect(frame).toContain("l/→ focus diff");
+    expect(frame).toContain("0 focus diff"); // lazygit's focusMainView; l/→ move panels now
     expect(frame).toContain("? help");
   });
 

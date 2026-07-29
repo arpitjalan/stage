@@ -40,7 +40,7 @@ test("a 12k-row diff renders WHOLE: no banner, and the very bottom is reachable"
   expect(frame).not.toContain("diff truncated");
   expect(frame).not.toContain("+≥"); // stats are exact again
 
-  await harness.press("l"); // focus the pane
+  await harness.press("0"); // focus the pane
   await harness.press(">"); // main.last — through ~12k rows of spacer math
   await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 300);
 
@@ -102,7 +102,7 @@ test("the full-diff escape hatch: banner names the key, M expands, reset re-budg
 
   // The tail addition is dropped past the budget cut — even scrolled to the
   // truncated end it is absent (row windowing can only mount rows that exist).
-  await harness.press("l"); // focus the pane — the hint (binding-table-derived) appears
+  await harness.press("0"); // focus the pane — the hint (binding-table-derived) appears
   await harness.waitForText("M for the full diff", 300);
   await harness.press(">"); // jump to the truncated end
   expect(harness.screen()).not.toContain(`v${lines - 1} = 1 + ${lines - 1}`);
@@ -121,7 +121,7 @@ test("the full-diff escape hatch: banner names the key, M expands, reset re-budg
   await harness.press("2"); // back to files → big.ts
   const rebudgeted = await harness.waitForText("diff truncated", 300);
   expect(rebudgeted).not.toContain("for the full diff"); // panel focus — gated
-  await harness.press("l"); // focusing the pane re-offers the hatch
+  await harness.press("0"); // focusing the pane re-offers the hatch
   await harness.waitForText("M for the full diff", 300);
 }, 120000);
 

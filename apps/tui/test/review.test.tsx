@@ -378,7 +378,7 @@ async function openCombinedSelect(app: AppHarness, marker: string) {
   await app.waitForText(marker);
   // l, not enter: on the STATUS panel enter is the recent-repos picker
   // (status.recentRepos shadows list.open there), so l/→ is the way in.
-  await app.press("l"); // focus the diff — v lives in the main context
+  await app.press("0"); // focus the diff — v lives in the main context
   await app.press("v");
   await app.waitForText("v anchor");
   await app.press("j");
@@ -849,7 +849,7 @@ test("enter refuses a comment left on the STAGED copy of a path", async () => {
   await harness.waitForText("[2] Files");
   await harness.press("1");
   await harness.waitForText("STAGED CHANGES");
-  await harness.press("l");
+  await harness.press("0");
   await harness.press("v");
   await harness.waitForText("v anchor");
 
@@ -1169,7 +1169,7 @@ test("a stack range bands the card it crosses; a split range never does", async 
     await harness.waitForText("[2] Files");
     await harness.press("1");
     await harness.waitForText("UNSTAGED CHANGES");
-    await harness.press("l");
+    await harness.press("0");
     await harness.press("v");
     await harness.waitForText("v anchor");
     await leaveComment(harness, "CARDMARKER");
@@ -1209,7 +1209,7 @@ test("v after a search opens on the MATCH's file, not the first with that line",
   await harness.waitForText("[2] Files");
   await harness.press("1");
   await harness.waitForText("# fixture");
-  await harness.press("l");
+  await harness.press("0");
 
   await harness.press("/");
   await harness.waitForText("jump");

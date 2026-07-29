@@ -144,7 +144,7 @@ export const SHOTS: Shot[] = [
     // wrapping breaks every line in two.
     config: { ...LANDING_CONFIG, diffLayout: "stack", wrap: false },
     setup: [
-      { keys: ["text:l"], waitFor: "scroll", label: "focus the diff" },
+      { keys: ["text:0"], waitFor: "scroll", label: "focus the diff" },
       { keys: ["text:v"], waitFor: "yank", label: "v — line select mode" },
       // Four rows down is the first line of the added `if` block; v anchors
       // there and three more carry the range to 13-16, the whole addition.
@@ -195,7 +195,7 @@ export const SHOTS: Shot[] = [
       { keys: ["text:patchts"], waitFor: "patch.ts", label: "find patch.ts" },
       { keys: ["enter"], label: "open it" },
       { keys: ["text:v"], waitFor: "(file)", label: "cycle to the whole-file view" },
-      { keys: ["text:l"], settleMs: 2500, label: "focus the read view" },
+      { keys: ["text:0"], settleMs: 2500, label: "focus the read view" },
       // s opens the symbol picker and a bare enter takes the first symbol —
       // which lands the cursor on the declaration, so K resolves to the
       // function's own signature rather than an import alias.

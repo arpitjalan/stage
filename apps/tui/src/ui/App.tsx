@@ -3817,6 +3817,10 @@ export function App({
     // No cursor reset here: reaching a panel (the only place list.open fires)
     // already cleared the log cursor in focusPanel.
     "list.open": () => setFocus("main"),
+    // lazygit's h/l panel movement, same handlers as tab/shift+tab. Live in
+    // the list context only, so the main pane keeps h/← as back.
+    "list.prevPanel": () => cyclePanel(-1),
+    "list.nextPanel": () => cyclePanel(1),
     // The universal yank: what a row copies is a registry fact (yankText).
     // Commits' bespoke sha/range yank shadows this by dispatch order, so no
     // yankText there; panels without one (none today) would no-op.

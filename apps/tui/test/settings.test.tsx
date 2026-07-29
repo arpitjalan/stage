@@ -439,9 +439,10 @@ test("scroll speed changes how far j scrolls the diff pane", async () => {
   await harness.waitForGone("Settings");
   expect((await savedConfig()).scrollSpeed).toBe(8);
 
-  // "l", not enter: in the files panel enter is files.editHunks (a no-op on
-  // an untracked file), while l is list.open's unshadowed alias.
-  await harness.press("l");
+  // "0", not enter: in the files panel enter is files.editHunks (a no-op on
+  // an untracked file), while 0 is list.open's unshadowed key (lazygit's
+  // focusMainView — l/→ move between panels now).
+  await harness.press("0");
   await harness.waitForText("line001");
   await harness.press("j"); // ONE press must scroll 8 rows, not the default 2
   await harness.waitForGone("line003"); // still visible under a 2-row scroll

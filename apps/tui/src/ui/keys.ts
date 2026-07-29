@@ -421,7 +421,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     // context sits above it — a plan can only open when nothing is paused).
     plan: [
       { id: "plan.execute", keys: [sp("enter")], label: "execute", display: "enter" },
-      { id: "plan.cancel", keys: [sp("escape"), ch("q")], label: "cancel", display: "esc" },
+      { id: "plan.cancel", keys: [sp("escape")], label: "cancel" },
       { id: "plan.pick", keys: [ch("p")], label: "pick" },
       { id: "plan.reword", keys: [ch("r")], label: "reword" },
       { id: "plan.edit", keys: [ch("e")], label: "edit" },
@@ -436,13 +436,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "plan.last", keys: LAST, label: "last", footer: false, help: false },
       ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
-      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+      { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
     // The conflict RESOLVE mode (enter on a conflicted file): pick a side per
     // conflict block. Isolated like staging; C/x stay reachable mid-conflict.
     resolve: [
-      { id: "resolve.back", keys: [sp("escape"), ch("q")], label: "back", display: "esc" },
+      { id: "resolve.back", keys: [sp("escape")], label: "back" },
       { id: "resolve.pick", keys: [sp("space")], label: "take side" },
       { id: "resolve.both", keys: [ch("b")], label: "take both" },
       // j/k flip which side of the current conflict is highlighted (there
@@ -465,7 +465,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "resolve.undo", keys: [ch("z")], label: "undo pick" },
       ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
-      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+      { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
     // The whole chain while a filter input is focused: printable keys belong
@@ -488,7 +488,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     ],
 
     staging: [
-      { id: "staging.back", keys: [...BACK, ch("q")], label: "back", display: "esc" },
+      { id: "staging.back", keys: BACK, label: "back", display: "esc" },
       { id: "staging.apply", keys: [sp("space")], label: "stage/unstage" },
       { id: "staging.discard", keys: [ch("d")], label: "discard" },
       { id: "staging.side", keys: [sp("tab")], label: "other side" },
@@ -542,18 +542,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Staging is deliberately isolated from the global context (contextChain);
       // only help and force-quit reach through, mirroring the pre-table behavior.
       { id: "global.help", keys: [ch("?")], label: "help" },
-      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false },
+      { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", footer: false },
     ],
 
     // Custom patch builder, file picker (ctrl+p on a commit). Isolated like
     // staging; C/x stay reachable if a verb's replay paused on conflicts.
     pbfiles: [
-      {
-        id: "pbfiles.back",
-        keys: [sp("escape"), ch("q")],
-        label: "back (patch kept)",
-        display: "esc",
-      },
+      { id: "pbfiles.back", keys: [sp("escape")], label: "back (patch kept)" },
       { id: "pbfiles.toggle", keys: [sp("space")], label: "toggle file" },
       { id: "pbfiles.open", keys: [sp("enter")], label: "select lines" },
       { id: "pbfiles.options", keys: [ctrl("p")], label: "patch options" },
@@ -563,13 +558,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "pbfiles.last", keys: LAST, label: "last", footer: false, help: false },
       ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
-      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+      { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
     // Custom patch builder, line selection (enter on a picker file). The
     // staging editor's nav plus space = toggle into the patch.
     pbedit: [
-      { id: "pbedit.back", keys: [sp("escape"), ch("q")], label: "back to files", display: "esc" },
+      { id: "pbedit.back", keys: [sp("escape")], label: "back to files" },
       { id: "pbedit.toggle", keys: [sp("space")], label: "toggle lines" },
       { id: "pbedit.select", keys: [ch("v")], label: "select" },
       { id: "pbedit.options", keys: [ctrl("p")], label: "patch options" },
@@ -587,13 +582,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "pbedit.last", keys: LAST, label: "last", footer: false, help: false },
       ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
-      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+      { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
     // The focused command-log strip (@ → focus): scroll history, esc back.
     // Isolated like staging; C/x stay reachable while an operation is paused.
     cmdlog: [
-      { id: "cmdlog.back", keys: [sp("escape"), ch("q")], label: "back", display: "esc" },
+      { id: "cmdlog.back", keys: [sp("escape")], label: "back" },
       { id: "cmdlog.down", keys: DOWN, label: "scroll", display: "j/k" },
       { id: "cmdlog.up", keys: UP, label: "up", footer: false, help: false },
       { id: "cmdlog.halfDown", keys: [ch("d"), ctrl("d")], label: "half page", display: "d/u" },
@@ -608,7 +603,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "cmdlog.last", keys: LAST, label: "bottom", footer: false, help: false },
       ...screenModeRows(),
       { id: "global.help", keys: [ch("?")], label: "help", footer: false },
-      { id: "global.quit", keys: [ctrl("c")], label: "quit", footer: false, help: false },
+      { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", footer: false, help: false },
     ],
 
     log: [
@@ -984,15 +979,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // tracking branch or detached; a same-named local checks out directly).
       { id: "remotes.checkout", keys: [sp("space")], label: "checkout" },
       // Enter mirrors space on remote rows (the files-panel dir gesture) and
-      // opens the branch log on branch rows. Carries list.open's FULL key set
-      // (enter/l/→) so those keys expand/open here rather than falling through
-      // to list.open's "focus diff" on a remote header.
-      {
-        id: "remotes.open",
-        keys: [sp("enter"), ch("l"), sp("right")],
-        label: "expand/open",
-        display: "enter",
-      },
+      // opens the branch log on branch rows. Enter alone, like list.open: l/→
+      // moved to panel movement.
+      { id: "remotes.open", keys: [sp("enter")], label: "expand/open" },
       // Remote row (or empty panel): add a remote. Branch row: new local
       // branch off it — lazygit's n in each of its two contexts.
       { id: "remotes.new", keys: [ch("n")], label: "new" },
@@ -1188,11 +1177,21 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "list.up", keys: UP, label: "up", footer: false, help: false },
       { id: "list.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "list.last", keys: LAST, label: "last", footer: false, help: false },
-      { id: "list.open", keys: [sp("enter"), ch("l"), sp("right")], label: "focus diff" },
+      // enter + lazygit's focusMainView 0; l/→ are panel movement now (below).
+      // 0 is REQUIRED by that move, not decoration: the panels whose own row
+      // claims enter (status, files, explorer, remotes) would otherwise have
+      // no key left that reaches the main pane, and it takes over l/→'s old
+      // job of keeping "focus diff" in the footer where enter is shadowed.
+      { id: "list.open", keys: [sp("enter"), ch("0")], label: "focus diff" },
+      // lazygit's prevBlock/nextBlock, in the LIST context only — the main
+      // pane keeps h/← as back (lazygit binds nothing there, so it is ours to
+      // spend). Both readings are the same gesture: h goes left, to the
+      // previous panel or out of main to the sidebar on its left.
+      { id: "list.prevPanel", keys: [ch("h"), sp("left")], label: "prev panel", footer: false },
+      { id: "list.nextPanel", keys: [ch("l"), sp("right")], label: "next panel", footer: false },
       // lazygit's range select: v anchors (sticky — j/k then extends), esc
-      // clears. In the files/explorer panels their own `v` (view cycle) wins
-      // by dispatch precedence; shift+j/k still selects ranges in FILES only
-      // (explorer sets rangeSelect: false, so App degrades J/K to plain
+      // clears. shift+j/k selects ranges in the panels whose registry entry
+      // sets rangeSelect (explorer does not, so App degrades J/K to plain
       // movement there — a highlighted span no verb consumes would lie).
       { id: "list.rangeToggle", keys: [ch("v")], label: "select", footer: false },
       // Starts a range when none is active, then behaves like the v anchor.
@@ -1599,7 +1598,15 @@ const PRIMARY_CONTEXT: ReadonlyMap<string, KeyContext> = (() => {
   for (const context of Object.keys(DEFAULT_BINDINGS) as KeyContext[]) {
     for (const binding of DEFAULT_BINDINGS[context]) {
       const current = best.get(binding.id);
-      if (!current || binding.keys.length > current.keys) {
+      // On a TIE the id's own namespace wins (global.quit → `global`, not the
+      // equally-rich `plan` copy that now also carries q). Without it the tie
+      // goes to whichever context is built first, which files a global verb
+      // under a mode that merely repeats it.
+      const better =
+        current !== undefined &&
+        (binding.keys.length > current.keys ||
+          (binding.keys.length === current.keys && context === binding.id.split(".")[0]));
+      if (!current || better) {
         best.set(binding.id, { context, keys: binding.keys.length });
       }
     }
