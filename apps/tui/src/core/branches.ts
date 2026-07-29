@@ -1,4 +1,4 @@
-import { runGit, runGitText } from "./gitRunner";
+import { checkedRev, revArgs, runGit, runGitText } from "./gitRunner";
 import { parseDelimited } from "./parse";
 import { loadCheckoutOrder } from "./reflog";
 import type { Branch } from "./types";
@@ -313,7 +313,9 @@ export async function isAncestorOfHead(root: string, rev: string): Promise<boole
  * enqueued.
  */
 export async function countCommitsAbove(root: string, rev: string): Promise<number> {
-  const raw = (await runGitText(["rev-list", "--count", `${rev}..HEAD`], { cwd: root })).trim();
+  const raw = (
+    await runGitText(["rev-list", "--count", ...revArgs(`${checkedRev(rev)}..HEAD`)], { cwd: root })
+  ).trim();
   return Number(raw) || 0;
 }
 

@@ -48,6 +48,39 @@ export function isGitAbortError(error: unknown): error is GitAbortError {
   return error instanceof GitAbortError;
 }
 
+/** A ref git would read as an OPTION. Separate from GitError because no git
+ *  process ran — the refusal happens before the spawn. */
+export class GitRefError extends Error {
+  readonly ref: string;
+
+  constructor(ref: string) {
+    super(`refusing ref that git would read as an option: ${ref}`);
+    this.name = "GitRefError";
+    this.ref = ref;
+  }
+}
+
+/**
+ * The revision slot of a git command line. `--` separates revs from PATHS
+ * only, so a ref named `--output=<path>` reaches git as an OPTION and writes
+ * git's output there — or, on `rebase`, `--exec=<cmd>` and it RUNS. Empty and
+ * undefined revs drop, preserving the falsy-drop the call sites used to do.
+ */
+export function revArgs(...revs: (string | undefined)[]): string[] {
+  const present = revs.filter((rev): rev is string => rev !== undefined && rev !== "");
+  return present.length === 0 ? [] : ["--end-of-options", ...present.map(checkedRev)];
+}
+
+/** The refusal alone, for a rev composed into a larger expression or passed to
+ *  a command whose rev slot is not trailing — --end-of-options cannot reach
+ *  either. Also the layer covering git < 2.24, which lacks the flag. */
+export function checkedRev(rev: string): string {
+  if (rev.startsWith("-")) {
+    throw new GitRefError(rev);
+  }
+  return rev;
+}
+
 export class GitError extends Error {
   readonly args: string[];
   readonly exitCode: number;

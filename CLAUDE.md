@@ -138,6 +138,16 @@ Three layers; the boundary rules matter more than the file list:
 - **Every patch-producing git call includes `DIFF_PREFIX_ARGS`** (gitRunner.ts):
   the parsers assume `a/`/`b/` prefixes and unquoted paths. (`--numstat -z` is
   exempt — no prefixes, `-z` already emits literal paths.)
+- **A REV that could be a ref NAME goes through `revArgs`** (gitRunner.ts):
+  `--` separates revs from PATHS only, so a ref named `--output=<path>` reaches
+  git as an OPTION and writes there — on `rebase`, `--exec=<cmd>` and it RUNS.
+  `revArgs` refuses a leading-dash ref and puts revs behind `--end-of-options`,
+  so anything emitted after them must move ahead (`--follow` did); a rev
+  composed into `${base}...${rev}` checks its endpoints with `checkedRev`
+  instead. Sha-sourced revs are exempt in principle but cheap to guard, so
+  most are. Ref names that AREN'T revs (`tag -d`, `branch -d`) take plain `--`,
+  which is what keeps a hostile ref deletable. Enforced by
+  `core/hostileRef.test.ts`, which drives a real hostile repo.
 - **Every repo mutation goes through `enqueue`** (mutations.ts) — one serialized
   chain, so writes can't race into `index.lock` failures. Reads bypass it.
 - **Patch engine directionality** — see the `patch.ts` header: stage = keep-old,

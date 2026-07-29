@@ -7,6 +7,7 @@ import {
   GitAbortError,
   GitError,
   killStalledWrite,
+  revArgs,
   runGit,
   runGitText,
   runKillable,
@@ -464,8 +465,9 @@ export function checkoutPreviousBranch(root: string): Promise<string> {
   });
 }
 
+// `--`: same as deleteTag, or a leading-dash branch name is undeletable.
 export function deleteBranch(root: string, name: string, options: { force?: boolean } = {}) {
-  return enqueue(() => runGit(["branch", options.force ? "-D" : "-d", name], { cwd: root }));
+  return enqueue(() => runGit(["branch", options.force ? "-D" : "-d", "--", name], { cwd: root }));
 }
 
 export function renameBranch(root: string, oldName: string, newName: string) {
@@ -549,8 +551,10 @@ export function createTag(root: string, name: string, ref: string, message?: str
   });
 }
 
+// `--` so a hostile ref stays REMOVABLE once revArgs refuses to diff or log it.
+// Deletion takes a ref NAME, not a revision, so `--` is the right guard here.
 export function deleteTag(root: string, name: string) {
-  return enqueue(() => runGit(["tag", "-d", name], { cwd: root }));
+  return enqueue(() => runGit(["tag", "-d", "--", name], { cwd: root }));
 }
 
 /** Publish one tag. The ref is fully qualified: a bare name is ambiguous with a
@@ -677,7 +681,10 @@ export function rebaseBranch(root: string, onto: string, fromBase?: string) {
         "rebase",
         "--rebase-merges",
         "--autostash",
-        ...(fromBase ? ["--onto", onto, fromBase] : [onto]),
+        // A branch named `--exec=<cmd>` in the rev slot is CODE EXECUTION, not
+        // just a bad rev. `--onto` consumes its value as a flag argument, so
+        // only the positional base needs guarding there.
+        ...(fromBase ? ["--onto", onto, ...revArgs(fromBase)] : revArgs(onto)),
       ],
       { cwd: root },
     ),
@@ -1130,7 +1137,7 @@ export function skipOperation(root: string, activity: RepoActivity) {
 /** One commit's full message (reword prefill, amend prefill via HEAD). */
 export async function commitMessage(root: string, ref: string) {
   try {
-    const result = await runGit(["log", "-1", "--format=%B", ref], { cwd: root });
+    const result = await runGit(["log", "-1", "--format=%B", ...revArgs(ref)], { cwd: root });
     return result.stdout.trimEnd();
   } catch (error) {
     // Exit 128 = the ref doesn't exist (unborn HEAD): an empty prefill is the

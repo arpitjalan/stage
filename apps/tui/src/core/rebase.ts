@@ -12,7 +12,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { peelFixupSubject } from "./fixup";
-import { runGit, runGitText, type GitResult } from "./gitRunner";
+import { checkedRev, revArgs, runGit, runGitText, type GitResult } from "./gitRunner";
 import { shellQuote } from "./shell";
 
 export type HistoryAction = "reword" | "squash" | "fixup" | "drop";
@@ -333,7 +333,11 @@ async function logRangeRows(
   baseSha: string | undefined,
 ): Promise<{ sha: string; parentCount: number; subject: string }[]> {
   const raw = await runGitText(
-    ["log", "--format=%H%x1f%P%x1f%s", baseSha ? `${baseSha}..HEAD` : "HEAD"],
+    [
+      "log",
+      "--format=%H%x1f%P%x1f%s",
+      ...revArgs(baseSha ? `${checkedRev(baseSha)}..HEAD` : "HEAD"),
+    ],
     { cwd: root },
   );
   return raw

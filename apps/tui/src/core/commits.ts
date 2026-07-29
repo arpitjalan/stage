@@ -1,4 +1,4 @@
-import { GitError, runGitText } from "./gitRunner";
+import { GitError, revArgs, runGitText } from "./gitRunner";
 import { parseDelimited } from "./parse";
 import { commitIsSigned, signerAvailable } from "./signer";
 import type { Commit, CommitDetails, SignatureStatus } from "./types";
@@ -69,11 +69,12 @@ export async function loadCommits(
         `--format=${format}`,
         "-n",
         String(limit),
-        ...(ref ? [ref] : []),
         // --follow must precede the `--`; the pathspec follows it. --follow is
         // only meaningful (and only correct) for a single tracked file, which
-        // the caller vouches for via filter.follow.
+        // the caller vouches for via filter.follow. It also has to sit ahead of
+        // revArgs: after --end-of-options git reads it as a REVISION.
         ...(filter?.follow ? ["--follow"] : []),
+        ...revArgs(ref),
         "--",
         ...(filter ? [filter.pathspec] : []),
       ],
@@ -144,7 +145,7 @@ export async function loadCommitDetails(
   // except NUL, so this cannot truncate or fracture. %GS (a signing key's user
   // id) is free-form too, so it must sit INSIDE the record, ahead of the body.
   const show = (fields: string[], readSignal?: AbortSignal) =>
-    runGitText(["show", "-s", `--format=${fields.join("%x00")}`, hash], {
+    runGitText(["show", "-s", `--format=${fields.join("%x00")}`, ...revArgs(hash)], {
       cwd: root,
       dedupe: true,
       signal: readSignal,

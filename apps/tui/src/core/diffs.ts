@@ -2,7 +2,14 @@ import { getFiletypeFromFileName } from "@pierre/diffs";
 import { createHunkDiffFilesFromPatch, type HunkDiffFile } from "../hunkdiff/opentui";
 import { readWorktreeFile } from "./blob";
 import { conflictLensPatch } from "./conflicts";
-import { DIFF_PREFIX_ARGS, isGitAbortError, runGit, runGitText } from "./gitRunner";
+import {
+  checkedRev,
+  DIFF_PREFIX_ARGS,
+  isGitAbortError,
+  revArgs,
+  runGit,
+  runGitText,
+} from "./gitRunner";
 import { shellQuote } from "./shell";
 import { parseNumstat } from "./status";
 import type { StatusEntry } from "./types";
@@ -378,15 +385,9 @@ export interface DifftoolTarget {
  * 2. Refs are the dangerous half and quoting does NOT help them: git parses a
  *    leading-dash argument as an option no matter how the shell delivered it,
  *    and `git difftool` is exactly the command whose options run programs
- *    (--extcmd/-x/-t). `--` only guards the PATH, which trails it. So refs go
- *    behind `--end-of-options` (hence -R moving ahead of it) — emitted ONLY
- *    when a ref is present, so a path-only press still works on git < 2.24,
- *    where the flag does not exist. A ref that starts with "-" is REFUSED
- *    outright, which is the layer that covers old git.
- *
- * Not hypothetical: `git update-ref` creates refs/heads/--extcmd=… that
- * `git branch` would refuse, a tag of that shape survives `git clone`, and
- * cloning a hostile repo is an ordinary thing to do. Probed end to end.
+ *    (--extcmd/-x/-t). `--` only guards the PATH, which trails it. That is the
+ *    shared rev-slot rule — see revArgs (gitRunner.ts), which this builds by
+ *    hand only because the args here are SHELL-QUOTED, not an argv.
  */
 export function difftoolCommand(target: DifftoolTarget): string | null {
   if (target.from?.startsWith("-") || target.to?.startsWith("-")) {
@@ -546,7 +547,7 @@ export async function loadDiffBetween(
 ): Promise<HunkDiffFile[]> {
   const range = reverse ? [to, from] : [from, to];
   const patch = await runGitText(
-    [...DIFF_PREFIX_ARGS, ...diffBaseArgs(), ...contextArgs(context), ...range, "--"],
+    [...DIFF_PREFIX_ARGS, ...diffBaseArgs(), ...contextArgs(context), ...revArgs(...range), "--"],
     viewReadOpts(root, signal),
   );
   return patchToDiffFiles(patch, `diffing:${range.join(":")}`, budget);
@@ -571,12 +572,20 @@ export async function loadRevStats(
   const stats = new Map<string, { additions: number; deletions: number }>();
   try {
     const raw = base
-      ? await runGitText(["diff", "--numstat", "--no-renames", "-z", `${base}...${rev}`], {
-          cwd: root,
-        })
-      : await runGitText(["diff-tree", "-r", "--root", "--numstat", "--no-renames", "-z", rev], {
-          cwd: root,
-        });
+      ? await runGitText(
+          [
+            "diff",
+            "--numstat",
+            "--no-renames",
+            "-z",
+            ...revArgs(`${checkedRev(base)}...${checkedRev(rev)}`),
+          ],
+          { cwd: root },
+        )
+      : await runGitText(
+          ["diff-tree", "-r", "--root", "--numstat", "--no-renames", "-z", ...revArgs(rev)],
+          { cwd: root },
+        );
     // diff-tree prefixes its output with the rev id token; parseNumstat
     // skips tokens without the adds/dels shape, so it is harmless.
     parseNumstat(raw, stats);
@@ -614,7 +623,7 @@ export async function loadRevSliceDiff(
             "--no-color",
             "--no-renames",
             ...contextArgs(context),
-            `${base}...${rev}`,
+            ...revArgs(`${checkedRev(base)}...${checkedRev(rev)}`),
             "--",
             pathspec,
           ],
@@ -631,7 +640,7 @@ export async function loadRevSliceDiff(
             "--no-ext-diff",
             "--no-color",
             ...contextArgs(context),
-            rev,
+            ...revArgs(rev),
             "--",
             pathspec,
           ],
@@ -885,7 +894,7 @@ export async function loadCommitPatch(
       "--no-color",
       ...renameArgs(),
       ...contextArgs(context),
-      hash,
+      ...revArgs(hash),
     ],
     viewReadOpts(root, signal),
   );
@@ -911,7 +920,7 @@ export async function loadCommitPatchText(
       "--no-ext-diff",
       "--no-color",
       ...renameArgs(),
-      hash,
+      ...revArgs(hash),
     ],
     viewReadOpts(root, signal),
   );
@@ -934,7 +943,7 @@ export async function loadStashPatch(
       "--no-color",
       "--include-untracked",
       ...contextArgs(context),
-      ref,
+      ...revArgs(ref),
     ],
     viewReadOpts(root, signal),
   );
