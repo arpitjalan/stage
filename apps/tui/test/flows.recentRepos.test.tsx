@@ -166,7 +166,7 @@ describe("recent repositories (ctrl+r)", () => {
     // commit → picker → whole file in → esc back out, patch alive.
     await harness.press("4");
     await harness.press("j");
-    await harness.press("p", { ctrl: true });
+    await harness.press("RETURN");
     await harness.waitForText("Custom patch @");
     await harness.waitForText("toggle file");
     await harness.waitForText("a.txt");

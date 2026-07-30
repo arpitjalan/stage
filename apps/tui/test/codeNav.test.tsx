@@ -538,7 +538,7 @@ test("ineligible view (commit) notices instead of navigating", async () => {
 
   await harness.press("4"); // commits panel
   await harness.waitForText("seed");
-  await harness.press("RETURN"); // focus the commit view (not a file view)
+  await harness.press("0"); // focus the commit view (not a file view)
   await harness.waitForText("Author:");
   await harness.press("w");
   await harness.waitForText("code navigation needs a worktree file view");

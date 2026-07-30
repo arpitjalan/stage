@@ -1101,8 +1101,14 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // The revision lens: the explorer pinned to this commit's tree (see
       // branches.tree for why `U`).
       { id: "commits.tree", keys: [sh("u")], label: "browse tree" },
-      // lazygit's custom patch building: select lines from THIS commit.
-      { id: "commits.buildPatch", keys: [ctrl("p")], label: "build patch", footer: false },
+      // lazygit's GoInto on a commit: its changed files, which is also where a
+      // custom patch begins (toggle a file in). NOT ctrl+p — that means "options
+      // for the active patch" in every other context, and claiming it here made
+      // the options menu unreachable from the one panel that starts patches:
+      // "already building a patch from a1b2c3d — ctrl+p → reset first" fired,
+      // and ctrl+p re-ran this handler and reprinted it, with no way out but
+      // leaving the panel. Shadows list.open's enter; 0 still focuses the diff.
+      { id: "commits.viewFiles", keys: [sp("enter")], label: "view files" },
       // Also bound in the files context (same id): find the staged changes'
       // base commit and jump to it.
       { id: "commits.findFixupBase", keys: [ctrl("f")], label: "find fixup base", footer: false },
@@ -2025,7 +2031,7 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext; keyId?: 
   {
     title: "Custom patch: files ({key} on a commit)",
     context: "pbfiles",
-    keyId: "commits.buildPatch",
+    keyId: "commits.viewFiles",
   },
   { title: "Custom patch: lines ({key} on a file)", context: "pbedit", keyId: "pbfiles.open" },
 ];

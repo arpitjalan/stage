@@ -148,7 +148,7 @@ test("n crosses a file boundary in a commit view; N wraps backward", async () =>
   await harness.waitForText("[2] Files");
   await harness.press("4"); // commits panel
   await harness.waitForText("two file needle commit");
-  await harness.press("RETURN"); // focus the commit view
+  await harness.press("0"); // focus the commit view
   await harness.waitForText("Author:");
 
   await harness.press("/");
@@ -240,7 +240,7 @@ test("split layout searches like stack; a log view is unaffected", async () => {
   await harness.waitForText("[2] Files");
   await harness.press("4");
   await harness.waitForText("two file needle commit");
-  await harness.press("RETURN");
+  await harness.press("0");
   await harness.waitForText("Author:");
   await harness.press("/");
   await harness.waitForText("jump");

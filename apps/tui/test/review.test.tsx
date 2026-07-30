@@ -933,7 +933,7 @@ test("enter on a worktree comment opens the file; a commit comment is refused", 
   // same thing in today's worktree, so the jump refuses.
   await harness.press("4");
   await harness.waitForText("initial commit");
-  await harness.press("RETURN");
+  await harness.press("0");
   await harness.waitForText("Author:");
   await harness.press("v");
   // No "v anchor" wait here: the previous notice still owns the footer row.

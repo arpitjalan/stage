@@ -43,7 +43,7 @@ describe("custom patch building", () => {
 
     await harness.press("4"); // commits panel: tip / target / base
     await harness.press("j"); // the target commit
-    await harness.press("p", { ctrl: true });
+    await harness.press("RETURN");
     await harness.waitForText("Custom patch @"); // the file picker
     await harness.waitForText("a.txt");
     await harness.press("RETURN"); // line editor
@@ -75,7 +75,7 @@ describe("custom patch building", () => {
 
     await harness.press("4");
     await harness.press("j");
-    await harness.press("p", { ctrl: true });
+    await harness.press("RETURN");
     // enterPicker is async (listCommitFiles). Wait for the MODE, not just
     // a.txt: the commit's main-pane file list already paints a.txt before
     // pbfiles is active, and space on the commits panel is checkout (Detach
@@ -102,7 +102,7 @@ describe("custom patch building", () => {
     // ctrl+p inside is the options menu, whose first item resets. The pane
     // TITLE is the observable — the guard notice above owns the footer line
     // for its 3s, so footer hints can't be waited on here.
-    await harness.press("p", { ctrl: true });
+    await harness.press("RETURN");
     await harness.waitForText("Custom patch @");
     await harness.press("p", { ctrl: true });
     await harness.waitForText("reset the custom patch");

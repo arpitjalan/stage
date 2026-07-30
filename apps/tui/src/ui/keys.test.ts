@@ -797,11 +797,6 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
     ["commits:list.yank", "commits y = its own sha/range yank, richer than the registry one"],
     ["main:global.nextPanel", "main tab = LSP jump-forward; shift+tab still cycles panels"],
     ["main:log:global.recentRepos", "the log view carries the reset-picks row, as commits does"],
-    // ── REVIEW ME (KEYBIND.md K-list): stage-specific, no lazygit precedent.
-    [
-      "commits:global.patchOptions",
-      "commits <c-p> = build patch, so the patch OPTIONS menu is unreachable from the very panel that starts a patch",
-    ],
   ]);
 
   test("every binding is reachable in some dispatch chain, or intended", () => {

@@ -143,7 +143,7 @@ test("a commit-view drag still copies via the painted fallback", async () => {
   await harness.waitForText("[2] Files");
   await harness.press("4");
   await harness.waitForText("add zz");
-  await harness.press("RETURN");
+  await harness.press("0");
   await harness.waitForText("Author:");
 
   // Commit views are outside the clean resolver's file-view scope — the

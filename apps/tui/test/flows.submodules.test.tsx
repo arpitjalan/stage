@@ -275,7 +275,7 @@ describe("submodules panel (files slot tab)", () => {
    *  notice owns the footer line here, and space outside the picker mode is the
    *  commits panel's checkout. */
   async function buildLivePatch(app: AppHarness) {
-    await app.press("p", { ctrl: true });
+    await app.press("RETURN");
     await app.waitForText("Custom patch @");
     await app.press(" ");
     await app.waitForText("●", 300);

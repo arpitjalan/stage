@@ -3398,8 +3398,9 @@ export function App({
         toggleDirCollapse(selectedDir);
       }
     },
-    // lazygit's ctrl+p: start (or reopen) the custom patch builder here.
-    "commits.buildPatch": () => {
+    // lazygit's enter on a commit: its changed files. A patch starts by toggling
+    // one in, which is why this is not a "build patch" key any more.
+    "commits.viewFiles": () => {
       if (activity !== "normal") {
         showNotice("finish the current operation first (m for options)");
         return;
@@ -3410,7 +3411,6 @@ export function App({
         showNotice("no commit selected");
       }
     },
-    // ctrl+p anywhere else: the options menu over the ACTIVE patch.
     "global.grep": () => {
       // The Search PANEL (UX redesign stage C): sidebar swaps like the
       // explorer, the panel's `/` input is the query. Results persist —

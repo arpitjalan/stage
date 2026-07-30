@@ -235,7 +235,7 @@ test("v on a commit view enters the mode (the cursor spans every diff)", async (
 
   await harness.press("4");
   await harness.waitForText("add zz");
-  await harness.press("RETURN"); // focus the commit view
+  await harness.press("0"); // focus the commit view
   await harness.waitForText("Author:");
   await harness.press("v");
   const footer = await harness.waitForText("v anchor");
@@ -251,7 +251,7 @@ test("v opens the mode on a SPLIT-rendered commit view; tab refuses an absent co
   await harness.waitForText("[2] Files");
   await harness.press("4");
   await harness.waitForText("add zz");
-  await harness.press("RETURN");
+  await harness.press("0");
   await harness.waitForText("Author:");
   await harness.press("v");
   const footer = await harness.waitForText("v anchor");
@@ -487,7 +487,7 @@ test("widening the terminal into split layout keeps an open mode", async () => {
   await harness.waitForText("[2] Files");
   await harness.press("4");
   await harness.waitForText("add zz");
-  await harness.press("RETURN");
+  await harness.press("0");
   await harness.waitForText("Author:");
   await harness.press("v");
   await harness.waitForText("v anchor");
