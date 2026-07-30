@@ -226,7 +226,9 @@ describe("conflicts", () => {
     harness = await launchApp(repo);
     await harness.waitForText("MERGING");
 
-    await harness.press("x");
+    await harness.press("m"); // lazygit's ops menu
+    await harness.waitForText("merging options");
+    await harness.press("a"); // abort, by item shortcut
     await harness.waitForText("Abort merging?");
     await harness.press("y");
     await harness.waitForText("aborted merging");

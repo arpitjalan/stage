@@ -215,7 +215,9 @@ describe("rebase-base mark (B)", () => {
     await harness.waitForText("REBASING");
 
     // Abort back to the original tip; the marked commit is still on the branch.
-    await harness.press("x");
+    await harness.press("m");
+    await harness.waitForText("rebasing options");
+    await harness.press("a");
     await harness.waitForText("Abort rebasing?");
     await harness.press("y");
     await harness.waitForText("aborted rebasing");

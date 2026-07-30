@@ -151,7 +151,7 @@ function StatusPanelComponent({
   // The edit banner drops the "C · x" tail (the footer shows it while paused)
   // to keep room for the guidance that matters — amend this commit.
   const activityLabel = editStop
-    ? `EDITING ${rebaseStop?.sha?.slice(0, 7) ?? "commit"} — amend, then C to continue`
+    ? `EDITING ${rebaseStop?.sha?.slice(0, 7) ?? "commit"} — amend, then m → continue`
     : `${activity.toUpperCase()} — C continue · x abort`;
   const activityTone = editStop ? theme.modified : theme.removed;
 

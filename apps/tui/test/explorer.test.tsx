@@ -133,8 +133,7 @@ test("mid-merge, the conflict continue/abort hints survive in the explorer foote
   const explorer = await harness.waitForText("UU README.md");
   // The Status panel (with its operation banner) is off screen, but the
   // conflict context still owns the footer — the way out stays visible.
-  expect(explorer).toContain("C continue");
-  expect(explorer).toContain("x abort");
+  expect(explorer).toContain("m merge/rebase options");
   expect(explorer).toContain("UU README.md"); // and the conflict is decorated
 });
 

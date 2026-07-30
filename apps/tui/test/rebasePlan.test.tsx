@@ -126,6 +126,10 @@ describe("rebase plan editor", () => {
     fs.writeFileSync(path.join(repo.root, "wip.txt"), "wip\n");
     repo.git("add wip.txt");
 
+    // Skip IS offered here (a rebase can skip), so the refusal must come from
+    // the handler's own edit-stop guard, not from the row's absence.
+    await harness!.press("m");
+    await harness!.waitForText("rebasing options");
     await harness!.press("s");
     await harness!.waitForText("stopped to edit, not a conflict");
     // No confirm modal opened; the staged work survived.
@@ -149,7 +153,9 @@ describe("rebase plan editor", () => {
     fs.writeFileSync(path.join(repo.root, "beta.txt"), "beta amended\n");
     repo.git("add beta.txt");
     repo.git("commit --amend --no-edit -q");
-    await harness!.type("C"); // continue
+    await harness!.press("m");
+    await harness!.waitForText("rebasing options");
+    await harness!.press("c"); // continue, by item shortcut
     await harness!.waitForText("rebasing continued");
     await harness!.waitForGone("EDITING");
 

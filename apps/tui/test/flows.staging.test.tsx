@@ -320,7 +320,9 @@ describe("conflict continue", () => {
     await harness.waitForText("UU README.md");
     await harness.press(" ");
     await harness.waitForText("staged README.md");
-    await harness.type("C");
+    await harness.press("m");
+    await harness.waitForText("merging options");
+    await harness.press("c");
     await harness.waitForText("merging continued");
     await harness.waitForGone("MERGING");
     expect(fs.existsSync(path.join(repo.root, ".git", "MERGE_HEAD"))).toBe(false);
@@ -347,6 +349,8 @@ describe("conflict skip", () => {
     await harness.waitForText("conflict — resolve files");
     await harness.waitForText("REBASING");
 
+    await harness.press("m");
+    await harness.waitForText("rebasing options");
     await harness.press("s");
     await harness.waitForText("Skip this commit?");
     await harness.press("y");
@@ -383,6 +387,8 @@ describe("conflict skip", () => {
 
     // Skipping "top f" throws again on "top2 f": the interceptor must re-arm
     // conflict mode instead of reporting success.
+    await harness.press("m");
+    await harness.waitForText("rebasing options");
     await harness.press("s");
     await harness.waitForText("Skip this commit?");
     await harness.press("y");
@@ -391,6 +397,8 @@ describe("conflict skip", () => {
     await harness.waitForText("REBASING");
     expect(fs.existsSync(path.join(repo.root, ".git", "rebase-merge"))).toBe(true);
 
+    await harness.press("m");
+    await harness.waitForText("rebasing options");
     await harness.press("s");
     await harness.waitForText("Skip this commit?");
     await harness.press("y");
@@ -411,8 +419,14 @@ describe("conflict skip", () => {
     harness = await launchApp(repo);
     await harness.waitForText("MERGING");
 
-    await harness.press("s");
-    await harness.waitForText("merging has no skip step");
+    // lazygit omits the row rather than offering one that refuses (CanSkip):
+    // a merge has nothing to skip, so the menu is continue + abort only.
+    await harness.press("m");
+    await harness.waitForText("merging options");
+    const menu = harness.screen();
+    expect(menu).toContain("continue");
+    expect(menu).toContain("abort");
+    expect(menu).not.toContain("skip");
     expect(fs.existsSync(path.join(repo.root, ".git", "MERGE_HEAD"))).toBe(true);
   });
 });
@@ -439,7 +453,9 @@ describe("history edits that conflict", () => {
     await harness.waitForText("x abort keeps your change");
     await harness.waitForText("REBASING");
 
-    await harness.press("x");
+    await harness.press("m");
+    await harness.waitForText("rebasing options");
+    await harness.press("a");
     await harness.waitForText("Abort rebasing?");
     await harness.press("y");
     await harness.waitForText("aborted rebasing");
@@ -468,7 +484,9 @@ describe("history edits that conflict", () => {
 
     repo.write("f.txt", "c\n");
     repo.git("add f.txt");
-    await harness.type("C");
+    await harness.press("m");
+    await harness.waitForText("rebasing options");
+    await harness.press("c");
     await harness.waitForText("rebasing continued");
     await harness.waitForGone("REBASING");
     expect(repo.git("log --format=%s")).not.toContain("mid f");

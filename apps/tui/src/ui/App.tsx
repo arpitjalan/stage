@@ -1628,13 +1628,13 @@ export function App({
     }
     const stop = readRebaseStop(repo.gitDir);
     return stop.editing
-      ? `stopped to edit ${stop.sha?.slice(0, 7) ?? "commit"} — amend the commit, then C to continue`
+      ? `stopped to edit ${stop.sha?.slice(0, 7) ?? "commit"} — amend the commit, then m → continue`
       : null;
   };
 
   const conflictInterceptor = (error: unknown) => {
     if (error instanceof GitError && readRepoActivity(repo.gitDir) !== "normal") {
-      showNotice("conflict — resolve files, then C to continue or x to abort");
+      showNotice("conflict — resolve files, then m for continue/abort");
       return true;
     }
     return false;
@@ -3047,7 +3047,7 @@ export function App({
     // commit is already applied, so git keeps it and silently discards any
     // amend-in-progress. Skip is a conflict escape only — refuse here.
     if (activity === "rebasing" && rebaseStop?.editing) {
-      showNotice("stopped to edit, not a conflict — amend, then C to continue");
+      showNotice("stopped to edit, not a conflict — amend, then m → continue");
       return;
     }
     ctx.confirm("Skip this commit?", "Drop the paused commit's changes and continue.", () =>
@@ -3698,9 +3698,33 @@ export function App({
     },
     "commits.selectBranch": () => void selectBranchCommits(),
 
-    "op.continue": () => continueCurrentOperation(),
-    "op.skip": () => skipCurrentOperation(),
-    "op.abort": () => abortCurrentOperation(),
+    // lazygit's rebase-options menu. The three verbs are reachable ONLY here,
+    // by item shortcut (c/a/s) or cursor — never as bare keys, so no panel verb
+    // means something else while an operation is paused. Skip is omitted when
+    // the state cannot skip, as lazygit omits it (CanSkip).
+    "op.menu": () => {
+      if (activity === "normal") {
+        showNotice("not merging or rebasing");
+        return;
+      }
+      const actions: Array<{ label: string; key: string; danger?: boolean; run: () => void }> = [
+        { label: "continue", key: "c", run: continueCurrentOperation },
+        { label: "abort", key: "a", danger: true, run: abortCurrentOperation },
+      ];
+      if (canSkipOperation(activity)) {
+        actions.splice(1, 0, { label: "skip", key: "s", danger: true, run: skipCurrentOperation });
+      }
+      openModal({
+        kind: "menu",
+        title: `${activity.replace("-", " ")} options`,
+        selectedIndex: 0,
+        items: actions.map(({ label, key, danger }) => ({ label, key, danger })),
+        onPick: (index) => {
+          closeModal();
+          actions[index]?.run();
+        },
+      });
+    },
 
     "log.down": () => moveLogCursor(1),
     "log.up": () => moveLogCursor(-1),
@@ -4266,6 +4290,16 @@ export function App({
             gateModal.onPick(gateModal.selectedIndex);
           } else if (isEscapeKey(key) || isQuitKey(key) || matchesBindingId("global.quit", key)) {
             dismissMenu(gateModal);
+          } else if (!key.ctrl && !key.meta && !key.option) {
+            // Per-item shortcuts (lazygit's menus carry them: its rebase menu
+            // is m then c/a/s). Matched LAST, so nav and esc always win.
+            const shortcut = gateModal.items.findIndex(
+              (item) =>
+                item.key !== undefined && (key.sequence === item.key || key.name === item.key),
+            );
+            if (shortcut !== -1) {
+              gateModal.onPick(shortcut);
+            }
           }
           return;
         }

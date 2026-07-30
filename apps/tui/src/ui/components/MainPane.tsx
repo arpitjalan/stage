@@ -45,7 +45,7 @@ function TruncationBanner({
   hintsView?: boolean;
   /** The full-diff hatch key's display (from the binding table), appended so
    *  the banner tells the reader how to expand this view — the notice-style
-   *  precedent of naming a key in content ("C to continue"). Absent when the
+   *  precedent of naming a key in content ("m → continue"). Absent when the
    *  view is ALREADY at the full budget (pressing again would do nothing) or
    *  the binding is unbound by config. */
   fullDiffHint?: string;

@@ -463,7 +463,7 @@ describe("footerHints (the footer can never lie)", () => {
     expect(hints.some((hint) => hint.label === "back")).toBe(true);
   });
 
-  test("during conflicts, x means abort and panel x hints are suppressed", () => {
+  test("during conflicts the ops menu is advertised and panel verbs keep their meaning", () => {
     const hints = footerHints(
       contextChain({
         staging: false,
@@ -473,9 +473,13 @@ describe("footerHints (the footer can never lie)", () => {
         inConflict: true,
       }),
     );
-    const xHints = hints.filter((hint) => hint.keys.split("/")[0] === "x");
-    expect(xHints).toHaveLength(1);
-    expect(xHints[0]!.label).toBe("abort");
+    const menu = hints.filter((hint) => hint.keys === "m");
+    expect(menu).toHaveLength(1);
+    expect(menu[0]!.label).toBe("merge/rebase options");
+    // The REASON the verbs moved inside the menu (lazygit's shape): a paused
+    // operation must not repurpose a panel key. s stayed squash; it used to
+    // become "skip a commit" here, on the same finger that stashes in files.
+    expect(hints.find((hint) => hint.keys.split("/")[0] === "s")?.label).toBe("squash");
   });
 
   test("a more specific context's key shadows the same key from later contexts", () => {
@@ -731,20 +735,16 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
             return owner === undefined || owner.id === binding.id;
           });
           if (free.length === 0) {
-            // A paused operation deliberately takes C/s/x from every panel
-            // beneath it — one rule, not one whitelist line per panel verb.
-            // KEYBIND.md K1 revisits whether s should stay a bare key.
-            const takenByConflict = binding.keys.every(
-              (spec) => claimedBy.get(specKey(spec))?.context === "conflict",
-            );
             // A paused op only ADDS conflict claims, so the +conflict twin of
-            // a state is the same shadow: one entry covers both.
+            // a state is the same shadow: one entry covers both. There is no
+            // blanket allowance for the conflict context — it holds ONE key
+            // (op.menu on m) and buries nothing, which is the point of putting
+            // continue/abort/skip inside the menu. If a bare verb ever moves
+            // back into that context, this fails and forces the decision again.
             const entry = `${label.replace("+conflict", "")}:${binding.id}`;
-            if (!takenByConflict) {
-              hit.add(entry);
-              if (!INTENDED.has(entry)) {
-                dead.add(`${entry} (buried by ${claimedBy.get(specKey(binding.keys[0]!))?.id})`);
-              }
+            hit.add(entry);
+            if (!INTENDED.has(entry)) {
+              dead.add(`${entry} (buried by ${claimedBy.get(specKey(binding.keys[0]!))?.id})`);
             }
           }
           for (const spec of binding.keys) {

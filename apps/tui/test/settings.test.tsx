@@ -141,7 +141,7 @@ test("comma opens the theme tab; tab reaches options; cycling diff layout persis
 
   await harness.press("TAB"); // options → keys
   const keys = await harness.waitForText("[ keys ]");
-  expect(keys).toContain("op.continue"); // the full binding table, defaults shown
+  expect(keys).toContain("op.menu"); // the full binding table, defaults shown
 
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");

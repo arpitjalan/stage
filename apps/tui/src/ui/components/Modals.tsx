@@ -223,6 +223,11 @@ export function StalledModal({
 export interface MenuItem {
   label: string;
   description?: string;
+  /** Single-char shortcut that picks this row without moving the cursor
+   *  (lazygit's menu items carry one — its rebase menu is m then c/a/s).
+   *  Rendered left of the label. Nav bindings are matched FIRST, so a shortcut
+   *  can never steal j/k. */
+  key?: string;
   /** Rendered in the removed color (destructive choices like hard reset). */
   danger?: boolean;
   /** When set, the row is inert: rendered muted, and picking it (enter OR
@@ -266,7 +271,8 @@ export function MenuModal({
       {items.map((item, index) => {
         const selected = index === selectedIndex;
         const labelColor = item.disabled ? theme.muted : item.danger ? theme.removed : theme.text;
-        const descriptionWidth = Math.max(1, textWidth - item.label.length - 3);
+        const shortcut = item.key ? `${item.key}  ` : "";
+        const descriptionWidth = Math.max(1, textWidth - item.label.length - shortcut.length - 3);
         return (
           <box
             // Index, not label: a custom menu may have two options that share
@@ -288,6 +294,7 @@ export function MenuModal({
           >
             <text>
               <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
+              {shortcut ? <span fg={theme.muted}>{shortcut}</span> : null}
               <span fg={labelColor}>{item.label}</span>
               {item.description ? (
                 <span fg={theme.muted}>{`  ${fitText(item.description, descriptionWidth)}`}</span>

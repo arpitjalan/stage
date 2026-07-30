@@ -406,14 +406,15 @@ const RESET_PICK_ROW: KeyBinding = {
 
 function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
   return {
-    conflict: [
-      { id: "op.continue", keys: [sh("c")], label: "continue" },
-      // `s` shadows files.stash/commits.squash only while an operation is
-      // paused — both are inert then (git refuses to stash unmerged entries),
-      // the same trade C/x already make.
-      { id: "op.skip", keys: [ch("s")], label: "skip" },
-      { id: "op.abort", keys: [ch("x")], label: "abort" },
-    ],
+    // lazygit's createRebaseOptionsMenu, exactly: continue / abort / skip live
+    // INSIDE the menu as item shortcuts (c/a/s), never as bare keys. That is
+    // the whole point — no panel verb changes meaning when an operation pauses.
+    // Stage used to bind C/s/x directly, which made `s` mean "stash all" in a
+    // clean tree and "skip a commit" in a paused one, on the same finger.
+    // This copy exists so the menu stays reachable from the isolated modes
+    // (staging, resolve, the patch panes) while paused; the `global` row below
+    // serves the panels and reports "not merging or rebasing" when idle.
+    conflict: [{ id: "op.menu", keys: [ch("m")], label: "merge/rebase options" }],
 
     // The rebase-plan editor (i on a commit): build a plan in memory — reorder,
     // retag, capture reword messages — then execute as ONE rebase. Isolated
@@ -1254,6 +1255,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "global.patchOptions", keys: [ctrl("p")], label: "patch options", footer: false },
       // lazygit's :. Resolve/preview/run through the custom-command machinery.
       { id: "global.shellCommand", keys: [ch(":")], label: "shell command", footer: false },
+      // The panels' copy of the paused-op menu (see the `conflict` context).
+      // lazygit binds it globally too, with a disabled reason when nothing is
+      // in progress, so `m` explains itself rather than going dead.
+      { id: "op.menu", keys: [ch("m")], label: "merge/rebase options", footer: false },
       // lazygit's z: invert the newest reflog action (typed confirm first).
       { id: "global.undo", keys: [ch("z")], label: "undo", footer: false },
       // Z is lazygit's own redo default too (user_config.go) — full parity.

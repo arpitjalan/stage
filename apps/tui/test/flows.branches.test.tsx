@@ -481,7 +481,9 @@ describe("branches panel", () => {
     expect(paused).toContain("# fixture MAIN");
     expect(paused).toContain("# fixture FEATURE");
 
-    await harness.press("x");
+    await harness.press("m");
+    await harness.waitForText("rebasing options");
+    await harness.press("a");
     await harness.waitForText("Abort rebasing?");
     await harness.press("y");
     await harness.waitForText("aborted rebasing");
