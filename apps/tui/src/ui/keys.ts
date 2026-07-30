@@ -1500,6 +1500,29 @@ const SPECIAL_NOTATION: Record<SpecialKeyName, string> = {
   end: "end",
 };
 
+/**
+ * One spec as the notation parseKeyNotation reads — the WRITE side for specs,
+ * where keyEventToNotation is the write side for events.
+ *
+ * A comma becomes `<comma>` because a bare one is the alias separator, and a
+ * ctrl-aliased letter (ctrl+j) round-trips here but parseKeyNotation still
+ * refuses it: the table may carry such a key, a config may not. Callers that
+ * WRITE notation must check, which is what lazygitKeys.test.ts pins.
+ */
+export function specToNotation(spec: KeySpec): string {
+  if ("special" in spec) {
+    const token = SPECIAL_NOTATION[spec.special];
+    return spec.alt ? `<a-${token}>` : spec.shift ? `<s-${token}>` : `<${token}>`;
+  }
+  if (spec.ctrl) {
+    return `<c-${spec.char}>`;
+  }
+  if (spec.char === ",") {
+    return "<comma>";
+  }
+  return spec.shift ? spec.char.toUpperCase() : spec.char;
+}
+
 /** The special key this event reports, mirroring matchKeySpec's name checks. */
 function eventSpecial(key: KeyEvent): SpecialKeyName | null {
   if (isEnterKey(key)) {

@@ -8,9 +8,12 @@ import {
   DEFAULT_RENAME_THRESHOLD,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
+  configPath,
+  flushConfigWrites,
   loadConfig,
 } from "./core/config";
 import { clearInheritedGitLocation, runGit } from "./core/gitRunner";
+import { importLazygitConfig } from "./importLazygit";
 import { detectRepo } from "./core/repo";
 import { detectHost } from "./host";
 import { Session } from "./ui/Session";
@@ -20,7 +23,13 @@ import { AUTO_THEME_ID, availableThemeIds, resolveThemeSelection } from "./ui/th
 import { VERSION } from "./version";
 
 function parseArgs(argv: string[]) {
-  const args = { theme: undefined as string | undefined, help: false, version: false };
+  const args = {
+    theme: undefined as string | undefined,
+    help: false,
+    version: false,
+    import: false,
+    importFrom: undefined as string | undefined,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--theme" || arg === "-t") {
@@ -30,6 +39,15 @@ function parseArgs(argv: string[]) {
       args.help = true;
     } else if (arg === "--version" || arg === "-v") {
       args.version = true;
+    } else if (arg === "--import") {
+      args.import = true;
+      // An optional path: importing a colleague's config, or one lazygit keeps
+      // somewhere its own --print-config-dir would not name.
+      const next = argv[index + 1];
+      if (next && !next.startsWith("-")) {
+        args.importFrom = next;
+        index += 1;
+      }
     }
   }
   return args;
@@ -63,6 +81,10 @@ Options:
   --version, -v        Print the version and exit
   --help,    -h        Show this help
 
+  --import [path]      Translate lazygit's config.yml into stage's
+                       config (keybindings and the settings that match), then
+                       report what it left alone
+
 Themes include: ${availableThemeIds().slice(0, 6).join(", ")}, …
 `;
 
@@ -74,6 +96,27 @@ async function main() {
   }
   if (args.help) {
     process.stdout.write(HELP_TEXT);
+    process.exit(0);
+  }
+  // Before any repo detection: importing a config is not a repo operation, so it
+  // works from anywhere (a lazygit user's first run is likely outside one).
+  if (args.import) {
+    const report = await importLazygitConfig({ source: args.importFrom });
+    if (!report.source) {
+      process.stdout.write("stage: no lazygit config found — nothing to import\n");
+      process.exit(0);
+    }
+    process.stdout.write(`stage: read ${report.source} (defaults from ${report.defaultsFrom})\n`);
+    for (const line of report.imported) {
+      process.stdout.write(`  ✓ ${line}\n`);
+    }
+    for (const line of report.skipped) {
+      process.stdout.write(`  · ${line}\n`);
+    }
+    process.stdout.write(
+      `${report.imported.length} imported, ${report.skipped.length} left alone → ${configPath()}\n`,
+    );
+    await flushConfigWrites();
     process.exit(0);
   }
 

@@ -124,6 +124,12 @@ lazygit's `wrapLinesInStagingView` is staging-only; `gui.diffLayout` has a third
 mode (`stack`) its `splitDiff` lacks; and `gui.theme` is a single highlighting
 theme id, not lazygit's colour table.
 
+Coming from lazygit? `stage --import` translates your `config.yml`: keybindings
+(each lazygit field replaces the ONE key it owns, so a row's other keys survive)
+and the settings whose meaning matches, then reports everything it left alone and
+why. It only touches what you actually changed — anything still at lazygit's
+default is left at stage's. `stage --import <path>` reads a specific file.
+
 Press `;` in the app for the settings modal: switch the theme (applies live,
 previewing each one), the diff layout, line wrapping, the sidebar width, diff
 context, scroll speed, quit confirmation, and background transparency — all

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { KEY_BINDINGS, parseKeyNotation, type KeySpec } from "./keys";
+import { KEY_BINDINGS, parseKeyNotation, specToNotation, type KeySpec } from "./keys";
 import { LAZYGIT_DEFAULTS, LAZYGIT_MAP, LAZYGIT_VERSION } from "./lazygitKeys";
 
 /**
@@ -10,38 +10,9 @@ import { LAZYGIT_DEFAULTS, LAZYGIT_MAP, LAZYGIT_VERSION } from "./lazygitKeys";
  * replace nothing while reporting success.
  */
 describe("the lazygit map", () => {
-  const SPECIALS: Record<string, string> = {
-    escape: "esc",
-    enter: "enter",
-    space: "space",
-    tab: "tab",
-    backspace: "backspace",
-    delete: "delete",
-    up: "up",
-    down: "down",
-    left: "left",
-    right: "right",
-    pageup: "pgup",
-    pagedown: "pgdn",
-    home: "home",
-    end: "end",
-  };
-  /** The same notation the map is written in — string identity, NOT parsing.
-   *  `spec` names the key an import REPLACES, so it must identify a key even
-   *  when stage's notation cannot express it (ctrl+j: see the expressibility
-   *  test below). Parsing here would reject exactly that case. */
-  const notationOf = (spec: KeySpec): string => {
-    if ("special" in spec) {
-      const token = SPECIALS[spec.special]!;
-      return spec.alt ? `<a-${token}>` : spec.shift ? `<s-${token}>` : `<${token}>`;
-    }
-    if (spec.ctrl) {
-      return `<c-${spec.char}>`;
-    }
-    // A bare comma is the alias separator, so the one key that needs angle
-    // notation to be WRITABLE gets it here too — specs stay parseable.
-    return spec.char === "," ? "<comma>" : spec.shift ? spec.char.toUpperCase() : spec.char;
-  };
+  // One serializer, shared with the importer (keys.ts): a third copy of this
+  // in the test would be free to disagree with what the app writes.
+  const notationOf = specToNotation;
 
   /** The RICHEST row for an id — the same rule primaryBindingById uses, since a
    *  narrowed copy (global.quit in `filter` is ctrl+c alone) would hide a key. */
