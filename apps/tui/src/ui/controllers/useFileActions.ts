@@ -347,7 +347,7 @@ export function useFileActions(
    *  confirm, and skips with a notice when nothing is affected. */
   const openDiscardMenu = () => {
     if (deps.activity() !== "normal") {
-      ctx.showNotice("finish the current operation first (C continue · x abort)");
+      ctx.showNotice("finish the current operation first (m for options)");
       return;
     }
     // Whole-tree semantics: drop any active range so the menu doesn't open

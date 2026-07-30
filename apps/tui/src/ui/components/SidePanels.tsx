@@ -148,11 +148,11 @@ function StatusPanelComponent({
   // use a non-error tone. `editing` keys on git's `amend` marker, absent for a
   // conflicted edit-pick in every phase, so a conflict keeps its red banner.
   const editStop = activity === "rebasing" && Boolean(rebaseStop?.editing);
-  // The edit banner drops the "C · x" tail (the footer shows it while paused)
+  // The edit banner drops the "m for options" tail (the footer shows it while paused)
   // to keep room for the guidance that matters — amend this commit.
   const activityLabel = editStop
     ? `EDITING ${rebaseStop?.sha?.slice(0, 7) ?? "commit"} — amend, then m → continue`
-    : `${activity.toUpperCase()} — C continue · x abort`;
+    : `${activity.toUpperCase()} — m for options`;
   const activityTone = editStop ? theme.modified : theme.removed;
 
   return (

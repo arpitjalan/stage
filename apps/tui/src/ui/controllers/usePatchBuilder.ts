@@ -498,7 +498,7 @@ export function usePatchBuilder(
     // A paused operation owns the repo: even the plain applies would hit a
     // conflicted index (lazygit's menu is likewise unreachable mid-pause).
     if (deps.activity() !== "normal") {
-      ctx.showNotice("finish the current operation first (C continue · x abort)");
+      ctx.showNotice("finish the current operation first (m for options)");
       return;
     }
     // Both directions rendered up front: forward (keep-old) for the applies,

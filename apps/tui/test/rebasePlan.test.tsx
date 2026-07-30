@@ -198,7 +198,7 @@ describe("rebase plan editor", () => {
     // B's edit-pick conflicts: the red conflict banner, never the calm EDITING
     // one, even though git wrote `edit` to the rebase `done` file.
     await harness.waitForText("UU src/app.ts");
-    await harness.waitForText("REBASING — C continue");
+    await harness.waitForText("REBASING — m for options");
     expect(harness.screen()).not.toContain("EDITING");
 
     // Stage the resolution: the file leaves UU, but the banner must NOT flip to

@@ -450,7 +450,7 @@ describe("branches panel", () => {
     expect(harness.screen()).not.toContain("Rebase branch?");
   });
 
-  test("a conflicting rebase pauses; x aborts back to the original tip", async () => {
+  test("a conflicting rebase pauses; the ops menu aborts back to the original tip", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     repo.git("checkout -qb feature");

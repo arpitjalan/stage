@@ -52,7 +52,7 @@ export function useUndoActions(
     // cherry-pick/revert; our activity gate ALSO covers bisecting — stricter
     // on purpose. A hard reset would orphan an active custom patch.
     if (deps.activity() !== "normal") {
-      ctx.showNotice("finish the current operation first (C continue · x abort)");
+      ctx.showNotice("finish the current operation first (m for options)");
       return;
     }
     if (deps.patchActive?.()) {

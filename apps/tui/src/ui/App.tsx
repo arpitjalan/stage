@@ -3022,7 +3022,7 @@ export function App({
       return;
     }
     if (!canContinueOperation(activity)) {
-      showNotice(`${activity} has no continue step — x aborts it`);
+      showNotice(`${activity} has no continue step — m → abort`);
       return;
     }
     void runAction(
@@ -3322,7 +3322,7 @@ export function App({
     // the destructive step stays behind the existing A/f verbs.
     "commits.findFixupBase": () => {
       if (activity !== "normal") {
-        showNotice("finish the current operation first (C continue · x abort)");
+        showNotice("finish the current operation first (m for options)");
         return;
       }
       void (async () => {
@@ -3400,7 +3400,7 @@ export function App({
     // lazygit's ctrl+p: start (or reopen) the custom patch builder here.
     "commits.buildPatch": () => {
       if (activity !== "normal") {
-        showNotice("finish the current operation first (C continue \u00b7 x abort)");
+        showNotice("finish the current operation first (m for options)");
         return;
       }
       if (selectedCommit) {
@@ -3434,7 +3434,7 @@ export function App({
       // Same gate as the one-shot history edits (guardHistory): a plan
       // executes a rebase, which can't start while another op is paused.
       if (activity !== "normal") {
-        showNotice("finish the current operation first (C continue · x abort)");
+        showNotice("finish the current operation first (m for options)");
         return;
       }
       // The same custom-patch rule as guardHistory: the plan editor is a

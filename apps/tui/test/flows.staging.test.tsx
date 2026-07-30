@@ -450,7 +450,7 @@ describe("history edits that conflict", () => {
     await harness.press("y");
     // The three→two change cannot replay onto "one": the amend-specific
     // conflict notice must appear (not the generic one).
-    await harness.waitForText("x abort keeps your change");
+    await harness.waitForText("abort keeps your change");
     await harness.waitForText("REBASING");
 
     await harness.press("m");
@@ -463,7 +463,7 @@ describe("history edits that conflict", () => {
     expect(repo.git("log -1 --format=%s")).toContain("fixup!");
   });
 
-  test("a conflicting drop resolves through C continue", async () => {
+  test("a conflicting drop resolves through the ops menu", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     seedCommit(repo, "f.txt", "a\n", "base f");

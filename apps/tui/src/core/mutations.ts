@@ -802,7 +802,7 @@ async function requireCleanTree(root: string) {
   // A paused rebase also dirties the tree — name the real blocker first, or
   // the "commit or stash" advice would be actively wrong mid-conflict.
   if (await isRebaseInProgress(root)) {
-    throw new Error("finish the current operation first (C continue \u00b7 x abort)");
+    throw new Error("finish the current operation first (m for options)");
   }
   // --untracked-files=no: untracked files provably do not interfere (git
   // rebases straight past them and leaves them alone — verified), and

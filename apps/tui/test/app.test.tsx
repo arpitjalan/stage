@@ -162,15 +162,15 @@ describe("committing", () => {
 });
 
 describe("conflicts", () => {
-  test("banner, conflict lens, and C/x hints during a merge conflict", async () => {
+  test("banner, conflict lens, and the ops-menu hint during a merge conflict", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     seedMergeConflict(repo);
     harness = await launchApp(repo);
 
     const frame = await harness.waitForText("MERGING");
-    expect(frame).toContain("C continue");
-    expect(frame).toContain("x abort");
+    expect(frame).toContain("m for options"); // the banner names the ONE route out
+    expect(frame).toContain("m merge/rebase options"); // …and so does the footer
     expect(frame).toContain("UU README.md");
     // The conflict LENS: current vs incoming blocks with marker labels in the
     // section header — never raw marker soup (labels render uppercased).
@@ -219,7 +219,7 @@ describe("conflicts", () => {
     expect(frame).not.toContain("<<<<<<<");
   });
 
-  test("x aborts the merge after confirmation", async () => {
+  test("the ops menu aborts the merge after confirmation", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     seedMergeConflict(repo);

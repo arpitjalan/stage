@@ -85,7 +85,7 @@ export function useHistoryActions(
 
   const guardHistory = (action: () => void) => {
     if (deps.activity() !== "normal") {
-      ctx.showNotice("finish the current operation first (C continue · x abort)");
+      ctx.showNotice("finish the current operation first (m for options)");
       return;
     }
     // lazygit's rule while a custom patch is active: history rewrites would
@@ -254,7 +254,7 @@ export function useHistoryActions(
             // aborting keeps that commit at HEAD. The generic conflict notice
             // would undersell what x does here.
             ctx.showNotice(
-              "conflict — resolve, then C · x abort keeps your change as a fixup! commit",
+              "conflict — resolve, then m → continue; abort keeps your change as a fixup! commit",
             );
             return true;
           },
@@ -358,7 +358,7 @@ export function useHistoryActions(
    */
   const openResetMenu = (target: { hash: string; shortHash: string }) => {
     if (deps.activity() !== "normal") {
-      ctx.showNotice("finish the current operation first (C continue · x abort)");
+      ctx.showNotice("finish the current operation first (m for options)");
       return;
     }
     // A reset moves HEAD off the custom patch's anchor — same rule as

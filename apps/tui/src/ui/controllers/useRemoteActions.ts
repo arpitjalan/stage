@@ -36,7 +36,7 @@ export function useRemoteActions(
   // conflict", lying about what happened.
   const guardOperation = (action: () => void) => {
     if (deps.activity() !== "normal") {
-      ctx.showNotice("finish the current operation first (C continue · x abort)");
+      ctx.showNotice("finish the current operation first (m for options)");
       return;
     }
     action();
