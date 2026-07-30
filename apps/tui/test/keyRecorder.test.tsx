@@ -100,11 +100,35 @@ test("recording a key that another binding uses warns but applies", async () => 
   await app.press("RETURN");
   await app.waitForText("press a key…");
 
-  await app.press("a"); // a key several other contexts already use
-  // The cross-table scan lists every other binding on `a`, in context order
-  // (staging precedes files): informational — the remap applies anyway.
-  await app.waitForText("also bound: staging.selectHunk, files.stageAll");
-  await waitForSavedKey("files.stage", "a");
+  // `v` is bound in several OTHER contexts (select mode, staging, the shared
+  // list row) but taking it kills nothing: list.rangeToggle still answers `v`
+  // from every panel whose own rows leave it alone. So this stays the
+  // informational path — warn, then apply.
+  await app.press("v");
+  await app.waitForText("also bound:");
+  await waitForSavedKey("files.stage", "v");
+});
+
+test("recording a key that would DISABLE another binding is refused, not saved", async () => {
+  const app = await openKeysTab();
+
+  await app.type("/files.stage");
+  await app.waitForText("▌ files.stage");
+  await app.press("RETURN");
+  await app.press("RETURN");
+  await app.waitForText("press a key…");
+
+  // `a` is files.stageAll, which exists ONLY in this panel — and files.stage
+  // sits above it, so it would answer `a` first and leave toggle-all
+  // unreachable. Refusing beats the old behaviour (warn, then apply), because
+  // one keypress must not cost a verb the user never mentioned.
+  await app.press("a");
+  await app.waitForText("would be unreachable");
+  expect(app.screen()).toContain("files.stageAll");
+  // Nothing reached the file: applyBindingChange validates BEFORE it saves, so
+  // config.json can never hold a keymap the next launch would refuse.
+  await flushConfigWrites();
+  expect(savedKeys()["files.stage"]).toBeUndefined();
 });
 
 test("esc cancels recording without touching anything", async () => {

@@ -116,7 +116,7 @@ EOF`,
   await harness.waitForText("Settings");
   await harness.press("e");
 
-  await harness.waitForText('✗ invalid "keys" in config.json');
+  await harness.waitForText('✗ invalid "keybinding" in config.json');
   await harness.press("TAB");
   await harness.waitForText("Wrap lines");
   expect(harness.screen()).toContain("‹ off ›"); // wrap applied despite bad keys

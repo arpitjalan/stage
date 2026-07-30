@@ -1641,8 +1641,28 @@ export function setKeyOverrides(overrides: Record<string, unknown>): string[] {
   if (errors.length > 0) {
     return errors;
   }
+  // Apply, then ask whether anything DIED. Validation up to here only proves the
+  // notation parses; nothing has ever checked that a rebinding does not bury
+  // another verb outright, and neither the footer nor the help modal would show
+  // it — footerHints drops a fully-shadowed row on purpose. A user's `,` landing
+  // on the settings key is the same failure as F-over-grep, with no test able to
+  // see it (the table's own sweep runs on DEFAULTS).
+  const before = keyOverrides;
   keyOverrides = parsed;
   applyKeyTable();
+  const dead = bindingsDeadEverywhere();
+  if (dead.length > 0) {
+    // Roll back: all-or-nothing, exactly like a parse failure. `<disabled>` is
+    // the supported way to remove a binding, so a collision that removes one is
+    // never what the config meant.
+    keyOverrides = before;
+    applyKeyTable();
+    return dead.map(
+      (one) =>
+        `"${one.id}" would be unreachable — "${one.buriedBy}" claims its key first` +
+        ` (use "<disabled>" to remove a binding on purpose)`,
+    );
+  }
   return [];
 }
 
@@ -1926,6 +1946,158 @@ export function contextChain(state: {
   }
   chain.push("global");
   return chain;
+}
+
+/**
+ * Every dispatch chain the app can produce. Enumerated ONCE here so the
+ * reachability sweep below and its test ask the same question — a test that
+ * knew a state the app did not would be worse than no test.
+ */
+function everyChainState(): Array<{ label: string; chain: KeyContext[] }> {
+  const base = {
+    staging: false,
+    focus: "files" as FocusArea,
+    mainIsLog: false,
+    mainIsReferences: false,
+    inConflict: false,
+  };
+  const states: Array<{ label: string; state: Parameters<typeof contextChain>[0] }> = [
+    ...ALL_PANELS.map((panel) => ({ label: panel, state: { ...base, focus: panel } })),
+    { label: "main", state: { ...base, focus: "main" } },
+    { label: "main:log", state: { ...base, focus: "main", mainIsLog: true } },
+    { label: "main:refs", state: { ...base, focus: "main", mainIsReferences: true } },
+    { label: "staging", state: { ...base, staging: true } },
+    { label: "resolve", state: { ...base, resolve: true } },
+    { label: "plan", state: { ...base, plan: true } },
+    { label: "pbfiles", state: { ...base, patchPicker: true } },
+    { label: "pbedit", state: { ...base, patchEdit: true } },
+    { label: "cmdlog", state: { ...base, cmdlogFocused: true } },
+    { label: "mainSelect", state: { ...base, mainSelect: true } },
+    { label: "filter", state: { ...base, filterEditing: true } },
+    { label: "mainSearch", state: { ...base, mainSearchEditing: true } },
+    { label: "noteEdit", state: { ...base, composing: true } },
+  ];
+  // Each again with an operation paused, which prepends the `conflict` context.
+  return [
+    ...states,
+    ...states.map((one) => ({ ...one, state: { ...one.state, inConflict: true } })),
+  ].map(({ label, state }) => ({
+    label: state.inConflict ? `${label}+conflict` : label,
+    chain: contextChain(state),
+  }));
+}
+
+/**
+ * The EVENT a spec is meant to catch. Reachability must be judged by running the
+ * real matcher over this, never by comparing specs: matchKeySpec tolerates stray
+ * modifier bits on most specials, so `<enter>` also answers shift+enter and
+ * would bury an `<s-enter>` row that no identity comparison can see. That is
+ * exactly how shift+↓ stayed dead behind list.down.
+ */
+function eventForSpec(spec: KeySpec): KeyEvent {
+  const shared = { ctrl: false, meta: false, shift: false, option: false, number: false };
+  if ("special" in spec) {
+    const name = spec.special;
+    return {
+      ...shared,
+      name,
+      sequence: name === "space" ? " " : name,
+      raw: name,
+      shift: spec.shift === true,
+      option: spec.alt === true,
+    } as KeyEvent;
+  }
+  const sequence = spec.shift ? spec.char.toUpperCase() : spec.char;
+  return {
+    ...shared,
+    name: spec.char,
+    sequence,
+    raw: sequence,
+    ctrl: spec.ctrl === true,
+    shift: spec.shift === true,
+  } as KeyEvent;
+}
+
+export interface UnreachableBinding {
+  /** The binding no keypress can reach. */
+  id: string;
+  /** The binding that answers its key(s) first. */
+  buriedBy: string;
+  /** A chain where it is buried, for the message ("files", "main+conflict"). */
+  where: string;
+}
+
+/**
+ * Bindings no keypress can reach, in EVERY chain they appear in.
+ *
+ * Shadowing itself is the design — a panel row is meant to beat a global one,
+ * and lazygit's per-view bindings shadow its globals identically. What has no
+ * defence is a shadow nobody weighed: such a binding sits in the table with a
+ * handler and can never fire, and NOTHING in the running app reveals it, because
+ * footerHints drops a fully-shadowed row precisely so the footer cannot
+ * advertise a key that does something else. Two shipped that way (files.viewFile
+ * over list.rangeToggle on `v`, and grep buried under F in two panels).
+ *
+ * Partial shadowing stays legal and is load-bearing: list.open survives in the
+ * files panel because files.editHunks takes only its enter, leaving 0.
+ */
+export function unreachableBindings(): UnreachableBinding[] {
+  const dead: UnreachableBinding[] = [];
+  for (const { label, chain } of everyChainState()) {
+    const earlier: KeyBinding[] = [];
+    for (const context of chain) {
+      for (const binding of KEY_BINDINGS[context]) {
+        // Empty keys is the `<disabled>` / unavailable-host state, not a shadow.
+        if (binding.keys.length === 0) {
+          continue;
+        }
+        let owner: KeyBinding | undefined;
+        const free = binding.keys.filter((spec) => {
+          const event = eventForSpec(spec);
+          const claimed = earlier.find(
+            (candidate) => candidate.id !== binding.id && matchesKey(candidate, event),
+          );
+          owner ??= claimed;
+          return claimed === undefined;
+        });
+        if (free.length === 0 && owner) {
+          dead.push({ id: binding.id, buriedBy: owner.id, where: label });
+        }
+        earlier.push(binding);
+      }
+    }
+  }
+  return dead;
+}
+
+/**
+ * The subset that is dead in EVERY chain it appears in — a binding no keypress
+ * anywhere can reach.
+ *
+ * Two criteria for two jobs, one sweep. Per-chain deaths are what the table's own
+ * test blesses one by one: `global.commit` buried in the branches panel is
+ * deliberate, and lazygit ships the same clash. But a CONFIG must not be judged
+ * that way — rebinding commits.reword to `c` buries commit in the commits panel
+ * and that is a legitimate choice, so flagging it would be noise. Losing a verb
+ * outright is not a choice, and this is that list.
+ */
+export function bindingsDeadEverywhere(): UnreachableBinding[] {
+  const perChain = unreachableBindings();
+  const chains = everyChainState();
+  const appearsIn = (id: string) =>
+    chains.filter(({ chain }) =>
+      chain.some((context) =>
+        KEY_BINDINGS[context].some((binding) => binding.id === id && binding.keys.length > 0),
+      ),
+    ).length;
+  const buriedIn = new Map<string, number>();
+  for (const one of perChain) {
+    buriedIn.set(one.id, (buriedIn.get(one.id) ?? 0) + 1);
+  }
+  const first = new Map(perChain.map((one) => [one.id, one]));
+  return [...buriedIn.entries()]
+    .filter(([id, count]) => count === appearsIn(id))
+    .map(([id]) => first.get(id)!);
 }
 
 export interface KeyHint {

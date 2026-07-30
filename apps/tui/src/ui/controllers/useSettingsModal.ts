@@ -342,7 +342,7 @@ export function useSettingsModal(
     const config = await loadConfig();
     const keyErrors = setKeyOverrides(config.keys ?? {});
     if (keyErrors.length > 0) {
-      ctx.showNotice(`✗ invalid "keys" in config.json — kept previous keybindings`);
+      ctx.showNotice(`✗ invalid "keybinding" in config.json — kept previous keybindings`);
     } else {
       // setKeyOverrides accepted, so every value is a valid notation string.
       deps.applyOverridesState((config.keys ?? {}) as Record<string, string>);

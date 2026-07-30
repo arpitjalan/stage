@@ -121,7 +121,7 @@ async function main() {
   const keyErrors = setKeyOverrides(config.keys ?? {});
   if (keyErrors.length > 0) {
     process.stderr.write(
-      `stage: invalid "keys" in config.json\n${keyErrors.map((error) => `  - ${error}`).join("\n")}\n`,
+      `stage: invalid "keybinding" in config.json\n${keyErrors.map((error) => `  - ${error}`).join("\n")}\n`,
     );
     process.exit(1);
   }

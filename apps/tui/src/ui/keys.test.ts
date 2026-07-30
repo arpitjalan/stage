@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import type { KeyEvent } from "@opentui/core";
 import {
-  ALL_PANELS,
   HELP_SECTIONS,
   KEY_BINDINGS,
   allBindingIds,
@@ -19,7 +18,8 @@ import {
   parseKeyNotation,
   setBindingAvailability,
   setKeyOverrides,
-  type KeyContext,
+  unreachableBindings,
+  bindingsDeadEverywhere,
   type KeySpec,
 } from "./keys";
 
@@ -347,9 +347,43 @@ describe("setKeyOverrides", () => {
 
   test("each call starts from defaults (no override stacking)", () => {
     expect(setKeyOverrides({ "files.stage": "x" })).toEqual([]);
-    expect(setKeyOverrides({ "files.discard": "D" })).toEqual([]);
+    // X, not D: D is files.discardMenu, which exists ONLY in this panel, so
+    // taking its key would leave it unreachable — and the collision check now
+    // refuses that. (It found this fixture, which had been silently killing the
+    // menu since it was written.)
+    expect(setKeyOverrides({ "files.discard": "X" })).toEqual([]);
     const stage = KEY_BINDINGS.files.find((entry) => entry.id === "files.stage")!;
     expect(matchesKey(stage, key({ name: "space", sequence: " " }))).toBe(true);
+  });
+
+  test("a config that would kill a binding is refused, and rolls back", () => {
+    // `;` is global.settings. Nothing before this checked, and neither the
+    // footer nor `?` would have shown the loss.
+    const errors = setKeyOverrides({ "global.commit": ";" });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("global.settings");
+    expect(errors[0]).toContain("global.commit");
+    expect(errors[0]).toContain("<disabled>"); // the message names the way to do it on purpose
+    // All-or-nothing: the table is untouched, so commit is still c.
+    expect(bindingDisplayById("global.commit")).toBe("c");
+    expect(bindingDisplayById("global.settings")).toBe(";");
+  });
+
+  test("shadowing ONE panel is still allowed — only outright death is refused", () => {
+    // c in the commits panel buries global.commit there; commit still works from
+    // files, branches and the rest, so this is a choice, not a loss. Flagging it
+    // would make the check noise, and stage's own table does this a dozen times.
+    expect(setKeyOverrides({ "commits.reword": "c" })).toEqual([]);
+  });
+
+  test("<disabled> is not a collision, and a SWAP is not either", () => {
+    expect(setKeyOverrides({ "global.settings": "<disabled>" })).toEqual([]);
+    expect(bindingDisplayById("global.settings")).toBe("");
+    // Both keys move in one call: judged AFTER everything is applied, so the
+    // intermediate state where both claim `,` is never seen.
+    expect(setKeyOverrides({ "global.settings": "<comma>", "list.pageUp": ";" })).toEqual([]);
+    expect(bindingDisplayById("global.settings")).toBe(",");
+    expect(bindingDisplayById("list.pageUp")).toBe(";");
   });
 
   // The multi-context rows (screenModeRows) are a FACTORY for exactly this: a
@@ -698,93 +732,18 @@ describe("primary binding selection (multi-context ids)", () => {
 });
 
 /**
- * A binding is UNREACHABLE when every one of its keys is claimed by an
- * earlier binding in the same dispatch chain (contextChain runs panel → list →
- * global, most specific first). Shadowing is a designed feature — a panel is
- * meant to be able to claim a key for its own verb, and lazygit's per-view
- * bindings shadow its globals identically — but a shadow nobody weighed is a
- * dead binding, and NOTHING in the running app reveals one: footerHints drops
- * a fully-shadowed row precisely so the footer can never advertise a key that
- * does something else. Two shipped in the binary before this test existed:
- * files.viewFile buried list.rangeToggle on `v` (files is the one panel with
- * rangeSelect: true, so a range could be extended with J/K but never anchored)
- * and branches.forceCheckout / commits.createFixup buried global.grep on `F`.
+ * Shadowing is the design — a panel row is meant to beat a global one, and
+ * lazygit's per-view bindings shadow its globals identically. What has no defence
+ * is a shadow nobody weighed: NOTHING in the app reveals one, because footerHints
+ * drops a fully-shadowed row precisely so the footer cannot advertise a key that
+ * does something else. Two shipped that way before this existed.
  *
- * PARTIAL shadowing stays legal and is load-bearing: list.open survives in
- * files because files.editHunks takes only its enter, leaving 0.
+ * The sweep itself lives in keys.ts (unreachableBindings), so the app and this
+ * test ask one question — setKeyOverrides refuses a CONFIG that kills a binding
+ * using the same walk, and a test that knew a chain the app did not would be
+ * worse than no test.
  */
 describe("no binding is unreachable (dispatch shadowing)", () => {
-  type ChainState = Parameters<typeof contextChain>[0];
-
-  const PANEL_STATE: ChainState = {
-    staging: false,
-    focus: "files",
-    mainIsLog: false,
-    mainIsReferences: false,
-    inConflict: false,
-  };
-
-  const STATES: Array<{ label: string; state: ChainState }> = [
-    ...ALL_PANELS.map((panel) => ({
-      label: panel,
-      state: { ...PANEL_STATE, focus: panel },
-    })),
-    { label: "main", state: { ...PANEL_STATE, focus: "main" } },
-    { label: "main:log", state: { ...PANEL_STATE, focus: "main", mainIsLog: true } },
-    { label: "main:refs", state: { ...PANEL_STATE, focus: "main", mainIsReferences: true } },
-    { label: "staging", state: { ...PANEL_STATE, staging: true } },
-    { label: "resolve", state: { ...PANEL_STATE, resolve: true } },
-    { label: "plan", state: { ...PANEL_STATE, plan: true } },
-    { label: "pbfiles", state: { ...PANEL_STATE, patchPicker: true } },
-    { label: "pbedit", state: { ...PANEL_STATE, patchEdit: true } },
-    { label: "cmdlog", state: { ...PANEL_STATE, cmdlogFocused: true } },
-    { label: "mainSelect", state: { ...PANEL_STATE, mainSelect: true } },
-    { label: "filter", state: { ...PANEL_STATE, filterEditing: true } },
-    { label: "mainSearch", state: { ...PANEL_STATE, mainSearchEditing: true } },
-    { label: "noteEdit", state: { ...PANEL_STATE, composing: true } },
-  ];
-  // Every state again with an operation paused, which prepends `conflict`.
-  const ALL_STATES = [
-    ...STATES,
-    ...STATES.map(({ label, state }) => ({
-      label: `${label}+conflict`,
-      state: { ...state, inConflict: true },
-    })),
-  ];
-
-  /** Canonical identity for one spec — for labelling, never for collision. */
-  const specKey = (spec: KeySpec): string =>
-    "special" in spec
-      ? `<${spec.special}${spec.shift ? "+shift" : ""}${spec.alt ? "+alt" : ""}>`
-      : `${spec.ctrl ? "ctrl+" : ""}${spec.shift ? "shift+" : ""}${spec.char}`;
-
-  /**
-   * The EVENT a spec is meant to catch. Collision must be judged by running the
-   * real matcher over this, not by comparing spec identity: matchKeySpec
-   * tolerates stray modifier bits on most specials, so `<enter>` also answers
-   * shift+enter and would bury a `<s-enter>` row that no identity comparison
-   * can see. That is exactly how shift+↓ stayed dead behind list.down.
-   */
-  const eventFor = (spec: KeySpec): KeyEvent =>
-    "special" in spec
-      ? key({
-          name: spec.special,
-          sequence: spec.special === "space" ? " " : spec.special,
-          ...(spec.shift ? { shift: true } : {}),
-          ...(spec.alt ? { option: true } : {}),
-        })
-      : key({
-          name: spec.char,
-          sequence: spec.shift ? spec.char.toUpperCase() : spec.char,
-          ...(spec.ctrl ? { ctrl: true } : {}),
-          ...(spec.shift ? { shift: true } : {}),
-        });
-
-  /**
-   * Shadows that ARE the design, each with the reason it is not a bug. Format
-   * is `${state}:${buried id}`. Kept as data so adding one is a decision
-   * someone wrote down, not a silence.
-   */
   const INTENDED = new Map<string, string>([
     // lazygit ships the identical clash in the identical panel.
     ["branches:global.commit", "branches c = checkout-by-name (lazygit's c)"],
@@ -802,51 +761,20 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
     ["main:log:global.recentRepos", "the log view carries the reset-picks row, as commits does"],
   ]);
 
-  test("every binding is reachable in some dispatch chain, or intended", () => {
-    const dead = new Set<string>();
-    const hit = new Set<string>();
-    for (const { label, state } of ALL_STATES) {
-      const chain = contextChain(state);
-      // Every row seen so far, in dispatch order — a later row is buried when an
-      // EARLIER one matches the event its own spec is meant to catch.
-      const seen: Array<{ id: string; binding: (typeof KEY_BINDINGS)[KeyContext][number] }> = [];
-      const claimedBy = new Map<string, { id: string; context: KeyContext }>();
-      for (const context of chain) {
-        for (const binding of KEY_BINDINGS[context]) {
-          // Empty keys is the `<disabled>` / unavailable-host state, not a shadow.
-          if (binding.keys.length === 0) {
-            continue;
-          }
-          const free = binding.keys.filter((spec) => {
-            const event = eventFor(spec);
-            const owner = seen.find(
-              (earlier) => earlier.id !== binding.id && matchesKey(earlier.binding, event),
-            );
-            if (owner !== undefined) {
-              claimedBy.set(specKey(spec), { id: owner.id, context });
-            }
-            return owner === undefined;
-          });
-          if (free.length === 0) {
-            // A paused op only ADDS conflict claims, so the +conflict twin of
-            // a state is the same shadow: one entry covers both. There is no
-            // blanket allowance for the conflict context — it holds ONE key
-            // (op.menu on m) and buries nothing, which is the point of putting
-            // continue/abort/skip inside the menu. If a bare verb ever moves
-            // back into that context, this fails and forces the decision again.
-            const entry = `${label.replace("+conflict", "")}:${binding.id}`;
-            hit.add(entry);
-            if (!INTENDED.has(entry)) {
-              dead.add(`${entry} (buried by ${claimedBy.get(specKey(binding.keys[0]!))?.id})`);
-            }
-          }
-          seen.push({ id: binding.id, binding });
-        }
-      }
-    }
-    expect([...dead]).toEqual([]);
-    // …and the list cannot rot: an entry that stopped being shadowed must go,
-    // or the next real collision could hide behind a stale exemption.
-    expect([...INTENDED.keys()].filter((entry) => !hit.has(entry))).toEqual([]);
+  test("every per-chain burial is one the table means", () => {
+    const found = new Set(
+      unreachableBindings().map((one) => `${one.where.replace("+conflict", "")}:${one.id}`),
+    );
+    const unexpected = [...found].filter((entry) => !INTENDED.has(entry));
+    expect(unexpected).toEqual([]);
+    // …and the list cannot rot: an entry that stopped being shadowed must go, or
+    // the next real collision could hide behind a stale exemption.
+    expect([...INTENDED.keys()].filter((entry) => !found.has(entry))).toEqual([]);
+  });
+
+  test("nothing is dead OUTRIGHT in the shipped table", () => {
+    // The baseline setKeyOverrides diffs against: a default table that already
+    // killed a verb everywhere would make every config error unreadable.
+    expect(bindingsDeadEverywhere()).toEqual([]);
   });
 });
