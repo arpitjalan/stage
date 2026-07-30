@@ -180,6 +180,10 @@ The binding ids are the left column of the help modal's source table
 (`src/ui/keys.ts`) — `files.stage`, `branches.checkout`, `commits.reword`, and so
 on. The footer and `?` help always show the effective keys, and stage refuses to
 start (with a precise error) rather than run with a key config it can't parse.
+The **ids are stage's own** — the file's shape is lazygit's, the names are not —
+so a pasted lazygit `keybinding:` block is an error that names the id it means
+(`"universal.return" is lazygit's name — stage calls it "main.back" (+14 more)`).
+Run `stage --import` instead of hand-translating.
 Modal-local keys (`y`/`n` confirms, `esc`, `ctrl+c`) are deliberately fixed.
 
 ## Architecture

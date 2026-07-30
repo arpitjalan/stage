@@ -1,5 +1,11 @@
-import { describe, expect, test } from "bun:test";
-import { KEY_BINDINGS, parseKeyNotation, specToNotation, type KeySpec } from "./keys";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  KEY_BINDINGS,
+  parseKeyNotation,
+  setKeyOverrides,
+  specToNotation,
+  type KeySpec,
+} from "./keys";
 import { LAZYGIT_DEFAULTS, LAZYGIT_MAP, LAZYGIT_VERSION } from "./lazygitKeys";
 
 /**
@@ -102,5 +108,50 @@ describe("the lazygit map", () => {
 
   test("the version both tables were read from is recorded", () => {
     expect(LAZYGIT_VERSION).toBe("0.58.1");
+  });
+});
+
+describe("a lazygit path used where a stage id belongs", () => {
+  // The table is module-global: a leaked override would follow every later test
+  // in this shard.
+  afterEach(() => {
+    setKeyOverrides({});
+  });
+
+  /** What the LIVE table carries for an id — defaultSpecsForBinding answers the
+   *  defaults, which an override by definition does not change. */
+  const liveKeys = (id: string) =>
+    Object.values(KEY_BINDINGS)
+      .flat()
+      .filter((binding) => binding.id === id)
+      .flatMap((binding) => binding.keys.map(specToNotation));
+
+  test("names the stage id it means, and points at the importer", () => {
+    // stage's config file mirrors lazygit's SHAPE, so pasting a lazygit
+    // `keybinding:` block in is the obvious mistake to make. Every line of it is
+    // an unknown id, and overrides are all-or-nothing, so the whole config used
+    // to be refused with nothing to act on.
+    const errors = setKeyOverrides({ "universal.return": "<c-g>" });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("lazygit's name");
+    expect(errors[0]).toContain('"main.back"');
+    expect(errors[0]).toContain("stage --import");
+    // Refused means refused: the live table still carries esc.
+    expect(liveKeys("main.back")).toContain("<esc>");
+  });
+
+  test("a path stage has no counterpart for says so, with the reason", () => {
+    const errors = setKeyOverrides({ "commits.viewBisectOptions": "B" });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("no counterpart");
+    expect(errors[0]).toContain("bisect");
+  });
+
+  test("a name that is BOTH a lazygit path and a stage id is applied, not rejected", () => {
+    // Seven names collide (files.fetch, branches.fastForward, …). The canonical
+    // id has to win, or a legitimate stage config would be refused for looking
+    // like lazygit.
+    expect(setKeyOverrides({ "files.fetch": "<c-f>" })).toEqual([]);
+    expect(liveKeys("files.fetch")).toEqual(["<c-f>"]);
   });
 });

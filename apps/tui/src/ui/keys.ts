@@ -1,4 +1,5 @@
 import type { KeyEvent } from "@opentui/core";
+import { LAZYGIT_MAP } from "./lazygitKeys";
 
 /** Where keyboard focus lives. Side panels share the "list" bindings. */
 export type PanelId =
@@ -1655,6 +1656,31 @@ export function overrideConflicts(overrides: Record<string, unknown>): Unreachab
 }
 
 /**
+ * A lazygit path used where a stage id belongs, named as such.
+ *
+ * stage's config file mirrors lazygit's SHAPE (sections, `keybinding`, `gui`),
+ * which invites copying a lazygit `keybinding:` block straight in — where every
+ * line is an unknown id, and since overrides are all-or-nothing the whole config
+ * is refused. The ids stay stage's (one canonical name per row, no aliases), so
+ * the fix is to say which name this is and where the translation lives.
+ */
+function lazygitNameError(path: string): string | null {
+  const mapping = LAZYGIT_MAP[path];
+  if (!mapping) {
+    return null;
+  }
+  if (mapping.unmapped !== undefined) {
+    return `"${path}" is lazygit's name, and stage has no counterpart (${mapping.unmapped})`;
+  }
+  const ids = mapping.ids ?? [];
+  const more = ids.length > 1 ? ` (+${ids.length - 1} more)` : "";
+  return (
+    `"${path}" is lazygit's name — stage calls it "${ids[0]?.id}"${more};` +
+    ` run \`stage --import\` to translate a lazygit config`
+  );
+}
+
+/**
  * Apply `{"keys": {...}}` overrides from the config file to the live table.
  * All-or-nothing: any error leaves the defaults untouched and is returned for
  * the caller to surface (main.tsx exits with them, lazygit-style). An override
@@ -1675,7 +1701,7 @@ export function setKeyOverrides(overrides: Record<string, unknown>): string[] {
   const parsed = new Map<string, KeySpec[]>();
   for (const [id, value] of Object.entries(overrides)) {
     if (!knownIds.has(id)) {
-      errors.push(`unknown binding id "${id}"`);
+      errors.push(lazygitNameError(id) ?? `unknown binding id "${id}"`);
       continue;
     }
     if (typeof value !== "string") {
