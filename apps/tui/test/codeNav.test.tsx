@@ -519,7 +519,7 @@ test("ineligible view (rev lens) notices instead of navigating", async () => {
 
   await harness.press("4"); // commits panel
   await harness.waitForText("seed");
-  await harness.press("b"); // browse the tree at the seed commit → explorer @ rev
+  await harness.press("u", { shift: true }); // browse the tree at the seed commit → explorer @ rev
   await harness.waitForText("Explorer @");
   await harness.waitForText("util.ts"); // the pinned tree listed its files
   await harness.press("RETURN"); // focus the main pane on the rev-pinned file view

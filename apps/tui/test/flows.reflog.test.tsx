@@ -191,7 +191,7 @@ describe("reflog tab", () => {
     await harness.press("4");
     await harness.press("]");
     await harness.waitForText("reflog:");
-    await harness.press("b");
+    await harness.press("u", { shift: true });
     await harness.waitForText("Explorer @");
     // SETTLE before ending: the lens loader chains a second git call after
     // its first awaits, so a test ending here can leave that call to spawn

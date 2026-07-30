@@ -41,9 +41,9 @@ test("t on a commit pins the explorer to that rev; esc peels back to the worktre
 
   await harness.press("4"); // commits panel: rows second(0), first(1)
   await harness.waitForText("first");
-  expect(harness.screen()).toContain("b browse tree"); // footer advertises it
+  expect(harness.screen()).toContain("U browse tree"); // footer advertises it
   await harness.press("j");
-  await harness.press("b");
+  await harness.press("u", { shift: true });
   // Wait on the TREE, not the title — the listing loads async behind it.
   const lens = await harness.waitForText("▸  sub/");
   // The tree AT the first commit: sub/ exists (b.txt not yet deleted),
@@ -85,7 +85,7 @@ test("a commit lens decorates exactly what the commit touched", async () => {
 
   await harness.press("4");
   await harness.waitForText("second");
-  await harness.press("b"); // HEAD commit: edited a.txt (+1), deleted sub/b.txt
+  await harness.press("u", { shift: true }); // HEAD commit: edited a.txt (+1), deleted sub/b.txt
   const lens = await harness.waitForText("   a.txt"); // tree row, loaded
   expect(lens).toContain("Explorer @ ");
   // a.txt decorated with the commit's own stats; sub/ gone from this tree.
@@ -122,7 +122,7 @@ test("t on a branch browses its tree with divergence-from-HEAD decorations", asy
   await harness.press("/");
   await harness.type("side");
   await harness.press("RETURN");
-  await harness.press("b");
+  await harness.press("u", { shift: true });
   const lens = await harness.waitForText("side-only.txt"); // tree row, loaded
   expect(lens).toContain("Explorer @ side");
   expect(lens).toContain("+1"); // a.txt diverges from HEAD by one line
@@ -151,7 +151,7 @@ test("`/` inside a lens flattens the REV paths; deleting the lensed branch drops
   await harness.type("doomed");
   await harness.waitForText("1/1");
   await harness.press("RETURN"); // keep the filter; selection = doomed
-  await harness.press("b");
+  await harness.press("u", { shift: true });
   await harness.waitForText("▸  sub/"); // lens loaded: the OLD tree
 
   // Filter flattens to the REV's full paths.
@@ -190,6 +190,6 @@ test("t inside a branch log opens the lens on the cursored commit", async () => 
   await harness.waitForText("* main");
   await harness.press("RETURN"); // open the branch log
   await harness.waitForText("recent commits");
-  await harness.press("b"); // cursor starts on the newest commit
+  await harness.press("u", { shift: true }); // cursor starts on the newest commit
   await harness.waitForText(`Explorer @ ${headShort}`);
 });

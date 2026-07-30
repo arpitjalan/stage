@@ -614,7 +614,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       RESET_PICK_ROW,
       // `b` like the other lens contexts. No collision with main.pageUp's b:
       // the log context replaces `main` in the chain, and it has no page keys.
-      { id: "log.tree", keys: [ch("b")], label: "browse tree" },
+      { id: "log.tree", keys: [sh("u")], label: "browse tree" },
       { id: "log.down", keys: DOWN, label: "move", display: "j/k" },
       { id: "log.up", keys: UP, label: "up", footer: false, help: false },
       { id: "log.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
@@ -928,10 +928,15 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Force-checkout the SELECTED branch, discarding local changes. lazygit's
       // F; nothing global claims it since grep moved to <c-g>.
       { id: "branches.forceCheckout", keys: [sh("f")], label: "force checkout", footer: false },
-      // The revision lens: the explorer pinned to this branch's tree. `b` in
-      // every lens context (commits, log too) — `t` went to commits.revert for
-      // lazygit parity, and a lens key that moves per panel would be worse.
-      { id: "branches.tree", keys: [ch("b")], label: "browse tree" },
+      // The revision lens: the explorer pinned to this branch's tree. `U` in
+      // every lens context (commits, reflog, log too) — a lens key that moves
+      // per panel would be worse. It reads as nothing, which is the price:
+      // lazygit spends every lowercase letter, and `b` (the old key, and the
+      // mnemonic one) is RESERVED for bisect, which lazygit binds in the
+      // commits panel and stage intends to build. The near-misses all failed:
+      // B is mark-base-for-rebase in both tools, <c-b> is tmux's prefix, and
+      // ~ / ^ are dead keys on French, German, Spanish and Portuguese layouts.
+      { id: "branches.tree", keys: [sh("u")], label: "browse tree" },
       { id: "branches.new", keys: [ch("n")], label: "new" },
       { id: "branches.delete", keys: [ch("d")], label: "delete" },
       // Shadows global.refresh (R) while this panel is focused — the same
@@ -1094,8 +1099,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's commits o: open the commit's web page (forge from origin).
       { id: "commits.openInBrowser", keys: [ch("o")], label: "open in browser", footer: false },
       // The revision lens: the explorer pinned to this commit's tree (see
-      // branches.tree for why `b`).
-      { id: "commits.tree", keys: [ch("b")], label: "browse tree" },
+      // branches.tree for why `U`).
+      { id: "commits.tree", keys: [sh("u")], label: "browse tree" },
       // lazygit's custom patch building: select lines from THIS commit.
       { id: "commits.buildPatch", keys: [ctrl("p")], label: "build patch", footer: false },
       // Also bound in the files context (same id): find the staged changes'
@@ -1128,8 +1133,8 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "reflog.copyPick", keys: [sh("c")], label: "copy pick" },
       RESET_PICK_ROW,
       { id: "reflog.newBranch", keys: [ch("n")], label: "new branch" },
-      // The revision lens (see branches.tree for why `b`).
-      { id: "reflog.tree", keys: [ch("b")], label: "browse tree" },
+      // The revision lens (see branches.tree for why `U`).
+      { id: "reflog.tree", keys: [sh("u")], label: "browse tree" },
       DIFFING_MENU_ROW,
       DIFFTOOL_ROW,
       WORKTREE_FROM_REF_ROW,
