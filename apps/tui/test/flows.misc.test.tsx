@@ -14,6 +14,7 @@ import {
   launchApp,
   seedBasicRepo,
   seedCommit,
+  seedMergeConflict,
   type AppHarness,
 } from "./harness";
 
@@ -645,8 +646,18 @@ describe("lazygit parity: commits-panel verbs (K17)", () => {
 
     await harness.press("j"); // "add b"
     await harness.press("e");
-    // The plan opened AND the row is already tagged: the edit note renders.
+    // The plan opened AND the SELECTED row is the tagged one. "stops to amend"
+    // alone proved nothing — it renders on whichever row carries the tag, so a
+    // handler that tagged HEAD (the case the guard above refuses) passed too.
     await harness.waitForText("stops to amend");
+    const plan = harness.screen();
+    expect(plan).toMatch(/edit\s+[0-9a-f]{7} add b/);
+    expect(plan).toMatch(/pick\s+[0-9a-f]{7} add c/);
+    // …and the cursor landed on it: J moves the TAGGED row, so the order flips
+    // only if the plan opened with the cursor somewhere else.
+    await harness.press("j", { shift: true });
+    await harness.waitForText("1 edit");
+    expect(harness.screen()).toMatch(/edit\s+[0-9a-f]{7} add b/);
     await harness.press("ESCAPE");
     // Cancelled with zero side effects — no rebase ran.
     expect(repo.git("rev-parse --abbrev-ref HEAD").trim()).toBe("main");
@@ -658,13 +669,17 @@ describe("lazygit parity: J/K scroll the main pane (K10)", () => {
   test("J scrolls the diff while the panel keeps focus and its selection", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
-    // A diff taller than the pane, so scrolling has somewhere to go.
+    // TWO dirty files, so "the selection never moved" is assertable: a handler
+    // that also moved the cursor would swap which diff the pane shows. With one
+    // file the panel reads 1/1 and any cursor mutation passed unnoticed.
     repo.write("tall.txt", Array.from({ length: 120 }, (_, i) => `line${i + 1}`).join("\n") + "\n");
+    repo.write("other.txt", "SIBLING-ONLY\n");
     harness = await launchApp(repo, { width: 150, height: 30 });
     await harness.waitForText("tall.txt");
 
     await harness.press("2");
-    await harness.press("j"); // onto tall.txt (src/app.ts sorts first)
+    await harness.waitForText("1/2"); // other.txt, then tall.txt (src/app.ts is committed)
+    await harness.press("j"); // onto tall.txt
     await harness.waitForText("line1");
 
     // Scroll the DIFF from the panel — the round trip through 0 and esc is what
@@ -673,16 +688,73 @@ describe("lazygit parity: J/K scroll the main pane (K10)", () => {
       await harness.press("j", { shift: true });
     }
     await harness.waitForGone("line1");
-    expect(harness.screen()).toContain("line"); // still real diff rows
-
-    // Focus never moved: the files panel still owns the footer and the cursor.
-    expect(harness.screen()).toContain("stage/unstage");
-    expect(harness.screen()).toContain("tall.txt");
+    const scrolled = harness.screen();
+    expect(scrolled).toMatch(/line\d{2}/); // real diff rows, deeper in the file
+    // Focus never moved: the files panel still owns the footer…
+    expect(scrolled).toContain("stage/unstage");
+    // …and neither did the SELECTION: the sibling's content never appears, and
+    // the cursor stays on row 3 of 3.
+    expect(scrolled).not.toContain("SIBLING-ONLY");
+    expect(scrolled).toContain("2/2");
 
     // …and back up.
     for (let i = 0; i < 20; i += 1) {
       await harness.press("k", { shift: true });
     }
     await harness.waitForText("line1");
+  });
+});
+
+describe("lazygit parity: r refreshes the files panel (K17)", () => {
+  test("r reloads state the watcher never delivers", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo); // clean tree — this test is about a .git/config write
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    // `git remote add` writes ONLY .git/config, which is not in the watcher's
+    // GIT_SIGNAL_FILES (core/watcher.ts) — so it is classified git-noise and no
+    // refresh can arrive on its own. That is what makes the key observable; the
+    // negative control below is the whole point of the test.
+    await harness.press("3");
+    await harness.press("]");
+    await harness.waitForText("no remotes");
+    repo.git("remote add origin https://example.com/x.git");
+    await Bun.sleep(300);
+    expect(harness.screen()).toContain("no remotes"); // control: nothing refreshed it
+
+    // Back to the FILES panel to press it: `r` is rebase in branches.
+    await harness.press("2");
+    await harness.press("r");
+    // The slot remembers its tab, so 3 lands back on Remotes — a second ]
+    // would advance to Tags.
+    await harness.press("3");
+    await harness.waitForText("origin");
+  });
+});
+
+describe("lazygit parity: the ops menu inside an isolated mode (K1)", () => {
+  test("m opens it from the resolve pane, the mode that exists for conflicts", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedMergeConflict(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("MERGING");
+
+    // The resolve pane swallows its whole key chain, so the ONLY thing that
+    // keeps `m` alive in there is the conflict context's copy of the row. Every
+    // other m press in the suite happens with a panel focused, where the global
+    // copy serves — deleting the conflict copy left all of them green, in the
+    // one mode that exists for resolving conflicts.
+    await harness.press("2");
+    await harness.press("RETURN");
+    await harness.waitForText("Resolve: README.md");
+    await harness.press("m");
+    await harness.waitForText("merging options");
+    expect(harness.screen()).toContain("continue");
+    await harness.press("ESCAPE");
+    await harness.waitForGone("merging options");
+    // …and the pane is still up: the menu did not evict the mode.
+    expect(harness.screen()).toContain("Resolve: README.md");
   });
 });

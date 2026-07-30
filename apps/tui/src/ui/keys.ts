@@ -150,15 +150,6 @@ export function matchKeySpec(spec: KeySpec, key: KeyEvent): boolean {
     // bits (kitty's shift+enter, alt+esc), matching how the modal gates and the
     // pre-spec matchers behave.
     const exact = spec.shift === true || spec.special === "tab" || spec.special === "space";
-    // ↑/↓ have shifted twins too (the range rows are shift+arrow ONLY), so an
-    // unshifted arrow must reject the shift bit — but nothing more. Tolerating
-    // it made list.down fire for shift+↓, so list.rangeDown could never be
-    // reached and lazygit's own range keys were dead. Deliberately narrower
-    // than `exact`: the option bit stays tolerated, because dispatch precedence
-    // (not the matcher) is what keeps alt+↑ on commits.moveUp.
-    if (!exact && key.shift === true && (spec.special === "up" || spec.special === "down")) {
-      return false;
-    }
     if (exact) {
       if (key.ctrl || key.meta || key.option) {
         return false;
@@ -1200,6 +1191,33 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     ],
 
     list: [
+      // The range rows come FIRST on purpose. A plain-arrow spec tolerates a
+      // stray shift bit (the kitty shift+enter idiom — see matchKeySpec), so
+      // with list.down ahead of them it answered shift+↓ and they could never
+      // fire: extending a range by shifted arrow, lazygit's own gesture, was
+      // dead here and only J/K worked. Ordering fixes that; narrowing the
+      // matcher instead cost every OTHER context its shift-tolerance (shift+↓
+      // stopped scrolling the diff and the staging editor). Pinned by a
+      // dispatch-level test, not a matcher one — two rows legitimately match
+      // shift+↓, so ORDER is the invariant.
+      // Starts a range when none is active, then behaves like the v anchor.
+      // DELIBERATE collapse of lazygit's two modes: its shift+arrow range is
+      // "non-sticky" (a plain movement CANCELS it); ours stays sticky either
+      // way — one model, and esc is the one cancel gesture.
+      {
+        id: "list.rangeDown",
+        keys: [sp("down", true)],
+        label: "extend selection",
+        display: "shift+↓/↑",
+        footer: false,
+      },
+      {
+        id: "list.rangeUp",
+        keys: [sp("up", true)],
+        label: "extend up",
+        footer: false,
+        help: false,
+      },
       { id: "list.down", keys: DOWN, label: "navigate", display: "j/k" },
       { id: "list.up", keys: UP, label: "up", footer: false, help: false },
       { id: "list.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
@@ -1221,24 +1239,6 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // sets rangeSelect (explorer does not, so App degrades J/K to plain
       // movement there — a highlighted span no verb consumes would lie).
       { id: "list.rangeToggle", keys: [ch("v")], label: "select", footer: false },
-      // Starts a range when none is active, then behaves like the v anchor.
-      // DELIBERATE collapse of lazygit's two modes: its shift+arrow range is
-      // "non-sticky" (a plain movement CANCELS it); ours stays sticky either
-      // way — one model, and esc is the one cancel gesture.
-      {
-        id: "list.rangeDown",
-        keys: [sp("down", true)],
-        label: "extend selection",
-        display: "shift+↓/↑",
-        footer: false,
-      },
-      {
-        id: "list.rangeUp",
-        keys: [sp("up", true)],
-        label: "extend up",
-        footer: false,
-        help: false,
-      },
       // lazygit's scrollDownMain-alt1/scrollUpMain-alt1: read the diff WITHOUT
       // leaving the panel — the round trip through enter/0 and esc is the thing
       // its navigation leans on hardest, and stage had no way to do it at all.

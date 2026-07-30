@@ -196,18 +196,47 @@ describe("matchers", () => {
     expect(matchesKey(editHunks, key({ name: "return", shift: true }))).toBe(true);
     const back = allBindings().find((entry) => entry.id === "main.back")!;
     expect(matchesKey(back, key({ name: "escape", meta: true }))).toBe(true);
-    // …but an unshifted ARROW rejects the shift bit, because the range rows are
-    // shift+arrow only. Tolerating it here made list.down swallow shift+↓, so
-    // list.rangeDown never fired and lazygit's own range keys were dead.
     const down = allBindings().find((entry) => entry.id === "list.down")!;
-    expect(matchesKey(down, key({ name: "down", shift: true }))).toBe(false);
-    const rangeDown = KEY_BINDINGS.list.find((entry) => entry.id === "list.rangeDown")!;
-    expect(matchesKey(rangeDown, key({ name: "down", shift: true }))).toBe(true);
-    // The narrowing is the SHIFT bit alone: option is still tolerated (the
-    // alt+↑ case below depends on it).
+    expect(matchesKey(down, key({ name: "down", shift: true }))).toBe(true);
     expect(matchesKey(down, key({ name: "down", option: true }))).toBe(true);
     // tab stays exact — its shifted twin is a distinct binding.
     expect(matchesKey(binding("global.nextPanel"), key({ name: "tab", ctrl: true }))).toBe(false);
+  });
+
+  // The tolerance above means TWO rows match shift+↓ (list.down by tolerance,
+  // list.rangeDown exactly), so ROW ORDER is what decides — and it decided
+  // wrong until the range rows moved to the head of the list context: extending
+  // a range by shifted arrow, lazygit's own gesture, never worked here. The
+  // invariant is about dispatch, so assert it there and not on the matcher.
+  test("shift+arrow reaches the range rows; plain arrow still navigates", () => {
+    const panel = {
+      staging: false,
+      focus: "files" as const,
+      mainIsLog: false,
+      mainIsReferences: false,
+      inConflict: false,
+    };
+    const firstMatch = (state: Parameters<typeof contextChain>[0], event: KeyEvent) => {
+      for (const context of contextChain(state)) {
+        for (const binding of KEY_BINDINGS[context]) {
+          if (binding.keys.length > 0 && matchesKey(binding, event)) {
+            return binding.id;
+          }
+        }
+      }
+      return "nothing";
+    };
+    expect(firstMatch(panel, key({ name: "down", shift: true }))).toBe("list.rangeDown");
+    expect(firstMatch(panel, key({ name: "up", shift: true }))).toBe("list.rangeUp");
+    expect(firstMatch(panel, key({ name: "down" }))).toBe("list.down");
+    // …and the tolerance the reorder preserved: shift+↓ still scrolls the main
+    // pane and the staging editor, as it did before the range rows existed.
+    expect(firstMatch({ ...panel, focus: "main" }, key({ name: "down", shift: true }))).toBe(
+      "main.down",
+    );
+    expect(firstMatch({ ...panel, staging: true }, key({ name: "down", shift: true }))).toBe(
+      "staging.down",
+    );
   });
 
   test("an alt special matches option/meta arrows, not plain or ctrl+option", () => {
@@ -723,11 +752,33 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
     })),
   ];
 
-  /** Canonical identity for one spec — two rows collide when these match. */
+  /** Canonical identity for one spec — for labelling, never for collision. */
   const specKey = (spec: KeySpec): string =>
     "special" in spec
       ? `<${spec.special}${spec.shift ? "+shift" : ""}${spec.alt ? "+alt" : ""}>`
       : `${spec.ctrl ? "ctrl+" : ""}${spec.shift ? "shift+" : ""}${spec.char}`;
+
+  /**
+   * The EVENT a spec is meant to catch. Collision must be judged by running the
+   * real matcher over this, not by comparing spec identity: matchKeySpec
+   * tolerates stray modifier bits on most specials, so `<enter>` also answers
+   * shift+enter and would bury a `<s-enter>` row that no identity comparison
+   * can see. That is exactly how shift+↓ stayed dead behind list.down.
+   */
+  const eventFor = (spec: KeySpec): KeyEvent =>
+    "special" in spec
+      ? key({
+          name: spec.special,
+          sequence: spec.special === "space" ? " " : spec.special,
+          ...(spec.shift ? { shift: true } : {}),
+          ...(spec.alt ? { option: true } : {}),
+        })
+      : key({
+          name: spec.char,
+          sequence: spec.shift ? spec.char.toUpperCase() : spec.char,
+          ...(spec.ctrl ? { ctrl: true } : {}),
+          ...(spec.shift ? { shift: true } : {}),
+        });
 
   /**
    * Shadows that ARE the design, each with the reason it is not a bug. Format
@@ -758,6 +809,9 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
     const hit = new Set<string>();
     for (const { label, state } of ALL_STATES) {
       const chain = contextChain(state);
+      // Every row seen so far, in dispatch order — a later row is buried when an
+      // EARLIER one matches the event its own spec is meant to catch.
+      const seen: Array<{ id: string; binding: (typeof KEY_BINDINGS)[KeyContext][number] }> = [];
       const claimedBy = new Map<string, { id: string; context: KeyContext }>();
       for (const context of chain) {
         for (const binding of KEY_BINDINGS[context]) {
@@ -766,8 +820,14 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
             continue;
           }
           const free = binding.keys.filter((spec) => {
-            const owner = claimedBy.get(specKey(spec));
-            return owner === undefined || owner.id === binding.id;
+            const event = eventFor(spec);
+            const owner = seen.find(
+              (earlier) => earlier.id !== binding.id && matchesKey(earlier.binding, event),
+            );
+            if (owner !== undefined) {
+              claimedBy.set(specKey(spec), { id: owner.id, context });
+            }
+            return owner === undefined;
           });
           if (free.length === 0) {
             // A paused op only ADDS conflict claims, so the +conflict twin of
@@ -782,11 +842,7 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
               dead.add(`${entry} (buried by ${claimedBy.get(specKey(binding.keys[0]!))?.id})`);
             }
           }
-          for (const spec of binding.keys) {
-            if (!claimedBy.has(specKey(spec))) {
-              claimedBy.set(specKey(spec), { id: binding.id, context });
-            }
-          }
+          seen.push({ id: binding.id, binding });
         }
       }
     }
