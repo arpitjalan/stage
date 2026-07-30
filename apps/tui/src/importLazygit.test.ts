@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { configPath, flushConfigWrites, loadConfig } from "./core/config";
 import { importLazygitConfig } from "./importLazygit";
+import { compileCustomCommands } from "./ui/customCommands";
 import { setKeyOverrides } from "./ui/keys";
 
 let home: string;
@@ -199,4 +200,139 @@ test("a malformed lazygit config is reported, and writes nothing", async () => {
   expect(report.imported).toEqual([]);
   expect(report.skipped.join("\n")).toMatch(/YAML|parse/i);
   expect(fs.existsSync(configPath())).toBe(false);
+});
+
+test("custom commands come over with their templates untouched", async () => {
+  // The template is COPIED, not translated: stage speaks lazygit's surface, so a
+  // second dialect would be a mapping table to keep in sync with both sides.
+  writeLazygitConfig(`customCommands:
+  - key: "<c-r>"
+    context: "commits, subCommits"
+    command: "hub browse -- 'commit/{{.SelectedCommit.Hash}}'"
+    description: "open in the browser"
+    loadingText: "opening…"
+  - key: b
+    context: localBranches
+    command: "git branch --contains {{.SelectedLocalBranch.Name | quote}}"
+    output: log
+`);
+  const report = await importLazygitConfig({ source: lazygitConfig() });
+  await flushConfigWrites();
+
+  const commands = saved().customCommands;
+  expect(commands).toHaveLength(2);
+  expect(commands[0]).toEqual({
+    key: "<c-r>",
+    context: "commits",
+    command: "hub browse -- 'commit/{{.SelectedCommit.Hash}}'",
+    description: "open in the browser",
+  });
+  // …and it compiles here, which is what "untouched" has to mean.
+  expect(compileCustomCommands(commands).errors).toEqual([]);
+
+  const why = report.skipped.join("\n");
+  // A context stage has no custom-command home for is dropped from the expansion.
+  expect(why).toContain('context "subCommits"');
+  // Presentation-only fields are dropped rather than refusing the command.
+  expect(why).toContain("loadingText");
+  // 'log' output has no stage surface, but the command still runs identically.
+  expect(commands[1].output).toBe("none");
+  expect(why).toContain('output "log"');
+  // Custom commands are matched BEFORE the table, so the user is told what their
+  // key just covered.
+  expect(why).toContain("shadows commits.resetPick");
+});
+
+test("a multi-context entry becomes one command per stage panel", async () => {
+  writeLazygitConfig(`customCommands:
+  - key: X
+    context: "localBranches, remotes, tags"
+    command: "git fetch --all"
+`);
+  await importLazygitConfig({ source: lazygitConfig() });
+  await flushConfigWrites();
+
+  // The key fires in all three in lazygit; one entry per context is how stage
+  // says the same thing.
+  expect(saved().customCommands.map((one: { context: string }) => one.context)).toEqual([
+    "branches",
+    "remotes",
+    "tags",
+  ]);
+});
+
+test("a command stage cannot run is reported WHOLE, never half-translated", async () => {
+  // Unlike a keybinding, a mistranslated command RUNS — so an entry is all or
+  // nothing, judged by the app's own compiler rather than a second checker here.
+  writeLazygitConfig(`customCommands:
+  - key: n
+    context: files
+    command: "git {{if .SelectedFile.HasUnstagedChanges}} add {{else}} reset {{end}} x"
+  - key: E
+    context: commits
+    command: "git show {{.SelectedCommit.AuthorEmail}}"
+  - key: x
+    commandMenu:
+      - key: a
+        command: "echo a"
+  - key: k
+    context: files
+    command: "echo hi"
+    prompts:
+      - type: input
+        key: Note
+        title: "Note?"
+`);
+  const report = await importLazygitConfig({ source: lazygitConfig() });
+  await flushConfigWrites();
+
+  // Nothing written at all: every entry here is unusable.
+  expect(fs.existsSync(configPath())).toBe(false);
+  const why = report.skipped.join("\n");
+  expect(why).toContain("{{if .SelectedFile.HasUnstagedChanges}} is not supported");
+  expect(why).toContain("unknown field {{.SelectedCommit.AuthorEmail}}");
+  expect(why).toContain("commandMenu");
+  // stage refuses a prompt whose answer is never interpolated; lazygit would
+  // ask the question and drop the answer.
+  expect(why).toContain('prompt "Note" is never used');
+});
+
+test("a prompt chain imports, with lazygit's two-part labels joined", async () => {
+  writeLazygitConfig(`customCommands:
+  - key: P
+    context: remoteBranches
+    command: "git push {{.SelectedRemoteBranch.RemoteName}} {{.Form.Kind}}"
+    prompts:
+      - type: menu
+        key: Kind
+        title: "Kind?"
+        options:
+          - name: feature
+            description: "a feature branch"
+            value: feature
+            key: f
+          - name: hotfix
+            value: hotfix
+`);
+  const report = await importLazygitConfig({ source: lazygitConfig() });
+  await flushConfigWrites();
+
+  const [command] = saved().customCommands;
+  // remoteBranches is stage's remotes panel — a tree holding both row kinds.
+  expect(command.context).toBe("remotes");
+  expect(command.prompts).toEqual([
+    {
+      type: "menu",
+      key: "Kind",
+      title: "Kind?",
+      // lazygit renders name and description as two halves of one row; stage has
+      // one label, so they join instead of the description being lost.
+      options: [
+        { value: "feature", label: "feature — a feature branch" },
+        { value: "hotfix", label: "hotfix" },
+      ],
+    },
+  ]);
+  expect(compileCustomCommands(saved().customCommands).errors).toEqual([]);
+  expect(report.skipped.join("\n")).toContain("per-option shortcut key");
 });

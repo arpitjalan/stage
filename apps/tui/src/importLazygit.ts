@@ -25,14 +25,20 @@ import {
   configPath,
   saveConfig,
   saveKeyOverrides,
+  type CommandPrompt,
+  type CustomCommand,
+  type CustomCommandOutput,
   type StageConfig,
 } from "./core/config";
 import { readState, saveState } from "./core/state";
+import { compileCustomCommands } from "./ui/customCommands";
 import {
+  bindingsClaimingSpec,
   defaultSpecsForBinding,
   overrideConflicts,
   parseKeyNotation,
   specToNotation,
+  type KeyContext,
 } from "./ui/keys";
 import { LAZYGIT_DEFAULTS, LAZYGIT_MAP, LAZYGIT_VERSION } from "./ui/lazygitKeys";
 
@@ -94,7 +100,6 @@ const NOT_TRANSLATED: Array<{ path: string; why: string }> = [
     why: "stage's gui.wrap covers diffs, the staging editor and commit bodies; left at its default",
   },
   { path: "gui.theme", why: "a colour table; stage's theme is one highlighting id" },
-  { path: "customCommands", why: "not translated yet — the command templates need rewriting" },
 ];
 
 function readAt(root: unknown, path: readonly string[]): unknown {
@@ -181,6 +186,205 @@ function translateKey(lazygitValue: string): string | null {
   // WHOLE value before splitting can be trusted.
   const value = lazygitValue.trim() === "," ? "<comma>" : spelled.join(",");
   return parseKeyNotation(value) === null ? null : value;
+}
+
+/**
+ * lazygit's `context` values → stage's. Their remoteBranches panel is stage's
+ * remotes panel (a tree whose rows are remotes AND their branches), so both land
+ * there. Absent on purpose: `status` (stage binds no custom commands to the
+ * status panel), `subCommits` and `commitFiles` (isolated modes that own their
+ * whole key chain — see CUSTOM_CONTEXTS).
+ */
+const COMMAND_CONTEXTS: Record<string, string> = {
+  global: "global",
+  files: "files",
+  worktrees: "worktrees",
+  localBranches: "branches",
+  remotes: "remotes",
+  remoteBranches: "remotes",
+  tags: "tags",
+  commits: "commits",
+  reflogCommits: "reflog",
+  stash: "stash",
+};
+
+/** Prompt fields stage has no equivalent for. Each only changes what the user
+ *  SEES while answering, never what the shell runs, so a command carrying one is
+ *  imported with the field dropped and a line in the report. */
+const PROMPT_EXTRAS = ["initialValue", "suggestions", "valueFormat", "labelFormat"] as const;
+
+/** Command fields in the same category. `after.checkForConflicts` is not here:
+ *  stage checks for conflicts after every custom command already. */
+const COMMAND_EXTRAS = ["loadingText", "outputTitle"] as const;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/** One lazygit prompt → one stage prompt, collecting report lines. */
+function translatePrompt(
+  raw: Record<string, unknown>,
+  where: string,
+  report: ImportReport,
+): CommandPrompt {
+  for (const field of PROMPT_EXTRAS) {
+    if (raw[field] !== undefined) {
+      report.skipped.push(`${where}: prompts.${field} has no stage equivalent — dropped`);
+    }
+  }
+  const options = Array.isArray(raw["options"])
+    ? raw["options"].flatMap((one) => {
+        const option = asRecord(one);
+        const value = asString(option?.["value"]);
+        if (option === null || value === undefined) {
+          return [];
+        }
+        if (option["key"] !== undefined) {
+          report.skipped.push(`${where}: a per-option shortcut key is not supported — dropped`);
+        }
+        // lazygit renders name then description as two label halves; stage has
+        // one label, so they join rather than one being lost.
+        const name = asString(option["name"]);
+        const description = asString(option["description"]);
+        const label = [name, description].filter(Boolean).join(" — ");
+        return [{ value, ...(label === "" ? {} : { label }) }];
+      })
+    : undefined;
+  // A confirm's body is the message under lazygit's title; stage's confirm shows
+  // the title alone, so an empty title borrows the body rather than asking
+  // nothing at all.
+  const title = asString(raw["title"]) ?? "";
+  const body = asString(raw["body"]);
+  if (body !== undefined && title !== "") {
+    report.skipped.push(`${where}: a confirm body is not shown — the title asks it`);
+  }
+  return {
+    type: asString(raw["type"]) ?? "",
+    key: asString(raw["key"]) ?? "",
+    title: title === "" ? (body ?? "") : title,
+    ...(options === undefined ? {} : { options }),
+    ...(raw["command"] === undefined ? {} : { command: asString(raw["command"]) ?? "" }),
+    ...(raw["filter"] === undefined ? {} : { filter: asString(raw["filter"]) ?? "" }),
+  };
+}
+
+/**
+ * `customCommands` → stage's, entry by entry.
+ *
+ * The command TEMPLATE copies verbatim: stage speaks lazygit's template surface
+ * now, so a translation table would be a second dialect to keep in sync. What it
+ * cannot speak (`{{if}}`, `runCommand`, a field needing an extra git call) is
+ * caught by compileCustomCommands — the real validator, the one the app runs —
+ * and that whole entry is reported rather than written. Never half a shell
+ * command: unlike a keybinding, a mistranslation here RUNS.
+ *
+ * A multi-context entry ("commits, subCommits") expands into one stage command
+ * per mappable context, since the key fires in each of them in lazygit.
+ */
+function translateCustomCommands(raw: unknown, report: ImportReport): CustomCommand[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: CustomCommand[] = [];
+  raw.forEach((one, index) => {
+    const entry = asRecord(one);
+    const where = `customCommands[${index}]`;
+    if (entry === null) {
+      report.skipped.push(`${where}: not a command`);
+      return;
+    }
+    if (entry["commandMenu"] !== undefined) {
+      report.skipped.push(
+        `${where}: a commandMenu (several commands under one key) is not supported yet`,
+      );
+      return;
+    }
+    const key = asString(entry["key"]);
+    const command = asString(entry["command"]);
+    if (key === undefined || command === undefined) {
+      report.skipped.push(`${where}: needs both a key and a command`);
+      return;
+    }
+    const translatedKey = translateKey(key);
+    if (translatedKey === null) {
+      report.skipped.push(`${where}: stage cannot express the key "${key}"`);
+      return;
+    }
+    for (const field of COMMAND_EXTRAS) {
+      if (entry[field] !== undefined) {
+        report.skipped.push(`${where}: ${field} has no stage equivalent — dropped`);
+      }
+    }
+    // 'log', 'logWithPty' and 'popup' all mean "show me the output somewhere
+    // stage has no surface for". The command still runs identically, so it is
+    // downgraded rather than refused.
+    const rawOutput = asString(entry["output"]);
+    let output: CustomCommandOutput | undefined;
+    if (rawOutput === "none" || rawOutput === "terminal") {
+      output = rawOutput;
+    } else if (rawOutput !== undefined) {
+      output = "none";
+      report.skipped.push(
+        `${where}: output "${rawOutput}" has no stage surface — output discarded`,
+      );
+    }
+    const prompts = Array.isArray(entry["prompts"])
+      ? entry["prompts"].flatMap((prompt) => {
+          const record = asRecord(prompt);
+          return record === null ? [] : [translatePrompt(record, where, report)];
+        })
+      : undefined;
+
+    const contexts = (asString(entry["context"]) ?? "global")
+      .split(",")
+      .map((one) => one.trim())
+      .filter((one) => one !== "");
+    const mapped = contexts.filter((one) => COMMAND_CONTEXTS[one] !== undefined);
+    for (const missing of contexts.filter((one) => COMMAND_CONTEXTS[one] === undefined)) {
+      report.skipped.push(`${where}: context "${missing}" has no stage panel for custom commands`);
+    }
+    for (const context of mapped) {
+      const candidate: CustomCommand = {
+        key: translatedKey,
+        context: COMMAND_CONTEXTS[context]!,
+        command,
+        ...(output === undefined ? {} : { output }),
+        ...(entry["description"] === undefined
+          ? {}
+          : { description: asString(entry["description"]) ?? "" }),
+        ...(prompts === undefined ? {} : { prompts }),
+      };
+      // The app's own compiler decides whether this is usable — template fields,
+      // prompt chain, key notation and context all at once.
+      const compiled = compileCustomCommands([candidate]);
+      if (compiled.errors.length > 0) {
+        report.skipped.push(`${where}: ${compiled.errors[0]}`);
+        continue;
+      }
+      // Custom commands are matched BEFORE the table, so an imported key silently
+      // wins over a built-in in that panel. lazygit behaves the same way; the
+      // user still deserves to know which verb they just covered.
+      const shadowed = compiled.commands[0]?.keys.flatMap((spec) =>
+        bindingsClaimingSpec(spec, candidate.context as KeyContext),
+      );
+      if (shadowed !== undefined && shadowed.length > 0) {
+        report.skipped.push(
+          `${where}: "${translatedKey}" in ${candidate.context} now shadows ${shadowed.join(", ")}`,
+        );
+      }
+      out.push(candidate);
+      report.imported.push(
+        `customCommands → ${candidate.context}: ${translatedKey} = ${command.length > 40 ? `${command.slice(0, 40)}…` : command}`,
+      );
+    }
+  });
+  return out;
 }
 
 export async function importLazygitConfig(options?: { source?: string }): Promise<ImportReport> {
@@ -281,6 +485,11 @@ export async function importLazygitConfig(options?: { source?: string }): Promis
     if (readAt(config, path.split(".")) !== undefined) {
       report.skipped.push(`${path}: ${why}`);
     }
+  }
+
+  const commands = translateCustomCommands(config["customCommands"], report);
+  if (commands.length > 0) {
+    settings.customCommands = commands;
   }
 
   if (Object.keys(settings).length > 0) {

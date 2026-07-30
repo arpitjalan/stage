@@ -2118,6 +2118,18 @@ export interface UnreachableBinding {
  * Partial shadowing stays legal and is load-bearing: list.open survives in the
  * files panel because files.editHunks takes only its enter, leaving 0.
  */
+/**
+ * Which bindings in `context` already answer this key — the SHADOW an imported
+ * custom command will cast, since custom commands are matched before the table
+ * (deliberately: a user's config key beats a built-in in that same panel).
+ */
+export function bindingsClaimingSpec(spec: KeySpec, context: KeyContext): string[] {
+  const event = eventForSpec(spec);
+  return (KEY_BINDINGS[context] ?? [])
+    .filter((binding) => matchesKey(binding, event))
+    .map((binding) => binding.id);
+}
+
 export function unreachableBindings(): UnreachableBinding[] {
   const dead: UnreachableBinding[] = [];
   for (const { label, chain } of everyChainState()) {

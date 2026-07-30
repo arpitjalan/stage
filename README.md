@@ -130,6 +130,15 @@ and the settings whose meaning matches, then reports everything it left alone an
 why. It only touches what you actually changed — anything still at lazygit's
 default is left at stage's. `stage --import <path>` reads a specific file.
 
+Custom commands come over too, templates and all: stage reads lazygit's own
+template surface — `{{.SelectedCommit.Hash}}`, `{{ .Form.Branch | quote }}`, raw
+unless piped through `quote` — so a `command:` string is copied verbatim rather
+than rewritten. What stage cannot run is reported per entry instead of guessed:
+Go template control flow (`{{if}}`, `{{index}}`, `runCommand`), the lazygit
+fields that would need an extra git call per row, `commandMenu`, and the
+`status`/`subCommits`/`commitFiles` contexts. An entry is all-or-nothing —
+unlike a keybinding, half a shell command still runs.
+
 You do not have to remember to run it: the first launch that finds a lazygit
 config — and no stage config of its own — **offers** the import in a modal, `i` to
 take it or `s` to keep stage's defaults. It applies without a restart, and either
