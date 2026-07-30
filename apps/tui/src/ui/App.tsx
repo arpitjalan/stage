@@ -2408,10 +2408,29 @@ export function App({
   const customCmds = useCustomCommands(ctx, {
     activeModal: () => activeModalRef.current,
     selectedCommit: () => selectedCommit,
-    selectedBranchName: () => selectedBranch?.name,
-    selectedFilePath: (context) =>
-      context === "explorer" ? selectedExplorerFile?.path : selectedFile?.path,
-    selectedStashRef: () => selectedStash?.ref,
+    selectedBranch: () => selectedBranch,
+    selectedFile: (context) => {
+      const file = context === "explorer" ? selectedExplorerFile : selectedFile;
+      return (
+        file && {
+          path: file.path,
+          origPath: file.origPath,
+          // lazygit's ShortStatus is the two porcelain letters, index first.
+          status: `${file.index}${file.worktree}`,
+        }
+      );
+    },
+    selectedStash: () => selectedStash,
+    selectedRemote: () =>
+      selectedRemoteRow?.kind === "remote"
+        ? { remote: selectedRemoteRow.remote.name }
+        : selectedRemoteRow && {
+            remote: selectedRemoteRow.branch.remote,
+            branch: selectedRemoteRow.branch.name,
+          },
+    selectedTag: () => selectedTag?.name,
+    selectedWorktree: () => selectedWorktree,
+    selectedSubmodule: () => selectedSubmodule,
     // "(unknown)" is the parser's placeholder for an unresolved branch — treat
     // it (and a detached HEAD) as "no current branch", never interpolate it.
     currentBranch: () =>

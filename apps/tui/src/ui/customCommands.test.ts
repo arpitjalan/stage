@@ -4,11 +4,11 @@ import { compileCustomCommands } from "./customCommands";
 describe("compileCustomCommands", () => {
   test("compiles valid entries and defaults output to none", () => {
     const { commands, errors } = compileCustomCommands([
-      { key: "P", context: "commits", command: "git cherry-pick {{selectedCommit.hash}}" },
+      { key: "P", context: "commits", command: "git cherry-pick {{.SelectedCommit.Hash}}" },
       {
         key: "<c-o>",
         context: "branches",
-        command: "gh pr create --head {{currentBranch}}",
+        command: "gh pr create --head {{.CheckedOutBranch.Name}}",
         output: "terminal",
         description: "open PR",
       },
@@ -20,23 +20,23 @@ describe("compileCustomCommands", () => {
       context: "commits",
       output: "none",
       keys: [{ char: "p", shift: true }],
-      label: "git cherry-pick {{selectedCommit.hash}}",
+      label: "git cherry-pick {{.SelectedCommit.Hash}}",
     });
     expect(commands[1]).toMatchObject({ id: "custom.1", output: "terminal", label: "open PR" });
   });
 
   test("collects per-entry errors and keeps the good ones", () => {
     const { commands, errors } = compileCustomCommands([
-      { key: "x", context: "commits", command: "git show {{selectedCommit.hash}}" }, // ok
+      { key: "x", context: "commits", command: "git show {{.SelectedCommit.Hash}}" }, // ok
       { key: "y", context: "staging", command: "echo hi" }, // bad context (isolated mode)
       { key: "<nope>", context: "files", command: "echo hi" }, // bad key
-      { key: "z", context: "files", command: "echo {{selectedCommit.author}}" }, // bad placeholder
+      { key: "z", context: "files", command: "echo {{.SelectedCommit.AuthorEmail}}" }, // bad placeholder
     ]);
     expect(commands.map((c) => c.id)).toEqual(["custom.0"]); // only the valid one
     expect(errors).toHaveLength(3);
     expect(errors[0]).toContain('cannot bind in context "staging"');
     expect(errors[1]).toContain('invalid key "<nope>"');
-    expect(errors[2]).toContain("unknown placeholder {{selectedCommit.author}}");
+    expect(errors[2]).toContain("unknown field {{.SelectedCommit.AuthorEmail}}");
   });
 
   test("refuses to bind Ctrl+C (the un-shadowable quit)", () => {
@@ -62,7 +62,7 @@ describe("compileCustomCommands", () => {
 
   test("a no-prompt command compiles with an empty prompt chain", () => {
     const { commands } = compileCustomCommands([
-      { key: "x", context: "commits", command: "git show {{selectedCommit.hash}}" },
+      { key: "x", context: "commits", command: "git show {{.SelectedCommit.Hash}}" },
     ]);
     expect(commands[0]!.prompts).toEqual([]);
   });
@@ -72,7 +72,7 @@ describe("compileCustomCommands", () => {
       {
         key: "b",
         context: "branches",
-        command: "git checkout -b {{form.kind}}/{{form.name}}",
+        command: "git checkout -b {{.Form.kind}}/{{.Form.name}}",
         prompts: [
           {
             type: "menu",
@@ -105,7 +105,7 @@ describe("compileCustomCommands", () => {
       {
         key: "d",
         context: "commits",
-        command: "git reset --hard {{selectedCommit.hash}}",
+        command: "git reset --hard {{.SelectedCommit.Hash}}",
         prompts: [{ type: "confirm", key: "sure", title: "Really?" }],
       },
     ]);
@@ -132,7 +132,7 @@ describe("compileCustomCommands", () => {
         {
           key: "x",
           context: "commits",
-          command: "echo {{form.a}}",
+          command: "echo {{.Form.a}}",
           prompts: [{ type: "input", key: "a b", title: "?" }],
         },
       ]).errors[0],
@@ -142,7 +142,7 @@ describe("compileCustomCommands", () => {
         {
           key: "x",
           context: "commits",
-          command: "echo {{form.a}}",
+          command: "echo {{.Form.a}}",
           prompts: [
             { type: "input", key: "a", title: "?" },
             { type: "input", key: "a", title: "?" },
@@ -157,7 +157,7 @@ describe("compileCustomCommands", () => {
       {
         key: "x",
         context: "commits",
-        command: "echo {{form.k}}",
+        command: "echo {{.Form.k}}",
         prompts: [{ type: "menu", key: "k", title: "?" }],
       },
     ]);
@@ -169,11 +169,11 @@ describe("compileCustomCommands", () => {
       {
         key: "x",
         context: "commits",
-        command: "echo {{form.name}}",
+        command: "echo {{.Form.name}}",
         prompts: [{ type: "input", key: "other", title: "?" }],
       },
     ]);
-    expect(errors[0]).toContain("unknown placeholder {{form.name}}");
+    expect(errors[0]).toContain("unknown field {{.Form.name}}");
   });
 
   test("rejects a data prompt whose answer is never used", () => {
@@ -193,7 +193,7 @@ describe("compileCustomCommands", () => {
       {
         key: "b",
         context: "global",
-        command: "git checkout {{form.branch}}",
+        command: "git checkout {{.Form.branch}}",
         prompts: [
           {
             type: "menuFromCommand",
@@ -222,14 +222,14 @@ describe("compileCustomCommands", () => {
       {
         key: "b",
         context: "global",
-        command: "git checkout {{form.branch}}",
+        command: "git checkout {{.Form.branch}}",
         prompts: [
           { type: "input", key: "remote", title: "Remote?" },
           {
             type: "menuFromCommand",
             key: "branch",
             title: "Branch?",
-            command: "git branch -r --list {{form.remote}}/*",
+            command: "git branch -r --list {{.Form.remote}}/*",
           },
         ],
       },
@@ -240,19 +240,19 @@ describe("compileCustomCommands", () => {
       {
         key: "b",
         context: "global",
-        command: "echo {{form.branch}} {{form.remote}}",
+        command: "echo {{.Form.branch}} {{.Form.remote}}",
         prompts: [
           {
             type: "menuFromCommand",
             key: "branch",
             title: "Branch?",
-            command: "git branch --list {{form.remote}}/*", // remote declared AFTER
+            command: "git branch --list {{.Form.remote}}/*", // remote declared AFTER
           },
           { type: "input", key: "remote", title: "Remote?" },
         ],
       },
     ]);
-    expect(bad.errors[0]).toContain("unknown placeholder {{form.remote}}");
+    expect(bad.errors[0]).toContain("unknown field {{.Form.remote}}");
   });
 
   test("rejects a menuFromCommand with no command and an invalid filter regex", () => {
@@ -261,7 +261,7 @@ describe("compileCustomCommands", () => {
         {
           key: "b",
           context: "global",
-          command: "echo {{form.x}}",
+          command: "echo {{.Form.x}}",
           prompts: [{ type: "menuFromCommand", key: "x", title: "?" }],
         },
       ]).errors[0],
@@ -271,7 +271,7 @@ describe("compileCustomCommands", () => {
         {
           key: "b",
           context: "global",
-          command: "echo {{form.x}}",
+          command: "echo {{.Form.x}}",
           prompts: [{ type: "menuFromCommand", key: "x", title: "?", command: "ls", filter: "(" }],
         },
       ]).errors[0],

@@ -610,7 +610,7 @@ export function drainMutations(): Promise<void> {
 }
 
 /**
- * Run a resolved custom command (already interpolated + auto-quoted).
+ * Run a resolved custom command (already interpolated).
  * DELIBERATELY NOT enqueued — one of TWO documented exceptions to the "every
  * mutation goes through enqueue" invariant (the other is the terminal-handover
  * verbs, `C` commit-with-editor and `<c-t>` difftool, which run through the

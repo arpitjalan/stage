@@ -30,7 +30,7 @@ export function currentTtyPath(): string | null {
  * output mode) — for `gh`, an editor, a pager, anything that needs a tty. Like
  * the config-editor session, the CALLER suspends/resumes the renderer around
  * this; spawnSync blocks the event loop deliberately so the render loop can't
- * paint over the command. The command is already interpolated + auto-quoted.
+ * paint over the command. The command is already interpolated.
  */
 export function runShellCommandInTerminal(
   root: string,

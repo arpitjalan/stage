@@ -1,29 +1,90 @@
 /**
- * Custom-command templating — user-defined shell commands with placeholders
- * interpolated from the current selection. Unlike lazygit, placeholders are
- * AUTO-QUOTED by default (POSIX single-quote, injection-safe on repo-controlled
- * ref/file names); an explicit `:raw` suffix opts out. Templates are validated
- * statically at config load (unknown placeholder = loud failure) and resolved
- * against the live selection at run time (nothing selected = named error).
+ * Custom-command templating — lazygit's own template surface, so a lazygit
+ * user's `command:` strings are valid here VERBATIM.
+ *
+ * `{{ .SelectedFile.Name }}` interpolates raw and `{{ .SelectedFile.Name | quote }}`
+ * shell-quotes, exactly as lazygit does (its `quote` template func). stage used
+ * to invert this — auto-quote with a `:raw` opt-out — which was safer but meant
+ * every imported command needed rewriting, and silently broke a placeholder that
+ * already sat inside shell quotes (`hub browse -- "commit/{{.Hash}}"` became
+ * `"commit/'abc'"`). Parity won: the exposure is the one their config already
+ * had, and `| quote` is right there.
+ *
+ * NOT lazygit's engine, only its syntax: this is a scanner, not Go
+ * text/template. There is no `{{if}}`, `{{range}}`, `{{index}}` or `runCommand`,
+ * and an action that is not a supported field (optionally piped through `quote`)
+ * is a LOUD config error — never passed through as literal text, which would put
+ * `{{if …}}` into a shell command.
+ *
+ * Templates are validated statically at config load (unknown field = refuse the
+ * whole config) and resolved against the live selection at run time (nothing
+ * selected = named error).
  */
 
 import { shellQuote } from "./shell";
 
 /**
- * The placeholder catalog: every path a command template may interpolate. Each
- * resolves against the CURRENT selection when the command runs; a placeholder
- * with no value then (e.g. no commit selected) is a run-time error. Placeholders
- * are globally available regardless of the command's panel context, matching
- * lazygit — a files command can reference the selected commit.
+ * The field catalog: every path a command template may interpolate, spelled as
+ * lazygit spells it. Each resolves against the CURRENT selection when the
+ * command runs; a field with no value then (no commit selected, say) is a
+ * run-time error naming what to select.
+ *
+ * Fields are globally available regardless of the command's panel context,
+ * matching lazygit — a files command may reference the selected commit.
+ *
+ * This is lazygit's vocabulary INTERSECTED with what stage can serve from data
+ * the panels already load. lazygit exposes 62 leaf fields; the ones missing here
+ * either need an extra git call per row (`Commit.AuthorEmail`,
+ * `Branch.Subject`, `Branch.CommitHash`), describe lazygit's own rendering
+ * (`DisplayString`, `ExtraInfo`, `Status`, `Action`), or are booleans that are
+ * only useful with the `{{if}}` this scanner does not have. The importer reports
+ * a command that names one instead of guessing.
  */
 export const COMMAND_PLACEHOLDERS = [
-  "selectedCommit.hash",
-  "selectedCommit.subject",
-  "selectedBranch",
-  "selectedFile.path",
-  "selectedStash.ref",
-  "currentBranch",
-  "repoRoot",
+  ".SelectedFile.Name",
+  ".SelectedFile.PreviousName",
+  ".SelectedFile.ShortStatus",
+  // lazygit's files panel exposes the path twice: SelectedPath is the cursor's
+  // path whether or not it is a file (a collapsed directory row has one).
+  ".SelectedPath",
+  ".SelectedCommit.Hash",
+  ".SelectedCommit.Sha", // lazygit's own deprecated alias for Hash
+  ".SelectedCommit.Name", // the SUBJECT, in lazygit's naming
+  ".SelectedCommit.AuthorName",
+  // lazygit keeps three panel-specific commit slots and deprecates them in
+  // favour of SelectedCommit. stage has one selected commit-ish at a time, so
+  // all three resolve to it — which is what they mean in every context where
+  // the user could have pressed the key.
+  ".SelectedLocalCommit.Hash",
+  ".SelectedLocalCommit.Sha",
+  ".SelectedLocalCommit.Name",
+  ".SelectedLocalCommit.AuthorName",
+  ".SelectedReflogCommit.Hash",
+  ".SelectedReflogCommit.Sha",
+  ".SelectedReflogCommit.Name",
+  ".SelectedReflogCommit.AuthorName",
+  ".SelectedSubCommit.Hash",
+  ".SelectedSubCommit.Sha",
+  ".SelectedSubCommit.Name",
+  ".SelectedSubCommit.AuthorName",
+  ".SelectedLocalBranch.Name",
+  ".SelectedLocalBranch.UpstreamRemote",
+  ".SelectedLocalBranch.UpstreamBranch",
+  ".CheckedOutBranch.Name",
+  ".SelectedRemote.Name",
+  ".SelectedRemoteBranch.Name",
+  ".SelectedRemoteBranch.RemoteName",
+  ".SelectedTag.Name",
+  ".SelectedStashEntry.Index",
+  ".SelectedStashEntry.Name",
+  ".SelectedWorktree.Name",
+  ".SelectedWorktree.Path",
+  ".SelectedSubmodule.Name",
+  ".SelectedSubmodule.Path",
+  // stage-only: lazygit has no field for it because it chdirs to the repo root
+  // before running. stage does too, so this is for commands that need the path
+  // as an ARGUMENT.
+  ".RepoRoot",
 ] as const;
 
 export type CommandPlaceholder = (typeof COMMAND_PLACEHOLDERS)[number];
@@ -34,59 +95,91 @@ export type CommandContext = Partial<Record<CommandPlaceholder, string>>;
 
 const KNOWN = new Set<string>(COMMAND_PLACEHOLDERS);
 
-// `{{ name }}` or `{{ name:raw }}`. Names are dotted word chars; `:raw` (which
-// starts with a non-word `:`) is caught after the greedy name. A `{{ … }}` that
-// does not match this shape is left as literal text.
-const PLACEHOLDER = /\{\{\s*([\w.]+)\s*(:raw)?\s*\}\}/g;
+/**
+ * Every `{{ … }}` action in the template, matched WHOLE — the body is captured
+ * loosely on purpose so an unsupported action (`{{if …}}`, `{{index …}}`,
+ * `{{runCommand "…"}}`) is still SEEN and can be refused. A shape-based regex
+ * would leave those as literal text, i.e. inside the shell command.
+ *
+ * `[^}]*` rather than a lazy `.*?`: a Go template action cannot contain `}`. It
+ * also makes `stash@{{{.Index}}}` scan as the body `{.Index`, which is refused —
+ * matching Go, where that string is a parse error ("unexpected \"{\" in
+ * command", probed against text/template). A brace-wrapped action needs the same
+ * workaround here as there: `stash@"{"{{.Index}}"}"`.
+ */
+const ACTION = /\{\{([^}]*)\}\}/g;
 
-interface ParsedPlaceholder {
-  name: string;
-  raw: boolean;
+/** A supported action body: a field path, optionally piped through `quote`. */
+const FIELD_ACTION = /^\s*(\.[\w.]+)\s*(?:\|\s*quote\s*)?$/;
+
+/** Whether that body ended in `| quote` — lazygit's own shell-quoting func. */
+const QUOTED = /\|\s*quote\s*$/;
+
+interface ParsedAction {
+  /** The whole `{{ … }}` token, so an error can quote the source. */
+  token: string;
+  /** The field path (`.SelectedFile.Name`), or null for an unsupported action. */
+  field: string | null;
+  quoted: boolean;
 }
 
-function scanPlaceholders(template: string): ParsedPlaceholder[] {
-  return [...template.matchAll(PLACEHOLDER)].map((match) => ({
-    name: match[1]!,
-    raw: match[2] === ":raw",
-  }));
+function scanActions(template: string): ParsedAction[] {
+  return [...template.matchAll(ACTION)].map((match) => {
+    const body = match[1] ?? "";
+    const field = FIELD_ACTION.exec(body);
+    return {
+      token: match[0],
+      field: field?.[1] ?? null,
+      quoted: field !== null && QUOTED.test(body),
+    };
+  });
 }
 
-const FORM_PREFIX = "form.";
+/** lazygit's prompt-answer namespace: a prompt with `key: Branch` is read as
+ *  `{{.Form.Branch}}`. */
+const FORM_PREFIX = ".Form.";
 
 /**
- * Static validation (no selection needed): every placeholder must be in the
- * catalog. Returns an error string for the first unknown placeholder, or null
- * when the template is sound. Run at config load, all-or-nothing.
+ * Static validation (no selection needed): every action must be a known field,
+ * optionally piped through `quote`. Returns an error string for the first bad
+ * one, or null when the template is sound. Run at config load, all-or-nothing.
  *
- * `formKeys`, when given, is the set of prompt keys THIS command declares:
- * a `{{form.X}}` placeholder is command-scoped and must name a declared prompt
- * (unlike the global catalog). Omit it to reject every `{{form.*}}` outright
- * (a command with no prompts can't reference form answers).
+ * An UNSUPPORTED action is an error, not literal text — `{{if …}}` passed
+ * through would end up in the shell. The message names the construct so a
+ * lazygit user reading it knows it is a missing feature, not a typo.
+ *
+ * `formKeys`, when given, is the set of prompt keys THIS command declares: a
+ * `{{.Form.X}}` action is command-scoped and must name a declared prompt (unlike
+ * the global catalog). Omit it to reject every `{{.Form.*}}` outright (a command
+ * with no prompts cannot reference form answers).
  */
 export function validateCommandTemplate(
   template: string,
   formKeys?: ReadonlySet<string>,
 ): string | null {
-  for (const { name } of scanPlaceholders(template)) {
-    if (name.startsWith(FORM_PREFIX)) {
-      const key = name.slice(FORM_PREFIX.length);
+  for (const { token, field } of scanActions(template)) {
+    if (field === null) {
+      return `${token} is not supported (a field, optionally "| quote", is all stage's templater reads)`;
+    }
+    if (field.startsWith(FORM_PREFIX)) {
+      const key = field.slice(FORM_PREFIX.length);
       if (!formKeys?.has(key)) {
-        return `unknown placeholder {{${name}}}`;
+        return `unknown field ${token}`;
       }
-    } else if (!KNOWN.has(name)) {
-      return `unknown placeholder {{${name}}}`;
+    } else if (!KNOWN.has(field)) {
+      return `unknown field ${token}`;
     }
   }
   return null;
 }
 
-/** The set of prompt keys a template actually interpolates ({{form.X}} → "X"),
+/** The set of prompt keys a template actually interpolates ({{.Form.X}} → "X"),
  *  so compile can flag a declared-but-unused prompt. */
 export function referencedFormKeys(template: string): Set<string> {
   const keys = new Set<string>();
-  for (const { name } of scanPlaceholders(template)) {
-    if (name.startsWith(FORM_PREFIX)) {
-      keys.add(name.slice(FORM_PREFIX.length));
+  for (const { field } of scanActions(template)) {
+    if (field?.startsWith(FORM_PREFIX)) {
+      keys.add(field.slice(FORM_PREFIX.length));
     }
   }
   return keys;
@@ -94,12 +187,13 @@ export function referencedFormKeys(template: string): Set<string> {
 
 /**
  * Resolve a template against the live selection (and, for a command with
- * prompts, the collected `form` answers keyed by prompt key). Each placeholder's
- * value is shell-quoted (POSIX single-quote) unless it carries `:raw` — form
- * answers route through the SAME quoting, so user-typed input is injection-safe
- * exactly like a selection value. Returns the resolved command, or an error
- * when a placeholder is unknown (should be caught at load) or has no current
- * value (names what to select / which prompt was empty).
+ * prompts, the collected `form` answers keyed by prompt key).
+ *
+ * Values interpolate RAW unless the action pipes through `quote` — lazygit's
+ * semantics, including for form answers, so a template someone brought over
+ * behaves identically here. Returns the resolved command, or an error when a
+ * field is unknown (should have been caught at load) or has no current value
+ * (names what to select / which prompt was empty).
  */
 export function resolveCommandTemplate(
   template: string,
@@ -107,26 +201,32 @@ export function resolveCommandTemplate(
   form?: Record<string, string>,
 ): { command: string } | { error: string } {
   let error: string | null = null;
-  const command = template.replace(PLACEHOLDER, (_token, name: string, rawSuffix?: string) => {
+  const command = template.replace(ACTION, (token) => {
+    const [action] = scanActions(token);
+    if (!action || action.field === null) {
+      error ??= `${token} is not supported`;
+      return "";
+    }
+    const { field, quoted } = action;
     let value: string | undefined;
-    if (name.startsWith(FORM_PREFIX)) {
-      const key = name.slice(FORM_PREFIX.length);
+    if (field.startsWith(FORM_PREFIX)) {
+      const key = field.slice(FORM_PREFIX.length);
       value = form?.[key];
       if (value === undefined) {
-        error ??= `nothing entered for {{${name}}}`;
+        error ??= `nothing entered for ${token}`;
         return "";
       }
-    } else if (!KNOWN.has(name)) {
-      error ??= `unknown placeholder {{${name}}}`;
+    } else if (!KNOWN.has(field)) {
+      error ??= `unknown field ${token}`;
       return "";
     } else {
-      value = context[name as CommandPlaceholder];
+      value = context[field as CommandPlaceholder];
       if (value === undefined) {
-        error ??= `nothing selected for {{${name}}}`;
+        error ??= `nothing selected for ${token}`;
         return "";
       }
     }
-    return rawSuffix === ":raw" ? value : shellQuote(value);
+    return quoted ? shellQuote(value) : value;
   });
   return error === null ? { command } : { error };
 }

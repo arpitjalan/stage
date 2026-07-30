@@ -2,9 +2,14 @@ import type { CommandPrompt, CustomCommand, CustomCommandOutput } from "../core/
 import { referencedFormKeys, validateCommandTemplate } from "../core/customCommands";
 import { parseKeyNotation, type KeyContext, type KeySpec } from "./keys";
 
-/** Contexts a custom command may attach to: the panels + global. The isolated
- *  modes (staging, resolve, plan, filter, conflict) own their whole key chain
- *  and are deliberately excluded. */
+/** Contexts a custom command may attach to: every LIST panel plus global. The
+ *  isolated modes (staging, resolve, plan, filter, conflict) own their whole key
+ *  chain and are deliberately excluded.
+ *
+ *  The tab panels (remotes, tags, worktrees, submodules, reflog) were excluded
+ *  when this shipped for no reason beyond being newer than the list — they are
+ *  ordinary key contexts, and lazygit lets a custom command name each of them,
+ *  so an imported command targeting one now has a home. */
 const CUSTOM_CONTEXTS = new Set<KeyContext>([
   "global",
   "files",
@@ -12,6 +17,11 @@ const CUSTOM_CONTEXTS = new Set<KeyContext>([
   "commits",
   "stash",
   "explorer",
+  "remotes",
+  "tags",
+  "worktrees",
+  "submodules",
+  "reflog",
 ]);
 
 /** A validated prompt in a compiled command's chain. `input` reads text,

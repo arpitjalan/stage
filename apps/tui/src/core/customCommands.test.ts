@@ -7,43 +7,66 @@ import {
 } from "./customCommands";
 
 const CTX = {
-  "selectedCommit.hash": "abc123",
-  "selectedCommit.subject": "fix the bug",
-  selectedBranch: "feature/x",
-  "selectedFile.path": "src/a b.ts",
-  currentBranch: "main",
+  ".SelectedCommit.Hash": "abc123",
+  ".SelectedCommit.Name": "fix the bug", // lazygit's naming: Name IS the subject
+  ".SelectedLocalBranch.Name": "feature/x",
+  ".SelectedFile.Name": "src/a b.ts",
+  ".CheckedOutBranch.Name": "main",
 };
 
 describe("validateCommandTemplate", () => {
-  test("accepts known placeholders and plain commands", () => {
-    expect(validateCommandTemplate("git cherry-pick {{selectedCommit.hash}}")).toBeNull();
+  test("accepts lazygit's field spellings, with and without | quote", () => {
+    expect(validateCommandTemplate("git cherry-pick {{.SelectedCommit.Hash}}")).toBeNull();
     expect(validateCommandTemplate("git fetch --all")).toBeNull();
-    expect(validateCommandTemplate("echo {{selectedBranch:raw}}")).toBeNull();
+    expect(validateCommandTemplate("echo {{ .SelectedLocalBranch.Name | quote }}")).toBeNull();
+    // The deprecated panel-specific commit slots lazygit still documents.
+    expect(validateCommandTemplate("git show {{.SelectedLocalCommit.Sha}}")).toBeNull();
   });
 
-  test("rejects an unknown placeholder, naming it", () => {
-    expect(validateCommandTemplate("git show {{selectedCommit.author}}")).toBe(
-      "unknown placeholder {{selectedCommit.author}}",
+  test("rejects an unknown field, naming it", () => {
+    // Real lazygit fields stage cannot serve are refused like any other: they
+    // need an extra git call per row, so the importer reports them instead.
+    expect(validateCommandTemplate("git show {{.SelectedCommit.AuthorEmail}}")).toBe(
+      "unknown field {{.SelectedCommit.AuthorEmail}}",
     );
-    expect(validateCommandTemplate("do {{nope}}")).toBe("unknown placeholder {{nope}}");
+    expect(validateCommandTemplate("do {{.Nope}}")).toBe("unknown field {{.Nope}}");
   });
 
-  test("leaves non-placeholder braces as literal text", () => {
-    // No word char after {{, or math-like content: not a placeholder → literal.
-    expect(validateCommandTemplate("echo {{1+1}}")).toBeNull();
+  test("an unsupported ACTION is refused, never passed through as text", () => {
+    // Why the scanner matches `{{ … }}` loosely: the old shape-based regex left
+    // anything it did not recognise as LITERAL TEXT, which would put Go template
+    // control flow straight into a shell command.
+    const conditional = validateCommandTemplate(
+      "git {{if .SelectedFile.HasUnstagedChanges}} add {{else}} reset {{end}} x",
+    );
+    expect(conditional).toContain("is not supported");
+    expect(conditional).toContain("{{if .SelectedFile.HasUnstagedChanges}}");
+    expect(validateCommandTemplate('{{runCommand "date +%Y"}}')).toContain("is not supported");
+    expect(validateCommandTemplate("{{index .PromptResponses 0}}")).toContain("is not supported");
+    // Another tool's Go templates collide the same way they do in lazygit, where
+    // this is equally a template error — parity, not a stage limitation.
+    expect(validateCommandTemplate("docker inspect -f '{{.State.Running}}'")).toBe(
+      "unknown field {{.State.Running}}",
+    );
+  });
+
+  test("single braces are ordinary shell text", () => {
     expect(validateCommandTemplate("awk '{print $1}'")).toBeNull();
+    expect(validateCommandTemplate("git log --format='%h %s'")).toBeNull();
   });
 
-  test("form placeholders validate against THIS command's declared prompt keys", () => {
+  test("form fields validate against THIS command's declared prompt keys", () => {
     const keys = new Set(["kind", "name"]);
-    expect(validateCommandTemplate("git checkout -b {{form.kind}}/{{form.name}}", keys)).toBeNull();
-    expect(validateCommandTemplate("echo {{form.name:raw}}", keys)).toBeNull();
+    expect(
+      validateCommandTemplate("git checkout -b {{.Form.kind}}/{{.Form.name}}", keys),
+    ).toBeNull();
+    expect(validateCommandTemplate("echo {{.Form.name | quote}}", keys)).toBeNull();
     // Referenced but not declared.
-    expect(validateCommandTemplate("echo {{form.oops}}", keys)).toBe(
-      "unknown placeholder {{form.oops}}",
+    expect(validateCommandTemplate("echo {{.Form.oops}}", keys)).toBe(
+      "unknown field {{.Form.oops}}",
     );
     // No prompts declared at all → any form ref is unknown.
-    expect(validateCommandTemplate("echo {{form.name}}")).toBe("unknown placeholder {{form.name}}");
+    expect(validateCommandTemplate("echo {{.Form.name}}")).toBe("unknown field {{.Form.name}}");
   });
 });
 
@@ -86,104 +109,135 @@ describe("parseMenuOptions", () => {
 
 describe("referencedFormKeys", () => {
   test("collects the form keys a template interpolates, ignoring catalog ones", () => {
-    expect([...referencedFormKeys("git checkout -b {{form.kind}}/{{form.name}}")]).toEqual([
+    expect([...referencedFormKeys("git checkout -b {{.Form.kind}}/{{.Form.name}}")]).toEqual([
       "kind",
       "name",
     ]);
-    expect([...referencedFormKeys("git show {{selectedCommit.hash}} {{form.x:raw}}")]).toEqual([
-      "x",
-    ]);
+    expect([
+      ...referencedFormKeys("git show {{.SelectedCommit.Hash}} {{.Form.x | quote}}"),
+    ]).toEqual(["x"]);
     expect(referencedFormKeys("git fetch --all").size).toBe(0);
   });
 });
 
 describe("resolveCommandTemplate", () => {
-  test("auto-quotes each interpolated value (POSIX single-quote)", () => {
-    expect(resolveCommandTemplate("git cherry-pick {{selectedCommit.hash}}", CTX)).toEqual({
-      command: "git cherry-pick 'abc123'",
+  test("interpolates RAW by default — lazygit's semantics", () => {
+    expect(resolveCommandTemplate("git cherry-pick {{.SelectedCommit.Hash}}", CTX)).toEqual({
+      command: "git cherry-pick abc123",
     });
-    // A path with a space is safely one argument.
-    expect(resolveCommandTemplate("wc -l {{selectedFile.path}}", CTX)).toEqual({
-      command: "wc -l 'src/a b.ts'",
+    // The reason parity beat safety here: a field already inside shell quotes
+    // stays correct. stage's old auto-quoting produced "commit/'abc123'" — a
+    // wrong URL, silently, from a config lazygit ran fine.
+    expect(resolveCommandTemplate('hub browse -- "commit/{{.SelectedCommit.Hash}}"', CTX)).toEqual({
+      command: 'hub browse -- "commit/abc123"',
     });
   });
 
-  test("quoting neutralizes shell injection from repo-controlled names", () => {
-    const evil = { selectedBranch: "$(rm -rf ~)" };
-    expect(resolveCommandTemplate("git checkout {{selectedBranch}}", evil)).toEqual({
-      command: "git checkout '$(rm -rf ~)'", // literal, never executed
+  test("| quote shell-quotes (POSIX single-quote)", () => {
+    expect(resolveCommandTemplate("wc -l {{.SelectedFile.Name | quote}}", CTX)).toEqual({
+      command: "wc -l 'src/a b.ts'",
     });
-    const quoteInName = { selectedBranch: "a'b`c" };
-    expect(resolveCommandTemplate("echo {{selectedBranch}}", quoteInName)).toEqual({
+    const quoteInName = { ".SelectedLocalBranch.Name": "a'b`c" };
+    expect(
+      resolveCommandTemplate("echo {{.SelectedLocalBranch.Name | quote}}", quoteInName),
+    ).toEqual({
       command: "echo 'a'\\''b`c'", // the ' is closed, escaped, reopened
     });
   });
 
-  test(":raw interpolates unquoted (the explicit opt-out)", () => {
-    expect(resolveCommandTemplate("git log {{selectedBranch:raw}}", CTX)).toEqual({
-      command: "git log feature/x",
+  test("| quote is what neutralizes a repo-controlled name; bare does NOT", () => {
+    // Recorded deliberately: raw-by-default IS lazygit's exposure, adopted for
+    // parity (Niko, 2026-07-30). Safety is one pipe away and spelled the same as
+    // there, so a config brought over behaves identically either way.
+    const evil = { ".SelectedLocalBranch.Name": "$(rm -rf ~)" };
+    expect(resolveCommandTemplate("git checkout {{.SelectedLocalBranch.Name}}", evil)).toEqual({
+      command: "git checkout $(rm -rf ~)",
     });
-  });
-
-  test("multiple placeholders and whitespace tolerance", () => {
     expect(
-      resolveCommandTemplate("git commit -m {{ selectedCommit.subject }} # {{currentBranch}}", CTX),
-    ).toEqual({ command: "git commit -m 'fix the bug' # 'main'" });
+      resolveCommandTemplate("git checkout {{.SelectedLocalBranch.Name | quote}}", evil),
+    ).toEqual({ command: "git checkout '$(rm -rf ~)'" });
   });
 
-  test("a placeholder with no current value errors, naming what to select", () => {
-    expect(resolveCommandTemplate("git cherry-pick {{selectedCommit.hash}}", {})).toEqual({
-      error: "nothing selected for {{selectedCommit.hash}}",
+  test("multiple fields, whitespace tolerance, and lazygit's pipe spacings", () => {
+    expect(
+      resolveCommandTemplate(
+        "git commit -m {{ .SelectedCommit.Name|quote }} # {{.CheckedOutBranch.Name}}",
+        CTX,
+      ),
+    ).toEqual({ command: "git commit -m 'fix the bug' # main" });
+  });
+
+  test("a brace-wrapped action is refused — as Go refuses it", () => {
+    // `stash@{{{.Index}}}` looks like the obvious way to build `stash@{2}`, and it
+    // is a PARSE ERROR in text/template ('unexpected "{" in command' — probed
+    // against Go itself), so lazygit cannot run it either. Refusing is parity;
+    // the workaround is the same one lazygit users need.
+    expect(
+      resolveCommandTemplate("git stash apply stash@{{{.SelectedStashEntry.Index}}}", {
+        ".SelectedStashEntry.Index": "2",
+      }),
+    ).toEqual({ error: "{{{.SelectedStashEntry.Index}} is not supported" });
+    expect(
+      resolveCommandTemplate('git stash apply stash@"{"{{.SelectedStashEntry.Index}}"}"', {
+        ".SelectedStashEntry.Index": "2",
+      }),
+    ).toEqual({ command: 'git stash apply stash@"{"2"}"' });
+  });
+
+  test("a field with no current value errors, naming what to select", () => {
+    expect(resolveCommandTemplate("git cherry-pick {{.SelectedCommit.Hash}}", {})).toEqual({
+      error: "nothing selected for {{.SelectedCommit.Hash}}",
     });
     // The first missing one is reported.
     expect(
-      resolveCommandTemplate("{{selectedFile.path}} {{selectedBranch}}", {
-        selectedBranch: "main",
+      resolveCommandTemplate("{{.SelectedFile.Name}} {{.SelectedLocalBranch.Name}}", {
+        ".SelectedLocalBranch.Name": "main",
       }),
-    ).toEqual({ error: "nothing selected for {{selectedFile.path}}" });
+    ).toEqual({ error: "nothing selected for {{.SelectedFile.Name}}" });
   });
 
-  test("a command with no placeholders resolves to itself", () => {
+  test("a command with no fields resolves to itself", () => {
     expect(resolveCommandTemplate("git fetch --all --prune", CTX)).toEqual({
       command: "git fetch --all --prune",
     });
   });
 
-  test("form answers interpolate and are auto-quoted like selections", () => {
+  test("form answers follow the same raw/quote rule as selections", () => {
     const form = { kind: "feature", name: "cool thing" };
     expect(
-      resolveCommandTemplate("git checkout -b {{form.kind}}/{{form.name}}", CTX, form),
-    ).toEqual({ command: "git checkout -b 'feature'/'cool thing'" });
-  });
-
-  test("form answers get the same injection quoting as selection values", () => {
-    const form = { msg: "$(rm -rf ~)" };
-    expect(resolveCommandTemplate("git commit -m {{form.msg}}", {}, form)).toEqual({
-      command: "git commit -m '$(rm -rf ~)'", // literal, never executed
-    });
-  });
-
-  test("form :raw opts a typed answer out of quoting", () => {
+      resolveCommandTemplate("git checkout -b {{.Form.kind}}/{{.Form.name | quote}}", CTX, form),
+    ).toEqual({ command: "git checkout -b feature/'cool thing'" });
+    // Raw is what lets a multi-word answer expand to several arguments.
     expect(
-      resolveCommandTemplate("git log {{form.args:raw}}", {}, { args: "--oneline -n 5" }),
+      resolveCommandTemplate("git log {{.Form.args}}", {}, { args: "--oneline -n 5" }),
     ).toEqual({ command: "git log --oneline -n 5" });
   });
 
-  test("a form placeholder with no answer errors, naming the prompt", () => {
-    expect(resolveCommandTemplate("echo {{form.name}}", {}, {})).toEqual({
-      error: "nothing entered for {{form.name}}",
+  test("a form field with no answer errors, naming the prompt", () => {
+    expect(resolveCommandTemplate("echo {{.Form.name}}", {}, {})).toEqual({
+      error: "nothing entered for {{.Form.name}}",
     });
     // No form object at all is the same as no answers.
-    expect(resolveCommandTemplate("echo {{form.name}}", {})).toEqual({
-      error: "nothing entered for {{form.name}}",
+    expect(resolveCommandTemplate("echo {{.Form.name}}", {})).toEqual({
+      error: "nothing entered for {{.Form.name}}",
     });
   });
 
-  test("selection and form placeholders resolve together in one command", () => {
+  test("an unsupported action is an error at RUN time too, not silent text", () => {
+    // Load-time validation is the gate, but resolve must not be the weak link: a
+    // template reaching it unvalidated (a future call site) still refuses.
+    expect(resolveCommandTemplate("git {{if .X}} add {{end}}", CTX)).toEqual({
+      error: "{{if .X}} is not supported",
+    });
+  });
+
+  test("selection and form fields resolve together in one command", () => {
     expect(
-      resolveCommandTemplate("git commit --fixup {{selectedCommit.hash}} -m {{form.note}}", CTX, {
-        note: "wip",
-      }),
-    ).toEqual({ command: "git commit --fixup 'abc123' -m 'wip'" });
+      resolveCommandTemplate(
+        "git commit --fixup {{.SelectedCommit.Hash}} -m {{.Form.note | quote}}",
+        CTX,
+        { note: "wip" },
+      ),
+    ).toEqual({ command: "git commit --fixup abc123 -m 'wip'" });
   });
 });

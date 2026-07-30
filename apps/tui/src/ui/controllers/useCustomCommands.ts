@@ -22,11 +22,22 @@ export function useCustomCommands(
     /** Live modal read for the menuFromCommand identity guard — an esc
      *  during load must not let the stale menu pop back over a successor. */
     activeModal: () => ActiveModal | null;
-    selectedCommit: () => { hash: string; subject: string } | undefined;
-    selectedBranchName: () => string | undefined;
+    /** Whatever commit-ish is selected — lazygit's three panel-specific slots
+     *  (SelectedCommit / LocalCommit / ReflogCommit / SubCommit) all read it. */
+    selectedCommit: () => { hash: string; subject: string; author: string } | undefined;
+    selectedBranch: () => { name: string; upstream?: string } | undefined;
     /** The "selected file" is context-specific: the explorer has its own cursor. */
-    selectedFilePath: (context: CompiledCommand["context"]) => string | undefined;
-    selectedStashRef: () => string | undefined;
+    selectedFile: (
+      context: CompiledCommand["context"],
+    ) => { path: string; origPath?: string; status?: string } | undefined;
+    selectedStash: () => { ref: string; summary: string } | undefined;
+    /** The remotes panel is a tree: a remote row answers its own name, a branch
+     *  row answers its OWNING remote (lazygit keeps SelectedRemote set while you
+     *  are in its remoteBranches panel) plus the branch itself. */
+    selectedRemote: () => { remote?: string; branch?: string } | undefined;
+    selectedTag: () => string | undefined;
+    selectedWorktree: () => { name: string; path: string } | undefined;
+    selectedSubmodule: () => { name: string; path: string } | undefined;
     /** The checked-out branch, or undefined for detached/unresolved HEAD. */
     currentBranch: () => string | undefined;
   },
@@ -34,15 +45,74 @@ export function useCustomCommands(
   const renderer = useRenderer();
   const root = ctx.repo.root;
 
-  const buildCommandContext = (context: CompiledCommand["context"]): CommandContext => ({
-    "selectedCommit.hash": deps.selectedCommit()?.hash,
-    "selectedCommit.subject": deps.selectedCommit()?.subject,
-    selectedBranch: deps.selectedBranchName(),
-    "selectedFile.path": deps.selectedFilePath(context),
-    "selectedStash.ref": deps.selectedStashRef(),
-    currentBranch: deps.currentBranch(),
-    repoRoot: root,
-  });
+  const buildCommandContext = (context: CompiledCommand["context"]): CommandContext => {
+    const commit = deps.selectedCommit();
+    const branch = deps.selectedBranch();
+    const file = deps.selectedFile(context);
+    const stash = deps.selectedStash();
+    const worktree = deps.selectedWorktree();
+    const submodule = deps.selectedSubmodule();
+    const remote = deps.selectedRemote();
+    // lazygit keeps ONE upstream string too, but exposes the halves. Split at the
+    // FIRST slash: a remote name cannot contain one, a branch name can
+    // ("origin/feature/x" is remote "origin", branch "feature/x").
+    const slash = branch?.upstream?.indexOf("/") ?? -1;
+    const upstream =
+      branch?.upstream !== undefined && slash > 0
+        ? {
+            remote: branch.upstream.slice(0, slash),
+            branch: branch.upstream.slice(slash + 1),
+          }
+        : undefined;
+    // lazygit's StashEntry.Index is the number, not the ref — its own idiom is
+    // `stash@{{{.SelectedStashEntry.Index}}}`. stage holds the whole ref, so the
+    // number comes back out of it rather than being counted separately (the
+    // visible list is filtered; a positional index would drift under a filter).
+    const stashIndex = stash?.ref.match(/^stash@\{(\d+)\}$/)?.[1];
+    const commitFields = commit && {
+      Hash: commit.hash,
+      Sha: commit.hash,
+      Name: commit.subject,
+      AuthorName: commit.author,
+    };
+    return {
+      ".SelectedFile.Name": file?.path,
+      ".SelectedFile.PreviousName": file?.origPath,
+      ".SelectedFile.ShortStatus": file?.status,
+      ".SelectedPath": file?.path,
+      ".SelectedCommit.Hash": commitFields?.Hash,
+      ".SelectedCommit.Sha": commitFields?.Sha,
+      ".SelectedCommit.Name": commitFields?.Name,
+      ".SelectedCommit.AuthorName": commitFields?.AuthorName,
+      ".SelectedLocalCommit.Hash": commitFields?.Hash,
+      ".SelectedLocalCommit.Sha": commitFields?.Sha,
+      ".SelectedLocalCommit.Name": commitFields?.Name,
+      ".SelectedLocalCommit.AuthorName": commitFields?.AuthorName,
+      ".SelectedReflogCommit.Hash": commitFields?.Hash,
+      ".SelectedReflogCommit.Sha": commitFields?.Sha,
+      ".SelectedReflogCommit.Name": commitFields?.Name,
+      ".SelectedReflogCommit.AuthorName": commitFields?.AuthorName,
+      ".SelectedSubCommit.Hash": commitFields?.Hash,
+      ".SelectedSubCommit.Sha": commitFields?.Sha,
+      ".SelectedSubCommit.Name": commitFields?.Name,
+      ".SelectedSubCommit.AuthorName": commitFields?.AuthorName,
+      ".SelectedLocalBranch.Name": branch?.name,
+      ".SelectedLocalBranch.UpstreamRemote": upstream?.remote,
+      ".SelectedLocalBranch.UpstreamBranch": upstream?.branch,
+      ".CheckedOutBranch.Name": deps.currentBranch(),
+      ".SelectedRemote.Name": remote?.remote,
+      ".SelectedRemoteBranch.Name": remote?.branch,
+      ".SelectedRemoteBranch.RemoteName": remote?.branch === undefined ? undefined : remote.remote,
+      ".SelectedTag.Name": deps.selectedTag(),
+      ".SelectedStashEntry.Index": stashIndex,
+      ".SelectedStashEntry.Name": stash?.summary,
+      ".SelectedWorktree.Name": worktree?.name,
+      ".SelectedWorktree.Path": worktree?.path,
+      ".SelectedSubmodule.Name": submodule?.name,
+      ".SelectedSubmodule.Path": submodule?.path,
+      ".RepoRoot": root,
+    };
+  };
 
   const executeCustomCommand = async (command: string, output: CompiledCommand["output"]) => {
     // Custom commands run OUTSIDE the mutation queue; draining it first lets
@@ -144,8 +214,8 @@ export function useCustomCommands(
           title: prompt.title,
           placeholder: "",
           initial: "",
-          // A custom prompt's empty answer is the user's call (it auto-quotes
-          // to ''); don't block submit the way a branch-name prompt does.
+          // A custom prompt's empty answer is the user's call (it interpolates
+          // to nothing); don't block submit the way a branch-name prompt does.
           allowEmpty: true,
           onSubmit: (value) => advance(value),
         });

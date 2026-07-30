@@ -19,20 +19,20 @@ export type PullMode = "auto" | "merge" | "rebase" | "ff-only";
 export type CustomCommandOutput = "none" | "terminal";
 
 /** A choice in a `menu` prompt. `label` (if given) is shown; `value` is what
- *  the chosen option interpolates as through {{form.KEY}}. */
+ *  the chosen option interpolates as through {{.Form.KEY}}. */
 export interface CommandPromptOption {
   value: string;
   label?: string;
 }
 
 /** One question asked before a custom command runs. The answer is bound to
- *  {{form.<key>}} in the command template. `input` reads free text; `menu`
+ *  {{.Form.<key>}} in the command template. `input` reads free text; `menu`
  *  picks one `options` entry; `menuFromCommand` picks a line of `command`'s
  *  stdout; `confirm` is a yes/no gate (declining aborts the whole command).
  *  Structurally typed here; deeper checks at compile time. */
 export interface CommandPrompt {
   type: string;
-  /** Names the answer: referenced as {{form.<key>}} in the command. */
+  /** Names the answer: referenced as {{.Form.<key>}} in the command. */
   key: string;
   /** Modal heading shown while asking. */
   title: string;
@@ -60,7 +60,7 @@ export interface CustomCommand {
   /** Footer/help label; falls back to the command text. */
   description?: string;
   /** Questions asked (in order) before the command runs; answers feed
-   *  {{form.<key>}}. Absent/empty = run immediately (Part 1 behavior). */
+   *  {{.Form.<key>}}. Absent/empty = run immediately (Part 1 behavior). */
   prompts?: CommandPrompt[];
 }
 
@@ -199,7 +199,7 @@ const CUSTOM_COMMAND_OUTPUTS: readonly CustomCommandOutput[] = ["none", "termina
 /** Structurally extract the `prompts` array: each prompt keeps its string
  *  type/key/title (missing → "" so compile reports it, rather than silently
  *  vanishing) and, for menus, well-formed options. A non-array or a non-object
- *  entry is skipped; compile then catches a {{form.X}} pointing at the gap. */
+ *  entry is skipped; compile then catches a {{.Form.X}} pointing at the gap. */
 function parseCommandPrompts(value: unknown): CommandPrompt[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;

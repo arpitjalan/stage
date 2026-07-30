@@ -79,7 +79,7 @@ describe("config", () => {
           {
             key: "b",
             context: "branches",
-            command: "git checkout -b {{form.kind}}/{{form.name}}",
+            command: "git checkout -b {{.Form.kind}}/{{.Form.name}}",
             prompts: [
               {
                 type: "menu",
@@ -101,7 +101,7 @@ describe("config", () => {
       {
         key: "b",
         context: "branches",
-        command: "git checkout -b {{form.kind}}/{{form.name}}",
+        command: "git checkout -b {{.Form.kind}}/{{.Form.name}}",
         output: undefined,
         description: undefined,
         prompts: [
@@ -160,7 +160,7 @@ describe("config", () => {
           {
             key: "b",
             context: "global",
-            command: "git checkout {{form.branch}}",
+            command: "git checkout {{.Form.branch}}",
             prompts: [
               {
                 type: "menuFromCommand",

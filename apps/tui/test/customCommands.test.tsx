@@ -1,6 +1,6 @@
 /**
  * Custom commands end-to-end through the real <App>: a config-defined command
- * binds a key in its panel, previews the RESOLVED (auto-quoted) command before
+ * binds a key in its panel, previews the RESOLVED command before
  * running, and executes against the current selection — asserted on the real
  * frame and the real filesystem.
  */
@@ -34,7 +34,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{selectedCommit.hash}} > out.txt",
+        command: "echo {{.SelectedCommit.Hash | quote}} > out.txt",
         description: "record sha",
       },
     ]);
@@ -46,10 +46,10 @@ describe("custom commands", () => {
     await harness.press("<"); // top = commit beta (newest)
     await harness.press("T", { shift: true });
 
-    // The preview shows the RESOLVED command, sha auto-quoted.
+    // The preview shows the RESOLVED command, sha quoted by | quote.
     const betaSha = repo.git("rev-parse HEAD").trim();
     const preview = await harness.waitForText("Run this command?");
-    // The sha is auto-quoted in the preview (the modal may clip the tail).
+    // (the modal may clip the tail)
     expect(preview).toContain(`echo '${betaSha}'`);
 
     await harness.press("y");
@@ -79,14 +79,14 @@ describe("custom commands", () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo); // no stashes exist
     const { commands } = compileCustomCommands([
-      { key: "Z", context: "commits", command: "echo {{selectedStash.ref}} > out.txt" },
+      { key: "Z", context: "commits", command: "echo {{.SelectedStashEntry.Index}} > out.txt" },
     ]);
     harness = await launchApp(repo, { width: 170, customCommands: commands });
     await harness.waitForText("initial commit");
 
     await harness.press("4");
     await harness.press("Z", { shift: true });
-    await harness.waitForText("nothing selected for {{selectedStash.ref}}");
+    await harness.waitForText("nothing selected for {{.SelectedStashEntry.Index}}");
     expect(harness.screen()).not.toContain("Run this command?");
     expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
   });
@@ -98,7 +98,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.kind}}-{{form.name}} > out.txt",
+        command: "echo {{.Form.kind | quote}}-{{.Form.name | quote}} > out.txt",
         prompts: [
           {
             type: "menu",
@@ -128,7 +128,7 @@ describe("custom commands", () => {
     await harness.type("cool thing");
     await harness.press("RETURN");
 
-    // Preview shows BOTH answers resolved and auto-quoted.
+    // Preview shows BOTH answers resolved, each through | quote.
     const preview = await harness.waitForText("Run this command?");
     expect(preview).toContain("echo 'hotfix'-'cool thing'");
 
@@ -146,7 +146,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.name}} > out.txt",
+        command: "echo {{.Form.name}} > out.txt",
         prompts: [{ type: "input", key: "name", title: "Branch name?" }],
       },
     ]);
@@ -173,7 +173,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.name}} > out.txt",
+        command: "echo {{.Form.name}} > out.txt",
         prompts: [{ type: "input", key: "name", title: "Branch name?" }],
       },
     ]);
@@ -205,7 +205,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{selectedStash.ref}}-{{form.name}} > out.txt",
+        command: "echo {{.SelectedStashEntry.Index}}-{{.Form.name}} > out.txt",
         prompts: [{ type: "input", key: "name", title: "Branch name?" }],
       },
     ]);
@@ -215,7 +215,7 @@ describe("custom commands", () => {
     await harness.press("4");
     await harness.press("T", { shift: true });
     // The selection error surfaces immediately; the prompt chain never starts.
-    await harness.waitForText("nothing selected for {{selectedStash.ref}}");
+    await harness.waitForText("nothing selected for {{.SelectedStashEntry.Index}}");
     expect(harness.screen()).not.toContain("Branch name?");
     expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
   });
@@ -250,7 +250,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.pick}} > out.txt",
+        command: "echo {{.Form.pick}} > out.txt",
         prompts: [
           {
             type: "menuFromCommand",
@@ -276,7 +276,7 @@ describe("custom commands", () => {
     await harness.press("RETURN");
 
     const preview = await harness.waitForText("Run this command?");
-    expect(preview).toContain("echo 'beta'");
+    expect(preview).toContain("echo beta");
     await harness.press("y");
     await harness.waitForText("command finished");
     expect(fs.readFileSync(path.join(repo.root, "out.txt"), "utf8").trim()).toBe("beta");
@@ -289,7 +289,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.br}} > out.txt",
+        command: "echo {{.Form.br}} > out.txt",
         prompts: [
           {
             type: "menuFromCommand",
@@ -317,7 +317,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.br}} > out.txt",
+        command: "echo {{.Form.br}} > out.txt",
         prompts: [
           {
             type: "menuFromCommand",
@@ -345,7 +345,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.pick}} > out.txt",
+        command: "echo {{.Form.pick}} > out.txt",
         prompts: [
           {
             type: "menuFromCommand",
@@ -368,23 +368,23 @@ describe("custom commands", () => {
     expect(fs.existsSync(path.join(repo.root, "out.txt"))).toBe(false);
   });
 
-  test("a menuFromCommand's command interpolates an EARLIER answer (auto-quoted)", async () => {
+  test("a menuFromCommand's command interpolates an EARLIER answer", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
     const { commands, errors } = compileCustomCommands([
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.item}} > out.txt",
+        command: "echo {{.Form.item}} > out.txt",
         prompts: [
           { type: "input", key: "env", title: "Which env?" },
           {
-            // The env answer is interpolated (auto-quoted) into this command —
+            // The env answer is interpolated into this command —
             // so the options carry it, proving the dependent flow.
             type: "menuFromCommand",
             key: "item",
             title: "Which item?",
-            command: "echo {{form.env}}-alpha; echo {{form.env}}-beta",
+            command: "echo {{.Form.env}}-alpha; echo {{.Form.env}}-beta",
           },
         ],
       },
@@ -404,7 +404,7 @@ describe("custom commands", () => {
     await harness.press("RETURN"); // index 0 = prod-alpha
 
     const preview = await harness.waitForText("Run this command?");
-    expect(preview).toContain("echo 'prod-alpha'");
+    expect(preview).toContain("echo prod-alpha");
     await harness.press("y");
     await harness.waitForText("command finished");
     expect(fs.readFileSync(path.join(repo.root, "out.txt"), "utf8").trim()).toBe("prod-alpha");
@@ -417,7 +417,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.rev}} > out.txt",
+        command: "echo {{.Form.rev}} > out.txt",
         prompts: [
           {
             type: "menuFromCommand",
@@ -441,7 +441,7 @@ describe("custom commands", () => {
     await harness.press("RETURN"); // index 0 → value r1
 
     const preview = await harness.waitForText("Run this command?");
-    expect(preview).toContain("echo 'r1'");
+    expect(preview).toContain("echo r1");
     await harness.press("y");
     await harness.waitForText("command finished");
     expect(fs.readFileSync(path.join(repo.root, "out.txt"), "utf8").trim()).toBe("r1");
@@ -454,7 +454,7 @@ describe("custom commands", () => {
       {
         key: "T",
         context: "commits",
-        command: "echo {{form.pick}} > out.txt",
+        command: "echo {{.Form.pick}} > out.txt",
         prompts: [
           {
             type: "menuFromCommand",
