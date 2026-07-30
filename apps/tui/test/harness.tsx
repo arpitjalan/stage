@@ -185,6 +185,8 @@ export async function launchApp(
     themeSelection?: string;
     /** Show the command-log strip at startup (config commandLog: true). */
     commandLog?: boolean;
+    /** A boot-time keybinding collision, as main.tsx would hand one over. */
+    keyConflict?: { victim: string; burier: string; overrideId: string };
     /** Graph lanes in the commits panel (config commitGraph; default on). */
     commitGraph?: boolean;
     /** Background auto-fetch (config autoFetch; ships default-on, but the
@@ -227,6 +229,7 @@ export async function launchApp(
           keyOverrides={options.keyOverrides}
           initialCustomCommands={options.customCommands}
           initialCommandLog={options.commandLog}
+          initialKeyConflict={options.keyConflict ?? null}
           initialCommitGraph={options.commitGraph}
           initialAutoFetch={options.autoFetch ?? false}
           initialAutoFetchInterval={options.autoFetchInterval}

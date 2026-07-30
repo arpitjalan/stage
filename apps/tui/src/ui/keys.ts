@@ -1604,6 +1604,34 @@ export function setBindingAvailability(ids: readonly string[]): void {
 }
 
 /**
+ * What a candidate override map would leave unreachable, WITHOUT keeping it.
+ *
+ * The boot path needs the structure, not the sentence: a collision is fixable in
+ * the app (rebind the victim, or drop the entry), while a typo'd id or an
+ * unparseable key is not, so only the first deserves a modal instead of an exit.
+ * Trial-applies and restores, so calling it has no effect on the live table.
+ */
+export function overrideConflicts(overrides: Record<string, unknown>): UnreachableBinding[] {
+  const before = keyOverrides;
+  const parsed = new Map<string, KeySpec[]>();
+  for (const [id, value] of Object.entries(overrides)) {
+    if (typeof value !== "string") {
+      continue;
+    }
+    const specs = parseKeyNotation(value);
+    if (specs !== null) {
+      parsed.set(id, specs === "disabled" ? [] : specs);
+    }
+  }
+  keyOverrides = parsed;
+  applyKeyTable();
+  const dead = bindingsDeadEverywhere();
+  keyOverrides = before;
+  applyKeyTable();
+  return dead;
+}
+
+/**
  * Apply `{"keys": {...}}` overrides from the config file to the live table.
  * All-or-nothing: any error leaves the defaults untouched and is returned for
  * the caller to surface (main.tsx exits with them, lazygit-style). An override

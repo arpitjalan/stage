@@ -75,6 +75,8 @@ import {
   type DiffLayoutMode,
   type PullMode,
   type ScreenMode,
+  loadConfig,
+  saveKeyOverrides,
 } from "../core/config";
 import { type RefreshCause, watchRepo } from "../core/watcher";
 import { activeSearchClient, destroySearchClients, getSearchClient } from "../search/fffClient";
@@ -194,6 +196,7 @@ import {
   matchesKey,
   matchKeySpec,
   panelJumpTarget,
+  setKeyOverrides,
   ALL_PANELS,
   PANEL_ORDER,
   PANEL_TABS,
@@ -352,6 +355,7 @@ export function App({
   keyOverrides: initialKeyOverrides = {},
   initialCustomCommands = [],
   initialNotice = null,
+  initialKeyConflict = null,
   onQuit,
 }: {
   repo: RepoInfo;
@@ -418,6 +422,10 @@ export function App({
   initialCustomCommands?: CompiledCommand[];
   /** A notice to show at startup (e.g. custom-command config errors). */
   initialNotice?: string | null;
+  /** A config keybinding COLLISION found at boot: the app started on defaults
+   *  (setKeyOverrides is all-or-nothing) and offers to fix it. Typos exit in
+   *  main.tsx instead — nothing in here could fix those. */
+  initialKeyConflict?: { victim: string; burier: string; overrideId: string } | null;
   onQuit: () => void;
 }) {
   const terminal = useTerminalDimensions();
@@ -614,12 +622,17 @@ export function App({
     if (initialNotice) {
       noticeTimerRef.current = setTimeout(() => setNotice(null), NOTICE_TIMEOUT_MS);
     }
+    // A boot-time collision is not a notice that can time out: the app is
+    // running on DEFAULTS until it is resolved, so it opens the modal.
+    if (initialKeyConflict) {
+      openKeyConflictModal();
+    }
     return () => {
       if (noticeTimerRef.current) {
         clearTimeout(noticeTimerRef.current);
       }
     };
-  }, [initialNotice]);
+  }, [initialNotice, initialKeyConflict]);
 
   const showNotice = (text: string) => {
     setNotice(text);
@@ -3076,6 +3089,70 @@ export function App({
           abortOperation(repo.root, activity),
         ),
     );
+  };
+
+  /** Explains a boot-time keybinding collision and offers the two fixes. */
+  const openKeyConflictModal = () => {
+    const conflict = initialKeyConflict;
+    if (!conflict) {
+      return;
+    }
+    const actions: Array<{ label: string; key: string; run: () => void }> = [
+      {
+        label: `rebind ${conflict.victim} to a free key`,
+        key: "r",
+        run: () => {
+          closeModal();
+          // The keys tab, filtered to the buried row: enter records, and that
+          // path re-validates and persists on its own.
+          openModal({
+            kind: "settings",
+            tab: "keys",
+            selectedIndex: 0,
+            filter: conflict.victim,
+            filterEditing: false,
+            recording: false,
+          });
+        },
+      },
+      {
+        label: `drop the "${conflict.overrideId}" override`,
+        key: "d",
+        run: () => {
+          closeModal();
+          void (async () => {
+            await saveKeyOverrides({ [conflict.overrideId]: null });
+            // The whole section was rolled back at boot, so re-apply what
+            // survives — otherwise the other overrides wait for a restart.
+            const config = await loadConfig();
+            const errors = setKeyOverrides(config.keys ?? {});
+            setHintsVersion((version) => version + 1);
+            showNotice(
+              errors.length > 0
+                ? `✗ ${errors[0]}`
+                : `dropped ${conflict.overrideId} — keybindings applied`,
+            );
+          })();
+        },
+      },
+    ];
+    openModal({
+      kind: "menu",
+      title: `${conflict.victim} is unreachable`,
+      selectedIndex: 0,
+      items: actions.map(({ label, key }) => ({
+        label,
+        key,
+        description: key === "r" ? `"${conflict.burier}" claims its key` : undefined,
+      })),
+      onPick: (index) => actions[index]?.run(),
+      // Dismissing is allowed — the app is already running on defaults — but it
+      // must not be silent, or the config looks applied when it is not.
+      onCancel: () =>
+        showNotice(
+          `keybindings are at defaults — ${bindingDisplayById("global.settings")} → keys tab to fix`,
+        ),
+    });
   };
 
   // ── keyboard dispatch ───────────────────────────────────────────────────────

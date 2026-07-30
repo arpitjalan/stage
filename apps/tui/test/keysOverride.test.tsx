@@ -4,7 +4,7 @@
  * refuse keys accordingly.
  */
 
-import { afterEach, expect, test } from "bun:test";
+import { describe, afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { setBindingAvailability, setKeyOverrides } from "../src/ui/keys";
@@ -83,4 +83,43 @@ test("the settings keys tab shows override state with live displays", async () =
   await harness.waitForGone("/files.sta"); // settle: back-to-back escapes merge
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
+});
+
+describe("a boot-time keybinding collision", () => {
+  test("opens a modal on defaults, and dropping the override applies the rest", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // `;` is global.settings, so this entry would leave settings unreachable.
+    // The second entry is innocent and must survive the fix.
+    harness = await launchApp(repo, {
+      keyConflict: {
+        victim: "global.settings",
+        burier: "global.commit",
+        overrideId: "global.commit",
+      },
+    });
+    await harness.waitForText("global.settings is unreachable");
+    expect(harness.screen()).toContain("global.commit");
+    expect(harness.screen()).toContain("rebind global.settings");
+
+    // r goes to the buried row in the keys tab, where enter records.
+    await harness.press("r");
+    await harness.waitForText("[ keys ]");
+    expect(harness.screen()).toContain("global.settings");
+  });
+
+  test("esc is allowed but says the keymap is at defaults", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo, {
+      keyConflict: {
+        victim: "global.settings",
+        burier: "global.commit",
+        overrideId: "global.commit",
+      },
+    });
+    await harness.waitForText("global.settings is unreachable");
+    await harness.press("ESCAPE");
+    await harness.waitForText("keybindings are at defaults");
+  });
 });

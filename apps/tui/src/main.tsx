@@ -14,7 +14,7 @@ import { clearInheritedGitLocation, runGit } from "./core/gitRunner";
 import { detectRepo } from "./core/repo";
 import { detectHost } from "./host";
 import { Session } from "./ui/Session";
-import { setBindingAvailability, setKeyOverrides } from "./ui/keys";
+import { overrideConflicts, setBindingAvailability, setKeyOverrides } from "./ui/keys";
 import { compileCustomCommands } from "./ui/customCommands";
 import { AUTO_THEME_ID, availableThemeIds, resolveThemeSelection } from "./ui/theme";
 import { VERSION } from "./version";
@@ -119,12 +119,28 @@ async function main() {
   // A silently misapplied keymap is worse than not starting: refuse to run
   // with a key config we don't understand (lazygit does the same).
   const keyErrors = setKeyOverrides(config.keys ?? {});
-  if (keyErrors.length > 0) {
+  // A COLLISION is fixable from inside the app — rebind the buried verb, or drop
+  // the entry — so it boots (on defaults, which setKeyOverrides already restored)
+  // and says so in a modal. A typo'd id or an unparseable key is not fixable by
+  // pressing anything, so that stays the fatal exit it has always been.
+  const conflicts = keyErrors.length > 0 ? overrideConflicts(config.keys ?? {}) : [];
+  if (keyErrors.length > 0 && conflicts.length === 0) {
     process.stderr.write(
       `stage: invalid "keybinding" in config.json\n${keyErrors.map((error) => `  - ${error}`).join("\n")}\n`,
     );
     process.exit(1);
   }
+  const overrideIds = new Set(Object.keys(config.keys ?? {}));
+  const keyConflict = conflicts[0]
+    ? {
+        victim: conflicts[0].id,
+        burier: conflicts[0].buriedBy,
+        // Whichever side the CONFIG wrote is the entry that can be dropped.
+        overrideId: overrideIds.has(conflicts[0].buriedBy)
+          ? conflicts[0].buriedBy
+          : conflicts[0].id,
+      }
+    : null;
 
   // What the environment cannot serve is not offered: with no agent host there
   // is no `s` in the review list, no hint for it, and no keys-tab row. Applied
@@ -225,6 +241,7 @@ async function main() {
       keyOverrides={(config.keys ?? {}) as Record<string, string>}
       initialCustomCommands={customCommands.commands}
       initialNotice={customNotice}
+      initialKeyConflict={keyConflict}
       onQuit={shutdown}
     />,
   );
