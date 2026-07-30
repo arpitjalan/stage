@@ -158,11 +158,11 @@ test("range-select across unmounted windows: the verb acts on items, not mounts"
   await harness.press("2");
   await harness.press(">"); // cursor f89 (index 89)
   await harness.waitForText("90/90");
-  // On the files panel `v` is view-cycle (dispatch precedence, see keys.ts);
-  // shift+K anchors AND extends the range. 69 extends put the anchor (f89)
-  // far outside the cursor's viewport∪overscan window — spacer territory.
+  // shift+↑ anchors AND extends the range (J/K scroll the diff since K10). 69
+  // extends put the anchor (f89) far outside the cursor's viewport∪overscan
+  // window — spacer territory.
   for (let i = 0; i < 69; i += 1) {
-    await harness.press("K", { shift: true });
+    await harness.press("ARROW_UP", { shift: true });
   }
   await harness.waitForText("70 selected");
 

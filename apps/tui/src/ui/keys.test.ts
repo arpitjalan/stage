@@ -169,8 +169,16 @@ describe("matchers", () => {
     expect(matchesKey(editHunks, key({ name: "return", shift: true }))).toBe(true);
     const back = allBindings().find((entry) => entry.id === "main.back")!;
     expect(matchesKey(back, key({ name: "escape", meta: true }))).toBe(true);
+    // …but an unshifted ARROW rejects the shift bit, because the range rows are
+    // shift+arrow only. Tolerating it here made list.down swallow shift+↓, so
+    // list.rangeDown never fired and lazygit's own range keys were dead.
     const down = allBindings().find((entry) => entry.id === "list.down")!;
-    expect(matchesKey(down, key({ name: "down", shift: true }))).toBe(true);
+    expect(matchesKey(down, key({ name: "down", shift: true }))).toBe(false);
+    const rangeDown = KEY_BINDINGS.list.find((entry) => entry.id === "list.rangeDown")!;
+    expect(matchesKey(rangeDown, key({ name: "down", shift: true }))).toBe(true);
+    // The narrowing is the SHIFT bit alone: option is still tolerated (the
+    // alt+↑ case below depends on it).
+    expect(matchesKey(down, key({ name: "down", option: true }))).toBe(true);
     // tab stays exact — its shifted twin is a distinct binding.
     expect(matchesKey(binding("global.nextPanel"), key({ name: "tab", ctrl: true }))).toBe(false);
   });

@@ -363,7 +363,7 @@ describe("range select", () => {
 
     await harness.press("4");
     await harness.press("<");
-    await harness.press("j", { shift: true }); // J starts the range without v
+    await harness.press("ARROW_DOWN", { shift: true }); // J starts the range without v
     await harness.waitForText("2 selected");
     await harness.press("s");
     await harness.waitForText("Squash commits?");
@@ -392,7 +392,7 @@ describe("range select", () => {
     await harness.press("<"); // rows sort deterministically by path
     // In the FILES panel v is the view cycle (its own binding wins), so the
     // range gesture here is shift+j — by design.
-    await harness.press("j", { shift: true });
+    await harness.press("ARROW_DOWN", { shift: true });
     await harness.waitForText("2 selected");
     await harness.press(" ");
     await harness.waitForText("staged 2 selected files");
@@ -403,7 +403,7 @@ describe("range select", () => {
     await harness.press("/");
     await harness.type("zz");
     await harness.press("RETURN");
-    await harness.press("j", { shift: true });
+    await harness.press("ARROW_DOWN", { shift: true });
     await harness.waitForText("1 selected"); // one visible row: J clamps to it
     await harness.press("ESCAPE");
     await harness.waitForGone("1 selected");
@@ -420,7 +420,7 @@ describe("range select", () => {
 
     await harness.press("2");
     await harness.press("<");
-    await harness.press("j", { shift: true }); // files-panel range gesture
+    await harness.press("ARROW_DOWN", { shift: true }); // files-panel range gesture
     await harness.waitForText("2 selected");
     await harness.press("d");
     await harness.waitForText("Discard selected files?");
@@ -448,7 +448,7 @@ describe("range select", () => {
     await harness.type("txt");
     await harness.press("RETURN"); // narrowed: mm.txt, nn.txt
     await harness.press("<");
-    await harness.press("j", { shift: true }); // files-panel range gesture
+    await harness.press("ARROW_DOWN", { shift: true }); // files-panel range gesture
     await harness.waitForText("2 selected");
 
     // A new file that sorts FIRST lands via the fs watcher: with an
@@ -479,7 +479,7 @@ describe("range select", () => {
     await harness.press("`"); // tree view: src/ dir row + its three children
     await harness.waitForText("▾  src/");
     await harness.press("<"); // the dir row
-    await harness.press("j", { shift: true }); // span = [src/ (expanded), app.ts]
+    await harness.press("ARROW_DOWN", { shift: true }); // span = [src/ (expanded), app.ts]
     await harness.waitForText("2 selected");
     await harness.press(" ");
     // Only the highlighted FILE row stages: the expanded dir's other children
@@ -651,5 +651,38 @@ describe("lazygit parity: commits-panel verbs (K17)", () => {
     // Cancelled with zero side effects — no rebase ran.
     expect(repo.git("rev-parse --abbrev-ref HEAD").trim()).toBe("main");
     expect(repo.git("log --format=%s -1").trim()).toBe("add c");
+  });
+});
+
+describe("lazygit parity: J/K scroll the main pane (K10)", () => {
+  test("J scrolls the diff while the panel keeps focus and its selection", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    // A diff taller than the pane, so scrolling has somewhere to go.
+    repo.write("tall.txt", Array.from({ length: 120 }, (_, i) => `line${i + 1}`).join("\n") + "\n");
+    harness = await launchApp(repo, { width: 150, height: 30 });
+    await harness.waitForText("tall.txt");
+
+    await harness.press("2");
+    await harness.press("j"); // onto tall.txt (src/app.ts sorts first)
+    await harness.waitForText("line1");
+
+    // Scroll the DIFF from the panel — the round trip through 0 and esc is what
+    // this removes. Enough presses to clear a 120-line file's first screen.
+    for (let i = 0; i < 20; i += 1) {
+      await harness.press("j", { shift: true });
+    }
+    await harness.waitForGone("line1");
+    expect(harness.screen()).toContain("line"); // still real diff rows
+
+    // Focus never moved: the files panel still owns the footer and the cursor.
+    expect(harness.screen()).toContain("stage/unstage");
+    expect(harness.screen()).toContain("tall.txt");
+
+    // …and back up.
+    for (let i = 0; i < 20; i += 1) {
+      await harness.press("k", { shift: true });
+    }
+    await harness.waitForText("line1");
   });
 });

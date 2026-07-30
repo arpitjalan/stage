@@ -3928,6 +3928,11 @@ export function App({
         moveSelection(focus, -1);
       }
     },
+    // lazygit's J/K: scroll the main pane from a panel. mainScrollBy is a ref
+    // call, so it needs no focus; it no-ops when a grown mode has unmounted the
+    // pane, which is the same nothing lazygit's full-screen mode leaves.
+    "list.scrollMainDown": () => mainScrollBy(scrollSpeed),
+    "list.scrollMainUp": () => mainScrollBy(-scrollSpeed),
     "list.filter": () => {
       if (focus !== "main" && focus !== "status") {
         // The narrowing rows reshuffle under an anchored span; drop it.

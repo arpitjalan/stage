@@ -147,9 +147,18 @@ export function matchKeySpec(spec: KeySpec, key: KeyEvent): boolean {
     // tab and space pair with shifted twins as distinct bindings (tab/s-tab,
     // space/shift+space), so they — and any explicitly shifted spec — demand
     // exact modifiers. The rest match by name alone, tolerating stray modifier
-    // bits (kitty's shift+enter, alt+esc, shift+arrows), matching how the
-    // modal gates and the pre-spec matchers behave.
+    // bits (kitty's shift+enter, alt+esc), matching how the modal gates and the
+    // pre-spec matchers behave.
     const exact = spec.shift === true || spec.special === "tab" || spec.special === "space";
+    // ↑/↓ have shifted twins too (the range rows are shift+arrow ONLY), so an
+    // unshifted arrow must reject the shift bit — but nothing more. Tolerating
+    // it made list.down fire for shift+↓, so list.rangeDown could never be
+    // reached and lazygit's own range keys were dead. Deliberately narrower
+    // than `exact`: the option bit stays tolerated, because dispatch precedence
+    // (not the matcher) is what keeps alt+↑ on commits.moveUp.
+    if (!exact && key.shift === true && (spec.special === "up" || spec.special === "down")) {
+      return false;
+    }
     if (exact) {
       if (key.ctrl || key.meta || key.option) {
         return false;
@@ -1218,15 +1227,37 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // way — one model, and esc is the one cancel gesture.
       {
         id: "list.rangeDown",
-        keys: [sh("j"), sp("down", true)],
+        keys: [sp("down", true)],
         label: "extend selection",
-        display: "J/K",
+        display: "shift+↓/↑",
         footer: false,
       },
       {
         id: "list.rangeUp",
-        keys: [sh("k"), sp("up", true)],
+        keys: [sp("up", true)],
         label: "extend up",
+        footer: false,
+        help: false,
+      },
+      // lazygit's scrollDownMain-alt1/scrollUpMain-alt1: read the diff WITHOUT
+      // leaving the panel — the round trip through enter/0 and esc is the thing
+      // its navigation leans on hardest, and stage had no way to do it at all.
+      // They cost the range rows their J/K, which is no loss: shift+arrows are
+      // lazygit's OWN range keys, already bound beside them — though this
+      // change is what proved they never FIRED (see matchKeySpec's exact set).
+      // Reachable only from the list chain, so the main pane keeps K for LSP
+      // hover and the isolated editors keep J/K for hunk nav.
+      {
+        id: "list.scrollMainDown",
+        keys: [sh("j")],
+        label: "scroll diff",
+        display: "J/K",
+        footer: false,
+      },
+      {
+        id: "list.scrollMainUp",
+        keys: [sh("k")],
+        label: "scroll diff up",
         footer: false,
         help: false,
       },
