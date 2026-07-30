@@ -214,6 +214,15 @@ Three layers; the boundary rules matter more than the file list:
 - **A new feature is a fixed shape**: a function in the owning controller, a
   `KEY_BINDINGS` row, a `bindingHandlers` entry, and a TUI test. The footer and
   help modal update themselves from the table; never hand-write hint text.
+- **Keys follow lazygit's map.** Where lazygit has the action, its key wins and
+  stage's old one goes UNBOUND — no aliases. lazygit spends every lowercase
+  letter, so a stage-only feature may take one only in a context lazygit leaves
+  free (its normal main view, and the plan / review / resolve / explorer modes);
+  anything globally reachable must come from uppercase, ctrl or punctuation
+  lazygit never binds (`~` and `^` are dead keys on French/German/Spanish/
+  Portuguese layouts — not options). Never give a lazygit key a different
+  DESTRUCTIVE action in a context lazygit binds it: that is what made `s` mean
+  stash-all or skip-a-commit depending on repo state.
 - **Destructive actions go through the confirm modal** (`ctx.confirm`) — no
   mutation that loses work runs on a bare keypress.
 - **Notices are terse and lowercase** ("staged src/app.ts", "conflict — resolve
