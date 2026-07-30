@@ -15,6 +15,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { loadConfig, toConfigFile } from "../../../tui/src/core/config";
 import { seedFixture } from "./fixture";
 import { renderShot, unmappedGeometry, type FrameSpec } from "./render";
 import { SHOTS, THEMES, type Shot, type Step } from "./shots";
@@ -36,10 +37,34 @@ const only = argv.filter((arg) => !arg.startsWith("-"));
 async function prepareEnv(shot: Shot, theme: { id: string; theme: string }, fixture: string) {
   const configHome = await mkdtemp(path.join(os.tmpdir(), "stage-mockup-config-"));
   await mkdir(path.join(configHome, "stage"), { recursive: true });
+  const wanted = { ...shot.config, theme: theme.theme };
   await writeFile(
     path.join(configHome, "stage", "config.json"),
-    `${JSON.stringify({ ...shot.config, theme: theme.theme }, null, 2)}\n`,
+    // Through the app's OWN nesting (toConfigFile), never hand-spelled.
+    `${JSON.stringify(toConfigFile(wanted), null, 2)}\n`,
   );
+  // Then READ it back with the app's own loader and check every field arrived.
+  // A config the app cannot understand is not an error — it is ignored, so the
+  // capture keeps succeeding while showing stage's defaults. That is exactly
+  // what happened when the file schema went nested and this writer stayed flat:
+  // every light shot rendered dark and every split diff rendered stacked, and
+  // the generator reported success.
+  const previousHome = process.env["XDG_CONFIG_HOME"];
+  process.env["XDG_CONFIG_HOME"] = configHome;
+  const seen = await loadConfig();
+  if (previousHome === undefined) {
+    delete process.env["XDG_CONFIG_HOME"];
+  } else {
+    process.env["XDG_CONFIG_HOME"] = previousHome;
+  }
+  for (const [field, value] of Object.entries(wanted)) {
+    const got = (seen as Record<string, unknown>)[field];
+    if (got !== value) {
+      throw new Error(
+        `${shot.id}/${theme.id}: config.${field} was written as ${JSON.stringify(value)} but the app reads ${JSON.stringify(got)} — the file schema and this writer have drifted`,
+      );
+    }
+  }
 
   // Pre-grant language-server trust (lsp/trust.ts keys it by repo-root hash), so
   // a code-nav shot captures the hover instead of the one-time trust prompt.

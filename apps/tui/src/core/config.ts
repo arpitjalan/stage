@@ -402,6 +402,29 @@ function writeAt(raw: Record<string, unknown>, path: readonly string[], value: u
   node[path[path.length - 1]!] = value;
 }
 
+/** Deep-set each field at its own path: a shallow spread would clobber a whole
+ *  section (saving gui.wrap would delete gui.theme). */
+function applyFields(raw: Record<string, unknown>, updates: Partial<StageConfig>): void {
+  for (const [field, value] of Object.entries(updates)) {
+    writeAt(raw, CONFIG_PATHS[field as keyof StageConfig], value);
+  }
+}
+
+/**
+ * Flat settings as the FILE shape — nested, under lazygit's names.
+ *
+ * For the one writer that is not this module: the website's mockup generator
+ * writes a config.json straight into a temp home. It spelled the nesting itself
+ * and went on writing FLAT keys when the schema moved, so every capture
+ * silently ignored its theme and diff layout. There is one nesting rule and it
+ * lives here.
+ */
+export function toConfigFile(updates: Partial<Omit<StageConfig, "keys">>): Record<string, unknown> {
+  const raw: Record<string, unknown> = {};
+  applyFields(raw, updates);
+  return raw;
+}
+
 /** An integer in [min, max], or undefined (bad values fall back to defaults). */
 function integerInRange(value: unknown, min: number, max: number): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max
@@ -492,12 +515,8 @@ let saveChain: Promise<unknown> = Promise.resolve();
 export function saveConfig(updates: Partial<Omit<StageConfig, "keys">>) {
   const next = saveChain.then(async () => {
     const raw = await readRawConfig();
-    // Deep-set at each field's path: a shallow spread would clobber a whole
-    // section (saving gui.wrap would delete gui.theme).
     const merged = { ...raw };
-    for (const [field, value] of Object.entries(updates)) {
-      writeAt(merged, CONFIG_PATHS[field as keyof StageConfig], value);
-    }
+    applyFields(merged, updates);
     const file = configPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     await Bun.write(file, `${JSON.stringify(merged, null, 2)}\n`);

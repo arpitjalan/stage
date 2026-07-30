@@ -5,6 +5,7 @@
  * keys that reach it, not drawing it.
  */
 
+import type { StageConfig } from "../../../tui/src/core/config";
 import type { Crop } from "./render";
 
 export type Step = {
@@ -23,8 +24,10 @@ export type Shot = {
   id: string;
   cols: number;
   rows: number;
-  /** Config written to XDG_CONFIG_HOME/stage/config.json before boot. */
-  config: Record<string, unknown>;
+  /** Config written to XDG_CONFIG_HOME/stage/config.json before boot, in
+   *  stage's FLAT field names — capture.ts nests it through the app's own
+   *  toConfigFile, so a field renamed in the schema fails here. */
+  config: Partial<Omit<StageConfig, "keys">>;
   /** Keys driven (and awaited) before the first frame. */
   setup?: Step[];
   /** The step whose screen is captured. Exactly one; renderShot enforces it. */
