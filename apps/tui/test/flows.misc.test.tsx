@@ -758,3 +758,49 @@ describe("lazygit parity: the ops menu inside an isolated mode (K1)", () => {
     expect(harness.screen()).toContain("Resolve: README.md");
   });
 });
+
+describe("lazygit parity: , and . page a list", () => {
+  /** Cursor index after ONE page down, in a repo of 61 commits. */
+  async function pageStep(height: number): Promise<number> {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    for (let i = 0; i < 60; i += 1) {
+      seedCommit(repo, `f${i}.txt`, `${i}\n`, `commit ${i}`);
+    }
+    harness = await launchApp(repo, { width: 150, height });
+    await harness.waitForText("commit 59");
+    await harness.press("4");
+    await harness.waitForText("1/61");
+    await harness.press(".");
+    const at = Number(/(\d+)\/61/.exec(harness.screen())?.[1] ?? "0");
+    await harness.press(",");
+    await harness.waitForText("1/61"); // and back up, clamping at the top
+    await harness.dispose();
+    harness = null;
+    return at - 1;
+  }
+
+  test("a page is the panel's VISIBLE rows, so it grows with the terminal", async () => {
+    // Two heights in one test on purpose: any fixed step (including the
+    // fallback for a panel that has not laid out yet) gives the SAME number
+    // twice, so this is what proves the height is really being read.
+    const short = await pageStep(30);
+    const tall = await pageStep(50);
+    expect(short).toBeGreaterThan(1);
+    expect(tall).toBeGreaterThan(short);
+  }, 30000);
+
+  test("`,` pages instead of opening settings, which moved to `;`", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    harness = await launchApp(repo);
+    await harness.waitForText("add b");
+
+    await harness.press("4");
+    await harness.press(",");
+    expect(harness.screen()).not.toContain("Settings");
+    await harness.press(";");
+    await harness.waitForText("Settings");
+  });
+});

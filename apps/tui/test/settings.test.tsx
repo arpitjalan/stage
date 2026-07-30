@@ -1,5 +1,5 @@
 /**
- * Settings modal: `,` opens it on the theme tab (j/k previews live, enter
+ * Settings modal: `;` opens it on the theme tab (j/k previews live, enter
  * commits), tab switches sections, options cycle with h/l and persist to
  * config.json (XDG_CONFIG_HOME keeps these tests out of the real ~/.config).
  */
@@ -94,7 +94,7 @@ afterEach(async () => {
 
 /** Open settings and step theme → options → keys → about. */
 async function openAboutTab(h: AppHarness): Promise<void> {
-  await h.press(",");
+  await h.press(";");
   await h.waitForText("[ theme ]");
   await h.press("TAB");
   await h.waitForText("[ options ]");
@@ -115,13 +115,13 @@ const savedConfig = async () => {
   return fs.existsSync(configPath()) ? JSON.parse(fs.readFileSync(configPath(), "utf8")) : {};
 };
 
-test("comma opens the theme tab; tab reaches options; cycling diff layout persists", async () => {
+test("; opens the theme tab; tab reaches options; cycling diff layout persists", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   const frame = await harness.waitForText("Settings");
   // Opens on the theme tab with the cursor AND checkmark on the active theme.
   expect(frame).toContain("[ theme ]");
@@ -153,7 +153,7 @@ test("theme tab: j previews without persisting, enter commits, esc reverts", asy
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("✓ github-dark-default");
 
   // Preview: the cursor moves to the next id (which previews live), nothing
@@ -169,7 +169,7 @@ test("theme tab: j previews without persisting, enter commits, esc reverts", asy
   expect((await savedConfig()).gui?.theme).toBeUndefined();
 
   // Reopen: the cursor is back on the saved theme. Commit the NEXT one.
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("✓ github-dark-default");
   await harness.press("j");
   await harness.press("RETURN");
@@ -190,7 +190,7 @@ test("theme tab filter narrows the list; enter keeps it, enter again commits", a
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("✓ github-dark-default");
 
   // ONE type() call: every keystroke lands in the same tick, so the letters
@@ -229,7 +229,7 @@ test("a 3-theme crawl reclaims highlighter memory but keeps the diff painting", 
   await harness.waitForText("src/app.ts");
   await harness.waitForText("bravo"); // diff content is on screen
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("✓ github-dark-default");
   // Crawl 3+ distinct previews (open notes the committed theme; each j notes
   // one more), tripping the >2-distinct reclaim on close.
@@ -258,7 +258,7 @@ test("short terminal: theme list windows around the cursor, footer stays visible
   harness = await launchApp(repo, { width: 170, height: 22 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   const frame = await harness.waitForText("Settings");
   expect(frame).toContain("/ filter"); // footer hint row survived the clamp
 
@@ -277,7 +277,7 @@ test("ctrl+c closes the modal even while editing the theme filter", async () => 
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.type("/cat");
   await harness.waitForText("/cat");
@@ -305,7 +305,7 @@ test("sidebar width cycles live and persists as a fraction", async () => {
   const before = anchorColumn();
   expect(before).toBeGreaterThan(0);
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Sidebar width");
@@ -338,7 +338,7 @@ test("diff context applies live: 0 lines hides the context rows", async () => {
   await harness.waitForText("src/app.ts");
   await harness.waitForText("bravo"); // default context visible in the diff
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Diff context");
@@ -364,7 +364,7 @@ test("rename similarity row cycles by 5 and persists", async () => {
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Rename sim.");
@@ -388,7 +388,7 @@ test("confirm-on-quit gates q behind a confirm modal", async () => {
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Confirm quit");
@@ -424,7 +424,7 @@ test("scroll speed changes how far j scrolls the diff pane", async () => {
   harness = await launchApp(repo, { width: 110, height: 30 }); // stack layout
   await harness.waitForText("big.txt");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Scroll speed");
@@ -455,7 +455,7 @@ test("transparency toggles and persists", async () => {
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Transparency");
@@ -487,7 +487,7 @@ test("command log: the settings row persists, the @ menu toggle does not", async
   expect((await savedConfig()).gui?.showCommandLog).toBeUndefined();
 
   // The settings row is the persistent path: toggling it saves the default.
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Command log");
@@ -512,7 +512,7 @@ test("commit graph: the settings row toggles the lanes live and persists", async
   await harness.waitForText("second");
   expect(harness.screen()).toContain("○"); // default on
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Commit graph");
@@ -533,7 +533,7 @@ test("pull mode cycles and persists", async () => {
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Pull mode");
@@ -563,7 +563,7 @@ test("code nav: the settings row toggles off, persists, and disables g", async (
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("[ options ]");
@@ -633,7 +633,7 @@ test("theme auto: quiet dark fallback, then live re-resolve when the terminal an
   expect(averageBgBrightness(harness)).toBeLessThan(0.35);
 
   // The checkmark and cursor sit on the committed SELECTION, not its resolution.
-  await harness.press(",");
+  await harness.press(";");
   const frame = await harness.waitForText("auto (match terminal)");
   expect(frame).toContain("✓ auto");
   await harness.press("ESCAPE");
@@ -664,7 +664,7 @@ test("a mode flip WHILE previewing the auto row repaints the preview live", asyn
   harness = await launchApp(repo, { width: 120 }); // committed theme stays CONCRETE
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("✓ github-dark-default");
   await harness.type("/auto");
   await harness.waitForText("auto (match terminal)");
@@ -692,7 +692,7 @@ test("L/D set the auto targets from any theme row: persist, mark, and notice", a
   harness = await launchApp(repo, { width: 170 }); // committed theme CONCRETE
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("✓ github-dark-default");
   await harness.type("/catppuccin-lat"); // narrow to catppuccin-latte
   await harness.waitForText("1/1");
@@ -726,7 +726,7 @@ test("L on the auto row is refused; under a committed auto, D applies live", asy
   harness = await launchApp(repo, { width: 170, themeSelection: "auto" });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("✓ auto"); // cursor opens on the committed auto row
   await harness.press("L", { shift: true });
   await harness.waitForText("✗ pick a concrete theme as the auto target", 150);
@@ -758,7 +758,7 @@ test("a typo'd startup theme normalizes the selection to its fallback", async ()
 
   // The checkmark and cursor sit on the RESOLVED fallback — not on row 0
   // with no checkmark anywhere (the raw typo string matches no row).
-  await harness.press(",");
+  await harness.press(";");
   const frame = await harness.waitForText("Settings");
   expect(frame).toContain("▌ ✓ github-dark-default");
 });
@@ -769,7 +769,7 @@ test('committing auto persists theme "auto" and reopening lands on it', async ()
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("✓ github-dark-default");
   // Filter by a LABEL word: the row says "match terminal", so "terminal"
   // must find it (matching the bare id "auto" alone would read broken).
@@ -787,7 +787,7 @@ test('committing auto persists theme "auto" and reopening lands on it', async ()
   await harness.waitForGone("Settings");
 
   // Reopen: the cursor sits on the auto row (the committed selection).
-  await harness.press(",");
+  await harness.press(";");
   const reopened = await harness.waitForText("Settings");
   expect(reopened).toContain("▌ ✓ auto");
 });

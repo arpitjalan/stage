@@ -35,6 +35,9 @@
  *   is linefeed on legacy terminals). The table may carry it; a config may not,
  *   so an import must rewrite it to `<a-down>` or report it.
  * - the plan editor moves rows with `J`/`K`, not lazygit's ctrl+j/ctrl+k.
+ *
+ * A comma is written `<comma>`: bare `,` is the ALIAS SEPARATOR in stage
+ * notation, so lazygit's prevPage default cannot be spelled literally.
  */
 
 export interface LazygitMappedKey {
@@ -305,8 +308,8 @@ export const LAZYGIT_MAP: Record<string, LazygitMapping> = {
       { id: "resolve.side", spec: "j" },
     ],
   },
-  "universal.prevPage": { unmapped: "no list paging; `,` is the settings modal" },
-  "universal.nextPage": { unmapped: "no list paging" },
+  "universal.prevPage": { ids: [{ id: "list.pageUp", spec: "<comma>" }] },
+  "universal.nextPage": { ids: [{ id: "list.pageDown", spec: "." }] },
   "universal.scrollLeft": { unmapped: "no horizontal scroll" },
   "universal.scrollRight": { unmapped: "no horizontal scroll" },
   "universal.gotoTop": {

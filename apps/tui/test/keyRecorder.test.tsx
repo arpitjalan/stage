@@ -57,7 +57,7 @@ async function openKeysTab(width = 170) {
   repo.write("dirty.txt", "make the files panel non-empty\n");
   harness = await launchApp(repo, { width });
   await harness.waitForText("[2] Files");
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.press("TAB");

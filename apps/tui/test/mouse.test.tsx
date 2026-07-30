@@ -97,7 +97,7 @@ test("settings modal: tab click switches, row clicks select then activate, wheel
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("[ theme ]");
 
   // Tab bar: click the options label.
@@ -195,7 +195,7 @@ test("keys-tab recording ignores clicks and wheel — the capture row cannot be 
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("[ theme ]");
   await harness.clickText(" keys  ");
   await harness.waitForText("[ keys ]");

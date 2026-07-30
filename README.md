@@ -68,13 +68,13 @@ should already be in your fingers.
 
 | Context | Keys |
 |---|---|
-| Global | `1–6` panels · `tab`/`shift+tab` cycle · `c` commit · `A` amend · `ctrl+g` grep · `R` refresh · `m` merge/rebase options · `z`/`Z` undo/redo · `+`/`_` screen mode · `,` settings · `?` help · `q` quit |
-| Panels | `j/k` move · `h`/`l` prev/next panel · `enter` focus diff (`0` when a panel claims enter) · `J`/`K` scroll the diff without leaving the panel · `v` select range · `shift+↓/↑` extend · `y` yank · `/` filter · `esc` clear |
+| Global | `1–6` panels · `tab`/`shift+tab` cycle · `c` commit · `A` amend · `ctrl+g` grep · `R` refresh · `m` merge/rebase options · `z`/`Z` undo/redo · `+`/`_` screen mode · `;` settings · `?` help · `q` quit |
+| Panels | `j/k` move · `,`/`.` page · `h`/`l` prev/next panel · `enter` focus diff (`0` when a panel claims enter) · `J`/`K` scroll the diff without leaving the panel · `v` select range · `shift+↓/↑` extend · `ctrl+o` copy · `/` filter · `esc` clear |
 | Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks · `ctrl+v` cycle file view · `` ` `` tree view · `i` ignore · `r` refresh · `D` discard options · `S` stash options |
 | Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `y` yank selection · `]/[` hunk · `tab` staged side · `e` edit at line · `esc` back |
 | Branches | `space` checkout · `c` checkout by name · `n` new · `d` delete · `R` rename · `M` merge · `r` rebase onto · `p`/`P` pull/push · `f` fast-forward · `U` browse tree at this ref · `enter` browse log |
 | Branch log | `j/k` move · `space` cherry-pick · `esc` back |
-| Commits | `A` amend staged changes into · `r` reword · `s` squash · `f` fixup · `d` drop · `t` revert · `g` reset · `i` rebase plan · `e` rebase stopping here · `n` branch off this commit · `T` tag · `y` yank sha |
+| Commits | `y` copy menu (sha/subject/message/author) · `A` amend staged changes into · `r` reword · `s` squash · `f` fixup · `d` drop · `t` revert · `g` reset · `i` rebase plan · `e` rebase stopping here · `n` branch off this commit · `T` tag · `y` yank sha |
 | Stash | `space` apply · `g` pop · `d` drop · `r` rename |
 | Conflicts | `m` → menu: `c` continue · `a` abort · `s` skip |
 
@@ -124,7 +124,7 @@ lazygit's `wrapLinesInStagingView` is staging-only; `gui.diffLayout` has a third
 mode (`stack`) its `splitDiff` lacks; and `gui.theme` is a single highlighting
 theme id, not lazygit's colour table.
 
-Press `,` in the app for the settings modal: switch the theme (applies live,
+Press `;` in the app for the settings modal: switch the theme (applies live,
 previewing each one), the diff layout, line wrapping, the sidebar width, diff
 context, scroll speed, quit confirmation, and background transparency — all
 persisted back to config.json. `gui.wrap` folds long lines onto continuation rows everywhere — diff views,
@@ -138,7 +138,7 @@ app starts in — `"normal"` (default), `"half"` or `"full"`; `+`/`_` cycle it
 live (wrapping both ways) and grow whatever holds focus: a panel takes half or
 all of the screen on its own, while the diff pane instead drops the sidebar.
 The cycling is session-only and never written back, but editing `screenMode`
-through `,` → `e` re-applies it like every other key.
+through `;` → `e` re-applies it like every other key.
 `git.diffContextSize` (0–12, default 3) sets the context lines around hunks in the
 read-only diff views — the
 staging editor always uses git's default, since its patches feed `git apply`.

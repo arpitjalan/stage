@@ -1236,6 +1236,11 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       },
       { id: "list.down", keys: DOWN, label: "navigate", display: "j/k" },
       { id: "list.up", keys: UP, label: "up", footer: false, help: false },
+      // lazygit's prevPage/nextPage: move the cursor by the panel's VISIBLE rows.
+      // `,` is theirs — stage's settings modal moved to `;` for it, which also
+      // clears the rule's one violation (a global on a key lazygit spends).
+      { id: "list.pageUp", keys: [ch(",")], label: "page", display: ",/.", footer: false },
+      { id: "list.pageDown", keys: [ch(".")], label: "page down", footer: false, help: false },
       { id: "list.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "list.last", keys: LAST, label: "last", footer: false, help: false },
       // enter + lazygit's focusMainView 0; l/→ are panel movement now (below).
@@ -1362,7 +1367,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // while resetCherryPick sits on the commits controller, and its <c-R>
       // lowercases to the very same key through GetKey.
       { id: "global.recentRepos", keys: [ctrl("r")], label: "recent repos", footer: false },
-      { id: "global.settings", keys: [ch(",")], label: "settings", footer: false },
+      // `;`, not the `,` every editor uses for preferences: lazygit spends `,`
+      // on prevPage, and a globally reachable binding may not sit on a key it
+      // binds (see CLAUDE.md). Home row, unshifted, free in both tools.
+      { id: "global.settings", keys: [ch(";")], label: "settings", footer: false },
       { id: "global.help", keys: [ch("?")], label: "help" },
       { id: "global.quit", keys: [ch("q"), ctrl("c")], label: "quit", display: "q" },
     ],

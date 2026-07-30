@@ -70,7 +70,7 @@ EOF`,
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("space stage/unstage"); // pre-edit footer
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("e");
 
@@ -112,7 +112,7 @@ EOF`,
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("space stage/unstage");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("e");
 
@@ -137,7 +137,7 @@ test("a reload without a theme key keeps the session theme (not the default)", a
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.type("/catppuccin-lat");
   await harness.waitForText("1/1");
@@ -165,7 +165,7 @@ test("a reload applies screenMode — App state, not a persisted setting", async
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[3] Branches"); // the normal stacked sidebar
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("e");
   await harness.waitForText("config.json applied");
@@ -188,7 +188,7 @@ test("a config left as invalid JSON is refused — no silent reset to defaults",
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Wrap lines");
@@ -205,7 +205,7 @@ test("an aborting editor (exit 1) changes nothing", async () => {
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB"); // options tab
   await harness.waitForText("Wrap lines");

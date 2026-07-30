@@ -35,7 +35,12 @@ describe("the lazygit map", () => {
       const token = SPECIALS[spec.special]!;
       return spec.alt ? `<a-${token}>` : spec.shift ? `<s-${token}>` : `<${token}>`;
     }
-    return spec.ctrl ? `<c-${spec.char}>` : spec.shift ? spec.char.toUpperCase() : spec.char;
+    if (spec.ctrl) {
+      return `<c-${spec.char}>`;
+    }
+    // A bare comma is the alias separator, so the one key that needs angle
+    // notation to be WRITABLE gets it here too — specs stay parseable.
+    return spec.char === "," ? "<comma>" : spec.shift ? spec.char.toUpperCase() : spec.char;
   };
 
   /** The RICHEST row for an id — the same rule primaryBindingById uses, since a

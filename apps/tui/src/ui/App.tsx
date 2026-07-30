@@ -30,6 +30,7 @@ import {
 } from "../core/mutations";
 import type { CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
+import { panelViewportRows } from "./lib/panelViewport";
 import type { IdentityScope } from "../core/identity";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
 import { forgetShellCommand, readState, recordShellCommand } from "../core/state";
@@ -3934,6 +3935,20 @@ export function App({
     // pane, which is the same nothing lazygit's full-screen mode leaves.
     "list.scrollMainDown": () => mainScrollBy(scrollSpeed),
     "list.scrollMainUp": () => mainScrollBy(-scrollSpeed),
+    // lazygit's ,/. — a page is the panel's visible rows, read from the
+    // scrollbox registry (lib/panelViewport). No height yet (first frame, or a
+    // grown mode unmounted the panel) falls back to a modest jump rather than
+    // flinging the cursor.
+    "list.pageDown": () => {
+      if (focus !== "main" && focus !== "status") {
+        moveSelection(focus, panelViewportRows(focus) ?? 10);
+      }
+    },
+    "list.pageUp": () => {
+      if (focus !== "main" && focus !== "status") {
+        moveSelection(focus, -(panelViewportRows(focus) ?? 10));
+      }
+    },
     "list.filter": () => {
       if (focus !== "main" && focus !== "status") {
         // The narrowing rows reshuffle under an anchored span; drop it.

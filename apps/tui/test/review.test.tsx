@@ -674,7 +674,7 @@ test("a late agent list never evicts the modal the reviewer opened meanwhile", a
   // the next key (esc+, reads as alt+,), which would swallow the settings open.
   await app.type("#"); // leave the review list…
   await app.press("h"); // …and select mode, whose chain is isolated from global
-  await app.press(","); // …then open settings in the list's place
+  await app.press(";"); // …then open settings in the list's place
   await app.waitForText("Settings");
   // Let the answer land: the guard runs in the promise continuation, no render
   // needed, so what follows sees the slot the reviewer is actually looking at.

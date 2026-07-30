@@ -117,7 +117,7 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     await harness.press("6");
     await harness.waitForText(".env");
 
-    await harness.press(",");
+    await harness.press(";");
     await harness.waitForText("Settings");
     await harness.press("TAB");
     await harness.waitForText("Ignored files");

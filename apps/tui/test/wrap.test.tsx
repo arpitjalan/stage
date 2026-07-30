@@ -43,7 +43,7 @@ async function launchWithLongLine() {
 }
 
 async function toggleWrap(app: AppHarness) {
-  await app.press(",");
+  await app.press(";");
   await app.waitForText("Settings");
   await app.press("TAB"); // theme tab → options tab
   await app.waitForText("Wrap lines");

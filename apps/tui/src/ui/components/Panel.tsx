@@ -139,6 +139,7 @@ export function SelectableList<T>({
   onSelect,
   range,
   windowed = false,
+  scrollRef: externalScrollRef,
 }: {
   items: T[];
   selectedIndex: number;
@@ -152,8 +153,12 @@ export function SelectableList<T>({
   /** Mount only viewport∪cursor windows (PANEL_DEFS.windowed — the explorer).
    *  Static per panel: the subtrees differ, so a runtime flip would remount. */
   windowed?: boolean;
+  /** The list panels pass their own, so lib/panelViewport can register it and
+   *  paging can read the visible row count. Omitted = Panel owns one. */
+  scrollRef?: RefObject<ScrollBoxRenderable | null>;
 }) {
-  const scrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const ownScrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const scrollRef = externalScrollRef ?? ownScrollRef;
   useScrollRowIntoView(scrollRef, selectedIndex, { contentVersion: items.length });
 
   return (

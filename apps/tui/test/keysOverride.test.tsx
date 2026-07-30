@@ -60,7 +60,7 @@ test("the settings keys tab shows override state with live displays", async () =
   });
   await harness.waitForText("[2] Files");
 
-  await harness.press(",");
+  await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.press("TAB"); // theme → options → keys

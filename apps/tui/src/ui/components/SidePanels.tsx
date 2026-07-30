@@ -1,4 +1,5 @@
-import { memo, useCallback, useMemo, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import type { ScrollBoxRenderable } from "@opentui/core";
 import { fitText, fitTextEnd, measureTextWidth, padText } from "../../lib/text";
 import { type GithubPullRequest, type PullRequestState, shouldShowPr } from "../../core/github";
 import type { RebaseStop } from "../../core/repo";
@@ -13,6 +14,7 @@ import type {
   Worktree,
 } from "../../core/types";
 import { PANEL_DEFS, type FileRow, type ListPanelId, type PanelItems } from "../panels";
+import { registerPanelViewport } from "../lib/panelViewport";
 import type { RemoteRow } from "../lib/remoteRows";
 import type { ReflogRow } from "../lib/reflogRows";
 import { REDO_REFLOG_ACTION, UNDO_REFLOG_ACTION } from "../../core/reflog";
@@ -247,6 +249,14 @@ function ListPanelComponent<Id extends ListPanelId>({
   renderItem: (item: PanelItems[Id][number], selected: boolean, index: number) => ReactNode;
 }) {
   const def = PANEL_DEFS[id];
+  // Register the scrollbox so paging can ask how tall this list is (see
+  // lib/panelViewport). Cleared on unmount so a grown mode's hidden panel
+  // cannot answer with a stale height.
+  const scrollRef = useRef<ScrollBoxRenderable | null>(null);
+  useEffect(() => {
+    registerPanelViewport(id, scrollRef);
+    return () => registerPanelViewport(id, null);
+  }, [id]);
   // The effective query is TRIMMED (matching filterPanelItems), so an
   // all-whitespace query never shows an indicator for a filter doing nothing.
   const filterActive = filterEditing || filterQuery.trim() !== "";
@@ -301,6 +311,7 @@ function ListPanelComponent<Id extends ListPanelId>({
         />
       ) : (
         <SelectableList
+          scrollRef={scrollRef}
           items={items}
           selectedIndex={selectedIndex}
           focused={focused}
