@@ -64,7 +64,7 @@ test("e reloads the edited config: settings, theme, and keybindings apply live",
   installEditor(
     repo.root,
     `cat > "$1" <<'EOF'
-{ "theme": "catppuccin-mocha", "wrap": false, "pullMode": "rebase", "keys": { "files.stage": "x" } }
+{ "gui": { "theme": "catppuccin-mocha", "wrap": false }, "git": { "pull": { "mode": "rebase" } }, "keybinding": { "files.stage": "x" } }
 EOF`,
   );
   harness = await launchApp(repo, { width: 170 });
@@ -106,7 +106,7 @@ test("invalid keys in the edited config keep the old table; other settings still
   installEditor(
     repo.root,
     `cat > "$1" <<'EOF'
-{ "wrap": false, "keys": { "not.a.binding": "x" } }
+{ "gui": { "wrap": false }, "keybinding": { "not.a.binding": "x" } }
 EOF`,
   );
   harness = await launchApp(repo, { width: 170 });
@@ -133,7 +133,7 @@ test("a reload without a theme key keeps the session theme (not the default)", a
   // The editor REPLACES the file, dropping the theme key the modal commit
   // just wrote — the session theme must survive (--theme flags and modal
   // commits aren't recorded in the file the user is editing).
-  installEditor(repo.root, `printf '{ "wrap": false }' > "$1"`);
+  installEditor(repo.root, `printf '{ "gui": { "wrap": false } }' > "$1"`);
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
@@ -161,7 +161,7 @@ test("a reload applies screenMode — App state, not a persisted setting", async
   // screenMode lives in App state (the +/_ cycle never persists), so it is the
   // one key applyLoadedConfig cannot reach; without its own callback the
   // reload's "config.json applied" would be false for exactly this edit.
-  installEditor(repo.root, `printf '{ "screenMode": "full" }' > "$1"`);
+  installEditor(repo.root, `printf '{ "gui": { "screenMode": "full" } }' > "$1"`);
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[3] Branches"); // the normal stacked sidebar
 
@@ -184,7 +184,7 @@ test("a reload applies screenMode — App state, not a persisted setting", async
 test("a config left as invalid JSON is refused — no silent reset to defaults", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
-  installEditor(repo.root, `printf '{ "wrap": fal' > "$1"`); // typo'd mid-edit
+  installEditor(repo.root, `printf '{ "gui": { "wrap": fal' > "$1"`); // typo'd mid-edit
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 

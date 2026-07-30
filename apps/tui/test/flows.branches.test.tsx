@@ -1278,7 +1278,7 @@ describe("paper cuts: fast-forward, stash menu, universal yank", () => {
     // options-row path; this pins the MENU's write).
     await flushConfigWrites();
     expect(JSON.parse(fs.readFileSync(configPath(), "utf8"))).toMatchObject({
-      branchSort: "alphabetical",
+      git: { localBranchSortOrder: "alphabetical" },
     });
   }
 

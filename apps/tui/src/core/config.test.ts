@@ -42,24 +42,27 @@ describe("config", () => {
     fs.writeFileSync(
       configPath(),
       JSON.stringify({
-        theme: "dracula",
-        keys: { "files.stage": "x" },
+        gui: { theme: "dracula", futureGuiSetting: 1 },
+        keybinding: { "files.stage": "x" },
         futureSetting: { nested: true },
       }),
     );
     await saveConfig({ diffLayout: "split" });
     const raw = JSON.parse(fs.readFileSync(configPath(), "utf8"));
-    expect(raw.theme).toBe("dracula");
-    expect(raw.keys).toEqual({ "files.stage": "x" });
+    expect(raw.gui.theme).toBe("dracula");
+    expect(raw.keybinding).toEqual({ "files.stage": "x" });
+    // A sibling INSIDE the section a save touches must survive too — the deep
+    // set is what makes that true; a shallow spread would drop it.
+    expect(raw.gui.futureGuiSetting).toBe(1);
     expect(raw.futureSetting).toEqual({ nested: true });
-    expect(raw.diffLayout).toBe("split");
+    expect(raw.gui.diffLayout).toBe("split");
   });
 
   test("themeLight/themeDark load as strings, anything else as undefined", async () => {
     fs.mkdirSync(path.dirname(configPath()), { recursive: true });
     fs.writeFileSync(
       configPath(),
-      JSON.stringify({ theme: "auto", themeLight: "catppuccin-latte", themeDark: 7 }),
+      JSON.stringify({ gui: { theme: "auto", themeLight: "catppuccin-latte", themeDark: 7 } }),
     );
     const loaded = await loadConfig();
     expect(loaded.theme).toBe("auto");
@@ -229,10 +232,10 @@ describe("config", () => {
     await saveConfig({ sidebarWidth: 0.35 });
     expect((await loadConfig()).sidebarWidth).toBe(0.35);
     // Hand-edited off-preset values inside the bounds are kept as-is.
-    fs.writeFileSync(configPath(), JSON.stringify({ sidebarWidth: 0.33 }));
+    fs.writeFileSync(configPath(), JSON.stringify({ gui: { sidePanelWidth: 0.33 } }));
     expect((await loadConfig()).sidebarWidth).toBe(0.33);
     for (const bad of [0.05, 0.9, "wide", null]) {
-      fs.writeFileSync(configPath(), JSON.stringify({ sidebarWidth: bad }));
+      fs.writeFileSync(configPath(), JSON.stringify({ gui: { sidePanelWidth: bad } }));
       expect((await loadConfig()).sidebarWidth).toBeUndefined();
     }
   });
@@ -265,12 +268,12 @@ describe("config", () => {
     expect((await loadConfig()).renameThreshold).toBe(75);
     // The bounds are inclusive (5..100).
     for (const ok of [5, 100]) {
-      fs.writeFileSync(configPath(), JSON.stringify({ renameThreshold: ok }));
+      fs.writeFileSync(configPath(), JSON.stringify({ git: { renameSimilarityThreshold: ok } }));
       expect((await loadConfig()).renameThreshold).toBe(ok);
     }
     // Below the floor, above the ceiling, non-integer, and wrong type all drop.
     for (const bad of [4, 101, 50.5, "half", null]) {
-      fs.writeFileSync(configPath(), JSON.stringify({ renameThreshold: bad }));
+      fs.writeFileSync(configPath(), JSON.stringify({ git: { renameSimilarityThreshold: bad } }));
       expect((await loadConfig()).renameThreshold).toBeUndefined();
     }
   });

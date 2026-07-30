@@ -62,7 +62,7 @@ test("backtick toggles tree view, persists, and the selection keeps its file", a
   expect(tree).toContain("▾  ui/");
   expect(tree).toContain("  .M app.ts");
   expect(tree).not.toContain(".M src/app.ts");
-  expect((await savedConfig()).fileTree).toBe(true);
+  expect((await savedConfig()).gui?.showFileTree).toBe(true);
 
   // Selection identity survived the toggle: still on src/app.ts, and enter
   // still opens the staging editor for it (the row carries the entry).
@@ -74,7 +74,7 @@ test("backtick toggles tree view, persists, and the selection keeps its file", a
   // Toggle back: flat full paths return and the preference persists off.
   await harness.press("`");
   await harness.waitForText(".M src/app.ts");
-  expect((await savedConfig()).fileTree).toBe(false);
+  expect((await savedConfig()).gui?.showFileTree).toBe(false);
 });
 
 test("enter collapses/expands a dir; space stages exactly its descendants", async () => {

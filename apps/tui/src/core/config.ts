@@ -84,7 +84,7 @@ export interface StageConfig {
   /** Context lines around view-diff hunks (lazygit's diffContextSize). */
   diffContext?: number;
   /** Rename-detection similarity threshold, percent (lazygit's
-   *  gui.renameSimilarityThreshold); )/( nudge it live. */
+   *  git.renameSimilarityThreshold); )/( nudge it live. */
   renameThreshold?: number;
   /** Rows one j/k scrolls the main diff pane (lazygit's scrollHeight). */
   scrollSpeed?: number;
@@ -98,8 +98,9 @@ export interface StageConfig {
   commandLog?: boolean;
   /** Graph lanes in the commits panel (lazygit's git.log.showGraph; default on). */
   commitGraph?: boolean;
-  /** Default parent directory offered for new worktrees (lazygit's
-   *  worktree.defaultPath): relative = against the repo root, ~ expands. */
+  /** Default parent directory offered for new worktrees: relative = against the
+   *  repo root, ~ expands. STAGE-ONLY — lazygit has no worktree config section
+   *  at all (its only `worktrees` key is a keybinding group). */
   worktreeDefaultPath?: string;
   /** Show gitignored entries (greyed) in the explorer; default on. */
   explorerIgnored?: boolean;
@@ -328,6 +329,79 @@ export const DEFAULT_AUTO_FETCH_INTERVAL = 60; // lazygit's refresher.fetchInter
 const AUTO_FETCH_INTERVAL_MIN = 1;
 const AUTO_FETCH_INTERVAL_MAX = 86400;
 
+/**
+ * Where each setting LIVES IN THE FILE. The internal shape stays flat (62 read
+ * sites across main.tsx and the settings controllers never learn about
+ * nesting); this table is the only place that knows the on-disk schema, and it
+ * mirrors lazygit's as closely as the two feature sets allow — `gui.` / `git.` /
+ * `refresher.` grouping, and lazygit's own leaf names wherever the semantics
+ * match. Where they do NOT match, stage keeps its own leaf and the divergence is
+ * stated: renaming `wrap` to lazygit's wrapLinesInStagingView would claim a
+ * staging-only scope this one does not have, and `diffLayout` has a third mode
+ * its splitDiff lacks.
+ *
+ * Only the importer reads lazygit's own YAML (Bun.YAML.parse), so a same-path
+ * type difference — our boolean git.log.showGraph against its enum — is the
+ * importer's translation to make, never a paste hazard here.
+ */
+export const CONFIG_PATHS = {
+  theme: ["gui", "theme"],
+  themeLight: ["gui", "themeLight"],
+  themeDark: ["gui", "themeDark"],
+  diffLayout: ["gui", "diffLayout"],
+  wrap: ["gui", "wrap"],
+  sidebarWidth: ["gui", "sidePanelWidth"],
+  screenMode: ["gui", "screenMode"],
+  scrollSpeed: ["gui", "scrollHeight"],
+  fileTree: ["gui", "showFileTree"],
+  commandLog: ["gui", "showCommandLog"],
+  transparentBackground: ["gui", "transparentBackground"],
+  explorerIgnored: ["gui", "explorerIgnored"],
+  diffContext: ["git", "diffContextSize"],
+  renameThreshold: ["git", "renameSimilarityThreshold"],
+  branchSort: ["git", "localBranchSortOrder"],
+  remoteBranchSort: ["git", "remoteBranchSortOrder"],
+  commitGraph: ["git", "log", "showGraph"],
+  pullMode: ["git", "pull", "mode"],
+  autoFetch: ["git", "autoFetch"],
+  worktreeDefaultPath: ["git", "worktreeDefaultPath"],
+  autoFetchInterval: ["refresher", "fetchInterval"],
+  confirmOnQuit: ["confirmOnQuit"],
+  keys: ["keybinding"],
+  customCommands: ["customCommands"],
+  services: ["services"],
+  lsp: ["lsp"],
+  codeNav: ["codeNav"],
+} as const satisfies Record<keyof StageConfig, readonly string[]>;
+
+/** Read one setting out of the raw file object, following its path. */
+function readAt(raw: Record<string, unknown>, path: readonly string[]): unknown {
+  let node: unknown = raw;
+  for (const segment of path) {
+    if (typeof node !== "object" || node === null) {
+      return undefined;
+    }
+    node = (node as Record<string, unknown>)[segment];
+  }
+  return node;
+}
+
+/** Write one setting into a raw file object, creating parents and PRESERVING
+ *  every sibling — a shallow spread would drop gui.theme when gui.wrap saves. */
+function writeAt(raw: Record<string, unknown>, path: readonly string[], value: unknown): void {
+  let node = raw;
+  for (const segment of path.slice(0, -1)) {
+    const existing = node[segment];
+    const child =
+      typeof existing === "object" && existing !== null && !Array.isArray(existing)
+        ? { ...(existing as Record<string, unknown>) }
+        : {};
+    node[segment] = child;
+    node = child;
+  }
+  node[path[path.length - 1]!] = value;
+}
+
 /** An integer in [min, max], or undefined (bad values fall back to defaults). */
 function integerInRange(value: unknown, min: number, max: number): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max
@@ -338,62 +412,71 @@ function integerInRange(value: unknown, min: number, max: number): number | unde
 /** Load the config file; malformed or missing files fall back to defaults. */
 export async function loadConfig(): Promise<StageConfig> {
   const raw = await readRawConfig();
+  // Every field comes through CONFIG_PATHS, so the file's shape lives in ONE
+  // place and the validation below stays exactly as it was.
+  const at = (field: keyof StageConfig) => readAt(raw, CONFIG_PATHS[field]);
+  // Typed readers: `typeof at(x) === "boolean" ? at(x)` cannot narrow across two
+  // calls the way a property access did, so the check and the value share one.
+  const bool = (field: keyof StageConfig): boolean | undefined => {
+    const value = at(field);
+    return typeof value === "boolean" ? value : undefined;
+  };
+  const str = (field: keyof StageConfig): string | undefined => {
+    const value = at(field);
+    return typeof value === "string" && value !== "" ? value : undefined;
+  };
+  const fraction = (field: keyof StageConfig, min: number, max: number): number | undefined => {
+    const value = at(field);
+    return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max
+      ? value
+      : undefined;
+  };
   return {
-    theme: typeof raw.theme === "string" ? raw.theme : undefined,
-    themeLight: typeof raw.themeLight === "string" ? raw.themeLight : undefined,
-    themeDark: typeof raw.themeDark === "string" ? raw.themeDark : undefined,
-    diffLayout: DIFF_LAYOUTS.includes(raw.diffLayout as DiffLayoutMode)
-      ? (raw.diffLayout as DiffLayoutMode)
+    theme: str("theme"),
+    themeLight: str("themeLight"),
+    themeDark: str("themeDark"),
+    diffLayout: DIFF_LAYOUTS.includes(at("diffLayout") as DiffLayoutMode)
+      ? (at("diffLayout") as DiffLayoutMode)
       : undefined,
-    wrap: typeof raw.wrap === "boolean" ? raw.wrap : undefined,
-    sidebarWidth:
-      typeof raw.sidebarWidth === "number" &&
-      Number.isFinite(raw.sidebarWidth) &&
-      raw.sidebarWidth >= SIDEBAR_WIDTH_MIN &&
-      raw.sidebarWidth <= SIDEBAR_WIDTH_MAX
-        ? raw.sidebarWidth
-        : undefined,
-    screenMode: SCREEN_MODES.includes(raw.screenMode as ScreenMode)
-      ? (raw.screenMode as ScreenMode)
+    wrap: bool("wrap"),
+    sidebarWidth: fraction("sidebarWidth", SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX),
+    screenMode: SCREEN_MODES.includes(at("screenMode") as ScreenMode)
+      ? (at("screenMode") as ScreenMode)
       : undefined,
-    diffContext: integerInRange(raw.diffContext, 0, DIFF_CONTEXT_MAX),
+    diffContext: integerInRange(at("diffContext"), 0, DIFF_CONTEXT_MAX),
     renameThreshold: integerInRange(
-      raw.renameThreshold,
+      at("renameThreshold"),
       RENAME_THRESHOLD_MIN,
       RENAME_THRESHOLD_MAX,
     ),
-    scrollSpeed: integerInRange(raw.scrollSpeed, 1, SCROLL_SPEED_MAX),
-    confirmOnQuit: typeof raw.confirmOnQuit === "boolean" ? raw.confirmOnQuit : undefined,
-    transparentBackground:
-      typeof raw.transparentBackground === "boolean" ? raw.transparentBackground : undefined,
-    fileTree: typeof raw.fileTree === "boolean" ? raw.fileTree : undefined,
-    pullMode: PULL_MODES.includes(raw.pullMode as PullMode)
-      ? (raw.pullMode as PullMode)
+    scrollSpeed: integerInRange(at("scrollSpeed"), 1, SCROLL_SPEED_MAX),
+    confirmOnQuit: bool("confirmOnQuit"),
+    transparentBackground: bool("transparentBackground"),
+    fileTree: bool("fileTree"),
+    pullMode: PULL_MODES.includes(at("pullMode") as PullMode)
+      ? (at("pullMode") as PullMode)
       : undefined,
-    branchSort: BRANCH_SORTS.includes(raw.branchSort as BranchSort)
-      ? (raw.branchSort as BranchSort)
+    branchSort: BRANCH_SORTS.includes(at("branchSort") as BranchSort)
+      ? (at("branchSort") as BranchSort)
       : undefined,
-    remoteBranchSort: REMOTE_BRANCH_SORTS.includes(raw.remoteBranchSort as RemoteBranchSort)
-      ? (raw.remoteBranchSort as RemoteBranchSort)
+    remoteBranchSort: REMOTE_BRANCH_SORTS.includes(at("remoteBranchSort") as RemoteBranchSort)
+      ? (at("remoteBranchSort") as RemoteBranchSort)
       : undefined,
-    commandLog: typeof raw.commandLog === "boolean" ? raw.commandLog : undefined,
-    commitGraph: typeof raw.commitGraph === "boolean" ? raw.commitGraph : undefined,
-    worktreeDefaultPath:
-      typeof raw.worktreeDefaultPath === "string" && raw.worktreeDefaultPath !== ""
-        ? raw.worktreeDefaultPath
-        : undefined,
-    explorerIgnored: typeof raw.explorerIgnored === "boolean" ? raw.explorerIgnored : undefined,
-    autoFetch: typeof raw.autoFetch === "boolean" ? raw.autoFetch : undefined,
+    commandLog: bool("commandLog"),
+    commitGraph: bool("commitGraph"),
+    worktreeDefaultPath: str("worktreeDefaultPath"),
+    explorerIgnored: bool("explorerIgnored"),
+    autoFetch: bool("autoFetch"),
     autoFetchInterval: integerInRange(
-      raw.autoFetchInterval,
+      at("autoFetchInterval"),
       AUTO_FETCH_INTERVAL_MIN,
       AUTO_FETCH_INTERVAL_MAX,
     ),
-    keys: parseKeysSection(raw.keys),
-    customCommands: parseCustomCommands(raw.customCommands),
-    services: parseServices(raw.services),
-    lsp: parseLspSection(raw.lsp),
-    codeNav: typeof raw.codeNav === "boolean" ? raw.codeNav : undefined,
+    keys: parseKeysSection(at("keys")),
+    customCommands: parseCustomCommands(at("customCommands")),
+    services: parseServices(at("services")),
+    lsp: parseLspSection(at("lsp")),
+    codeNav: bool("codeNav"),
   };
 }
 
@@ -409,7 +492,12 @@ let saveChain: Promise<unknown> = Promise.resolve();
 export function saveConfig(updates: Partial<Omit<StageConfig, "keys">>) {
   const next = saveChain.then(async () => {
     const raw = await readRawConfig();
-    const merged = { ...raw, ...updates };
+    // Deep-set at each field's path: a shallow spread would clobber a whole
+    // section (saving gui.wrap would delete gui.theme).
+    const merged = { ...raw };
+    for (const [field, value] of Object.entries(updates)) {
+      writeAt(merged, CONFIG_PATHS[field as keyof StageConfig], value);
+    }
     const file = configPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     await Bun.write(file, `${JSON.stringify(merged, null, 2)}\n`);
@@ -428,9 +516,11 @@ export function saveConfig(updates: Partial<Omit<StageConfig, "keys">>) {
 export function saveKeyOverrides(updates: Record<string, string | null>) {
   const next = saveChain.then(async () => {
     const raw = await readRawConfig();
+    // "keybinding", lazygit's own section name (CONFIG_PATHS.keys).
+    const current = readAt(raw, CONFIG_PATHS.keys);
     const existing =
-      typeof raw.keys === "object" && raw.keys !== null && !Array.isArray(raw.keys)
-        ? (raw.keys as Record<string, unknown>)
+      typeof current === "object" && current !== null && !Array.isArray(current)
+        ? (current as Record<string, unknown>)
         : {};
     const keys: Record<string, unknown> = { ...existing };
     for (const [id, value] of Object.entries(updates)) {
@@ -440,9 +530,10 @@ export function saveKeyOverrides(updates: Record<string, string | null>) {
         keys[id] = value;
       }
     }
-    const merged: Record<string, unknown> = { ...raw, keys };
+    const merged: Record<string, unknown> = { ...raw };
+    writeAt(merged, CONFIG_PATHS.keys, keys);
     if (Object.keys(keys).length === 0) {
-      delete merged.keys;
+      delete merged[CONFIG_PATHS.keys[0]!];
     }
     const file = configPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });

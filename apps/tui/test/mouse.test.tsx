@@ -107,21 +107,21 @@ test("settings modal: tab click switches, row clicks select then activate, wheel
   // Row protocol: first click SELECTS (cursor moves, nothing changes)…
   await harness.clickText("Wrap lines");
   await harness.waitForText("▌ Wrap lines");
-  expect((await savedConfig()).wrap).toBeUndefined();
+  expect((await savedConfig()).gui?.wrap).toBeUndefined();
   // …a click on the already-selected row ACTIVATES (cycles + persists).
   await harness.clickText("Wrap lines");
   await harness.waitForText("off");
-  expect((await savedConfig()).wrap).toBe(false);
+  expect((await savedConfig()).gui?.wrap).toBe(false);
 
   // Theme tab: same protocol commits the clicked theme.
   await harness.clickText(" theme  ");
   await harness.waitForText("[ theme ]");
   await harness.clickText("everforest-light");
   await harness.waitForText("▌   everforest-light"); // selected + previewing, not committed
-  expect((await savedConfig()).theme).toBeUndefined();
+  expect((await savedConfig()).gui?.theme).toBeUndefined();
   await harness.clickText("everforest-light");
   await harness.waitForText("✓ everforest-light");
-  expect((await savedConfig()).theme).toBe("everforest-light");
+  expect((await savedConfig()).gui?.theme).toBe("everforest-light");
 
   // Wheel over the list moves the cursor (previews as it goes); up = -1 row,
   // which is everforest-dark (the id just before the committed one).
@@ -217,5 +217,5 @@ test("keys-tab recording ignores clicks and wheel — the capture row cannot be 
 
   await harness.press("ESCAPE"); // cancel recording — nothing was bound
   await harness.waitForGone("press a key…");
-  expect((await savedConfig()).keys).toBeUndefined();
+  expect((await savedConfig()).keybinding).toBeUndefined();
 });

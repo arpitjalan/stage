@@ -2,7 +2,7 @@
  * In-app keybinding recorder (settings keys tab): enter records the next
  * keypress as the selected binding's key, d disables, u resets to default.
  * Changes hit the LIVE table (dispatch + footer), persist to config.json's
- * "keys" section, and re-validate all-or-nothing like every override path.
+ * "keybinding" section (lazygit's own name), and re-validate all-or-nothing.
  */
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -36,7 +36,9 @@ afterEach(async () => {
 });
 
 const savedKeys = () =>
-  fs.existsSync(configPath()) ? (JSON.parse(fs.readFileSync(configPath(), "utf8")).keys ?? {}) : {};
+  fs.existsSync(configPath())
+    ? (JSON.parse(fs.readFileSync(configPath(), "utf8")).keybinding ?? {})
+    : {};
 
 /** The config write is fire-and-forget behind the notice — poll for it. */
 async function waitForSavedKey(id: string, value: string | undefined) {

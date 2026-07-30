@@ -82,18 +82,34 @@ should already be in your fingers.
 
 `~/.config/stage/config.json`:
 
+The shape follows lazygit's config as closely as the two feature sets allow —
+same `gui` / `git` / `refresher` grouping, and lazygit's own field names wherever
+the meaning matches:
+
 ```json
 {
-  "theme": "catppuccin-latte",
-  "diffLayout": "auto",
-  "wrap": true,
-  "sidebarWidth": 0.3,
-  "screenMode": "normal",
-  "diffContext": 3,
-  "scrollSpeed": 2,
+  "gui": {
+    "theme": "catppuccin-latte",
+    "diffLayout": "auto",
+    "wrap": true,
+    "sidePanelWidth": 0.3,
+    "screenMode": "normal",
+    "scrollHeight": 2,
+    "showFileTree": false,
+    "showCommandLog": false,
+    "transparentBackground": false
+  },
+  "git": {
+    "diffContextSize": 3,
+    "renameSimilarityThreshold": 50,
+    "localBranchSortOrder": "recency",
+    "autoFetch": true,
+    "log": { "showGraph": true },
+    "pull": { "mode": "auto" }
+  },
+  "refresher": { "fetchInterval": 60 },
   "confirmOnQuit": false,
-  "transparentBackground": false,
-  "keys": {
+  "keybinding": {
     "files.stage": "x",
     "global.quit": "<c-q>",
     "staging.down": "j,<down>",
@@ -102,30 +118,36 @@ should already be in your fingers.
 }
 ```
 
+Three fields keep stage's own name because lazygit's would misdescribe them:
+`gui.wrap` covers diff views, the staging editor and commit bodies, where
+lazygit's `wrapLinesInStagingView` is staging-only; `gui.diffLayout` has a third
+mode (`stack`) its `splitDiff` lacks; and `gui.theme` is a single highlighting
+theme id, not lazygit's colour table.
+
 Press `,` in the app for the settings modal: switch the theme (applies live,
 previewing each one), the diff layout, line wrapping, the sidebar width, diff
 context, scroll speed, quit confirmation, and background transparency — all
-persisted back to config.json. `wrap` folds long lines onto continuation rows everywhere — diff views,
+persisted back to config.json. `gui.wrap` folds long lines onto continuation rows everywhere — diff views,
 the staging editor, and commit bodies — instead of clipping them (on by default; set it to
 false for lazygit-style clipping).
-`diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
-or `"stack"`. `sidebarWidth` is a fraction of the terminal width (lazygit's
+`gui.diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
+or `"stack"`. `gui.sidePanelWidth` is a fraction of the terminal width (lazygit's
 `sidePanelWidth`), 0.15–0.5, default 0.3; the settings modal cycles 20–40%
-presets, hand-edited values in between are kept. `screenMode` is the mode the
+presets, hand-edited values in between are kept. `gui.screenMode` is the mode the
 app starts in — `"normal"` (default), `"half"` or `"full"`; `+`/`_` cycle it
 live (wrapping both ways) and grow whatever holds focus: a panel takes half or
 all of the screen on its own, while the diff pane instead drops the sidebar.
 The cycling is session-only and never written back, but editing `screenMode`
 through `,` → `e` re-applies it like every other key.
-`diffContext` (0–12, default 3) sets the context lines around hunks in the
+`git.diffContextSize` (0–12, default 3) sets the context lines around hunks in the
 read-only diff views — the
 staging editor always uses git's default, since its patches feed `git apply`.
-`scrollSpeed` (1–10, default 2) is how many rows `j`/`k` scrolls the diff pane.
+`gui.scrollHeight` (1–10, default 2) is how many rows `j`/`k` scrolls the diff pane.
 `confirmOnQuit` gates `q` behind a confirm (ctrl+c always quits immediately).
-`pullMode` sets how `p` integrates upstream work: `"auto"` (default) adds no
+`git.pull.mode` sets how `p` integrates upstream work: `"auto"` (default) adds no
 flag, so your own git config decides (`pull.rebase`, `pull.ff`) — set
 `"merge"`, `"rebase"`, or `"ff-only"` to force a mode from stage instead.
-`transparentBackground` stops painting the chrome's neutral surfaces so your
+`gui.transparentBackground` stops painting the chrome's neutral surfaces so your
 terminal's own background (and its opacity/blur) shows through — diff row
 tints, selection highlights, and modals stay opaque for readability. `XDG_CONFIG_HOME` is honored for the
 config location.
@@ -137,7 +159,7 @@ work (`github-dark-default` is the default): `github-{dark,light}-default`,
 `solarized-*`, and more. The app chrome derives its palette from the same theme as
 the diff renderer, so they always match.
 
-`keys` remaps any binding id to lazygit-style key notation: bare chars (`x`, `X`),
+`keybinding` remaps any binding id to lazygit-style key notation: bare chars (`x`, `X`),
 `<c-x>` for ctrl, specials (`<enter>`, `<esc>`, `<space>`, `<tab>`, `<s-tab>`,
 arrows, `<pgup>`, `<pgdn>`, `<comma>`), comma-separated aliases, and `<disabled>`
 to unbind. (`<c-i>`/`<c-m>`/`<c-h>`/`<c-j>` are rejected — terminals deliver

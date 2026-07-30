@@ -164,7 +164,7 @@ Three layers; the boundary rules matter more than the file list:
 - **Keyboard**: `KEY_BINDINGS` + `contextChain` (keys.ts) are the single source of
   truth. Each row's `keys: KeySpec[]` is data that compiles to matcher, display,
   footer, and help — never write a matcher closure. New key = one table row + one
-  `bindingHandlers` entry. Config overrides (`"keys"` in config.json, lazygit
+  `bindingHandlers` entry. Config overrides (`"keybinding"` in config.json, lazygit
   notation, `<disabled>`) go through `setKeyOverrides` before render:
   all-or-nothing validation, applied to every row sharing the id, curated
   `display` cleared so hints stay truthful. `staging` is deliberately isolated
