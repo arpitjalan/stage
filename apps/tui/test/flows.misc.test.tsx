@@ -607,3 +607,49 @@ describe("range select", () => {
     expect(repo.git("log -1 --format=%s")).toContain("Revert");
   });
 });
+
+describe("lazygit parity: commits-panel verbs (K17)", () => {
+  test("n branches off the SELECTED commit, not HEAD", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const initial = repo.git("rev-parse HEAD").trim();
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    harness = await launchApp(repo);
+    await harness.waitForText("add b");
+
+    await harness.press("4");
+    await harness.press("j"); // the older commit ("initial commit")
+    await harness.press("n");
+    await harness.waitForText("New branch off");
+    await harness.type("from-older");
+    await harness.press("RETURN");
+    await harness.waitForText("switched to new branch from-older");
+
+    // The branch points at the SELECTED commit — a HEAD-based create would
+    // pass this test's existence check but not this one.
+    expect(repo.git("rev-parse from-older").trim()).toBe(initial);
+  });
+
+  test("e opens the plan with that commit pre-tagged edit; HEAD refuses", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedCommit(repo, "b.txt", "b\n", "add b");
+    seedCommit(repo, "c.txt", "c\n", "add c");
+    harness = await launchApp(repo);
+    await harness.waitForText("add c");
+
+    await harness.press("4");
+    // On HEAD it refuses rather than opening a one-commit plan.
+    await harness.press("e");
+    await harness.waitForText("that is HEAD — A amends it");
+
+    await harness.press("j"); // "add b"
+    await harness.press("e");
+    // The plan opened AND the row is already tagged: the edit note renders.
+    await harness.waitForText("stops to amend");
+    await harness.press("ESCAPE");
+    // Cancelled with zero side effects — no rebase ran.
+    expect(repo.git("rev-parse --abbrev-ref HEAD").trim()).toBe("main");
+    expect(repo.git("log --format=%s -1").trim()).toBe("add c");
+  });
+});

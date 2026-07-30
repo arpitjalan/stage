@@ -255,7 +255,9 @@ describe("submodules panel (files slot tab)", () => {
     await harness.waitForText("vendor");
 
     // Descend: the App re-roots at the submodule repo (its own log now shows).
-    await harness.press(" ");
+    // enter, not space — lazygit binds BOTH to this handler, and enter is the
+    // one its docs advertise.
+    await harness.press("RETURN");
     await harness.waitForText("entered submodule vendor");
     await harness.waitForText("subworkdistinct"); // the submodule's commit
 

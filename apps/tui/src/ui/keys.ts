@@ -863,6 +863,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's files-panel f: fetch all remotes (moved from branches,
       // whose f is fast-forward now — both are lazygit's own layout).
       { id: "files.fetch", keys: [ch("f")], label: "fetch", footer: false },
+      // lazygit's files-panel r. It ships this AND the global R; the watcher
+      // makes both nearly vestigial, but the reflex is worth serving.
+      { id: "files.refresh", keys: [ch("r")], label: "refresh", footer: false },
       // lazygit's <c-f>: blame the staged changes to find which commit they
       // belong to, and jump the commits panel there. Bound in files AND
       // commits (one id — a config override moves both).
@@ -904,7 +907,9 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
     // enter keeps the generic focus-main, and `y` the generic list.yank of
     // the registry's yankText (the submodule name).
     submodules: [
-      { id: "submodules.enter", keys: [sp("space")], label: "enter" },
+      // lazygit binds BOTH to the same handler (submodules_controller.go:40 and
+      // :51 — GoInto and Select), so carrying both is its map, not an alias.
+      { id: "submodules.enter", keys: [sp("space"), sp("enter")], label: "enter" },
       { id: "submodules.update", keys: [ch("u")], label: "update" },
       { id: "submodules.init", keys: [ch("i")], label: "init" },
       { id: "submodules.remove", keys: [ch("d")], label: "remove" },
@@ -1043,6 +1048,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "commits.tag", keys: [sh("t")], label: "tag commit" },
       // Opens the rebase-plan editor spanning this commit..HEAD (lazygit's i).
       { id: "commits.rebasePlan", keys: [ch("i")], label: "rebase plan" },
+      // lazygit's n on a commit: branch off it (the reflog panel already had
+      // this; the commits panel never did).
+      { id: "commits.newBranch", keys: [ch("n")], label: "new branch", footer: false },
+      // lazygit's e: rebase so it STOPS at this commit. Opens the plan with
+      // the row pre-tagged `edit` rather than starting blind — the editor is
+      // the preview lazygit does without, and enter executes.
+      { id: "commits.editCommit", keys: [ch("e")], label: "edit (stop here)", footer: false },
       // lazygit's <c-k>/<a-up> and <c-j>/<a-down>: move the commit one step in
       // history via a one-shot planned rebase. ctrl+j only arrives on
       // kitty-protocol terminals (legacy encodes it as linefeed); alt+↓ is the

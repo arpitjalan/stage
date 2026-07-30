@@ -79,7 +79,10 @@ export function useRebasePlanController(
     deps.onExit();
   };
 
-  const enterPlan = async (fromSha: string) => {
+  /** `edit` pre-tags the selected commit (lazygit's `e` on a commit: the rebase
+   *  is meant to STOP there). The plan still has to be executed, so the editor
+   *  doubles as the preview lazygit does without. */
+  const enterPlan = async (fromSha: string, options?: { edit?: boolean }) => {
     if (busyRef.current) {
       return;
     }
@@ -102,10 +105,21 @@ export function useRebasePlanController(
         );
         return;
       }
+      const entries = range.commits.map((commit) => ({
+        ...commit,
+        action: options?.edit && commit.sha === fromSha ? ("edit" as const) : ("pick" as const),
+      }));
       applyPlan({
         baseArgs: range.baseArgs,
-        entries: range.commits.map((commit) => ({ ...commit, action: "pick" as const })),
-        cursor: 0,
+        entries,
+        // Land the cursor on the tagged row, not row 0 — by sha, since the
+        // plan's order is the renderer's business, not this function's.
+        cursor: options?.edit
+          ? Math.max(
+              0,
+              entries.findIndex((e) => e.sha === fromSha),
+            )
+          : 0,
       });
       deps.onEnter();
     } catch (error) {

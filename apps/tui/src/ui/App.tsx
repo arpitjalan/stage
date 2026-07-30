@@ -3580,6 +3580,41 @@ export function App({
         openRevLens({ rev: selectedReflogEntry.sha, label: selectedReflogEntry.shortHash });
       }
     },
+    "files.refresh": () => bumpRefresh(),
+    "commits.newBranch": () => {
+      if (selectedCommit) {
+        branchActions.openNewBranchAt(selectedCommit.hash);
+      } else {
+        showNotice("no commit selected");
+      }
+    },
+    // lazygit's e. Same guards as the plan editor it opens (a rebase cannot
+    // start while another op is paused, a filtered log is non-contiguous, and a
+    // history rewrite would orphan an active patch's anchor).
+    "commits.editCommit": () => {
+      if (pathFilterCtl.active()) {
+        showNotice("✗ not available while log is filtered — esc to clear");
+        return;
+      }
+      if (activity !== "normal") {
+        showNotice("finish the current operation first (m for options)");
+        return;
+      }
+      if (patchCtl.isActive()) {
+        showNotice("custom patch active — reset it first");
+        return;
+      }
+      if (!selectedCommit) {
+        showNotice("no commit selected");
+        return;
+      }
+      // A one-commit range cannot be planned, and editing the tip is amend.
+      if (selectedCommit.hash === panelItemsRef.current.commits[0]?.hash) {
+        showNotice("that is HEAD — A amends it");
+        return;
+      }
+      void planCtl.enterPlan(selectedCommit.hash, { edit: true });
+    },
     "reflog.newBranch": () => {
       if (selectedReflogEntry) {
         branchActions.openNewBranchAt(selectedReflogEntry.sha);
