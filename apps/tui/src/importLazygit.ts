@@ -20,7 +20,14 @@
  *   for the user instead of being approximated into the file.
  */
 
-import { CONFIG_PATHS, saveConfig, saveKeyOverrides, type StageConfig } from "./core/config";
+import {
+  CONFIG_PATHS,
+  configPath,
+  saveConfig,
+  saveKeyOverrides,
+  type StageConfig,
+} from "./core/config";
+import { readState, saveState } from "./core/state";
 import {
   defaultSpecsForBinding,
   overrideConflicts,
@@ -102,12 +109,15 @@ function readAt(root: unknown, path: readonly string[]): unknown {
 }
 
 /**
+ * Where their config is, WITHOUT reading or writing anything — the first-run
+ * prompt needs to know one exists before it offers to import it.
+ *
  * An explicit path wins; otherwise `lazygit --print-config-dir` (authoritative —
  * on macOS it answers ~/Library/Application Support/lazygit and IGNORES
  * XDG_CONFIG_HOME, so the env alone cannot be trusted to find it), then the
  * conventional XDG spot for when the binary is not installed.
  */
-async function locateConfig(explicit?: string): Promise<string | null> {
+export async function findLazygitConfig(explicit?: string): Promise<string | null> {
   if (explicit) {
     return (await Bun.file(explicit).exists()) ? explicit : null;
   }
@@ -174,7 +184,7 @@ function translateKey(lazygitValue: string): string | null {
 }
 
 export async function importLazygitConfig(options?: { source?: string }): Promise<ImportReport> {
-  const source = await locateConfig(options?.source);
+  const source = await findLazygitConfig(options?.source);
   const report: ImportReport = { source, defaultsFrom: "", imported: [], skipped: [] };
   if (!source) {
     return report;
@@ -280,4 +290,37 @@ export async function importLazygitConfig(options?: { source?: string }): Promis
     await saveKeyOverrides(keys);
   }
   return report;
+}
+
+/**
+ * The first-run decision: is there a lazygit config worth OFFERING to import?
+ *
+ * Returns its path for the caller to put in front of the user, or null when
+ * there is nothing to ask — and in the null case settles onboarding then and
+ * there, so the check costs one state read on every later launch instead of a
+ * config probe and a lazygit spawn.
+ *
+ * `source` overrides where to look, as `--import` does: without it the probe
+ * spawns `lazygit --print-config-dir`, which on macOS answers ~/Library and
+ * IGNORES XDG_CONFIG_HOME — a test that only set the env would read the
+ * developer's real config.
+ *
+ * A stage config.json already on disk means this user has configured stage, so
+ * no offer is made: an import replaces keys, and a prompt that could overwrite
+ * settings someone chose is worse than making them type `stage --import`.
+ */
+export async function pendingLazygitImport(options?: { source?: string }): Promise<string | null> {
+  const state = await readState();
+  if (state.onboarded) {
+    return null;
+  }
+  if (await Bun.file(configPath()).exists()) {
+    await saveState({ onboarded: true });
+    return null;
+  }
+  const source = await findLazygitConfig(options?.source);
+  if (!source) {
+    await saveState({ onboarded: true });
+  }
+  return source;
 }

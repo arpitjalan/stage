@@ -12,6 +12,14 @@ export interface StageState {
   recentRepos?: string[];
   /** `:` shell commands, most-recently-run first, across every repository. */
   shellHistory?: string[];
+  /**
+   * First run is over: the one-time lazygit import has been considered.
+   *
+   * Set whether it imported, found nothing, or failed — the point is that it
+   * happens ONCE. Without it a user with no lazygit config would pay the probe
+   * on every launch, and one with a config they declined would be re-imported.
+   */
+  onboarded?: boolean;
 }
 
 /** The two capped MRU lists, by state key. */
@@ -40,6 +48,9 @@ export async function readState(): Promise<StageState> {
   const shellHistory = readStringList(raw, "shellHistory");
   if (shellHistory.length > 0) {
     state.shellHistory = shellHistory;
+  }
+  if (raw["onboarded"] === true) {
+    state.onboarded = true;
   }
   return state;
 }

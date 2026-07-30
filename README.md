@@ -130,6 +130,12 @@ and the settings whose meaning matches, then reports everything it left alone an
 why. It only touches what you actually changed — anything still at lazygit's
 default is left at stage's. `stage --import <path>` reads a specific file.
 
+You do not have to remember to run it: the first launch that finds a lazygit
+config — and no stage config of its own — **offers** the import in a modal, `i` to
+take it or `s` to keep stage's defaults. It applies without a restart, and either
+answer settles it, so you are asked exactly once. Nothing is written unless you
+say yes.
+
 Press `;` in the app for the settings modal: switch the theme (applies live,
 previewing each one), the diff layout, line wrapping, the sidebar width, diff
 context, scroll speed, quit confirmation, and background transparency — all

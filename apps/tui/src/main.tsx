@@ -13,8 +13,9 @@ import {
   loadConfig,
 } from "./core/config";
 import { clearInheritedGitLocation, runGit } from "./core/gitRunner";
-import { importLazygitConfig } from "./importLazygit";
+import { importLazygitConfig, pendingLazygitImport } from "./importLazygit";
 import { detectRepo } from "./core/repo";
+import { saveState } from "./core/state";
 import { detectHost } from "./host";
 import { Session } from "./ui/Session";
 import { overrideConflicts, setBindingAvailability, setKeyOverrides } from "./ui/keys";
@@ -102,6 +103,8 @@ async function main() {
   // works from anywhere (a lazygit user's first run is likely outside one).
   if (args.import) {
     const report = await importLazygitConfig({ source: args.importFrom });
+    // Running it by hand IS the answer to the first-run question.
+    await saveState({ onboarded: true });
     if (!report.source) {
       process.stdout.write("stage: no lazygit config found — nothing to import\n");
       process.exit(0);
@@ -156,6 +159,11 @@ async function main() {
       process.exit(1);
     }
   }
+
+  // First run: OFFER the lazygit import, never perform it unasked — a rewritten
+  // keymap has no undo. App shows the prompt; either answer marks onboarding
+  // done, so it is asked exactly once.
+  const offerLazygitImport = await pendingLazygitImport();
 
   const config = await loadConfig();
 
@@ -285,6 +293,7 @@ async function main() {
       initialCustomCommands={customCommands.commands}
       initialNotice={customNotice}
       initialKeyConflict={keyConflict}
+      initialLazygitConfig={offerLazygitImport}
       onQuit={shutdown}
     />,
   );

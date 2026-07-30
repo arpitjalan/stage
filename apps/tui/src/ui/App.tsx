@@ -28,12 +28,13 @@ import {
   subscribeStalledWrite,
   type StalledWrite,
 } from "../core/mutations";
+import { importLazygitConfig } from "../importLazygit";
 import type { CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
 import { panelViewportRows } from "./lib/panelViewport";
 import type { IdentityScope } from "../core/identity";
 import { readRebaseStop, readRepoActivity, type RebaseStop } from "../core/repo";
-import { forgetShellCommand, readState, recordShellCommand } from "../core/state";
+import { forgetShellCommand, readState, recordShellCommand, saveState } from "../core/state";
 import { loadStashes } from "../core/stash";
 import { loadReflog, type ReflogEntry } from "../core/reflog";
 import { loadWorktrees, worktreeForBranch } from "../core/worktrees";
@@ -82,6 +83,7 @@ import { type RefreshCause, watchRepo } from "../core/watcher";
 import { activeSearchClient, destroySearchClients, getSearchClient } from "../search/fffClient";
 import { destroyLspClients } from "../lsp/lspClient";
 import { clampIndex } from "../lib/list";
+import { fitTextEnd } from "../lib/text";
 import { copyToClipboard } from "./lib/clipboard";
 import { makeRepoSwitch } from "./lib/repoSwitch";
 import type { PatchRow } from "./lib/patchLayout";
@@ -356,6 +358,7 @@ export function App({
   initialCustomCommands = [],
   initialNotice = null,
   initialKeyConflict = null,
+  initialLazygitConfig = null,
   onQuit,
 }: {
   repo: RepoInfo;
@@ -426,6 +429,9 @@ export function App({
    *  (setKeyOverrides is all-or-nothing) and offers to fix it. Typos exit in
    *  main.tsx instead — nothing in here could fix those. */
   initialKeyConflict?: { victim: string; burier: string; overrideId: string } | null;
+  /** A lazygit config found on first run: OFFER to import it, never do it
+   *  unasked. Null once onboarding has been answered (state.json). */
+  initialLazygitConfig?: string | null;
   onQuit: () => void;
 }) {
   const terminal = useTerminalDimensions();
@@ -626,13 +632,17 @@ export function App({
     // running on DEFAULTS until it is resolved, so it opens the modal.
     if (initialKeyConflict) {
       openKeyConflictModal();
+    } else if (initialLazygitConfig) {
+      // Only when there is no conflict to fix first: two boot modals would
+      // stack, and the keymap one is the blocking problem.
+      openLazygitImportModal();
     }
     return () => {
       if (noticeTimerRef.current) {
         clearTimeout(noticeTimerRef.current);
       }
     };
-  }, [initialNotice, initialKeyConflict]);
+  }, [initialNotice, initialKeyConflict, initialLazygitConfig]);
 
   const showNotice = (text: string) => {
     setNotice(text);
@@ -3089,6 +3099,73 @@ export function App({
           abortOperation(repo.root, activity),
         ),
     );
+  };
+
+  /**
+   * First-run offer: import this lazygit config, or keep stage's defaults.
+   *
+   * Either answer — including esc — marks onboarding done, so the question is
+   * asked exactly once. Nothing is written until "import" is chosen.
+   */
+  const openLazygitImportModal = () => {
+    const source = initialLazygitConfig;
+    if (!source) {
+      return;
+    }
+    const finish = () => void saveState({ onboarded: true });
+    const declined = "skipped the lazygit import — stage --import runs it later";
+    const actions: Array<{ label: string; key: string; run: () => void }> = [
+      {
+        label: "import its keybindings and settings",
+        key: "i",
+        run: () => {
+          closeModal();
+          void (async () => {
+            const report = await importLazygitConfig({ source });
+            finish();
+            // Apply without a restart: the keymap through setKeyOverrides, the
+            // rest through the same path a config reload uses.
+            const next = await loadConfig();
+            const errors = setKeyOverrides(next.keys ?? {});
+            settings.applyLoadedConfig(next);
+            setHintsVersion((version) => version + 1);
+            showNotice(
+              errors.length > 0
+                ? `✗ ${errors[0]}`
+                : report.imported.length === 0
+                  ? `nothing to import — that config is all lazygit's defaults (${report.skipped.length} left alone)`
+                  : `imported ${report.imported.length} from lazygit, ${report.skipped.length} left alone — ${bindingDisplayById("global.settings")} to review`,
+            );
+          })();
+        },
+      },
+      {
+        label: "skip — keep stage's defaults",
+        key: "s",
+        run: () => {
+          closeModal();
+          finish();
+          showNotice(declined);
+        },
+      },
+    ];
+    // The path goes in the TITLE, tail-first: a menu description shares its row
+    // with the label, leaving ~9 columns — enough to show a path's useless head
+    // and nothing that identifies the file.
+    const home = process.env["HOME"];
+    const shown = home && source.startsWith(home) ? `~${source.slice(home.length)}` : source;
+    openModal({
+      kind: "menu",
+      title: `lazygit config: ${fitTextEnd(shown, 36)}`,
+      selectedIndex: 0,
+      items: actions.map(({ label, key }) => ({ label, key })),
+      onPick: (index) => actions[index]?.run(),
+      // Dismissing IS an answer: not asked again, and said out loud.
+      onCancel: () => {
+        finish();
+        showNotice(declined);
+      },
+    });
   };
 
   /** Explains a boot-time keybinding collision and offers the two fixes. */

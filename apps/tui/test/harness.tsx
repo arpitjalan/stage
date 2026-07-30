@@ -187,6 +187,8 @@ export async function launchApp(
     commandLog?: boolean;
     /** A boot-time keybinding collision, as main.tsx would hand one over. */
     keyConflict?: { victim: string; burier: string; overrideId: string };
+    /** A lazygit config to offer importing on this launch (first run). */
+    lazygitConfig?: string;
     /** Graph lanes in the commits panel (config commitGraph; default on). */
     commitGraph?: boolean;
     /** Background auto-fetch (config autoFetch; ships default-on, but the
@@ -230,6 +232,7 @@ export async function launchApp(
           initialCustomCommands={options.customCommands}
           initialCommandLog={options.commandLog}
           initialKeyConflict={options.keyConflict ?? null}
+          initialLazygitConfig={options.lazygitConfig ?? null}
           initialCommitGraph={options.commitGraph}
           initialAutoFetch={options.autoFetch ?? false}
           initialAutoFetchInterval={options.autoFetchInterval}
