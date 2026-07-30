@@ -22,7 +22,12 @@ function helpGroups(
   customCommands: CompiledCommand[],
 ): Array<{ title: string; hints: Array<KeyHint & { id: string }> }> {
   const groups = HELP_SECTIONS.map((section) => ({
-    title: section.title,
+    // {key} → the LIVE display, so a moved key or a config override cannot
+    // leave a stale hint in a title (see HELP_SECTIONS).
+    title:
+      section.keyId === undefined
+        ? section.title
+        : section.title.replaceAll("{key}", bindingDisplayById(section.keyId)),
     hints: KEY_BINDINGS[section.context]
       .filter((binding) => binding.help !== false && binding.keys.length > 0)
       .map((binding) => ({ id: binding.id, keys: bindingDisplay(binding), label: binding.label })),

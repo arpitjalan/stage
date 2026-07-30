@@ -80,6 +80,33 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
     expect(orphaned).toEqual([]);
   });
 
+  // A title that hand-writes a key rots the moment that key moves — the modal
+  // advertised `F` for grep for a whole session after grep became ctrl+g, and
+  // `F` had meanwhile become force-checkout. Titles must use {key} + keyId so
+  // the display is substituted live.
+  test("no help-section title hand-writes a key", () => {
+    // Any single-letter/punct token in parens that is not the {key} placeholder
+    // (allow the explorer's digit, which is a PANEL_ORDER slot, not a binding).
+    const suspicious = HELP_SECTIONS.filter(
+      (section) =>
+        section.keyId === undefined &&
+        section.context !== "explorer" &&
+        /\((?!shared)[^)]*\b(?:enter|esc|tab|space|ctrl\+\w|[a-zA-Z@#/\][]) /.test(section.title),
+    );
+    expect(suspicious.map((section) => section.title)).toEqual([]);
+  });
+
+  test("every help-section keyId names a live binding, and its title uses it", () => {
+    for (const section of HELP_SECTIONS) {
+      if (section.keyId === undefined) {
+        continue;
+      }
+      // A typo'd id would render an EMPTY hint where a key belongs.
+      expect(bindingDisplayById(section.keyId)).not.toBe("");
+      expect(section.title).toContain("{key}");
+    }
+  });
+
   test("every key context has a help section (a new context must not vanish from ?)", () => {
     const covered = new Set(HELP_SECTIONS.map((section) => section.context));
     const missing = Object.keys(KEY_BINDINGS).filter((context) => !covered.has(context as never));

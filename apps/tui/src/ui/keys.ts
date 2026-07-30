@@ -1959,39 +1959,73 @@ export function bindingHints(ids: readonly string[]): KeyHint[] {
   return hints;
 }
 
-/** Help modal sections, straight from the table. */
-export const HELP_SECTIONS: Array<{ title: string; context: KeyContext }> = [
+/**
+ * Help modal sections. A title may name a key, and MUST do so with `{key}` +
+ * `keyId` rather than the literal — helpGroups substitutes the live display at
+ * render, so a moved key (or a config override) can never leave a lie here.
+ * Hand-written hint text is what let this modal advertise `F` for grep after
+ * grep moved to ctrl+g. `{key}` may repeat (the tab-twice titles).
+ */
+export const HELP_SECTIONS: Array<{ title: string; context: KeyContext; keyId?: string }> = [
   { title: "Global", context: "global" },
   { title: "Panels (shared)", context: "list" },
-  { title: "Filter input (/ in a panel)", context: "filter" },
+  { title: "Filter input ({key} in a panel)", context: "filter", keyId: "list.filter" },
   // The title carries the shadow: helpGroups renders each section's own
   // context, so "Panels (shared)" lists enter as focus-diff regardless — only
   // this line tells the reader which of the two wins while status is focused.
-  { title: "Status panel (its enter replaces focus diff)", context: "status" },
+  {
+    title: "Status panel (its {key} replaces focus diff)",
+    context: "status",
+    keyId: "status.recentRepos",
+  },
   { title: "Files panel", context: "files" },
-  { title: "Worktrees panel (] from files)", context: "worktrees" },
-  { title: "Submodules panel (] ] from files)", context: "submodules" },
+  { title: "Worktrees panel ({key} from files)", context: "worktrees", keyId: "branches.nextTab" },
+  {
+    // "{key} twice", not "{key} {key}" — the display names BOTH tab keys ("]/["),
+    // so repeating it read as "]/[ ]/[ from files".
+    title: "Submodules panel ({key} twice from files)",
+    context: "submodules",
+    keyId: "branches.nextTab",
+  },
+  // The explorer's digit is PANEL_ORDER's 6th slot, not one binding's display
+  // (global.jump shows "1-6"), so this one stays prose.
   { title: "Explorer (6 — the whole repo)", context: "explorer" },
-  { title: "Search (F — live grep)", context: "search" },
-  { title: "Staging editor (enter on a file)", context: "staging" },
-  { title: "Resolve conflicts (enter on a conflicted file)", context: "resolve" },
-  { title: "Rebase plan (i on a commit)", context: "plan" },
+  { title: "Search ({key} — live grep)", context: "search", keyId: "global.grep" },
+  { title: "Staging editor ({key} on a file)", context: "staging", keyId: "files.editHunks" },
+  {
+    title: "Resolve conflicts ({key} on a conflicted file)",
+    context: "resolve",
+    keyId: "files.editHunks",
+  },
+  { title: "Rebase plan ({key} on a commit)", context: "plan", keyId: "commits.rebasePlan" },
   { title: "Branches panel", context: "branches" },
-  { title: "Remotes panel (] from branches)", context: "remotes" },
-  { title: "Tags panel (] ] from branches)", context: "tags" },
+  { title: "Remotes panel ({key} from branches)", context: "remotes", keyId: "branches.nextTab" },
+  {
+    title: "Tags panel ({key} twice from branches)",
+    context: "tags",
+    keyId: "branches.nextTab",
+  },
   { title: "Commits panel (history editing)", context: "commits" },
-  { title: "Reflog panel (] from commits)", context: "reflog" },
-  { title: "Branch log (enter on a branch)", context: "log" },
-  { title: "References (r on an identifier)", context: "references" },
+  { title: "Reflog panel ({key} from commits)", context: "reflog", keyId: "branches.nextTab" },
+  { title: "Branch log ({key} on a branch)", context: "log", keyId: "list.open" },
+  { title: "References ({key} on an identifier)", context: "references", keyId: "main.references" },
   // Dispatched by the modal gate, not a context chain (the list is a modal).
-  { title: "Review comments (#)", context: "review" },
-  { title: "Writing a comment (c in select mode)", context: "noteEdit" },
+  { title: "Review comments ({key})", context: "review", keyId: "global.review" },
+  {
+    title: "Writing a comment ({key} in select mode)",
+    context: "noteEdit",
+    keyId: "mainSelect.comment",
+  },
   { title: "Stash panel", context: "stash" },
   { title: "During conflicts", context: "conflict" },
   { title: "Diff view", context: "main" },
-  { title: "Search in view (/ in the diff)", context: "mainSearch" },
-  { title: "Select lines (v in a diff)", context: "mainSelect" },
-  { title: "Command log (@)", context: "cmdlog" },
-  { title: "Custom patch: files (ctrl+p on a commit)", context: "pbfiles" },
-  { title: "Custom patch: lines (enter on a file)", context: "pbedit" },
+  { title: "Search in view ({key} in the diff)", context: "mainSearch", keyId: "main.search" },
+  { title: "Select lines ({key} in a diff)", context: "mainSelect", keyId: "main.select" },
+  { title: "Command log ({key})", context: "cmdlog", keyId: "global.commandLog" },
+  {
+    title: "Custom patch: files ({key} on a commit)",
+    context: "pbfiles",
+    keyId: "commits.buildPatch",
+  },
+  { title: "Custom patch: lines ({key} on a file)", context: "pbedit", keyId: "pbfiles.open" },
 ];

@@ -294,7 +294,10 @@ export function watchRepo(
       watchers.push(fs.watch(target, { recursive: true }, listener));
     } catch (error) {
       onDegraded?.(
-        `auto-refresh disabled (${error instanceof Error ? error.message.split("\n")[0] : "watch failed"}) — r refreshes`,
+        // No key name here: core cannot read the keymap, and hard-coding one is
+        // how this string came to advertise `r` after refresh moved to R. The
+        // UI appends the live display when it surfaces the warning.
+        `auto-refresh disabled (${error instanceof Error ? error.message.split("\n")[0] : "watch failed"})`,
       );
     }
   };

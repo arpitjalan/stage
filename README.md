@@ -36,14 +36,15 @@ syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
 - **Branches & remotes**: checkout, create, delete, rename, merge, pull, push
   (publishes with `-u` on first push; offers `--force-with-lease` on reject), fetch,
   stash push/apply/pop/drop.
-- **Conflicts are a state, not an error**: a banner with `C` continue / `x` abort,
-  and you resolve + stage the conflicted files without leaving the app.
+- **Conflicts are a state, not an error**: a banner pointing at `m`'s
+  continue/abort/skip menu, and you resolve + stage the conflicted files without
+  leaving the app.
 - **Drift-proof keys**: one declarative keymap table drives dispatch, the footer
   hints, and the `?` help modal — the UI cannot advertise a key that does something
   else.
 - **Search** (powered by [fff](https://github.com/dmtrKovalenko/fff), embedded in
   the binary): `/` in the explorer is a whole-repo, typo-tolerant fuzzy file
-  finder (`wathcer` finds `watcher.ts`); `F` opens live content grep. Without the fff engine the filter falls
+  finder (`wathcer` finds `watcher.ts`); `ctrl+g` opens live content grep. Without the fff engine the filter falls
   back to plain substring matching and grep says so honestly; `STAGE_NO_FFF=1`
   forces that mode.
 
@@ -62,17 +63,20 @@ bun start -- --theme catppuccin-mocha    # one-off theme override
 
 Press `?` in the app for the always-current reference. Highlights:
 
+The keymap follows lazygit's wherever both tools have the action, so most of it
+should already be in your fingers.
+
 | Context | Keys |
 |---|---|
-| Global | `1–5` panels · `tab` cycle · `c` commit · `A` amend · `F` grep · `R` refresh · `+`/`_` screen mode · `,` settings · `?` help · `q` quit |
-| Panels | `/` filter (list narrows as you type) · `enter` keep filter · `esc` clear · backspace past empty dismisses |
-| Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks |
-| Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `y` yank selection · `]/[` hunk · `tab` staged side · `esc` back |
-| Branches | `space` checkout · `n` new · `d` delete · `R` rename · `m` merge · `r` rebase onto · `p`/`P` pull/push · `f` fetch · `enter` browse log |
+| Global | `1–6` panels · `tab`/`shift+tab` cycle · `c` commit · `A` amend · `ctrl+g` grep · `R` refresh · `m` merge/rebase options · `z`/`Z` undo/redo · `+`/`_` screen mode · `,` settings · `?` help · `q` quit |
+| Panels | `j/k` move · `h`/`l` prev/next panel · `enter` focus diff (`0` when a panel claims enter) · `J`/`K` scroll the diff without leaving the panel · `v` select range · `shift+↓/↑` extend · `y` yank · `/` filter · `esc` clear |
+| Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks · `ctrl+v` cycle file view · `` ` `` tree view · `i` ignore · `r` refresh · `D` discard options · `S` stash options |
+| Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `y` yank selection · `]/[` hunk · `tab` staged side · `e` edit at line · `esc` back |
+| Branches | `space` checkout · `c` checkout by name · `n` new · `d` delete · `R` rename · `M` merge · `r` rebase onto · `p`/`P` pull/push · `f` fast-forward · `U` browse tree at this ref · `enter` browse log |
 | Branch log | `j/k` move · `space` cherry-pick · `esc` back |
-| Commits | `A` amend staged changes into · `r` reword · `s` squash · `f` fixup · `d` drop · `v` revert · `x` reset · `y` yank sha |
-| Stash | `a` apply · `p` pop · `d` drop |
-| Conflicts | `C` continue · `x` abort |
+| Commits | `A` amend staged changes into · `r` reword · `s` squash · `f` fixup · `d` drop · `t` revert · `g` reset · `i` rebase plan · `e` rebase stopping here · `n` branch off this commit · `T` tag · `y` yank sha |
+| Stash | `space` apply · `g` pop · `d` drop · `r` rename |
+| Conflicts | `m` → menu: `c` continue · `a` abort · `s` skip |
 
 ## Configuration
 

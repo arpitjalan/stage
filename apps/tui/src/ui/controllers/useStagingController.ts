@@ -456,7 +456,10 @@ export function useStagingController(
     // w/W are code-nav on the main read view; staging has no identifier cursor.
     // Notice into the footer so a press is not a silent no-op.
     "staging.codeNavUnavailable": () =>
-      ctx.showNotice("code nav not available in staging — esc, then l to focus the diff"),
+      // `0`, not list.open's primary display: esc lands on the files panel,
+      // where enter is files.editHunks (it would re-enter staging). l/→ cycle
+      // panels since the lazygit parity pass.
+      ctx.showNotice("code nav not available in staging — esc, then 0 to focus the diff"),
   };
 
   return { staging, enterStaging, exitStaging, reloadIfOpen, handlers };

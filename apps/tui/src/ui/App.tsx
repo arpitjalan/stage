@@ -1094,7 +1094,8 @@ export function App({
         // Flip the reindex fallback BEFORE surfacing the warning: from here on
         // no burst will ever carry worktreeTouched (see bumpRefresh).
         watchDegradedRef.current = true;
-        setWatchWarning(message);
+        // The key comes from the table, never the string (see watcher.ts).
+        setWatchWarning(`${message} — ${bindingDisplayById("global.refresh")} refreshes`);
       },
       onIgnoredPaths,
     );
@@ -4330,7 +4331,11 @@ export function App({
             gateModal.onPick(gateModal.selectedIndex);
           } else if (isEscapeKey(key) || isQuitKey(key) || matchesBindingId("global.quit", key)) {
             dismissMenu(gateModal);
-          } else if (!key.ctrl && !key.meta && !key.option) {
+            // shift EXCLUDED: key.name for shift+s is "s", so a shifted letter
+            // would pick the lowercase item — S firing "skip" and A firing
+            // "abort", both danger rows, on the very keys the old bare
+            // bindings used.
+          } else if (!key.ctrl && !key.meta && !key.option && !key.shift) {
             // Per-item shortcuts (lazygit's menus carry them: its rebase menu
             // is m then c/a/s). Matched LAST, so nav and esc always win.
             const shortcut = gateModal.items.findIndex(
