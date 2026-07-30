@@ -1,11 +1,12 @@
 ---
-title: Getting started
-description: Install stage and stage your first hunk.
+title: Install
+description: Get the stage binary onto your machine.
 ---
 
-`stage` is a modern git TUI built for the agentic-coding era — read every change
-like a code review and stage exactly the lines you accept, in the terminal your
-agent works in.
+:::caution[Placeholder]
+The installer and its domain aren't live yet. Until they are, build from source —
+see [Run from source](#run-from-source) at the bottom of this page.
+:::
 
 ## Install
 
@@ -47,16 +48,31 @@ Linux release binaries are built against **glibc**. On a musl system such as
 Alpine the installer stops and tells you to build from source.
 :::
 
+## Run from source
+
+Requires [Bun](https://bun.sh) and git.
+
+```bash
+git clone https://github.com/nikok6/stage
+cd stage
+bun install --cwd apps/tui
+bun start                  # inside any git repository
+```
+
 ## First run
 
-Run `stage` inside any git repository:
+Run `stage` inside any git repository. It must be a git repository — stage has
+nothing to show outside one.
 
-```bash title="~/code/my-project"
+```bash
+cd ~/code/my-project
 stage
 ```
 
-Use `j`/`k` to move, `space` to stage a hunk, and `c` to commit.
+*Outline note:* this section will also cover the lazygit config import offered on
+a first run, and the command-line flags (`--theme`, `--version`, `--import`).
 
 ## Next steps
 
-- [Staging by line](/guides/staging/)
+- [Your first review](/start/first-review/) — the five-minute tour
+- [Panels, modes and contexts](/start/panels-modes-contexts/) — the mental model

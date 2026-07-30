@@ -74,7 +74,10 @@ pre,
   --ring: #4f46e5;
   --card: #ffffff;
   --card-foreground: #18181b;
-  --code-background: #f4f4f5;
+  /* Held a step further from --background than lucode's --gray-7 default: with
+     frames off, the surface tint is the ONLY thing separating a code block from
+     the page, so it has to carry the edge the removed border used to. */
+  --code-background: #edeef0;
   --mark-background: #eef0ff;
   --popover-background: #ffffff;
   --popover-foreground: #18181b;
@@ -113,7 +116,8 @@ pre,
   --ring: #8b8bf5;
   --card: #131318;
   --card-foreground: #f0f0f2;
-  --code-background: #131318;
+  /* Same step as light, mirrored — see the note there. */
+  --code-background: #1b1b22;
   --mark-background: #1d1d33;
   --popover-background: #131318;
   --popover-foreground: #f0f0f2;
@@ -132,6 +136,84 @@ pre,
   color: var(--primary-foreground);
 }
 
+/*
+ * Sidebar group headings. lucode renders them at --muted-foreground, i.e.
+ * DIMMER than the links they head, which inverts the hierarchy — the group
+ * reads as filler and the nav flattens into one list. Full-strength colour puts
+ * it back; micro-caps keep the label from competing with the links for the eye,
+ * so size no longer has to carry the distinction.
+ */
+.entry-title {
+  color: var(--foreground);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/*
+ * lucode fades the bottom of the sidebar to signal that it scrolls. The fade
+ * reads as the last group being disabled rather than as an affordance, so the
+ * scrollbar below does that job instead. Its height and negative margin cancel
+ * out, so removing it moves nothing.
+ */
+.sidebar-fade-bottom {
+  display: none;
+}
+
+/*
+ * The nav is clipped on a short window: `.aside` is sticky with `overflow:
+ * hidden`, so anything past it is unreachable rather than merely below the fold,
+ * and lucode hides the scrollbar that would say so.
+ *
+ * The cap is `100svh - 12.25rem`, reserving twice the header's actual height and
+ * costing ~120px of nav on a laptop. `none` hands sizing back to the flex
+ * parent, which already fits the sidebar exactly (`flex: 1; min-height: 0`) —
+ * no magic number to drift when the header changes.
+ *
+ * The doubled class is deliberate: Astro scopes lucode's own rule as
+ * `.container-sidebar.astro-<hash>`, so a single class loses on specificity and
+ * the hash is build-generated, hence not something to name here.
+ */
+.sidebar .container-sidebar.container-sidebar {
+  max-height: none;
+}
+
+/* Padding that existed to sit under the removed fade — 4rem of dead space at
+   the exact end of the list that gets clipped first. */
+.sidebar .sidebar-entries.sidebar-entries {
+  padding-bottom: 0.5rem;
+}
+
+/*
+ * When it still overflows (short window, longer nav), say so — macOS overlay
+ * scrollbars stay invisible until a scroll is already underway, and the moment
+ * you need the hint is the moment before that. ::-webkit-scrollbar opts the
+ * element into a persistent bar that reserves its own width.
+ *
+ * Deliberately WITHOUT the standard `scrollbar-width`/`scrollbar-color`: setting
+ * either makes Chrome ignore these rules entirely and fall back to the overlay
+ * bar, i.e. the modern properties silently undo the fix. Firefox has no
+ * equivalent and keeps its default scrollbar, which is already visible.
+ */
+.container-sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.container-sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.container-sidebar::-webkit-scrollbar-thumb {
+  background: var(--gray-5);
+  border-radius: 3px;
+}
+
+.container-sidebar::-webkit-scrollbar-thumb:hover {
+  background: var(--gray-4);
+}
+
 .sl-markdown-content a:not([class]) {
   color: var(--primary);
   text-decoration-color: color-mix(in oklab, var(--primary) 40%, transparent);
@@ -147,16 +229,205 @@ pre,
   letter-spacing: -0.02em;
 }
 
-/* Pagefind modal: lucode popover surface; neutral ring instead of UA blue */
+/*
+ * Pagefind modal, brought onto the site's tokens.
+ *
+ * Starlight wires the search chrome to --sl-color-accent / --sl-color-text-accent,
+ * which this file points at the brand purple — so the focus ring, the clear
+ * button and the result outlines all rendered as accent furniture in a dialog
+ * that is otherwise neutral. Search chrome is chrome: it should recede and let
+ * the results carry the colour (the matched terms, and nothing else).
+ */
 site-search dialog {
   background-color: var(--popover-background);
+  border: 1px solid var(--border);
+  border-radius: 14px;
 }
 
-site-search .pagefind-ui__search-input:focus,
-site-search .pagefind-ui__search-input:focus-visible {
+#starlight__search {
+  --pagefind-ui-primary: var(--foreground);
+  --pagefind-ui-text: var(--markdown-foreground);
+  --pagefind-ui-background: var(--popover-background);
+  --pagefind-ui-border: var(--border);
+  --pagefind-ui-tag: var(--secondary);
+  --pagefind-ui-border-radius: 10px;
+  --sl-search-corners: 10px;
+}
+
+/*
+ * Neutral focus, matching the site's other inputs rather than announcing itself.
+ * Starlight points this at --sl-color-accent (the brand purple here); its rule
+ * selects at the same specificity as a bare `input:focus`, so the class has to
+ * be named to win on anything but source order.
+ */
+#starlight__search input.pagefind-ui__search-input:focus {
+  --pagefind-ui-border: var(--gray-4);
+}
+
+#starlight__search .pagefind-ui__search-input {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+/*
+ * The clear affordance is a control, not an accent. The doubled class is what
+ * beats Starlight's own rule — it selects at the same specificity as a single
+ * class here and simply comes later in the cascade.
+ */
+#starlight__search .pagefind-ui__search-clear.pagefind-ui__search-clear::before {
+  background-color: var(--muted-foreground);
+}
+
+#starlight__search .pagefind-ui__search-clear.pagefind-ui__search-clear:hover::before {
+  background-color: var(--foreground);
+}
+
+#starlight__search .pagefind-ui__search-clear:focus {
+  outline: 1px solid var(--gray-4);
+}
+
+/*
+ * Neither Starlight nor lucode styles focus on the search chrome, so Chrome's
+ * own ring (a light accent blue, `1px auto`) showed through — the one blue left
+ * in the dialog. Recoloured rather than removed: keyboard users still need to
+ * see where they are.
+ */
+site-search button[data-open-modal]:focus-visible,
+#starlight__search :focus-visible {
+  outline: 2px solid var(--gray-4);
+  outline-offset: 2px;
+}
+
+/* The dialog takes focus when it opens but is not itself a control — a ring
+   around the whole modal is the "glow" and means nothing. */
+site-search dialog:focus,
+site-search dialog:focus-visible {
   outline: none;
-  border-color: var(--border);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 35%, transparent);
+}
+
+/* "10 results for review" — a status line, not a heading. */
+#starlight__search .pagefind-ui__message {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+/*
+ * Result rows on the card surface, with hover as a FILL rather than Starlight's
+ * 1px outline — an outline on a row that already has neighbours reads as a
+ * selection box, and at this density the rows shift by a pixel as it lands.
+ */
+#starlight__search .pagefind-ui__result-title:not(:where(.pagefind-ui__result-nested *)),
+#starlight__search .pagefind-ui__result-nested {
+  background-color: var(--card);
+}
+
+#starlight__search .pagefind-ui__result-title:not(:where(.pagefind-ui__result-nested *)):hover,
+#starlight__search
+  .pagefind-ui__result-title:not(:where(.pagefind-ui__result-nested *)):focus-within,
+#starlight__search .pagefind-ui__result-nested:hover,
+#starlight__search .pagefind-ui__result-nested:focus-within {
+  outline: none;
+  background-color: var(--muted);
+}
+
+#starlight__search .pagefind-ui__result-title:not(:where(.pagefind-ui__result-nested *)):focus-within,
+#starlight__search .pagefind-ui__result-nested:focus-within {
+  background-color: var(--accent);
+}
+
+/*
+ * The matched terms are the one place colour belongs in this dialog. Starlight
+ * marks them with weight alone; the tint is kept faint and the weight kept, so
+ * a query matching six words per excerpt reads as emphasis rather than stripes.
+ * Qualified by the results container to outrank Starlight's bare `mark` rule.
+ */
+#starlight__search .pagefind-ui__results mark {
+  background-color: var(--mark-background);
+  color: var(--foreground);
+  font-weight: 600;
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+#starlight__search .pagefind-ui__result-excerpt {
+  color: var(--muted-foreground);
+}
+
+/*
+ * The wordmark shares a left edge with the sidebar column it sits above (48px),
+ * rather than sitting in the header's own 24px gutter. Scoped to the breakpoint
+ * where that column exists — below it there is nothing to align to, and the
+ * hamburger already occupies the gutter.
+ */
+@media (min-width: 1024px) {
+  .site-title-wrapper {
+    padding-left: 24px;
+  }
+}
+
+/*
+ * Search reads as a field rather than a toolbar button — surface, border and a
+ * magnifier, at Starlight's own dimensions. The icon is inline so the static
+ * build has nothing to fetch (same approach as the site mark below).
+ */
+site-search button[data-open-modal] {
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+site-search button[data-open-modal]::before {
+  content: "";
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  margin-inline-end: 2px;
+  background-color: currentColor;
+  /* Masked rather than background-image, so the glyph follows `color` in both
+     themes instead of needing a second data URI. */
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+site-search button[data-open-modal]:hover {
+  border-color: var(--gray-4);
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+/*
+ * The shortcut hint sits at the far end, quieter than the label — keycaps
+ * proportioned to Starlight's own trigger height, not enlarged.
+ */
+site-search button[data-open-modal] > kbd {
+  margin-inline-start: auto;
+  display: flex;
+  gap: 3px;
+  /* The chips carry their own colour below; the wrapper must not dim them. */
+  opacity: 1;
+}
+
+site-search button[data-open-modal] kbd {
+  font-family: var(--stage-sans);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--muted-foreground);
+}
+
+site-search button[data-open-modal] > kbd > kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--background);
 }
 
 /*
