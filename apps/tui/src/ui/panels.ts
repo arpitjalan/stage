@@ -208,6 +208,10 @@ export const PANEL_DEFS: { [Id in ListPanelId]: PanelDef<Id> } = {
     emptyText: "no commits yet",
     itemKey: (commit) => commit.hash,
     filterText: (commit) => `${commit.shortHash} ${commit.subject}`,
+    // <c-o> = lazygit's "copy commit hash to clipboard". It only became
+    // reachable here once the attribute menu moved off this key onto `y`
+    // (lazygit's split), so before that there was nothing for it to copy.
+    yankText: (commit) => commit.hash,
   },
   reflog: {
     title: "Reflog",

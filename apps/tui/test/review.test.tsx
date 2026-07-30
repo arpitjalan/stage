@@ -1131,7 +1131,7 @@ test("the select cursor steps OVER a card, and a yank across one omits its text"
   await harness.press("v");
   await harness.press("j");
   await harness.press("j");
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 3 lines");
 });
 

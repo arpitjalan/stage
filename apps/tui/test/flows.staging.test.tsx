@@ -587,13 +587,13 @@ describe("staging yank", () => {
     await harness.press(">"); // last row
     await harness.press("v"); // anchor
     await harness.press("k"); // extend up one row
-    await harness.press("y");
+    await harness.press("o", { ctrl: true });
     await harness.waitForText("yanked 2 lines");
 
     // A lone cursor on the hunk header yanks the whole hunk: 3 context lines
     // (-U3 over the 8-line fixture) + the 2 added lines = exactly 5.
     await harness.press("<");
-    await harness.press("y");
+    await harness.press("o", { ctrl: true });
     await harness.waitForText("yanked 5 lines");
   });
 });

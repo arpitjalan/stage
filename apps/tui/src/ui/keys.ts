@@ -523,7 +523,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "staging.pageUp", keys: PAGE_UP, label: "page up", footer: false, help: false },
       { id: "staging.first", keys: FIRST, label: "first/last", display: "</>", footer: false },
       { id: "staging.last", keys: LAST, label: "last", footer: false, help: false },
-      { id: "staging.yank", keys: [ch("y")], label: "yank selection", footer: false },
+      { id: "staging.yank", keys: [ctrl("o")], label: "yank selection", footer: false },
       // lazygit's staging-view e: the editor at the CURSOR's line.
       { id: "staging.edit", keys: [ch("e")], label: "edit at line", footer: false },
       { id: "staging.commit", keys: [ch("c")], label: "commit" },
@@ -740,7 +740,13 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // K is vim's hover key and is free in the main+global chain (the other
       // sh("k") rows live in plan/list, neither of which precedes main).
       { id: "main.hover", keys: [sh("k")], label: "hover", footer: false },
-      { id: "main.jumpBack", keys: [ctrl("o")], label: "jump back", footer: false },
+      // shift+tab, pairing with jumpForward's tab below. It was vim's <c-o>
+      // (and <c-i>/tab forward, which stays), but lazygit spends <c-o> on
+      // copy-to-clipboard in every view — a lazygit key may not carry a
+      // stage-only action, so the PAIR moved to the arrow-free symmetry
+      // instead. Shadows global.prevPanel in the main pane exactly as
+      // jumpForward already shadows nextPanel there.
+      { id: "main.jumpBack", keys: [sp("tab", true)], label: "jump back", footer: false },
       // Vim's jump-forward. BOTH specs are required: a legacy terminal sends
       // byte 0x09 for ctrl+i (indistinguishable from tab, caught by sp("tab")),
       // while a kitty-protocol terminal reports ctrl+i DISTINCTLY (caught by
@@ -771,7 +777,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // only, below) can't claim it either.
       { id: "mainSelect.back", keys: BACK, label: "back", display: "esc" },
       { id: "mainSelect.select", keys: [ch("v")], label: "anchor" },
-      { id: "mainSelect.yank", keys: [ch("y")], label: "yank" },
+      { id: "mainSelect.yank", keys: [ctrl("o")], label: "yank" },
       // c is free here: mainSelect is isolated, so global's c (commit) never
       // reaches it.
       { id: "mainSelect.comment", keys: [ch("c")], label: "comment" },
@@ -1095,6 +1101,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // lazygit's binding, in both panels that reset. Shadows list.first only in
       // the sense that it once did: top/bottom is </> now, so `g` is free.
       { id: "commits.reset", keys: [ch("g")], label: "reset" },
+      // lazygit's y: the copy-ATTRIBUTE menu (sha / subject / message /
+      // author / diff / URL), which stage already had on lazygit's own key. A
+      // range collapses it to the instant multi-sha copy. <c-o> in this panel is
+      // the DIRECT copy (list.yank over the registry's sha), as lazygit splits it.
       { id: "commits.yank", keys: [ch("y")], label: "yank", footer: false },
       // lazygit's commits o: open the commit's web page (forge from origin).
       { id: "commits.openInBrowser", keys: [ch("o")], label: "open in browser", footer: false },
@@ -1267,11 +1277,17 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         footer: false,
         help: false,
       },
-      // One universal copy key (lazygit's <c-o> idea on our y): each panel's
+      // lazygit's copyToClipboard, on lazygit's key: the DIRECT copy of the
+      // row's own value. Its other copy route, the attribute menu, is `y` —
+      // which stage already has in the commits panel (commits.yank). `y` in the
+      // OTHER panels is deliberately unbound and reserved for the same menu
+      // shape (lazygit's files copyFileInfoToClipboard); binding it to this
+      // direct copy as well would be the alias the keymap rule forbids.
+      // One universal copy key: each panel's
       // registry says what its row yanks. Panels with bespoke yanks (commits'
       // sha/range) shadow this by dispatch order; panels with no yankText
       // no-op.
-      { id: "list.yank", keys: [ch("y")], label: "yank", footer: false },
+      { id: "list.yank", keys: [ctrl("o")], label: "yank", footer: false },
       { id: "list.filter", keys: [ch("/")], label: "filter", footer: false },
       // Only meaningful while a committed filter is active (handler no-ops
       // otherwise), so it stays out of the footer to keep hints truthful.

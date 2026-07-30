@@ -794,8 +794,11 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
     ["reflog:global.recentRepos", "reflog <c-r> = reset picks (lazygit's <c-r>)"],
     // Stage's own, deliberate.
     ["reflog:global.commit", "reflog c = cherry-pick; commit stays on every other panel"],
-    ["commits:list.yank", "commits y = its own sha/range yank, richer than the registry one"],
-    ["main:global.nextPanel", "main tab = LSP jump-forward; shift+tab still cycles panels"],
+    ["main:global.nextPanel", "main tab = LSP jump-forward (the jumplist pair)"],
+    [
+      "main:global.prevPanel",
+      "main shift+tab = LSP jump-back, the other half of that pair — esc/h/← and the 1-6 digits still leave the pane",
+    ],
     ["main:log:global.recentRepos", "the log view carries the reset-picks row, as commits does"],
   ]);
 

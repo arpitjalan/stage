@@ -435,12 +435,12 @@ test("g jumps to the definition file; ctrl+o walks back", async () => {
 
   // ctrl+o pops back to the origin file view, cursor restored on the FROM
   // identifier.
-  await harness.press("o", { ctrl: true });
+  await harness.press("TAB", { shift: true });
   await harness.waitForText("main.ts (file)");
   expect(cursorToken(harness)).toBe("greet");
 
   // ctrl+o with an empty stack notices.
-  await harness.press("o", { ctrl: true });
+  await harness.press("TAB", { shift: true });
   await harness.waitForText("no jump to go back to");
 });
 
@@ -464,7 +464,7 @@ test("g on a same-file definition moves the cursor without masking the view", as
   expect(cursorToken(harness)).toBe("name");
 
   // The FROM was still pushed onto the stack: ctrl+o restores greet in place.
-  await harness.press("o", { ctrl: true });
+  await harness.press("TAB", { shift: true });
   await harness.waitForText("main.ts (file)");
   expect(cursorToken(harness)).toBe("greet");
 });
@@ -640,8 +640,8 @@ test("g on an executesCode server confirms once, then trusts the session", async
   // second g's waitForText has to genuinely POLL for a fresh jump — if trust
   // regressed and the confirm modal reopened, "jumped to line 1" never returns
   // and this times out instead of passing.
-  await harness.press("o", { ctrl: true }); // walk back → greet cursor, stack empty
-  await harness.press("o", { ctrl: true }); // empty stack → distinct notice
+  await harness.press("TAB", { shift: true }); // walk back → greet cursor, stack empty
+  await harness.press("TAB", { shift: true }); // empty stack → distinct notice
   await harness.waitForText("no jump to go back to");
   expect(cursorToken(harness)).toBe("greet");
 
@@ -742,7 +742,7 @@ test("s opens the symbol picker; a pick jumps in-file and ctrl+o restores the FR
   expect(cursorToken(harness)).toBe("name");
 
   // ctrl+o restores the FROM identifier (greet), the same as a definition jump.
-  await harness.press("o", { ctrl: true });
+  await harness.press("TAB", { shift: true });
   await harness.waitForText("main.ts (file)");
   expect(cursorToken(harness)).toBe("greet");
 });
@@ -874,7 +874,7 @@ test("tab jumps forward after ctrl+o; a new jump clears the forward stack", asyn
   await harness.waitForText("util.ts (file)");
   expect(cursorToken(harness)).toBe("prefix");
 
-  await harness.press("o", { ctrl: true });
+  await harness.press("TAB", { shift: true });
   await harness.waitForText("main.ts (file)");
   expect(cursorToken(harness)).toBe("greet");
 
@@ -884,7 +884,7 @@ test("tab jumps forward after ctrl+o; a new jump clears the forward stack", asyn
   expect(cursorToken(harness)).toBe("prefix");
 
   // The vim rule: a NEW jump invalidates everything ahead of you.
-  await harness.press("o", { ctrl: true });
+  await harness.press("TAB", { shift: true });
   await harness.waitForText("main.ts (file)");
   await harness.press("g");
   await harness.waitForText("util.ts (file)");
@@ -905,7 +905,7 @@ test("after a full unwind (g then ctrl+o), a single BACK leaves the pane — no 
 
   // ctrl+o fully unwinds: jumpStack empties while the forward stack keeps
   // util.ts's position — the invisible layer that used to steal an esc.
-  await harness.press("o", { ctrl: true });
+  await harness.press("TAB", { shift: true });
   await harness.waitForText("main.ts (file)");
   expect(cursorToken(harness)).toBe("greet");
 
@@ -936,7 +936,7 @@ test("a full unwind then navigating AWAY clears the forward stack (no tab resurr
   expect(cursorToken(harness)).toBe("prefix");
 
   // Full unwind: jumpStack empties, the forward stack holds util.ts's position.
-  await harness.press("o", { ctrl: true });
+  await harness.press("TAB", { shift: true });
   await harness.waitForText("main.ts (file)");
   expect(cursorToken(harness)).toBe("greet");
 
@@ -1033,7 +1033,7 @@ test("r lists references grouped by file; j/k move; enter jumps and ctrl+o retur
 
   // ctrl+o returns to the origin file with the FROM identifier restored — a
   // picked reference walks back exactly like any jump.
-  await harness.press("o", { ctrl: true });
+  await harness.press("TAB", { shift: true });
   await harness.waitForText("main.ts (file)");
   expect(cursorToken(harness)).toBe("greet");
 });

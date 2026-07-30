@@ -67,14 +67,14 @@ test("v enters select mode; v anchors; y yanks the range and exits", async () =>
   await harness.press("v");
   // The isolated mode owns the footer: its own hints, not the scroll keys'.
   const footer = await harness.waitForText("v anchor");
-  expect(footer).toContain("y yank");
+  expect(footer).toContain("ctrl+o yank");
 
   // Cursor entered at the top visible line (line 01); j j v j selects 03-04.
   await harness.press("j");
   await harness.press("j");
   await harness.press("v");
   await harness.press("j");
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 2 lines");
   // Yank completes the gesture: the mode is gone, scroll hints are back.
   await harness.waitForGone("v anchor");
@@ -95,7 +95,7 @@ test("batched j presses each advance the cursor (stale-closure regression)", asy
   await harness.type("jjj"); // cursor line 04
   await harness.press("v"); // anchor
   await harness.type("jj"); // cursor line 06
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 3 lines");
 });
 
@@ -133,7 +133,7 @@ test("far jumps land on mounted rows and the view follows the cursor (tall file)
   await harness.press("v"); // anchor at line 200
   await harness.waitForText("v clear anchor"); // live label: v now clears
   await harness.press("k");
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 2 lines");
 
   // < returns to the top in one keypress.
@@ -166,7 +166,7 @@ test("a same-title refresh that shrinks the file re-clamps instead of wedging", 
   await harness.waitForGone("line 200", 120);
   expect(harness.screen()).toContain("v anchor"); // mode survived the refresh
   await harness.press("k");
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 1 line");
 });
 
@@ -178,9 +178,11 @@ test("a move and y landing in one input batch yank the moved-to range", async ()
   await harness.press("v");
   await harness.waitForText("v anchor");
   await harness.press("v"); // anchor at line 01
-  // j+y in ONE chunk: yank must see the moved cursor (ref-mirror rule) —
-  // the stale-closure version reports "yanked 1 line".
-  await harness.type("jy");
+  // j + ctrl+o in ONE chunk (0x0f is ctrl+o's byte): the yank must see the moved
+  // cursor (ref-mirror rule) — the stale-closure version reports "yanked 1
+  // line". Batching is the whole point, so this stays one write rather than two
+  // press() calls.
+  await harness.type("j\x0f");
   await harness.waitForText("yanked 2 lines");
 });
 
@@ -223,7 +225,7 @@ test("tab is inert under stack layout and leaves an open range alone", async () 
   await harness.press("j");
   await harness.press("TAB");
   expect(harness.screen()).toContain("v clear anchor");
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 2 lines");
 });
 
@@ -255,14 +257,14 @@ test("v opens the mode on a SPLIT-rendered commit view; tab refuses an absent co
   await harness.waitForText("Author:");
   await harness.press("v");
   const footer = await harness.waitForText("v anchor");
-  expect(footer).toContain("y yank");
+  expect(footer).toContain("ctrl+o yank");
   expect(footer).not.toContain("needs stack layout");
   // The commit ADDS zz.txt, so its split render has no left column at all:
   // tab refuses rather than park the cursor on an `empty` filler (decision 7).
   await harness.press("TAB");
   await harness.waitForText("no old-side lines here");
   // The cursor never moved — the mode is still live on the right column.
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 1 line");
 });
 
@@ -293,7 +295,7 @@ test("tab moves to the other column in split and drops the range with it", async
   // notice only fires on a SUCCESSFUL flip, which is what proves tab landed.
   await harness.press("TAB");
   await harness.waitForText("range cleared — ranges stay in one column");
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 1 line");
 });
 
@@ -384,7 +386,7 @@ test("v on a pure-deletion file opens the LEFT column in a SPLIT render", async 
   await harness.press("v");
   await harness.waitForText("v anchor");
   expect(harness.screen()).not.toContain("nothing to select");
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 1 line");
 });
 
@@ -409,7 +411,7 @@ test("a whole-file deletion re-anchors into split's LEFT pane on the flip", asyn
   // where those lines live, so the cursor follows them there instead of dying.
   await harness.resize(170);
   expect(harness.screen()).not.toContain("select closed");
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 1 line");
 });
 
@@ -497,7 +499,7 @@ test("widening the terminal into split layout keeps an open mode", async () => {
   await harness.resize(170);
   await harness.waitForText("v anchor");
   expect(harness.screen()).toContain("Author:");
-  await harness.press("y");
+  await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 1 line");
 });
 

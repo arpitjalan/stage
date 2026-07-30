@@ -1326,15 +1326,15 @@ describe("paper cuts: fast-forward, stash menu, universal yank", () => {
     await harness.waitForText("initial commit");
 
     await harness.press("3");
-    await harness.press("y");
+    await harness.press("o", { ctrl: true });
     await harness.waitForText("yanked main");
 
     await harness.press("5");
-    await harness.press("y");
+    await harness.press("o", { ctrl: true });
     await harness.waitForText("yanked stash@{0}");
 
-    // Commits keeps its bespoke yank (shadows the registry row): y opens the
-    // attribute menu, whose first item (sha) yanks the short hash.
+    // Commits keeps `y` for the ATTRIBUTE MENU — lazygit's split, where <c-o>
+    // copies the row's value directly and y offers sha/subject/message/author.
     await harness.press("4");
     await harness.press("y");
     await harness.waitForText("Yank from");
