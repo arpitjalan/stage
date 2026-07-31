@@ -25,3 +25,18 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run lint
       - run: bun test --timeout 30000
+
+  # The docs' generated reference tables are committed, so `astro build` never
+  # needs the TUI runnable. This is what keeps them honest: regenerate from
+  # KEY_BINDINGS/StageConfig and fail if the committed tables disagree.
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      # No install: the generator imports keys.ts and config.ts, whose only
+      # non-local import is a type (erased at runtime).
+      - run: bun run website:docs -- --check

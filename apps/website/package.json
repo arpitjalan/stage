@@ -7,6 +7,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
+    "docs": "bun scripts/docs/generate.ts",
     "mockups": "bun scripts/mockups/capture.ts",
     "mockups:preview": "bun scripts/mockups/preview.ts"
   },

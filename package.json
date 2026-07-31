@@ -14,6 +14,7 @@
     "test": "bun run --cwd apps/tui test",
     "website:dev": "bun run --cwd apps/website dev",
     "website:build": "bun run --cwd apps/website build",
+    "website:docs": "bun run --cwd apps/website docs",
     "website:mockups": "bun run --cwd apps/website mockups",
     "prepare": "husky"
   },
