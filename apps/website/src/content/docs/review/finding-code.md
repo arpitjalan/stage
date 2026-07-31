@@ -35,7 +35,7 @@ Files that git ignores are shown in grey.
 
 <figure class="flow-video">
   <video src="/flows/search.mp4" poster="/flows/search.jpg" controls muted loop playsinline preload="metadata"></video>
-  <figcaption>The list narrows on every keystroke. The dot in `patch.ts` is optional.</figcaption>
+  <figcaption>The list narrows on every keystroke. The dot in <code>patch.ts</code> is optional.</figcaption>
 </figure>
 
 The match is a subsequence, so `patchts` finds `src/core/patch.ts`. The search

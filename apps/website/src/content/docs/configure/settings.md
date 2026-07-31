@@ -55,7 +55,7 @@ Move to a row with `j` or `k`, then press `enter` to change the value. A value i
 
 <figure class="flow-video">
   <video src="/flows/settings-keys.mp4" poster="/flows/settings-keys.jpg" controls muted loop playsinline preload="metadata"></video>
-  <figcaption>Find the binding, then press the key. The row shows it as `custom`.</figcaption>
+  <figcaption>Find the binding, then press the key. The row shows it as <code>custom</code>.</figcaption>
 </figure>
 
 1. Press `/` and type part of the binding name.

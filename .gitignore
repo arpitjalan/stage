@@ -9,3 +9,7 @@ dist/
 # re-recorded whenever the app's chrome moves. A checkout without them serves
 # the pages with a missing video, which is the accepted trade.
 apps/website/public/flows/
+
+# Docs stills, same reasoning as the flow recordings above. Regenerate with
+# `bun run website:stills`.
+apps/website/public/stills/

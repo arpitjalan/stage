@@ -31,7 +31,7 @@ has.
 
 <figure class="flow-video">
   <video src="/flows/conflict-take.mp4" poster="/flows/conflict-take.jpg" controls muted loop playsinline preload="metadata"></video>
-  <figcaption>One conflict, both sides. `space` takes the side under the cursor.</figcaption>
+  <figcaption>One conflict, both sides. <code>space</code> takes the side under the cursor.</figcaption>
 </figure>
 
 ## Finish the operation
@@ -45,7 +45,7 @@ A resolved file is not a finished operation. Stage the file first, then continue
 
 <figure class="flow-video">
   <video src="/flows/conflict-finish.mp4" poster="/flows/conflict-finish.jpg" controls muted loop playsinline preload="metadata"></video>
-  <figcaption>Stage the resolved file, then continue the merge from the `m` menu.</figcaption>
+  <figcaption>Stage the resolved file, then continue the merge from the <code>m</code> menu.</figcaption>
 </figure>
 
 The banner goes away when the operation is complete.

@@ -17,7 +17,7 @@ belongs on this branch.
 
 <figure class="flow-video">
   <video src="/flows/patch-file.mp4" poster="/flows/patch-file.jpg" controls muted loop playsinline preload="metadata"></video>
-  <figcaption>The files of one commit. `space` takes the whole file.</figcaption>
+  <figcaption>The files of one commit. <code>space</code> takes the whole file.</figcaption>
 </figure>
 
 A full dot marks a file that is in the patch. An empty dot marks a file that is

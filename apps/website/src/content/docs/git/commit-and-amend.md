@@ -14,7 +14,7 @@ instead. Both open the same message editor.
 
 <figure class="flow-video">
   <video src="/flows/commit.mp4" poster="/flows/commit.jpg" controls muted loop playsinline preload="metadata"></video>
-  <figcaption>The title counts the staged files. `ctrl+s` writes the commit.</figcaption>
+  <figcaption>The title counts the staged files. <code>ctrl+s</code> writes the commit.</figcaption>
 </figure>
 
 The title of the editor counts the files you are about to commit. With nothing

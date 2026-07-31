@@ -9,6 +9,7 @@
     "preview": "astro preview",
     "docs": "bun scripts/docs/generate.ts",
     "flows": "bun scripts/flows/record.ts",
+    "stills": "bun scripts/flows/stills.ts",
     "mockups": "bun scripts/mockups/capture.ts",
     "mockups:preview": "bun scripts/mockups/preview.ts"
   },

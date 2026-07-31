@@ -509,3 +509,35 @@ a.site-title::before {
   font-size: 0.875rem;
   color: var(--muted-foreground);
 }
+
+/* Docs stills. Same treatment as a flow video: a dark capture on a page that
+   may be light, so it reads as a window rather than as content that failed to
+   follow the theme. */
+.sl-markdown-content .flow-still {
+  margin: 1.5rem 0;
+}
+
+.sl-markdown-content .flow-still img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.sl-markdown-content .flow-still figcaption {
+  margin-top: 0.6rem;
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
+}
+
+/* Inline code inside a caption. The caption is raw HTML, so markdown never
+   touches it and Starlight's `code` rules do not reach it either. */
+.sl-markdown-content figcaption code {
+  font-family: var(--stage-mono);
+  font-size: 0.8125em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--code-background);
+  color: var(--foreground);
+}

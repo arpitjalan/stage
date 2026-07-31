@@ -61,7 +61,7 @@ belongs in the commit that caused it, not in a new commit at the top.
 
 <figure class="flow-video">
   <video src="/flows/history-fixup.mp4" poster="/flows/history-fixup.jpg" controls muted loop playsinline preload="metadata"></video>
-  <figcaption>`F` records the fix against a commit. `S` folds every fixup in.</figcaption>
+  <figcaption><code>F</code> records the fix against a commit. <code>S</code> folds every fixup in.</figcaption>
 </figure>
 
 Press `ctrl+f` to let stage find the commit for you. stage reads the staged
