@@ -82,41 +82,61 @@ const step = (key: string, label?: string, extra: Partial<Beat> = {}): Beat => (
 });
 
 export const FLOWS: Flow[] = [
+  // Staging is THREE flows, not one, because the page explains three
+  // granularities in three sections and a reader who already stages files
+  // should not scrub a long clip to reach the hunk key. Each clip is short
+  // enough to read as a demonstration when it loops.
+  //
+  // Each flow re-seeds its own fixture, so they do not have to agree about
+  // what the previous one staged.
   {
-    id: "staging",
-    // Wider than this and the terminal text is unreadable once the video is
-    // scaled into the page.
+    id: "staging-file",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    beats: [
+      // termctrl has no `space` atom — a literal space goes through `text:`.
+      step("text: ", "stage the whole file", { settleMs: 700, holdMs: 1800 }),
+      step("text: ", "press it again to unstage", { settleMs: 700, holdMs: 1800 }),
+    ],
+    note: "Whole-file staging from the files panel, and the same key to undo it.",
+  },
+  {
+    id: "staging-hunk",
     cols: 100,
     rows: 28,
     config: FLOW_CONFIG,
     setup: [
-      // Start on the SECOND file: the whole-file beat consumes whichever file it
-      // lands on, and patch.ts is the one with two hunks — the only file in the
-      // fixture that can show hunk staging and line staging after each other.
-      { keys: ["text:j"], settleMs: 300 },
+      // The clip opens with the editor already up, so the prose above it has to
+      // say where we are — the setup is not on camera.
+      { keys: ["enter"], waitFor: "Staging:", settleMs: 900 },
     ],
     beats: [
-      // Coarse to fine, which is also the order you reach for them in.
-      // termctrl has no `space` atom — a literal space goes through `text:`.
-      step("text: ", "stage a whole file", { settleMs: 600, holdMs: 1600 }),
-      step("text:k", "move to one you want to split", { settleMs: 400 }),
-      step("enter", "open the staging editor", { waitFor: "Staging:", settleMs: 500 }),
-      step("text:a", "take a whole hunk", { settleMs: 500 }),
-      step("text: ", "stage just that hunk", { settleMs: 600, holdMs: 1600 }),
-      // Staging a hunk rebuilds the row stream and leaves the cursor at the
-      // END of what remains, so counting `j`s from here selected context rows
-      // and the apply refused with "no changed lines selected". `<` is the
-      // only position in the pane that is the same every run.
-      step("text:<", "back to the top", { settleMs: 400 }),
-      step("text:j", "or move by line", { settleMs: 250 }),
-      step("text:j"),
-      step("text:j"),
-      step("text:j", undefined, { settleMs: 300 }),
-      step("text:v", "select exactly what you accept", { settleMs: 400 }),
-      step("text:j", undefined, { settleMs: 400 }),
-      step("text: ", "and stage only those lines", { settleMs: 600, holdMs: 2000 }),
+      step("text:a", "select the hunk under the cursor", { settleMs: 700 }),
+      step("text: ", "stage just that hunk", { settleMs: 700, holdMs: 2000 }),
     ],
-    note: "Staging at three granularities: whole file, hunk, and individual lines.",
+    note: "Hunk staging inside the staging editor.",
+  },
+  {
+    id: "staging-line",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    setup: [
+      { keys: ["enter"], waitFor: "Staging:", settleMs: 900 },
+      // Five rows down is the first added line of the first hunk. Measured, not
+      // reasoned about: a selection that covers only context rows is refused
+      // with "no changed lines selected".
+      ...Array.from({ length: 5 }, () => ({ keys: ["text:j"], settleMs: 220 })),
+    ],
+    beats: [
+      step("text:v", "start a selection", { settleMs: 600 }),
+      step("text:j", "extend it over the lines you accept", { settleMs: 300 }),
+      step("text:j"),
+      step("text:j", undefined, { settleMs: 400 }),
+      step("text: ", "stage only those lines", { settleMs: 700, holdMs: 2200 }),
+    ],
+    note: "Line-level staging: v to select, space to apply.",
   },
   {
     id: "codenav",
@@ -165,27 +185,60 @@ export const FLOWS: Flow[] = [
     ],
     note: "Code navigation: w to an identifier, g to its definition, shift+tab back.",
   },
+  // Patch building splits the same way staging does: the page explains
+  // collecting a file, collecting lines, and choosing what to do with the
+  // result, so each gets its own clip under its own heading.
+  //
+  // Panel 4 is the commits slot (PANEL_ORDER), where a custom patch starts.
   {
-    id: "patch",
+    id: "patch-file",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    setup: [{ keys: ["text:4"], waitFor: "Commits", settleMs: 600 }],
+    beats: [
+      step("enter", "open the files of a commit", { settleMs: 800 }),
+      step("text: ", "take a whole file into the patch", { settleMs: 700, holdMs: 2000 }),
+    ],
+    note: "Starting a custom patch by taking one file out of a commit.",
+  },
+  {
+    id: "patch-lines",
     cols: 100,
     rows: 28,
     config: FLOW_CONFIG,
     setup: [
-      // Panel 4 is the commits slot (PANEL_ORDER), where a custom patch starts.
       { keys: ["text:4"], waitFor: "Commits", settleMs: 600 },
+      { keys: ["enter"], settleMs: 800 },
+      // Onto the second file, so the clip shows line selection rather than
+      // repeating the whole-file beat of the clip above.
+      { keys: ["down"], settleMs: 400 },
     ],
     beats: [
-      step("enter", "open a commit's files", { settleMs: 600 }),
-      step("text: ", "take a whole file into the patch", { settleMs: 450 }),
-      step("down", "or move to another", { settleMs: 200 }),
-      step("enter", "and pick just some of its lines", { settleMs: 600 }),
-      step("text:v", "select them", { settleMs: 400 }),
-      step("text:j", undefined, { settleMs: 250 }),
-      step("text:j", undefined, { settleMs: 250 }),
-      step("text: ", "add them to the patch", { settleMs: 450 }),
-      step("ctrl-p", "then choose what to do with it", { settleMs: 600, holdMs: 2200 }),
+      step("enter", "open a file to choose lines", { settleMs: 900 }),
+      step("text:v", "select them", { settleMs: 600 }),
+      step("text:j", undefined, { settleMs: 300 }),
+      step("text:j", undefined, { settleMs: 400 }),
+      step("text: ", "add only those lines", { settleMs: 700, holdMs: 2200 }),
     ],
-    note: "Patch building: collect lines out of a commit, then apply or move them.",
+    note: "Taking part of a file into the patch, line by line.",
+  },
+  {
+    id: "patch-options",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    setup: [
+      { keys: ["text:4"], waitFor: "Commits", settleMs: 600 },
+      { keys: ["enter"], settleMs: 800 },
+      // The menu is empty of meaning without a patch, so one is collected off
+      // camera first.
+      { keys: ["text: "], settleMs: 700 },
+    ],
+    beats: [
+      step("ctrl-p", "open the patch options", { settleMs: 900, holdMs: 2600 }),
+    ],
+    note: "What you can do with a patch once it holds something.",
   },
   {
     id: "search",

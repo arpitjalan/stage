@@ -343,6 +343,13 @@ async function record(flow: Flow) {
   const out = path.join(OUT_DIR, `${flow.id}.mp4`);
   await ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", out]);
 
+  // A poster frame. Without one the page shows a black rectangle until the
+  // visitor presses play: `preload="metadata"` fetches the duration and paints
+  // nothing. Taken after the lead-in, so the poster is the app at rest rather
+  // than a blank terminal mid-boot.
+  await ffmpeg(["-i", out, "-ss", "0.4", "-frames:v", "1", "-q:v", "3",
+    path.join(OUT_DIR, `${flow.id}.jpg`)]);
+
   if (!keep) {
     await rm(work, { recursive: true, force: true });
   } else {

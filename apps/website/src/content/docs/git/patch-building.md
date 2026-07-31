@@ -1,43 +1,92 @@
 ---
 title: Patch building
-description: Pull specific lines out of existing commits and move them somewhere else.
+description: Take lines out of a commit, and put them somewhere else.
 ---
 
-*Outline — section notes below, no prose yet.*
+A custom patch holds lines that you take out of commits. You collect the lines
+first. Then you choose what stage does with them.
+
+Use a custom patch when one commit contains two changes and only one of them
+belongs on this branch.
+
+## Take a whole file
+
+1. Press `4` to focus the commits panel.
+2. Press `enter` on a commit. stage shows the files of that commit.
+3. Press `space` on a file.
 
 <figure class="flow-video">
-  <video src="/flows/patch.mp4" controls muted loop playsinline preload="metadata"></video>
-  <figcaption>Collecting a whole file and part of another into one custom patch.</figcaption>
+  <video src="/flows/patch-file.mp4" poster="/flows/patch-file.jpg" controls muted loop playsinline preload="metadata"></video>
+  <figcaption>The files of one commit. `space` takes the whole file.</figcaption>
 </figure>
 
-## What a custom patch is for
+A full dot marks a file that is in the patch. An empty dot marks a file that is
+not.
 
-*What this says:* a commit contains two changes and only one belongs on this
-branch. The patch builder collects lines out of commits into a patch you can then
-apply, remove, or move — history surgery below the commit level.
+## Take some lines
 
-## Collecting
+1. Press `enter` on a file. stage shows the lines of that file.
+2. Press `v` to start a selection.
+3. Press `j` or `k` to extend the selection.
+4. Press `space`.
 
-*What this says:* `ctrl+p` on a commit's files opens the builder. `space` takes a
-whole file, `enter` opens it to take individual lines, `v` ranges them.
+<figure class="flow-video">
+  <video src="/flows/patch-lines.mp4" poster="/flows/patch-lines.jpg" controls muted loop playsinline preload="metadata"></video>
+  <figcaption>Part of a second file goes into the same patch.</figcaption>
+</figure>
 
-## The patch survives navigation
+One patch can hold whole files and parts of files at the same time.
 
-*What this says:* `esc` backs out and the patch is *kept* — the footer says so.
-You can collect across several commits before doing anything with it.
+## The patch stays while you move
 
-## Doing something with it
+Press `esc` to leave the file list. The patch is kept, and the footer says so.
+The commits panel shows the patch beside its commit.
 
-*What this says:* `ctrl+p` opens the patch options menu — apply, apply in
-reverse, remove from the source commit, move to another commit, move to the
-index, discard the patch.
+You can collect from more than one commit into the same patch. Move to another
+commit, press `enter`, and take more files or more lines.
 
-## When it refuses
+## Choose what to do with it
 
-*What this says:* the operations that rewrite history run as rebases and can hit
-conflicts like any other; link to [Conflicts](/git/conflicts/).
+Press `ctrl+p` to open the patch options.
+
+<figure class="flow-video">
+  <video src="/flows/patch-options.mp4" poster="/flows/patch-options.jpg" controls muted loop playsinline preload="metadata"></video>
+  <figcaption>The options for a patch, with a modified working tree.</figcaption>
+</figure>
+
+These options are always available:
+
+| Option | Result |
+| --- | --- |
+| reset the custom patch | The patch becomes empty. The commits keep their lines. |
+| apply to worktree | The lines are added to the working tree. |
+| apply in reverse | The lines are removed from the working tree. |
+| copy patch to clipboard | The patch text goes to the clipboard. |
+
+## Options that need a clean tree
+
+The options that rewrite history are hidden while the working tree has changes:
+
+| Option | Result |
+| --- | --- |
+| remove from commit | The lines leave the source commit. |
+| move to the index | The lines leave the commit and enter the index. |
+| move to a new commit after | A new commit holds the lines. |
+| move to a new commit before | A new commit holds the lines, before the source. |
+| move to another commit | The lines move to a commit you pick. |
+
+If you want these options, commit or stash your changes first. stage hides them
+instead of offering a command that refuses.
+
+## When it stops
+
+The options that rewrite history run as a rebase. A rebase can stop on a
+conflict, like any other rebase. Read [Conflicts](/git/conflicts/) for the keys
+that continue it.
 
 ## Coming from lazygit
 
-*What this says:* this is lazygit's custom-patch feature with lazygit's keys, so
-if it's already in your fingers, it works.
+stage copies the custom patch of lazygit, and the keys of lazygit. One
+behavior is different. lazygit shows the history options on a dirty tree, and
+it stashes around the move-to-index command. stage hides them until the tree is
+clean.

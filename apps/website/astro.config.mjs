@@ -41,7 +41,7 @@ export default defineConfig({
           label: "Review",
           items: [
             { label: "Reading a diff", link: "/review/reading-a-diff/" },
-            { label: "Navigating code", link: "/review/navigating-code/" },
+            { label: "Navigating with LSP", link: "/review/navigating-with-lsp/" },
             { label: "Finding code", link: "/review/finding-code/" },
             { label: "Review comments", link: "/review/review-comments/" },
             { label: "Terminal integrations", link: "/review/terminal-integrations/" },
@@ -50,7 +50,7 @@ export default defineConfig({
         {
           label: "Git",
           items: [
-            { label: "Staging by line", link: "/git/staging-by-line/" },
+            { label: "Staging", link: "/git/staging/" },
             { label: "Commit and amend", link: "/git/commit-and-amend/" },
             { label: "Branches and remotes", link: "/git/branches-and-remotes/" },
             { label: "Rewriting history", link: "/git/rewriting-history/" },
