@@ -1,44 +1,67 @@
 ---
 title: Terminal integrations
-description: How stage talks to the agent multiplexer it's running inside.
+description: How stage finds the agent in the pane beside it.
 ---
 
-*Outline — section notes below, no prose yet.*
+stage can hand a review to an agent that runs beside it. To do that, stage has
+to know which terminal it is inside, and which panes hold agents.
 
-:::note[Needs a capture]
-New `SHOTS` entry — the agent picker with more than one surface listed.
-:::
+## Which terminals work
 
-## What stage detects
+| Terminal | Needs |
+| --- | --- |
+| herdr | Version 0.7.0 or later |
+| cmux | Any version |
 
-*What this says:* the terminal multiplexer stage is running inside — herdr, or
-cmux. Detection is a plain environment read at startup, so there is nothing to
-configure when it works and nothing to clean up when it doesn't.
+Both know which of their panes run an agent. stage asks them for that list. It
+does not look at processes itself.
 
-## Which surface it targets
+They are alternatives, not layers. herdr runs inside a terminal emulator such as
+Ghostty. cmux is a terminal of its own.
 
-*What this says:* herdr is usually run *inside* cmux, so when both are present
-the herdr pane is the inner one and the correct target. Detecting the outer one
-would paste into stage's own screen.
+For herdr, the floor is 0.7.0 because a send is aimed at a tab and a workspace,
+and earlier versions have neither.
 
-## The picker
+## How stage decides
 
-*What this says:* when a host exposes more than one agent surface, stage names
-them so you choose deliberately rather than sending to whichever answered first.
+At startup stage reads its own environment. herdr and cmux each give a pane its
+own variables, so the answer costs nothing and stage has it before the first
+frame.
 
-## What it enables
+Normally only one of them answers. If both do, one runs inside the other, and
+stage picks **herdr** as the inner one. The inner pane holds your agent. The
+outer surface holds the whole session, so a review sent there lands in the
+screen you are looking at.
 
-*What this says:* the review hand-off, covered in
-[Review comments](/review/review-comments/). This page is the plumbing; that one
-is the loop.
+With no host, `s` does not appear in the review list at all. stage does not
+offer a key that cannot work.
 
-## Turning it off
+## Which agents appear
 
-*What this says:* `STAGE_NO_HOST=1` for both, or `STAGE_NO_HERDR` /
-`STAGE_NO_CMUX` for one. The settings about tab distinguishes "you turned it off"
-from "there's nothing here".
+The multiplexer decides. A pane it knows as an agent is offered. A plain shell
+is not.
 
-## Running without a host
+When one agent is running, `s` sends to it. When several are, stage shows a
+list, and each row names the agent and where it runs.
 
-*What this says:* nothing about reviewing requires the integration — `y` copies
-the review as text and you paste it wherever the agent lives.
+Before it sends, stage asks the multiplexer whether that pane still holds an
+agent. A pane can lose its agent while the list is open. A review that lands in
+a shell is a review that is gone.
+
+## Turn it off
+
+| Method | Effect |
+| --- | --- |
+| `STAGE_NO_HOST=1` | Detects neither herdr nor cmux |
+| `STAGE_NO_HERDR=1` | Ignores herdr |
+| `STAGE_NO_CMUX=1` | Ignores cmux |
+
+To read what stage detected, press `;` and open the about tab. The tab
+separates the two cases: a terminal that stage cannot use, and a terminal that
+you turned off.
+
+## Without any of this
+
+The hand-off is one key on one page. Everything else about reviewing works with
+no multiplexer, and `y` copies the review as text for an agent that runs
+somewhere else. Read [Review comments](/review/review-comments/).

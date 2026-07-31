@@ -78,12 +78,26 @@ export class Session {
       cwd: string;
       command: string[];
       env: Record<string, string>;
+      /**
+       * Variables to REMOVE from the inherited environment.
+       *
+       * The recorded process inherits this shell, and this shell may itself be
+       * inside a terminal multiplexer. stage detects its host from the HERDR
+       * and CMUX variables, and enables the review hand-off when it finds one.
+       * Without
+       * this, a recording could send a review into the operator's own live
+       * pane. Measured: a recorded process saw 6 HERDR_ variables.
+       */
+      unsetEnv?: string[];
       /** Write a timestamped timeline here, for `mark` and video export. */
       record?: string;
     },
   ) {
     const session = new Session(name);
     await session.stop().catch(() => {});
+    const unset = (options.unsetEnv ?? [])
+      .map((name) => `-u ${JSON.stringify(name)}`)
+      .join(" ");
     const inlineEnv = Object.entries(options.env)
       .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
       .join(" ");
@@ -101,7 +115,7 @@ export class Session {
       "--",
       "bash",
       "-lc",
-      `cd ${JSON.stringify(options.cwd)} && exec env ${inlineEnv} ${options.command.map((part) => JSON.stringify(part)).join(" ")}`,
+      `cd ${JSON.stringify(options.cwd)} && exec env ${unset} ${inlineEnv} ${options.command.map((part) => JSON.stringify(part)).join(" ")}`,
     ]);
     return session;
   }

@@ -19,6 +19,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -82,6 +83,27 @@ const PIXEL_RATIO = 2;
 
 /** Height of the burned-in strip, in LOGICAL pixels (scaled by PIXEL_RATIO). */
 const OVERLAY_HEIGHT = 96;
+
+/**
+ * Host variables scrubbed from every recording.
+ *
+ * stage decides whether to offer the review hand-off by reading these, and the
+ * recorder inherits the operator's shell — which is usually itself inside a
+ * multiplexer. Without this, a recorded `s` sends a real review into the
+ * operator's own live pane. Measured: a recorded process saw 6 HERDR variables.
+ *
+ * A flow that WANTS a host starts its own session and sets them itself.
+ */
+const HOST_VARS = [
+  "HERDR_ENV",
+  "HERDR_PANE_ID",
+  "HERDR_SOCKET_PATH",
+  "HERDR_STARTUP_CWD",
+  "HERDR_TAB_ID",
+  "HERDR_WORKSPACE_ID",
+  "CMUX_SOCKET_PATH",
+  "CMUX_SURFACE_ID",
+];
 /** Breathing room between the strip and the rows it clears. */
 const OVERLAY_PAD = 14;
 
@@ -157,6 +179,11 @@ async function prepareEnv(flow: Flow, fixture: string) {
  * re-recording. An LSP hover over a module specifier is the known way this
  * happens (see the mockups README).
  *
+ * Scoped to what SHIPS: from the first beat marker to the end. Setup is driven
+ * off camera and never reaches a clip — and setup is where an agent prints its
+ * own first-run banner, working directory included. A path still on screen when
+ * the first clip opens is caught, which is the case that matters.
+ *
  * Runs after the session stops, by REPLAYING the recording at intervals through
  * termctrl's own renderer. Two rejected alternatives, both of which looked like
  * they worked:
@@ -172,8 +199,9 @@ const LEAK_SAMPLE_MS = 400;
 async function assertNoLeaks(recording: string, fixture: string, flowId: string) {
   const markers = await recordingMarkers(recording);
   const last = markers.reduce((max, [, ms]) => Math.max(max, ms), 0);
+  const first = markers.find(([name]) => name === "b0")?.[1] ?? 0;
   const secrets = [fixture, os.tmpdir(), os.homedir()];
-  for (let ms = 0; ms <= last; ms += LEAK_SAMPLE_MS) {
+  for (let ms = first; ms <= last; ms += LEAK_SAMPLE_MS) {
     const screen = await recordingScreenAt(recording, ms);
     for (const secret of secrets) {
       if (screen.includes(secret)) {
@@ -183,6 +211,124 @@ async function assertNoLeaks(recording: string, fixture: string, flowId: string)
       }
     }
   }
+}
+
+/** Run a herdr CLI command against ONE session's socket. */
+async function herdr(socket: string, args: string[]) {
+  const proc = Bun.spawn(["herdr", ...args], {
+    env: { ...process.env, HERDR_SOCKET_PATH: socket },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [code, out, err] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  if (code !== 0) {
+    throw new Error(`herdr ${args.join(" ")} failed:\n${err || out}`);
+  }
+  return out.trim();
+}
+
+const sessionSocket = (name: string) =>
+  path.join(os.homedir(), ".config", "herdr", "sessions", name, "herdr.sock");
+
+/**
+ * Put an agent in one pane and stage in the other.
+ *
+ * `--current` is unusable here: it resolves from HERDR_PANE_ID, which the
+ * recording scrubs, so every pane is named explicitly. Typing goes to whichever
+ * pane holds focus, so focus is set before each command.
+ */
+/**
+ * herdr keeps its sessions under XDG_CONFIG_HOME and cannot start from a virgin
+ * one, so the herdr process keeps the real configuration. stage gets the
+ * capture's configuration on its own command line instead — which is also the
+ * only way to reach it, since the pane inherits herdr's environment.
+ */
+async function arrangeHost(
+  session: Session,
+  flow: Flow,
+  fixture: string,
+  env: { configHome: string; cacheHome: string },
+  binDir: string,
+) {
+  const host = flow.host!;
+  const socket = sessionSocket(host.session);
+  const panes = async () => JSON.parse(await herdr(socket, ["pane", "list"])).result.panes;
+
+  // herdr writes its socket after it starts, so the first CLI call has to wait
+  // for it. `Bun.file().exists()` answers false for a unix socket — it is not a
+  // regular file — so this asks the filesystem directly.
+  for (let i = 0; ; i++) {
+    if (existsSync(socket)) {
+      break;
+    }
+    if (i === 60) {
+      throw new Error(`herdr session ${host.session} never opened ${socket}`);
+    }
+    await Bun.sleep(500);
+  }
+  await Bun.sleep(2000);
+
+  const [first] = await panes();
+  // The SPLIT pane is where stage goes: it can be given the capture's cwd and
+  // environment at creation, which the original pane cannot. `--ratio` hands it
+  // the larger share, because it has to stay readable at video width — the
+  // agent only needs room to show the review arriving.
+  await herdr(socket, [
+    "pane", "split", first.pane_id,
+    "--direction", "right",
+    // `--ratio` sizes the ORIGINAL pane, so this leaves the split (stage's)
+    // pane the larger share. At 0.62 stage got ~57 columns and rendered
+    // nothing: below MIN_TERMINAL_WIDTH it has nothing to draw.
+    "--ratio", "0.38",
+    "--focus",
+    "--cwd", fixture,
+    "--env", `PATH=${binDir}:${process.env["PATH"] ?? ""}`,
+    "--env", `XDG_CONFIG_HOME=${env.configHome}`,
+    "--env", `XDG_CACHE_HOME=${env.cacheHome}`,
+  ]);
+  await Bun.sleep(2500);
+  const both = await panes();
+  const agentPane = first.pane_id;
+  const stagePane = both.find((p: { pane_id: string }) => p.pane_id !== agentPane)!.pane_id;
+
+  // The split focused the new pane (stage's); the agent is its left neighbour.
+  await herdr(socket, ["pane", "focus", "--pane", stagePane, "--direction", "left"]);
+  await Bun.sleep(1200);
+  await session.send([`text:${host.agent}`]);
+  await session.send(["enter"]);
+  // An agent asks about a directory it has not seen before. The answer is off
+  // camera, but an unanswered prompt means no agent and no target for the send.
+  await Bun.sleep(6000);
+  await session.send(["enter"]);
+  for (let i = 0; i < 24; i++) {
+    await Bun.sleep(5000);
+    const agents = JSON.parse(await herdr(socket, ["agent", "list"])).result?.agents ?? [];
+    if (agents.length > 0) {
+      break;
+    }
+    if (i === 23) {
+      throw new Error(`${host.agent} never registered with herdr — no target for the send`);
+    }
+  }
+
+  // Let the agent finish drawing before the clips begin: a send into a booting
+  // agent has nothing to land in.
+  await Bun.sleep(6000);
+
+  // `pane focus` moves to a NEIGHBOR by direction — it takes no target id.
+  await herdr(socket, ["pane", "focus", "--pane", agentPane, "--direction", "right"]);
+  await Bun.sleep(1200);
+  // The launcher holds the cd and the capture environment, so the pane's own
+  // PATH does not matter. This line is typed during SETUP, which no clip
+  // covers — the leak check starts at the first beat for exactly this reason.
+  await session.send(["text:stagedemo"]);
+  await session.send(["enter"]);
+  await session.wait("Files", 60_000);
+  await Bun.sleep(2500);
 }
 
 async function play(session: Session, beat: Beat) {
@@ -228,24 +374,53 @@ async function record(flow: Flow) {
   await (flow.seed ?? seedFixture)(fixture);
 
   const env = await prepareEnv(flow, fixture);
+
+  const binDir = path.join(work, "bin");
+  await mkdir(binDir, { recursive: true });
+  const launcher = path.join(binDir, "stagedemo");
+  await writeFile(
+    launcher,
+    // The left pane was created with the session, before the capture
+    // environment existed, so the launcher carries it.
+    `#!/bin/sh\ncd ${JSON.stringify(fixture)}\n` +
+      `export XDG_CONFIG_HOME=${JSON.stringify(env.configHome)}\n` +
+      `export XDG_CACHE_HOME=${JSON.stringify(env.cacheHome)}\n` +
+      `exec bun ${JSON.stringify(ENTRY)}\n`,
+    { mode: 0o755 },
+  );
   const recording = path.join(work, `${flow.id}.termctrl`);
 
   const session = await Session.start(`flow-${flow.id}`, {
     cols: flow.cols,
     rows: flow.rows,
     cwd: fixture,
-    command: ["bun", ENTRY],
-    env: {
-      XDG_CONFIG_HOME: env.configHome,
-      XDG_CACHE_HOME: env.cacheHome,
-      COLORTERM: "truecolor",
-      TERM: "xterm-256color",
-    },
+    command: flow.host ? ["herdr", "--session", flow.host.session] : ["bun", ENTRY],
+    env: flow.host
+      ? {
+          COLORTERM: "truecolor",
+          TERM: "xterm-256color",
+          // Demo mode for the agent in the neighbouring pane: it hides the
+          // account email and the organization name from its header, and skips
+          // onboarding. Without it the welcome banner puts the operator's
+          // identity into a public video.
+          IS_DEMO: "1",
+        }
+      : {
+          XDG_CONFIG_HOME: env.configHome,
+          XDG_CACHE_HOME: env.cacheHome,
+          COLORTERM: "truecolor",
+          TERM: "xterm-256color",
+        },
+    unsetEnv: HOST_VARS,
     record: recording,
   });
 
   try {
-    await session.wait("Files");
+    if (flow.host) {
+      await arrangeHost(session, flow, fixture, env, binDir);
+    } else {
+      await session.wait("Files");
+    }
     // First paint can precede syntax highlighting (it resolves async in the
     // vendored renderer); recording it would open on a plain-text flash.
     await Bun.sleep(1500);
@@ -266,6 +441,12 @@ async function record(flow: Flow) {
     await Bun.sleep(400);
   } finally {
     await session.stop().catch(() => {});
+    if (flow.host) {
+      // Never leave a session behind: it holds a live agent process.
+      await Bun.spawn(["herdr", "session", "stop", flow.host.session]).exited;
+      await Bun.sleep(1500);
+      await Bun.spawn(["herdr", "session", "delete", flow.host.session]).exited;
+    }
     await env.cleanup();
   }
 

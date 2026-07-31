@@ -45,6 +45,15 @@ export type Flow = {
   /** Language-server ids to pre-trust, so a code-nav flow records the jump
    *  rather than the one-time "runs repository code" prompt. */
   trustServers?: string[];
+  /**
+   * Record INSIDE a herdr session instead of running stage alone.
+   *
+   * stage only offers the review hand-off when it detects a host, so the loop
+   * cannot be recorded without one. The session is created for the recording
+   * and deleted afterwards — never the operator's own session, which is where
+   * a sent review would otherwise land.
+   */
+  host?: { session: string; agent: string };
   /** Builds the repository this flow records in. Defaults to the demo repo the
    *  stills use; a conflict flow needs a different one, because a merge needs a
    *  clean tree and that fixture ends dirty on purpose. */
@@ -398,5 +407,40 @@ export const FLOWS: Flow[] = [
       step("text:P", "push the branch", { settleMs: 3500, holdMs: 2600 }),
     ],
     note: "Pushing to the fixture's own bare remote; the ahead marker clears.",
+  },
+  // The review hand-off, recorded inside a herdr session built for it.
+  {
+    id: "review",
+    // Two panes side by side, so the frame is wide — 150x44 keeps it near 16:9
+    // rather than the letterbox that 180x34 produced.
+    cols: 150,
+    rows: 44,
+    // A ~90-column pane cannot hold two diff columns, so this flow reads the
+    // diff stacked, and gives the sidebar the least room stage allows.
+    config: { ...FLOW_CONFIG, diffLayout: "stack", sidebarWidth: 0.2 },
+    host: { session: "stage-flow-review", agent: "claude" },
+    setup: [
+      // Into the diff of the first changed file.
+      { keys: ["text:0"], settleMs: 1500 },
+    ],
+    beats: [
+      // In select mode `j` MOVES the cursor, it does not extend — measured, by
+      // reading which line the comment reported. `v` starts on line 10, so
+      // three steps reach the changed line.
+      step("text:v", "put the cursor on the changed line", { settleMs: 800 }),
+      step("text:j", undefined, { settleMs: 300 }),
+      step("text:j", undefined, { settleMs: 300 }),
+      step("text:j", undefined, { settleMs: 500 }),
+      step("text:c", "write the comment where it belongs", { settleMs: 1200 }),
+      // The comment has to be true of the line it lands on: this hunk swaps
+      // `return null` for `return emptyPlan(file)`.
+      step("text:emptyPlan changes the contract — callers testing for null break", undefined, { settleMs: 900 }),
+      step("ctrl-s", "the card docks to the line", { settleMs: 1200, holdMs: 2000 }),
+      step("text:#", "open every comment in one place", { settleMs: 1200, holdMs: 1800 }),
+      // Long enough for the review to appear next door, and no longer: the
+      // agent working through it is not what this clip is about.
+      step("text:s", "send the review to the agent next door", { settleMs: 7000, holdMs: 2500 }),
+    ],
+    note: "The loop: comment on the diff, collect, and hand it to the agent.",
   },
 ];

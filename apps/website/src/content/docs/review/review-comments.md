@@ -3,43 +3,71 @@ title: Review comments
 description: Comment on lines in the diff, and hand the review back to your agent.
 ---
 
-*Outline — section notes below, no prose yet.*
+An agent writes the code. You read it, and you mark the lines that are wrong.
+stage collects those marks into one review, and gives the review back to the
+agent.
 
-:::note[Capture]
-Reuses the landing `review` shot; wants a second capture of the review list modal.
-:::
+<figure class="flow-video">
+  <video src="/flows/review.mp4" poster="/flows/review.jpg" controls muted loop playsinline preload="metadata"></video>
+  <figcaption>A comment on the changed line, then the whole review handed to the agent next door.</figcaption>
+</figure>
 
-## What a comment is
+## Write a comment
 
-*What this says:* a note anchored to a file and a line range, held in the session
-rather than written to the repository. Nothing is committed, pushed, or sent
-until you send it.
+1. Press `0` to focus the diff.
+2. Press `v`. The line cursor appears.
+3. Press `j` or `k` to move the cursor to the line you want.
+4. Press `v` again to hold one end of a range, then move to the other end.
+5. Press `c`.
+6. Type the comment and press `ctrl+s`.
 
-## Writing one
+The comment is written in the diff, at the line, and not in a window that hides
+the code you are reading.
 
-*What this says:* `v` enters select mode, `j`/`k` and `v` again range the lines,
-`c` composes the comment inline — in the diff, at the line, not in a modal that
-hides what you're commenting on. In split layout the card docks to the new side.
+## Read them back
 
-## Reading them back
-
-*What this says:* comments render as cards in the diff where they were written,
-so a second pass over the file shows what you already said.
+A comment renders as a card under the line it belongs to. A second pass over the
+file shows what you already said. In the split layout the card sits on the side
+that holds the new code.
 
 ## The review list
 
-*What this says:* `#` opens every comment in one place. `enter` jumps to the line
-it belongs to, `e` edits, `d` deletes.
+Press `#` to see every comment in one place.
 
-## Sending it to your agent
+| Key | Action |
+| --- | --- |
+| `enter` | Go to the line of the comment |
+| `e` | Change the comment |
+| `d` | Delete the comment |
+| `y` | Copy the whole review as text |
+| `s` | Send the review to an agent |
+| `esc` | Close the list |
 
-*What this says:* `s` hands the whole review to the agent in the pane next door —
-the step that closes the loop, and the reason the comments are plain text rather
-than a stored artifact. What the agent receives: paths, line numbers, the code,
-your notes. Which terminals this works in lives in
-[Terminal integrations](/review/terminal-integrations/).
+A review is text: the path, the line number, the code, and what you wrote.
+Nothing is written to the repository, and nothing is committed.
 
-## Or take it with you
+## Send it to the agent
 
-*What this says:* `y` copies the same text to the clipboard, for an agent that
-isn't in this terminal.
+Press `s`. The review goes to the agent in the pane beside you.
+
+When more than one agent is running, stage asks which one. Each row names the
+agent and where it is, so you send to the one you mean.
+
+stage sends the text and the Enter key as two separate requests, and waits
+between them. Some agents handle a paste in the background. Such an agent can
+absorb an Enter that arrives in the same burst. The review then sits unsent in
+the composer. Two requests make that impossible.
+
+:::note
+The text is added to what the composer already holds. A half-typed message stays
+in front of your review, because stage never deletes text it did not write.
+:::
+
+`s` needs a terminal that stage recognizes. Read
+[Terminal integrations](/review/terminal-integrations/) for the list, and for
+the answer when the key is not there.
+
+## Without an agent
+
+Press `y` to copy the review, and paste it wherever the agent is. The review is
+the same text either way.
