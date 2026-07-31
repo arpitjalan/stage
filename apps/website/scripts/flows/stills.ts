@@ -34,6 +34,13 @@ interface Still {
   config: Partial<Omit<StageConfig, "keys">>;
   /** Keys driven before the screen is saved. One key per entry. */
   setup: Array<{ keys: string[]; waitFor?: string; settleMs?: number }>;
+  /**
+   * Columns to keep, from the left edge. A docs page is about 640px wide, so
+   * the readable limit is roughly 70 columns — past that each character gets
+   * fewer than 9 pixels and no amount of resolution helps. Cropping to the pane
+   * the still is ABOUT beats shrinking the whole screen.
+   */
+  crop?: { fromCol: number; cols: number };
   note: string;
 }
 
@@ -42,18 +49,23 @@ const BASE = { fileTree: false, autoFetch: false, confirmOnQuit: false } as cons
 const STILLS: Still[] = [
   {
     id: "diff-split",
-    cols: 120,
-    rows: 26,
+    cols: 116,
+    rows: 24,
     config: { ...BASE, diffLayout: "split" },
     setup: [{ keys: ["text:0"], settleMs: 1500 }],
+    // Drop the sidebar: the comparison is about the diff pane. The sidebar is
+    // `sidebarWidth` of the terminal (0.3 by default), so it ends at column 35
+    // of 116 — one column further and the crop keeps a sliver of the panels.
+    crop: { fromCol: 35, cols: 81 },
     note: "The same hunk side by side.",
   },
   {
     id: "diff-stack",
-    cols: 120,
-    rows: 26,
+    cols: 116,
+    rows: 24,
     config: { ...BASE, diffLayout: "stack" },
     setup: [{ keys: ["text:0"], settleMs: 1500 }],
+    crop: { fromCol: 35, cols: 81 },
     note: "The same hunk in one column.",
   },
 ];
@@ -111,7 +123,25 @@ async function capture(still: Still, fixture: string) {
       [TERMCTRL, "save", `still-${still.id}`, "--format", "png", "--out", path.join(OUT_DIR, still.id)],
       { env: { ...process.env, TERMCTRL_RUNTIME_DIR: "/tmp/stage-mockups" } },
     ).exited;
-    const bytes = (await Bun.file(path.join(OUT_DIR, `${still.id}.png`)).stat()).size;
+    const out = path.join(OUT_DIR, `${still.id}.png`);
+    if (still.crop) {
+      // The saved image is the whole screen; cell width is its width over the
+      // column count, so the crop is expressed in COLUMNS and converted here.
+      const probe = Bun.spawn(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width",
+          "-of", "csv=p=0", out],
+        { stdout: "pipe" },
+      );
+      const [, width] = await Promise.all([probe.exited, new Response(probe.stdout).text()]);
+      const cell = Number(width.trim()) / still.cols;
+      const x = Math.round(still.crop.fromCol * cell);
+      const w = Math.round(still.crop.cols * cell);
+      const cropped = `${out}.crop.png`;
+      await Bun.spawn(["ffmpeg", "-v", "error", "-y", "-i", out, "-vf", `crop=${w}:ih:${x}:0`, cropped]).exited;
+      await rm(out, { force: true });
+      await Bun.spawn(["mv", cropped, out]).exited;
+    }
+    const bytes = (await Bun.file(out).stat()).size;
     console.log(`  ${still.id.padEnd(14)} ${(bytes / 1024).toFixed(0).padStart(4)} KB`);
   } finally {
     await session.stop().catch(() => {});

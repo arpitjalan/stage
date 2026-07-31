@@ -541,3 +541,125 @@ a.site-title::before {
   background: var(--code-background);
   color: var(--foreground);
 }
+
+/*
+ * Sidebar geometry. Measured before the change: the nav text ended at x=240 and
+ * the prose began at x=340 — 100px of nothing between the two columns, while
+ * the nav itself sat 40px from the viewport edge. lucode spends the width on
+ * margins inside the aside rather than on the gutter between the columns.
+ *
+ * This gives the nav a little more room from the edge, takes it back on the
+ * right, and narrows the column so the prose starts closer.
+ */
+@media (min-width: 1024px) {
+  .container-wrapper-main {
+    grid-template-columns: 20rem minmax(0, 1fr);
+  }
+
+  .sidebar .container-sidebar {
+    margin-left: 7rem;
+    margin-right: 0.75rem;
+    padding-right: 0.5rem;
+  }
+
+  /* The prose column pays 32px of left padding on top of the grid gutter,
+     which is most of the void. Half of it is enough separation. */
+  .container-main.container-main {
+    padding-left: 1rem;
+  }
+
+  /* The wordmark keeps sharing a left edge with the nav beneath it. */
+  .site-title-wrapper {
+    padding-left: 104px;
+  }
+}
+
+/*
+ * Group headings, louder. Micro-caps at --foreground were still losing to the
+ * links, which outnumber them and carry more ink per row, so size and weight go
+ * up. Space separates the groups — a rule between them read as chrome.
+ */
+.entry-title {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+}
+
+/* The nav reads at body size rather than as fine print. lucode sets 0.875rem
+   on the group, which is where the link size comes from. */
+.container-group-link {
+  font-size: 0.9375rem;
+}
+
+.sidebar-entries > .container-sidebar-entry + .container-sidebar-entry .entry-title {
+  margin-top: 0.75rem;
+}
+
+/*
+ * The "On this page" column. lucode makes it the last 240px of a grid, so it is
+ * pinned to the container's right edge — measured at 1512px wide, it sat 8px
+ * off the window and 160px from the prose. Padding on the container is what
+ * moves it, since the column itself has no say in where the edge is.
+ */
+@media (min-width: 1280px) {
+  .container-main.container-main {
+    padding-right: 5rem;
+    gap: 2rem;
+  }
+}
+
+/* Both navs read at the same size. 0.875rem was fine print beside 15px prose. */
+.toc {
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+}
+
+/*
+ * Type scale. Measured before this: prose 15px, nav links 12.8px, page nav
+ * 12.8px. The earlier size rules on `.container-group-link` and `.toc` never
+ * reached the text — the anchors carry their own size, so the container was the
+ * wrong place to set it.
+ */
+.sl-markdown-content {
+  font-size: 1rem;
+}
+
+.sl-markdown-content h2 {
+  font-size: 1.375rem;
+}
+
+.sl-markdown-content h3 {
+  font-size: 1.125rem;
+}
+
+.container-group-link .entry-link,
+.entry-link .entry-link-inner {
+  font-size: 0.875rem;
+}
+
+.toc a,
+.toc li > a {
+  /* The same size as the left nav. They are both navigation, and a page with
+     one at 14px and the other at 15px reads as two different typefaces. */
+  font-size: 0.875rem;
+}
+
+/* The paragraph carries the size, not its container; and the heading's own
+   scoped rule outranks a bare class, so it takes the doubled one. */
+.sl-markdown-content :is(p, li, td, th) {
+  font-size: 1rem;
+}
+
+.entry-title.entry-title {
+  font-size: 0.8125rem;
+}
+
+/* "On this page" is a 12px paragraph in lucode's own component — smaller than
+   the links it heads. The id outranks the scoped rule without the doubled-class
+   trick. Weight, not size alone, is what keeps it reading as a heading now that
+   it matches the items. */
+#starlight__on-this-page {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
