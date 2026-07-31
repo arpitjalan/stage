@@ -321,3 +321,85 @@ export async function seedFixture(root: string) {
 
   return root;
 }
+
+/**
+ * A repository stopped in the middle of a merge, for the conflict flows.
+ *
+ * Separate from `seedFixture` because a merge needs a CLEAN tree, and that
+ * fixture ends with modified files on purpose. Here the history is short and
+ * the conflict is small: a resolve view is only readable when both sides fit
+ * on screen together.
+ *
+ * The merge is expected to FAIL. `git merge` exits non-zero on a conflict, so
+ * it is run through a tolerant call — the failure is the state we want, and
+ * stage reads it from the `.git` marker files rather than from any output.
+ */
+export async function seedConflictFixture(root: string) {
+  await rm(root, { recursive: true, force: true });
+  await mkdir(root, { recursive: true });
+  await git(root, ["init", "-q"]);
+
+  await write(
+    root,
+    "src/core/retry.ts",
+    `export async function retry(run: () => Promise<void>) {\n` +
+      `  for (let attempt = 0; attempt < 3; attempt++) {\n` +
+      `    try {\n` +
+      `      await run();\n` +
+      `      return;\n` +
+      `    } catch {\n` +
+      `      await sleep(100);\n` +
+      `    }\n` +
+      `  }\n` +
+      `}\n`,
+  );
+  await git(root, ["add", "-A"]);
+  await git(root, ["commit", "-q", "-m", "retry: three attempts, fixed backoff"], EPOCH);
+
+  // The other branch makes the delay grow.
+  await git(root, ["checkout", "-q", "-b", "backoff"]);
+  await write(
+    root,
+    "src/core/retry.ts",
+    `export async function retry(run: () => Promise<void>) {\n` +
+      `  for (let attempt = 0; attempt < 3; attempt++) {\n` +
+      `    try {\n` +
+      `      await run();\n` +
+      `      return;\n` +
+      `    } catch {\n` +
+      `      await sleep(100 * 2 ** attempt);\n` +
+      `    }\n` +
+      `  }\n` +
+      `}\n`,
+  );
+  await git(root, ["add", "-A"]);
+  await git(root, ["commit", "-q", "-m", "retry: back off exponentially"], EPOCH + 3600);
+
+  // main changes the SAME line to something else: a raised attempt count.
+  await git(root, ["checkout", "-q", "main"]);
+  await write(
+    root,
+    "src/core/retry.ts",
+    `export async function retry(run: () => Promise<void>) {\n` +
+      `  for (let attempt = 0; attempt < 5; attempt++) {\n` +
+      `    try {\n` +
+      `      await run();\n` +
+      `      return;\n` +
+      `    } catch {\n` +
+      `      await sleep(250);\n` +
+      `    }\n` +
+      `  }\n` +
+      `}\n`,
+  );
+  await git(root, ["add", "-A"]);
+  await git(root, ["commit", "-q", "-m", "retry: five attempts, longer wait"], EPOCH + 2 * 3600);
+
+  const merge = Bun.spawn(["git", ...IDENTITY, "merge", "backoff"], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  await merge.exited;
+
+  return root;
+}

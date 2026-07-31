@@ -10,6 +10,7 @@
  */
 
 import type { StageConfig } from "../../../tui/src/core/config";
+import { seedConflictFixture, seedFixture } from "../mockups/fixture";
 
 export type Beat = {
   /** Key atoms in termctrl notation: "text:v", "down", "enter", "escape". */
@@ -44,6 +45,10 @@ export type Flow = {
   /** Language-server ids to pre-trust, so a code-nav flow records the jump
    *  rather than the one-time "runs repository code" prompt. */
   trustServers?: string[];
+  /** Builds the repository this flow records in. Defaults to the demo repo the
+   *  stills use; a conflict flow needs a different one, because a merge needs a
+   *  clean tree and that fixture ends dirty on purpose. */
+  seed?: (root: string) => Promise<string>;
   /**
    * Terminal rows the keycap strip must clear at the bottom. Default 1 — the
    * footer. Raise it when the flow's ANSWER renders down there: LSP hover and
@@ -260,5 +265,138 @@ export const FLOWS: Flow[] = [
       step("enter", "open what you found", { settleMs: 600, holdMs: 1800 }),
     ],
     note: "Fuzzy file search: the dot is optional, the order is not.",
+  },
+  // Conflicts, in two clips: taking a side, and finishing the merge. Both
+  // record in a repository that is already stopped mid-merge.
+  {
+    id: "conflict-take",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    seed: seedConflictFixture,
+    setup: [{ keys: ["enter"], settleMs: 1200 }],
+    beats: [
+      step("text:j", "move between the two sides", { settleMs: 700 }),
+      step("text: ", "take the side under the cursor", { settleMs: 800, holdMs: 2200 }),
+    ],
+    note: "The resolve view: both sides of one conflict, and the key that picks one.",
+  },
+  {
+    id: "conflict-finish",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    seed: seedConflictFixture,
+    setup: [
+      // Resolve the one conflict off camera. The clip is about what comes
+      // AFTER a resolution, and the resolve view has its own clip above.
+      { keys: ["enter"], settleMs: 1200 },
+      { keys: ["text: "], settleMs: 800 },
+      { keys: ["escape"], settleMs: 800 },
+    ],
+    beats: [
+      step("text: ", "stage the resolved file", { settleMs: 800, holdMs: 1600 }),
+      step("text:m", "open the merge options", { settleMs: 900 }),
+      step("text:c", "continue the merge", { settleMs: 1400, holdMs: 2600 }),
+    ],
+    note: "Staging the resolved file, then continuing the paused merge.",
+  },
+  // Commit and amend. The default fixture already has one file staged, so
+  // these open the editor without a setup beat.
+  {
+    id: "commit",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    beats: [
+      step("text:c", "open the message editor", { waitFor: "Commit", settleMs: 900 }),
+      step("text:cells: measure width once per row", undefined, { settleMs: 700 }),
+      step("ctrl-s", "write the commit", { settleMs: 1200, holdMs: 2400 }),
+    ],
+    note: "Committing what is staged, from the message editor.",
+  },
+  {
+    id: "amend",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    beats: [
+      step("text:A", "amend the last commit", { waitFor: "Amend", settleMs: 1200 }),
+      step("text: — and the cache", undefined, { settleMs: 700 }),
+      step("ctrl-s", "keep the message, add the changes", { settleMs: 1200, holdMs: 2400 }),
+    ],
+    note: "Amend: the old message is prefilled, and the staged changes join it.",
+  },
+  // History editing. Panel 4 is the commits slot.
+  {
+    id: "history-plan",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    setup: [
+      { keys: ["text:4"], waitFor: "Commits", settleMs: 700 },
+      // `i` plans a rebase down to the SELECTED commit, so it refuses on the
+      // newest one: "need at least two commits to rebase". Move down first.
+      { keys: ["text:j"], settleMs: 350 },
+      { keys: ["text:j"], settleMs: 350 },
+      { keys: ["text:j"], settleMs: 500 },
+    ],
+    beats: [
+      step("text:i", "open the rebase plan", { settleMs: 1400 }),
+      step("text:j", "move to a commit", { settleMs: 500 }),
+      step("text:s", "mark it to squash", { settleMs: 800, holdMs: 1400 }),
+      step("text:j", undefined, { settleMs: 400 }),
+      step("text:d", "and mark another to drop", { settleMs: 800, holdMs: 1800 }),
+      step("enter", "run the whole plan at once", { settleMs: 1000 }),
+      // Every command that loses work goes through a confirm. The plan is the
+      // biggest of them, so the clip shows the question and the answer.
+      step("text:y", "confirm the rewrite", { settleMs: 5000, holdMs: 2600 }),
+    ],
+    note: "The rebase plan editor: mark the commits, then execute once.",
+  },
+  {
+    id: "history-fixup",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    setup: [
+      { keys: ["text:4"], waitFor: "Commits", settleMs: 700 },
+      { keys: ["text:j"], settleMs: 400 },
+    ],
+    beats: [
+      // Both verbs ask first, so each clip is key-then-answer. The answers are
+      // unlabelled, which keeps them inside the clip their key opened.
+      step("text:F", "make a fixup for this commit", { settleMs: 1100 }),
+      step("text:y", undefined, { settleMs: 2500, holdMs: 1600 }),
+      step("text:S", "then fold every fixup in", { settleMs: 1100 }),
+      step("text:y", undefined, { settleMs: 5000, holdMs: 2400 }),
+    ],
+    note: "The fixup loop: F records the fix against a commit, S squashes them all.",
+  },
+  // Branches. Panel 3 is the branches slot; the fixture has a real bare remote
+  // with upstream tracking, so a push here is a genuine push.
+  {
+    id: "branch-new",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    setup: [{ keys: ["text:3"], waitFor: "Branches", settleMs: 700 }],
+    beats: [
+      step("text:n", "start a branch here", { settleMs: 900 }),
+      step("text:retry-backoff", undefined, { settleMs: 700 }),
+      step("enter", "create it and check it out", { settleMs: 1400, holdMs: 2400 }),
+    ],
+    note: "A new branch from the commit under the cursor.",
+  },
+  {
+    id: "branch-push",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    setup: [{ keys: ["text:3"], waitFor: "Branches", settleMs: 700 }],
+    beats: [
+      step("text:P", "push the branch", { settleMs: 3500, holdMs: 2600 }),
+    ],
+    note: "Pushing to the fixture's own bare remote; the ahead marker clears.",
   },
 ];

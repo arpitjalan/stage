@@ -225,7 +225,7 @@ async function record(flow: Flow) {
 
   const fixture = path.join(work, "fixture");
   await mkdir(fixture, { recursive: true });
-  await seedFixture(fixture);
+  await (flow.seed ?? seedFixture)(fixture);
 
   const env = await prepareEnv(flow, fixture);
   const recording = path.join(work, `${flow.id}.termctrl`);
