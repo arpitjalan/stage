@@ -3,38 +3,76 @@ title: Keybindings
 description: Rebind any key, and the full table of what every key does.
 ---
 
-*Outline — section notes below, no prose yet.*
+stage follows lazygit's keymap. Where both tools have an action, lazygit's key
+wins, so most of this is already in your hands.
 
-## Rebinding from the app
+Every binding has an id, such as `files.stage`. The id is what you write in the
+configuration, and it is the last column of the table below.
 
-*What this says:* the keys tab of the settings modal (`;`), `/` to find a
-binding, then press the key you want. What you press is what gets written to the
-config file.
+## Rebind from the app
 
-## Rebinding from the config
+Press `;`, then `tab` twice for the keys tab. Find the binding with `/`, press
+`enter` on it, press `enter` again, then press the key you want.
 
-*What this says:* the `keys` section maps a binding id to a key in lazygit's
-notation — `"files.stage": "x"`, `"global.quit": "<c-q>"`,
-`"files.stash": "<disabled>"`. The binding id is the column in the table below.
+Read [Settings](/configure/settings/) for what stage does with a key that is
+already bound, and with a key it cannot spell.
 
-## How stage validates them
+## Rebind from the file
 
-*What this says:* all-or-nothing at startup — a config that names an unknown id,
-collides with an existing binding, or would disable something it shouldn't is
-refused with a modal that says which entry, not a silent drop. A lazygit binding
-name is reported as the stage id it means.
+The `keys` section maps a binding id to a key:
 
-## What overriding costs
+```json
+{
+  "keys": {
+    "files.stage": "x",
+    "global.quit": "<c-q>",
+    "files.stash": "<disabled>"
+  }
+}
+```
 
-*What this says:* one id can appear in several contexts and they are rewritten in
-lockstep. Curated hints like `j/k` are cleared when you override, so the footer
-keeps telling the truth about your keys rather than the defaults.
+The notation is lazygit's:
+
+| Written | Means |
+| --- | --- |
+| `x` | The letter x |
+| `X` | Shift and x |
+| `<c-q>` | Control and q |
+| `<esc>`, `<enter>`, `<tab>`, `<space>` | The named key |
+| `<disabled>` | Nothing. The action loses its key |
+
+## How stage checks them
+
+stage reads the whole `keys` section before it draws anything, and it takes all
+of it or none of it.
+
+A section with a fault opens a modal that names the entry. stage does not drop
+the bad line and start with the rest. A keymap that is almost what you asked for
+is worse than one that stops.
+
+These are the faults it names:
+
+- An id that does not exist.
+- A key that another binding in the same context already uses.
+- A lazygit binding name instead of a stage id. The modal names the stage id you
+  meant.
+
+## What an override costs
+
+One id can appear in several contexts, and an override rewrites all of them
+together.
+
+stage also drops the written hint for that binding. A binding that shows `j/k`
+by default shows only your key afterwards, so the footer keeps telling the truth
+about the keys you have.
 
 ## Contexts
 
-*What this says:* which table applies depends on where you are; see
-[Panels, modes and contexts](/start/panels-modes-contexts/). Press `?` in the app
-for the same information scoped to the current context.
+Which table applies depends on where you are. Read
+[Panels, modes and contexts](/start/panels-modes-contexts/).
+
+Press `?` in the app for the same information as the table below, narrowed to
+where you are standing.
 
 ## Every binding
 

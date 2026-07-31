@@ -3,43 +3,107 @@ title: Custom commands
 description: Bind your own shell commands to keys, in the panels where they make sense.
 ---
 
-*Outline — section notes below, no prose yet.*
+A custom command is a key, a panel, and a shell command. stage runs it with the
+thing under your cursor.
 
-## What they are
+The commands use lazygit's own template syntax, so a lazygit `command:` string
+works here without a change.
 
-*What this says:* a key, a context, and a shell command — your own verbs beside
-stage's. Defined in `config.json`, using lazygit's own shape.
+## Write one
 
-## Anatomy
+Add `customCommands` to the configuration file:
 
-*What this says:* `key`, `context`, `command`, plus optional `description` and
-`output`. Where the description shows up, and what `output: terminal` does
-differently.
+```json
+{
+  "customCommands": [
+    {
+      "key": "b",
+      "context": "commits",
+      "command": "git branch --contains {{ .SelectedCommit.Hash }}",
+      "description": "branches with this commit",
+      "output": "terminal"
+    }
+  ]
+}
+```
 
-## Templates
+| Field | Meaning |
+| --- | --- |
+| `key` | The key you press |
+| `context` | The panel it works in: `files`, `commits`, `branches`, and the rest |
+| `command` | The shell command |
+| `description` | The text in the footer and in `?`. The command itself, when absent |
+| `output` | `terminal` gives the command the screen. `none` runs it quietly |
+| `prompts` | Questions asked before the command runs |
 
-*What this says:* `{{ .SelectedFile.Name }}` and friends interpolate the current
-selection. The full field catalog, and the rule that fields resolve against
-whatever is selected *now* — regardless of which panel the command is bound to.
+## Put the selection in the command
 
-## Quoting
+A placeholder takes its value from what is selected when the command runs:
 
-*What this says:* `{{ .X }}` interpolates raw and `{{ .X | quote }}` shell-quotes,
-exactly as lazygit does. Why parity won over auto-quoting: a lazygit user's
-command strings work verbatim, and `| quote` is right there when you need it.
+```
+{{ .SelectedFile.Name }}          {{ .SelectedCommit.Hash }}
+{{ .SelectedLocalBranch.Name }}   {{ .SelectedTag.Name }}
+{{ .SelectedStashEntry.Index }}   {{ .RepoRoot }}
+```
 
-## Prompts
+There are 32 of them, and they are the names lazygit uses. Every one is
+available in every context, so a command bound to the files panel can still read
+the selected commit.
 
-*What this says:* ask for input before the command runs, and feed the answers
-back in through `{{ .Form.<key> }}`. No prompts means it runs immediately.
+### Quoting
 
-## What it is not
+`{{ .X }}` puts the value in as it is. `{{ .X | quote }}` puts it in quoted for
+the shell.
 
-*What this says:* the syntax, not the engine — there is no `{{if}}`, `{{range}}`
-or `runCommand`. An unsupported field is a loud config error rather than text
-passed through to your shell.
+```json
+"command": "code {{ .SelectedFile.Name | quote }}"
+```
 
-## Bringing them from lazygit
+CAUTION: Use `| quote` for anything that reaches a shell. A file name with a
+space or a quote in it changes what the command does.
 
-*What this says:* `stage --import` carries custom commands over verbatim; see
-[Coming from lazygit](/start/coming-from-lazygit/).
+stage matches lazygit here. lazygit interpolates raw and offers `quote`, so
+copying a working lazygit command gives you the behavior you already had.
+
+## Ask before running
+
+`prompts` collects answers first. Each answer is available to the command, and
+to later prompts, as `{{ .Form.<key> }}`.
+
+```json
+{
+  "key": "n",
+  "context": "branches",
+  "prompts": [
+    { "type": "input", "key": "Name", "title": "New branch name" }
+  ],
+  "command": "git switch -c {{ .Form.Name | quote }}"
+}
+```
+
+| Type | Asks with |
+| --- | --- |
+| `input` | A text field |
+| `menu` | A list of options you write |
+| `menuFromCommand` | A list built from the output of another command |
+| `confirm` | A yes or no question |
+
+A command with prompts shows the final command and asks you to confirm it.
+The confirmation takes `y` only, so an `enter` that repeats from the last prompt
+cannot run the command by accident.
+
+## What the templates are not
+
+This is lazygit's syntax, not its engine. There is no `{{if}}`, no `{{range}}`,
+and no `runCommand`.
+
+A template that names something stage does not know is an error at startup, and
+stage names the field. It never passes the text through to your shell.
+
+## Bring them from lazygit
+
+`stage --import` copies your custom commands over, and the command strings stay
+exactly as they are. Read [Coming from lazygit](/start/coming-from-lazygit/).
+
+A command that uses a field stage does not have is reported by the import
+instead of being guessed at.

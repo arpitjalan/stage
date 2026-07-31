@@ -443,4 +443,40 @@ export const FLOWS: Flow[] = [
     ],
     note: "The loop: comment on the diff, collect, and hand it to the agent.",
   },
+  // The settings modal. `;` opens it; tab moves between theme, options, keys
+  // and about.
+  {
+    id: "settings-options",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    beats: [
+      step("text:;", "open the settings", { settleMs: 1100 }),
+      step("tab", "move to the options", { settleMs: 900 }),
+      step("text:j", "pick a setting", { settleMs: 350 }),
+      step("text:j", undefined, { settleMs: 350 }),
+      step("text:j", undefined, { settleMs: 500 }),
+      step("enter", "change it, and see it apply", { settleMs: 1200, holdMs: 2400 }),
+    ],
+    note: "The options tab: every toggle applies to the running app.",
+  },
+  {
+    id: "settings-keys",
+    cols: 100,
+    rows: 28,
+    config: FLOW_CONFIG,
+    setup: [
+      { keys: ["text:;"], settleMs: 1100 },
+      { keys: ["tab"], settleMs: 600 },
+      { keys: ["tab"], settleMs: 900 },
+    ],
+    beats: [
+      step("text:/", "find the binding", { settleMs: 800 }),
+      step("text:stash", undefined, { settleMs: 900 }),
+      step("enter", "select it", { settleMs: 800 }),
+      step("enter", "then press the key you want", { settleMs: 1000 }),
+      step("text:X", undefined, { settleMs: 1400, holdMs: 2600 }),
+    ],
+    note: "Rebinding by pressing the key, on the keys tab.",
+  },
 ];

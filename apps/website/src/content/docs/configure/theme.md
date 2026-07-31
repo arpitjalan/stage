@@ -3,31 +3,47 @@ title: Theme
 description: Pick a theme, or follow the terminal's own light and dark.
 ---
 
-*Outline — section notes below, no prose yet.*
+stage ships 65 themes. They are the themes of the diff renderer, so the colors
+of the code are the real thing and not an approximation.
 
-## Choosing one
+The rest of the interface takes its colors from the theme you pick. One choice
+restyles the whole app.
 
-*What this says:* the theme tab of the settings modal (`;`), with `/` to narrow
-the list. The whole bundled set is available — these are the diff renderer's own
-themes, not an approximation.
+## Pick one
 
-## Following the terminal
+1. Press `;` to open the settings. The theme tab is the first one.
+2. Press `/` and type part of the name.
+3. Press `enter` on the theme you want.
 
-*What this says:* `auto` asks the terminal for its background colour and picks
-light or dark to match, so stage changes with your terminal instead of against
-it. `themeLight` and `themeDark` name which theme each resolves to.
+The filter stays until `esc` clears it, so you can try several themes without
+typing the name again.
 
-## Trying one without committing
+## Follow the terminal
 
-*What this says:* `stage --theme <id>` overrides for a single run, which is the
-fastest way to audition one.
+Choose `auto` to let the terminal decide. stage asks the terminal for its
+background color and picks light or dark to match.
 
-## What the theme controls
+| Key | Meaning |
+| --- | --- |
+| `theme` | The theme, or `auto` |
+| `themeLight` | The theme `auto` picks on a light terminal |
+| `themeDark` | The theme `auto` picks on a dark terminal |
 
-*What this says:* the diff palette drives the rest of the chrome, so picking a
-theme restyles the whole app rather than just the code.
+A terminal that does not answer the question gets the dark theme.
+
+## Try one for a single run
+
+```bash
+stage --theme catppuccin-mocha
+```
+
+This overrides the configuration for that run only, which is the fastest way to
+look at a theme you are unsure about.
 
 ## Transparency
 
-*What this says:* `transparentBackground` stops stage painting neutral surfaces
-so a translucent terminal shows through.
+Turn on `transparentBackground` to stop stage painting its own neutral
+surfaces. The background of your terminal then shows through.
+
+Use it when your terminal is translucent. The theme still colors the code and
+the diff.
