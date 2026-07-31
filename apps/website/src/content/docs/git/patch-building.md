@@ -5,9 +5,10 @@ description: Pull specific lines out of existing commits and move them somewhere
 
 *Outline — section notes below, no prose yet.*
 
-:::note[Needs a capture]
-New `SHOTS` entry — the patch-builder file list with a partial selection.
-:::
+<figure class="flow-video">
+  <video src="/flows/patch.mp4" controls muted loop playsinline preload="metadata"></video>
+  <figcaption>Collecting a whole file and part of another into one custom patch.</figcaption>
+</figure>
 
 ## What a custom patch is for
 

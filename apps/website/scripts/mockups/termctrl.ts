@@ -72,7 +72,15 @@ export class Session {
 
   static async start(
     name: string,
-    options: { cols: number; rows: number; cwd: string; command: string[]; env: Record<string, string> },
+    options: {
+      cols: number;
+      rows: number;
+      cwd: string;
+      command: string[];
+      env: Record<string, string>;
+      /** Write a timestamped timeline here, for `mark` and video export. */
+      record?: string;
+    },
   ) {
     const session = new Session(name);
     await session.stop().catch(() => {});
@@ -82,6 +90,7 @@ export class Session {
     await run([
       "start",
       name,
+      ...(options.record ? ["--record", options.record] : []),
       // The OpenTUI host handshake: without it the app never learns the size.
       "--host",
       "opentui",
@@ -103,6 +112,11 @@ export class Session {
 
   send(keys: string[]) {
     return keys.length === 0 ? Promise.resolve("") : run(["send", this.name, ...keys]);
+  }
+
+  /** Name the current moment in the recording; the video edit plan cuts on these. */
+  mark(name: string) {
+    return run(["mark", this.name, name]);
   }
 
   async screen(): Promise<Screen> {
@@ -136,4 +150,48 @@ export class Session {
     }
     return names.length;
   }
+}
+
+/** Marker name → milliseconds from the recording's start. */
+export async function recordingMarkers(recording: string): Promise<Array<[string, number]>> {
+  const out = await run(["markers", recording]);
+  return out
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts.length === 2)
+    .map(([ms, name]) => [name!, Number(ms)] as [string, number]);
+}
+
+/** The rendered screen at one instant of a recording, as plain text. */
+export function recordingScreenAt(recording: string, ms: number): Promise<string> {
+  return run(["show", "--recording", recording, "--at-ms", String(ms)]);
+}
+
+/**
+ * Render a recording to video. Requires ffmpeg on PATH (termctrl shells out).
+ *
+ * The edit plan is what turns a raw timeline into an explanation: each clip
+ * spans a marker range and may carry a caption, which termctrl draws as an
+ * inline annotation row beneath the terminal.
+ */
+export async function exportVideo(options: {
+  recording: string;
+  out: string;
+  edit?: string;
+  fps?: number;
+  pixelRatio?: number;
+  tailMs?: number;
+  hideCursor?: boolean;
+}) {
+  return run([
+    "video",
+    options.recording,
+    "--out",
+    options.out,
+    ...(options.edit ? ["--edit", options.edit] : []),
+    ...(options.fps ? ["--fps", String(options.fps)] : []),
+    ...(options.pixelRatio ? ["--pixel-ratio", String(options.pixelRatio)] : []),
+    ...(options.tailMs !== undefined ? ["--tail-ms", String(options.tailMs)] : []),
+    ...(options.hideCursor ? ["--hide-cursor"] : []),
+  ]);
 }

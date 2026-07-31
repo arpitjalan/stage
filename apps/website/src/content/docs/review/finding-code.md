@@ -5,9 +5,10 @@ description: Fuzzy file search, live grep, and panel filters.
 
 *Outline — section notes below, no prose yet.*
 
-:::note[Capture]
-Reuses the landing `explorer` and `filter` shots.
-:::
+<figure class="flow-video">
+  <video src="/flows/search.mp4" controls muted loop playsinline preload="metadata"></video>
+  <figcaption>The filter narrowing the working tree as the query is typed.</figcaption>
+</figure>
 
 ## Three different questions
 

@@ -5,9 +5,10 @@ description: Commit exactly the lines you accept, and nothing else.
 
 *Outline — section notes below, no prose yet.*
 
-:::note[Capture]
-Reuses the landing `staging` shot.
-:::
+<figure class="flow-video">
+  <video src="/flows/staging.mp4" controls muted loop playsinline preload="metadata"></video>
+  <figcaption>Whole file, then a hunk, then individual lines — driven through the real binary.</figcaption>
+</figure>
 
 ## Why line-level staging matters here
 

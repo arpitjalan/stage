@@ -2,3 +2,10 @@ node_modules/
 dist/
 .astro/
 .DS_Store
+
+# Flow recordings (apps/website/scripts/flows). Regenerate with `bun run
+# website:flows`. Deliberately NOT committed: mp4 does not delta-compress, so
+# every re-record would add a whole new copy to history forever — and these get
+# re-recorded whenever the app's chrome moves. A checkout without them serves
+# the pages with a missing video, which is the accepted trade.
+apps/website/public/flows/

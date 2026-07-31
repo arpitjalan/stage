@@ -5,9 +5,10 @@ description: Go-to-definition, references and hover, inside the diff.
 
 *Outline — section notes below, no prose yet.*
 
-:::note[Capture]
-Reuses the landing `codenav` shot.
-:::
+<figure class="flow-video">
+  <video src="/flows/codenav.mp4" controls muted loop playsinline preload="metadata"></video>
+  <figcaption>Go-to-definition across files, and hover at the destination.</figcaption>
+</figure>
 
 ## Why this is here
 

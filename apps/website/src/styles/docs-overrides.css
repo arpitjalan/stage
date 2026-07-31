@@ -482,3 +482,30 @@ a.site-title::before {
   background-color: #4f46e5;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Crect x='7' y='7' width='8' height='8' rx='2' fill='%23ffffff'/%3E%3C/svg%3E");
 }
+
+/*
+ * Flow videos: real recordings of the app, with the keycaps burned in.
+ *
+ * The clip is a dark capture whatever the page theme is (a video cannot swap
+ * palettes the way the generated stills do), so it gets a border and its own
+ * corner radius — it reads as a window sitting ON the page rather than as page
+ * content that failed to follow the theme.
+ */
+.sl-markdown-content .flow-video {
+  margin: 1.5rem 0;
+}
+
+.sl-markdown-content .flow-video video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #121212; /* vitesse-dark, so letterboxing matches the capture */
+}
+
+.sl-markdown-content .flow-video figcaption {
+  margin-top: 0.6rem;
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
+}

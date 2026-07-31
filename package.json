@@ -15,6 +15,7 @@
     "website:dev": "bun run --cwd apps/website dev",
     "website:build": "bun run --cwd apps/website build",
     "website:docs": "bun run --cwd apps/website docs",
+    "website:flows": "bun run --cwd apps/website flows",
     "website:mockups": "bun run --cwd apps/website mockups",
     "prepare": "husky"
   },
