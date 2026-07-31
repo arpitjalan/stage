@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: The config file — where it lives, how it is shaped, and every key it takes.
+description: The configuration file — where it lives, how it is shaped, and every key it takes.
 ---
 
 stage keeps one configuration file. The settings modal writes to it, and you can

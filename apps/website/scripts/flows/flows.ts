@@ -479,4 +479,18 @@ export const FLOWS: Flow[] = [
     ],
     note: "Rebinding by pressing the key, on the keys tab.",
   },
+  {
+    id: "diff-layout",
+    cols: 110,
+    rows: 30,
+    // Starts SPLIT so the clip can show the other layout being chosen.
+    config: { ...FLOW_CONFIG, diffLayout: "split" },
+    setup: [{ keys: ["text:0"], settleMs: 1200 }],
+    beats: [
+      step("text:}", "widen the context around a hunk", { settleMs: 900, holdMs: 1600 }),
+      step("ctrl-w", "show the whitespace", { settleMs: 900, holdMs: 1600 }),
+      step("text:M", "or read the whole file", { settleMs: 1200, holdMs: 2200 }),
+    ],
+    note: "The knobs that change how a diff reads, applied live.",
+  },
 ];

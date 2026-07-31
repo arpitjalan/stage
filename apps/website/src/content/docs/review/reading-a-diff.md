@@ -1,47 +1,80 @@
 ---
 title: Reading a diff
-description: The diff renderer, and the knobs that make a change readable.
+description: The diff renderer, and the keys that make a change readable.
 ---
 
-*Outline — section notes below, no prose yet.*
+The main pane shows the diff of whatever the panel has under its cursor. This
+page is about reading it. [Staging](/git/staging/) is about acting on it.
 
-:::note[Capture]
-Reuses the landing `staging` shot; wants a wider re-crop for a full-width page.
-:::
+## What the renderer does
 
-## Split and stack
+- Colors the code by language.
+- Marks the words that changed inside a changed line, not only the line.
+- Collapses long runs of unchanged lines, and says how many it hid.
 
-*What this says:* `diffLayout` — `auto` picks split when the pane is wide enough,
-`split` and `stack` pin it. Which one to want, and why split is the default for
-review.
+The same renderer draws the read views and the staging editor, so nothing moves
+under you when you start staging.
 
-## What the renderer gives you
+## Two layouts
 
-*What this says:* syntax highlighting per language, word-level diff inside a
-changed line, collapsed runs of unchanged lines. Same renderer for read views and
-the staging editor, so nothing shifts when you start acting on it.
+| Value | Result |
+| --- | --- |
+| `auto` | Side by side when the pane is wide, stacked when it is narrow |
+| `split` | Always side by side |
+| `stack` | Always one column |
 
-## Moving around
+`auto` is the default. Side by side is easier for a change that rewrites a line,
+because the two versions sit at the same height. One column is easier in a
+narrow pane, where two columns leave no room for the code.
 
-*What this says:* `j`/`k`, `d`/`u` half page, `space`/`b` page, `<`/`>` ends.
-`J`/`K` scroll it from the panel without focusing it. `M` for the full diff.
+Change it on the options tab of `;`, or with `diffLayout` in the configuration.
 
-## Making room
+## Move around
 
-*What this says:* `+`/`_` screen modes grow whatever holds focus; `{`/`}` shrink
-and grow context lines; `ctrl+w` toggles whitespace.
+| Keys | Action |
+| --- | --- |
+| `0` | Move into the diff |
+| `j` / `k` | Scroll one line |
+| `d` / `u` | Half a page |
+| `space` / `b` | A page |
+| `<` / `>` | Top or bottom |
+| `esc` | Back to the panel |
 
-## Searching inside a view
+From the panel, `J` and `K` scroll the diff without moving your focus.
 
-*What this says:* `/` searches the open diff with a live count, `n`/`N` cycle
-matches and wrap.
+## Change what you see
 
-## Diffing against a ref
+<figure class="flow-video">
+  <video src="/flows/diff-layout.mp4" poster="/flows/diff-layout.jpg" controls muted loop playsinline preload="metadata"></video>
+  <figcaption>More context, then whitespace, then the whole file — each applied live.</figcaption>
+</figure>
 
-*What this says:* `W` marks a reference, and every ref you then select is diffed
-against the mark — the "what did this branch actually change" question.
+| Keys | Action |
+| --- | --- |
+| `}` / `{` | More or fewer unchanged lines around each hunk |
+| `ctrl+w` | Show the whitespace changes |
+| `M` | Show the whole file instead of the hunks |
+| `)` / `(` | Change how alike two files must be to count as a rename |
+| `+` / `_` | Give the focused pane more of the screen |
 
-## Renames
+`)` and `(` matter when git shows a move as one delete and one add. Lower the
+number until git pairs them.
 
-*What this says:* `)`/`(` nudge the rename-similarity threshold live, for when
-git splits a move into a delete and an add.
+## Find text in the diff
+
+Press `/` to search the view you are reading. stage counts the matches while you
+type. `n` and `N` move through them, and continue from the start after the last
+one.
+
+## Compare against another point
+
+Press `W` on a branch, a tag or a commit to mark it. Every reference you select
+after that is compared against the mark. The pane then answers "what does this
+branch change" instead of "what does this commit change".
+
+Press `W` again to clear the mark.
+
+## Read the code, not only the change
+
+Press `w` to put the cursor on a name and `g` to open its definition. Read
+[Navigating with LSP](/review/navigating-with-lsp/).

@@ -29,7 +29,7 @@ Each step has a page:
 
 ## Reading comes first
 
-The diff is the product. stage renders it with syntax colors, marks the changed
+The diff is the product. stage shows it with syntax colors, marks the changed
 words inside a changed line, and puts the two sides beside each other.
 
 You can also move through the code from the diff. Put the cursor on a name,

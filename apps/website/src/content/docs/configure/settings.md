@@ -1,6 +1,6 @@
 ---
 title: Settings
-description: Change almost everything without opening a config file.
+description: Change almost everything without opening the configuration file.
 ---
 
 Press `;` to open the settings. Every change applies to the running app, and

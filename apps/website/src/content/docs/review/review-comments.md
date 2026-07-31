@@ -26,7 +26,7 @@ the code you are reading.
 
 ## Read them back
 
-A comment renders as a card under the line it belongs to. A second pass over the
+A comment shows as a card under the line it belongs to. A second pass over the
 file shows what you already said. In the split layout the card sits on the side
 that holds the new code.
 
