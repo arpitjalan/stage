@@ -3,40 +3,97 @@ title: Panels, modes and contexts
 description: The mental model behind every key stage binds.
 ---
 
-*Outline — section notes below, no prose yet.*
+stage binds 354 keys. You do not learn them, because the same few keys mean the
+right thing wherever you are. This page explains how that works.
 
 ## The layout
 
-*What this says:* a sidebar of list panels, a main pane that previews whatever is
-selected, a footer that tells the truth about the current keys. Six jump slots
-(`1`–`6`), some of which hold tabbed panels (`]`/`[`).
+A sidebar of panels on the left, one main pane on the right, and a footer that
+lists the keys you can press now.
 
-## Panels vs the main pane
+| Key | Panel |
+| --- | --- |
+| `1` | Status |
+| `2` | Files |
+| `3` | Branches |
+| `4` | Commits |
+| `5` | Stash |
+| `6` | Explorer |
 
-*What this says:* focus is either a list or the diff. `enter`/`0` focuses the
-diff, `esc`/`h` comes back, and `J`/`K` scroll the diff *without* leaving the
-panel — the one that makes reviewing fast.
+Three of those hold more than one panel. Press `]` and `[` to move between them:
 
-## Contexts: what a key means depends on where you are
+| Slot | Panels |
+| --- | --- |
+| Files | Files, Worktrees, Submodules |
+| Branches | Local branches, Remotes, Tags |
+| Commits | Commits, Reflog |
 
-*What this says:* a context is a keymap layer. Dispatch walks from most specific
-to least, so `d` in the files panel and `d` in the staging editor are different
-bindings, not one binding with a mode check. This is the concept the `?` modal
-assumes you already have.
+## The panel and the pane
 
-## Modes are contexts that take over the screen
+Focus is in a panel or in the main pane. The main pane shows whatever the panel
+has under its cursor.
 
-*What this says:* name them — staging, patch building, rebase plan, resolve,
-review, explorer — and say that entering one narrows the keyboard to it. Staging
-is deliberately isolated: while it's open, almost nothing global reaches through.
+| Key | Action |
+| --- | --- |
+| `0` | Move into the main pane |
+| `esc` | Go back to the panel |
+| `h` / `l` | Move to the previous or next panel |
+| `tab` | Cycle the panels |
+| `J` / `K` | Scroll the main pane without leaving the panel |
 
-## Filters narrow the list, and the actions follow
+`J` and `K` are the ones to learn. Reading a long diff while keeping the file
+list under your cursor is most of what reviewing is.
 
-*What this says:* `/` filters a panel, printable keys go to the input, and every
-panel action then operates on the narrowed list — not the full one.
+## Contexts
 
-## The footer and `?` are generated
+A context is a layer of keys. stage keeps a list of them, most specific first,
+and a keypress goes to the first layer that binds it.
 
-*What this says:* one table drives dispatch, the footer, and the help modal, so
-the app cannot advertise a key that does something else. `?` is always the
-current truth; these docs explain the shape around it.
+That is why `d` discards a file in the files panel and discards lines in the
+staging editor. They are two bindings in two contexts, not one binding that asks
+where it is.
+
+There are 29 contexts. Press `?` for the ones you are in.
+
+## Modes take the keyboard
+
+Some contexts take the whole screen and almost the whole keyboard:
+
+| Mode | Reached by |
+| --- | --- |
+| Staging editor | `enter` on a file |
+| Resolve | `enter` on a conflicted file |
+| Rebase plan | `i` on a commit |
+| Patch builder | `enter` on a commit, then `ctrl+p` |
+| Review list | `#` |
+| Command log | `@` |
+
+The staging editor is the strictest of them. While it is open, almost nothing
+global reaches through. Its own `j`, `d` and `space` collide with the panel
+verbs underneath, so the panel verbs are gone.
+
+One exception exists: while an operation is paused, `m` still opens the
+continue and abort menu. The staging editor is exactly where a conflict gets
+resolved, so the key that finishes the operation has to survive.
+
+## Inputs take the keyboard too
+
+Press `/` in a panel and the filter takes every printable key. The panel keys
+are gone while you type, so a `c` types a letter instead of opening the commit
+editor.
+
+Press `esc` to leave the input. The filter stays until you clear it.
+
+:::note
+Every panel command then works on the narrowed list. If you filter the commits
+panel and press a key, the key acts on the commits you can see.
+:::
+
+## The footer never lies
+
+The footer, the `?` modal and the dispatcher read one table. A key cannot do one
+thing and be advertised as another.
+
+This holds after you rebind. stage drops the written hint for a binding you
+override, so the footer shows your key instead of the default it no longer uses.
+Read [Keybindings](/configure/keybindings/).

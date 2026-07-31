@@ -1,46 +1,71 @@
 ---
 title: Your first review
-description: Read an agent's change, accept part of it, and commit — in five minutes.
+description: Read a change, accept part of it, and commit — in five minutes.
 ---
 
-*Outline — section notes below, no prose yet.*
+This is the whole loop, once. Run stage in a repository that has uncommitted
+changes.
 
-:::note[Needs a capture]
-New `SHOTS` entry — the main pane on a multi-file agent change, wide crop.
-:::
+```bash
+cd ~/code/my-project
+stage
+```
 
-## Open the repo
+## 1. Look at what changed
 
-*What this says:* `stage` in any git repository. What the five panels are showing
-on first paint.
+The files panel lists the changed files. Press `2` to focus it, then `j` and `k`
+to move. The pane on the right shows the diff of the file under the cursor.
 
-## Read what changed
+Press `0` to move into the diff, and `j` and `k` to scroll it. Press `esc` to go
+back to the panel.
 
-*What this says:* `j`/`k` down the files panel, the main pane previews each one.
-`enter` (or `0`) to focus the diff and scroll it properly.
+## 2. Understand a line
 
-## Follow the code
+Press `w` to put the cursor on a name, and `g` to open the file that defines it.
+Press `shift+tab` to come back.
 
-*What this says:* `w` to put the cursor on an identifier, `g` to jump to its
-definition, `shift+tab` to come back. The point: you can answer "what is this
-function" without leaving the review.
+This needs a language server for the language. Read
+[Navigating with LSP](/review/navigating-with-lsp/).
 
-## Leave a comment
+## 3. Say what is wrong
 
-*What this says:* `v` to select the lines, `c` to comment on them inline. The
-comment renders in the diff where it belongs.
+1. Press `v` to start the line cursor.
+2. Move to the line with `j` or `k`.
+3. Press `c`, type the comment, and press `ctrl+s`.
 
-## Accept some of it
+The comment stays in the diff, at the line. Read
+[Review comments](/review/review-comments/).
 
-*What this says:* `enter` on a file opens the staging editor; `v` + `space`
-stages exactly the lines you accept. The rest stays unstaged.
+## 4. Accept the good part
 
-## Commit, and hand back the rest
+Press `esc` to return to the files panel, then `enter` on a file to open the
+staging editor.
 
-*What this says:* `c` commits what you accepted; `#` opens the review list and
-`s` sends the comments to the agent that wrote them.
+| Keys | Action |
+| --- | --- |
+| `a`, then `space` | Stage the hunk under the cursor |
+| `v`, `j`, then `space` | Stage the lines you select |
+| `esc` | Leave the editor |
 
-## Next
+Read [Staging](/git/staging/).
 
-*What this says:* links out to [Reading a diff](/review/reading-a-diff/) and
-[Panels, modes and contexts](/start/panels-modes-contexts/).
+## 5. Commit it
+
+Press `c`, type a message, and press `ctrl+s`. The title of the editor counts
+the files you are committing.
+
+Read [Commit and amend](/git/commit-and-amend/).
+
+## 6. Send the rest back
+
+Press `#` to open the review list, then `s` to send the comments to the agent
+beside you.
+
+With no agent terminal, press `y` to copy the review and paste it wherever the
+agent runs. Read [Terminal integrations](/review/terminal-integrations/).
+
+## What to read next
+
+- [Panels, modes and contexts](/start/panels-modes-contexts/) explains why a key
+  does one thing here and another thing there.
+- Press `?` in the app for every key of wherever you are standing.

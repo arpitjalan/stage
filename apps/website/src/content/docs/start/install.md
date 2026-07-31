@@ -1,42 +1,57 @@
 ---
 title: Install
-description: Get the stage binary onto your machine.
+description: Get stage onto your machine, and run it in a repository.
 ---
 
-:::caution[Placeholder]
-The installer and its domain aren't live yet. Until they are, build from source —
-see [Run from source](#run-from-source) at the bottom of this page.
+:::caution[Not released yet]
+The installer and its domain are not live. Build from source until they are.
 :::
 
-## Install
+## Build from source
+
+You need [Bun](https://bun.sh) and git.
 
 ```bash
-# placeholder domain — not registered yet
+git clone https://github.com/nikok6/stage
+cd stage
+bun install --cwd apps/tui
+bun start
+```
+
+`bun start` runs stage in the current directory. The directory must be a git
+repository.
+
+To build one binary instead:
+
+```bash
+bun run build
+```
+
+The binary lands in `apps/tui/dist/stage`. Copy it anywhere on your `PATH`.
+
+## The installer, when it ships
+
+```bash
 curl -fsSL https://stage.dev/install.sh | sh
 ```
 
-The installer detects your platform, downloads the matching binary from
-[GitHub Releases](https://github.com/nikok6/stage/releases), verifies its
-SHA-256 against the release's `checksums.txt`, and installs to `~/.local/bin`,
-adding that directory to your `PATH` if it is missing. It never uses `sudo`.
+The installer reads your platform, downloads the matching binary from
+[GitHub Releases](https://github.com/nikok6/stage/releases), and checks its
+SHA-256 against the `checksums.txt` of that release. It installs to
+`~/.local/bin` and adds that directory to your `PATH` when it is missing. It
+never uses `sudo`.
 
-Pass options after `--`:
-
-```bash
-curl -fsSL https://stage.dev/install.sh | sh -s -- --dir ~/bin
-curl -fsSL https://stage.dev/install.sh | sh -s -- --version v0.2.0
-curl -fsSL https://stage.dev/install.sh | sh -s -- --uninstall
-```
+Options go after `--`:
 
 | Option | Effect |
 | --- | --- |
-| `--version <tag>` | Install a specific release instead of the latest |
+| `--version <tag>` | Install one release instead of the newest |
 | `--dir <path>` | Install somewhere other than `~/.local/bin` |
-| `--no-modify-path` | Never touch a shell profile; print the `export` line instead |
-| `--force` | Reinstall even when that version is already present |
-| `--uninstall` | Remove the binary (settings under `~/.config/stage` are kept) |
+| `--no-modify-path` | Print the `export` line instead of editing a profile |
+| `--force` | Install again over the same version |
+| `--uninstall` | Remove the binary. The configuration stays |
 
-Prefer to read before you pipe to a shell? Download it first:
+To read the script before you run it:
 
 ```bash
 curl -fsSL -O https://stage.dev/install.sh
@@ -44,35 +59,30 @@ less install.sh && sh install.sh
 ```
 
 :::note
-Linux release binaries are built against **glibc**. On a musl system such as
-Alpine the installer stops and tells you to build from source.
+The Linux binaries are built against glibc. On a musl system such as Alpine, the
+installer stops and tells you to build from source.
 :::
-
-## Run from source
-
-Requires [Bun](https://bun.sh) and git.
-
-```bash
-git clone https://github.com/nikok6/stage
-cd stage
-bun install --cwd apps/tui
-bun start                  # inside any git repository
-```
 
 ## First run
 
-Run `stage` inside any git repository. It must be a git repository — stage has
-nothing to show outside one.
+Run `stage` inside a git repository.
 
 ```bash
 cd ~/code/my-project
 stage
 ```
 
-*Outline note:* this section will also cover the lazygit config import offered on
-a first run, and the command-line flags (`--theme`, `--version`, `--import`).
+On the first run, stage looks for a lazygit configuration. If it finds one, it
+offers to translate it, and it asks one time. Read
+[Coming from lazygit](/start/coming-from-lazygit/).
 
-## Next steps
+| Flag | Effect |
+| --- | --- |
+| `--theme <id>`, `-t` | Use a theme for this run |
+| `--import [path]` | Translate a lazygit configuration |
+| `--version`, `-v` | Print the version |
+| `--help`, `-h` | Print the usage |
 
-- [Your first review](/start/first-review/) — the five-minute tour
-- [Panels, modes and contexts](/start/panels-modes-contexts/) — the mental model
+## Next
+
+Do [Your first review](/start/first-review/).
