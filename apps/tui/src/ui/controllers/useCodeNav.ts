@@ -4,11 +4,10 @@ import type { AppTheme, InlineNotesByFile } from "../../hunkdiff/opentui";
 import {
   activeClientForFile,
   diagnosticsFor,
-  effectiveServerDef,
   getLspClient,
   lspAvailability,
   onDiagnostics,
-  resolveServerForFile,
+  resolveEffectiveServer,
   resolveWorkspaceRoot,
   type LspDiagnostic,
   type LspServerDef,
@@ -377,10 +376,10 @@ export function useCodeNav(
   /**
    * Resolve the effective, available, trusted server for the viewed file, then
    * hand it to `onReady`. Shared by g and s: the session short-circuit, server
-   * resolution (deno/tsserver exclusion via resolveServerForFile), config, the
-   * availability notices, and the executesCode trust gate all live here once.
-   * The FROM path (absPath computed BEFORE resolution — resolveServerForFile
-   * needs it, A5) and workspace root threading are the caller's job via onReady.
+   * resolution and config (both via resolveEffectiveServer), the availability
+   * notices, and the executesCode trust gate all live here once. The FROM path
+   * (absPath computed BEFORE resolution — resolution needs it, A5) and
+   * workspace root threading are the caller's job via onReady.
    */
   const withServer = (
     relPath: string,
@@ -395,25 +394,25 @@ export function useCodeNav(
     }
     const root = ctx.repo.root;
     const absPath = path.resolve(root, relPath);
-    const server = resolveServerForFile(absPath, root);
-    if (!server) {
-      ctx.showNotice("no language server for this file type");
-      return;
-    }
     void (async () => {
-      const effective = await effectiveServerDef(server);
-      if (effective === "feature-off") {
+      const resolved = await resolveEffectiveServer(absPath, root);
+      if (resolved === "no-server") {
+        ctx.showNotice("no language server for this file type");
+        return;
+      }
+      if (resolved === "feature-off") {
         ctx.showNotice("code navigation disabled (lsp: false)");
         return;
       }
-      if (effective === "feature-off-settings") {
+      if (resolved === "feature-off-settings") {
         ctx.showNotice("code navigation disabled (settings)");
         return;
       }
-      if (effective === "disabled") {
-        ctx.showNotice(`code navigation disabled for ${server.id}`);
+      if (resolved.kind === "disabled") {
+        ctx.showNotice(`code navigation disabled for ${resolved.def.id}`);
         return;
       }
+      const effective = resolved.def;
       const availability = lspAvailability(effective);
       if (availability === "disabled (STAGE_NO_LSP)") {
         ctx.showNotice("code navigation disabled (STAGE_NO_LSP)");

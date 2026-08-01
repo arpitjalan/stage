@@ -15,7 +15,7 @@ export interface LspServerDef {
   extensions: string[];
   /** Nearest-marker workspace walk: file dir → repo root, first hit wins;
    *  none found falls back to the repo root. Also the marker set
-   *  resolveServerForFile reads for the deno/tsserver exclusion. */
+   *  resolveServerForFile reads to decide which dir selects a server. */
   rootMarkers: string[];
   /** Tiered workspace walk (resolveWorkspaceRoot ONLY — resolveServerForFile
    *  keeps reading the flat rootMarkers): highest-priority tier first. The walk
@@ -30,6 +30,11 @@ export interface LspServerDef {
   /** rust-analyzer runs build scripts / proc-macros on load — a trust confirm
    *  gates the first spawn (session-scoped). Absent = analyzes text only. */
   executesCode?: boolean;
+  /** A marker for this server means this server and NOTHING else: tsserver on a
+   *  Deno project resolves URL imports and globals wrongly, so a wrong answer is
+   *  worse than none. resolveServerForFile owns the consequences. Absent =
+   *  interchangeable with the other candidates for its extensions. */
+  exclusive?: boolean;
 }
 
 /**
@@ -37,22 +42,18 @@ export interface LspServerDef {
  * extension at the call site; these ids are stage-internal (client keys, trust,
  * config overrides).
  *
- * Extension sets are NO LONGER disjoint: deno and typescript both claim the
- * ts-family, so ORDER is meaningful — deno comes FIRST, and serverForFile's
- * extension-only answer for a ts-family file is deno. Production resolution does
- * NOT go through serverForFile: it uses lspClient.resolveServerForFile, which
- * collects every candidate and walks deno.json/tsconfig.json markers to pick
- * (opencode's rule: a deno.json EXCLUDES tsserver). serverForFile stays for the
- * availability summary (which reports binaries, not per-file resolution).
+ * Extension sets are NOT disjoint — deno/tsgo/typescript all claim the
+ * ts-family, ty/python both claim .py — so ORDER here is PREFERENCE order.
+ * lspClient.resolveServerForFile is what applies it, and `exclusive` is the one
+ * property that overrides it.
  */
 export const LSP_SERVERS: LspServerDef[] = [
   {
-    // Deno before typescript: candidate collection yields [deno, typescript] so
-    // resolveServerForFile's deno-marker-first walk reads naturally.
     id: "deno",
     extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
     rootMarkers: ["deno.json", "deno.jsonc"],
     command: ["deno", "lsp"],
+    exclusive: true,
   },
   {
     id: "typescript",
@@ -69,6 +70,23 @@ export const LSP_SERVERS: LspServerDef[] = [
       ["package.json"],
     ],
     command: ["typescript-language-server", "--stdio"],
+  },
+  {
+    // AFTER typescript deliberately: tsgo's module resolution still diverges,
+    // and a divergence shows up as an EMPTY definition result — indistinguishable
+    // from "no definition here", so stage cannot detect it and fall back. The
+    // stable server wins when both are installed; `lsp: {"typescript": false}`
+    // opts in. Markers are IDENTICAL to typescript's, which is what makes the
+    // usable-candidate tiebreak between them safe.
+    id: "tsgo",
+    extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
+    rootMarkers: ["tsconfig.json", "jsconfig.json", "package.json"],
+    rootMarkerTiers: [
+      ["tsconfig.json", "jsconfig.json"],
+      ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"],
+      ["package.json"],
+    ],
+    command: ["tsgo", "--lsp", "--stdio"],
   },
   {
     id: "rust",
@@ -88,6 +106,18 @@ export const LSP_SERVERS: LspServerDef[] = [
     extensions: [".py", ".pyi"],
     rootMarkers: ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"],
     command: ["pyright-langserver", "--stdio"],
+  },
+  {
+    // AFTER python for the same reason tsgo sits after typescript: pre-1.0, and
+    // an independent implementation rather than a pyright fork, so it ignores
+    // pyrightconfig.json and can resolve fewer third-party symbols. Its markers
+    // are a SUPERSET of python's — ty.toml matches where pyright does not, which
+    // is why resolveServerForFile pools every non-exclusive candidate for the
+    // extension rather than only the ones whose own marker hit.
+    id: "ty",
+    extensions: [".py", ".pyi"],
+    rootMarkers: ["ty.toml", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"],
+    command: ["ty", "server"],
   },
   {
     id: "clangd",
@@ -131,17 +161,6 @@ export const LSP_SERVERS: LspServerDef[] = [
     executesCode: true,
   },
 ];
-
-/** The server that handles a path, by extension, or null when none does. */
-export function serverForFile(filePath: string): LspServerDef | null {
-  const lower = filePath.toLowerCase();
-  const dot = lower.lastIndexOf(".");
-  if (dot < 0) {
-    return null;
-  }
-  const ext = lower.slice(dot);
-  return LSP_SERVERS.find((server) => server.extensions.includes(ext)) ?? null;
-}
 
 /** The LSP `languageId` for a file, best-effort from its extension. The value
  *  is advisory (servers key off the URI/tsconfig, not this string), so an

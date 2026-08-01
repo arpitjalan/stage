@@ -512,12 +512,23 @@ test("lspAvailabilitySummary lists installed servers and honors STAGE_NO_LSP", a
   const summary = lspAvailabilitySummary();
   // Format: "<ids> on PATH (n/total)" or "none on PATH (0/total)"; the total is
   // the whole server table, so it must not be hard-coded to an old count.
-  expect(summary).toMatch(/\((\d+)\/(\d+)\)$|^disabled/);
-  const total = Number(summary.match(/\/(\d+)\)$/)?.[1] ?? "0");
-  expect(total).toBeGreaterThanOrEqual(11); // the 11-server table (tranche 2)
+  expect(summary).toMatch(/^\d+\/\d+ on PATH|^disabled/);
+  const total = Number(summary.match(/^\d+\/(\d+) on PATH/)?.[1] ?? "0");
+  expect(total).toBeGreaterThanOrEqual(13); // deno/ts/tsgo/rust/go/py/ty/…
 
   setEnv("STAGE_NO_LSP", "1");
   expect(lspAvailabilitySummary()).toBe("disabled (STAGE_NO_LSP)");
+});
+
+test("lspAvailabilitySummary is an inventory: every installed server, plus the count", () => {
+  // It reports binaries, NOT which one wins — `lsp` can flip preference per
+  // repo, so any claim about the winner here would be wrong for the users who
+  // configured one. The count LEADS so the about row's width clamp cannot cut
+  // it off. The total is derived, never hard-coded — a 14th server must not
+  // fail a test that has nothing to do with it.
+  withStubBins(["typescript-language-server", "tsgo", "gopls"]);
+  const summary = lspAvailabilitySummary();
+  expect(summary).toBe(`3/${LSP_SERVERS.length} on PATH — typescript, tsgo, go`);
 });
 
 // ── resolveServerForFile: the deno/tsserver exclusion walk ─────────────────────
@@ -540,7 +551,27 @@ function makeRepo(markers: string[] = []): string {
   return dir;
 }
 
+/**
+ * Replace PATH with a dir holding exactly these argv0 names as executable
+ * stubs. Resolution prefers a candidate that is actually installed, so every
+ * marker-semantics case MUST pin PATH — otherwise it answers differently on a
+ * machine that happens to have tsgo (or ty) installed, and the suite passes or
+ * fails by accident of the developer's toolchain. An empty list means "nothing
+ * installed", which isolates the marker and ordering rules.
+ */
+function withStubBins(names: string[]): void {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stage-bin-"));
+  for (const name of names) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, "#!/bin/sh\nexit 0\n");
+    fs.chmodSync(file, 0o755);
+  }
+  roots.push(dir);
+  setEnv("PATH", dir);
+}
+
 test("resolveServerForFile: an unknown extension (or no dot) resolves to null", () => {
+  withStubBins([]);
   const root = makeRepo();
   expect(resolveServerForFile(path.join(root, "README.md"), root)).toBeNull();
   expect(resolveServerForFile(path.join(root, "Makefile"), root)).toBeNull();
@@ -548,23 +579,28 @@ test("resolveServerForFile: an unknown extension (or no dot) resolves to null", 
 
 test("resolveServerForFile: a single-candidate extension skips the walk (no marker needed)", () => {
   // .rs and .go each map to exactly one server, so resolution returns it
-  // regardless of any workspace marker on disk.
+  // regardless of any workspace marker on disk — and regardless of PATH, since
+  // there is no second candidate a missing binary could hand off to.
+  withStubBins([]);
   const root = makeRepo();
   expect(resolveServerForFile(path.join(root, "lib.rs"), root)?.id).toBe("rust");
   expect(resolveServerForFile(path.join(root, "main.go"), root)?.id).toBe("go");
 });
 
 test("resolveServerForFile: a deno.json marker excludes tsserver (deno wins)", () => {
+  withStubBins([]);
   const root = makeRepo(["deno.json"]);
   expect(resolveServerForFile(path.join(root, "mod.ts"), root)?.id).toBe("deno");
 });
 
 test("resolveServerForFile: a tsconfig.json marker resolves typescript", () => {
+  withStubBins([]);
   const root = makeRepo(["tsconfig.json"]);
   expect(resolveServerForFile(path.join(root, "main.ts"), root)?.id).toBe("typescript");
 });
 
 test("resolveServerForFile: a package.json marker (no tsconfig) resolves typescript", () => {
+  withStubBins([]);
   const root = makeRepo(["package.json"]);
   expect(resolveServerForFile(path.join(root, "main.ts"), root)?.id).toBe("typescript");
 });
@@ -573,6 +609,7 @@ test("resolveServerForFile: deno.json BESIDE package.json still resolves deno (p
   // The precedence rule is candidate ORDER, not marker order on disk: at each
   // dir level deno's markers are checked before typescript's, so a repo carrying
   // both resolves deno — the opencode exclusion.
+  withStubBins([]);
   const root = makeRepo(["deno.json", "package.json", "tsconfig.json"]);
   expect(resolveServerForFile(path.join(root, "main.ts"), root)?.id).toBe("deno");
 });
@@ -580,6 +617,7 @@ test("resolveServerForFile: deno.json BESIDE package.json still resolves deno (p
 test("resolveServerForFile: the marker is found by walking dir → repo root", () => {
   // Marker only at the repo root; the file lives two dirs down. The walk must
   // climb to find it rather than only inspecting the file's own directory.
+  withStubBins([]);
   const root = makeRepo(["deno.json", "src/nested/x.ts"]);
   expect(resolveServerForFile(path.join(root, "src", "nested", "x.ts"), root)?.id).toBe("deno");
 });
@@ -587,15 +625,138 @@ test("resolveServerForFile: the marker is found by walking dir → repo root", (
 test("resolveServerForFile: a nearer marker beats a farther one on the climb", () => {
   // deno.json at the root, tsconfig.json in the file's own dir — the walk stops
   // at the FIRST dir with any candidate marker, so the nearer tsconfig wins.
+  withStubBins([]);
   const root = makeRepo(["deno.json", "pkg/tsconfig.json", "pkg/main.ts"]);
   expect(resolveServerForFile(path.join(root, "pkg", "main.ts"), root)?.id).toBe("typescript");
 });
 
 test("resolveServerForFile: no marker anywhere falls back to typescript, not deno", () => {
-  // The bare-repo default: candidates are [deno, typescript] but the fallback is
-  // the plain-node typescript server, NOT candidates[0] (deno).
+  // The bare-repo default: candidates are [deno, typescript, tsgo] but deno is
+  // requiresMarker, so the fallback set is the node servers and typescript (the
+  // stable one) leads it.
+  withStubBins([]);
   const root = makeRepo(["src/main.ts"]);
   expect(resolveServerForFile(path.join(root, "src", "main.ts"), root)?.id).toBe("typescript");
+});
+
+// ── the usable-candidate tiebreak (tsgo/typescript, ty/python) ─────────────────
+//
+// Two servers now share the ts-family markers and two share .py. Marker order
+// alone would hand every TS repo to whichever is listed first even on a machine
+// that has only the other one installed — silently removing navigation the user
+// had. These cases pin the tiebreak: preference is table order, but only among
+// candidates that can actually run.
+
+test("resolveServerForFile: typescript wins over tsgo when BOTH are installed", () => {
+  // The stable server leads the ts-family; tsgo is opt-in (lsp: typescript false).
+  withStubBins(["typescript-language-server", "tsgo"]);
+  const root = makeRepo(["tsconfig.json"]);
+  expect(resolveServerForFile(path.join(root, "main.ts"), root)?.id).toBe("typescript");
+});
+
+test("resolveServerForFile: tsgo answers when typescript-language-server is NOT installed", () => {
+  // THE regression guard: without the usable check this repo would resolve to
+  // typescript and the user would get "not found" despite having a working
+  // ts-family server on PATH.
+  withStubBins(["tsgo"]);
+  const root = makeRepo(["tsconfig.json"]);
+  expect(resolveServerForFile(path.join(root, "main.ts"), root)?.id).toBe("tsgo");
+});
+
+test("resolveServerForFile: ty answers when pyright is NOT installed", () => {
+  withStubBins(["ty"]);
+  const root = makeRepo(["pyproject.toml"]);
+  expect(resolveServerForFile(path.join(root, "app.py"), root)?.id).toBe("ty");
+});
+
+test("resolveServerForFile: pyright wins over ty when both are installed", () => {
+  withStubBins(["pyright-langserver", "ty"]);
+  const root = makeRepo(["pyproject.toml"]);
+  expect(resolveServerForFile(path.join(root, "app.py"), root)?.id).toBe("python");
+});
+
+test("resolveServerForFile: a ty.toml repo still prefers an installed pyright", () => {
+  withStubBins(["pyright-langserver", "ty"]);
+  const root = makeRepo(["ty.toml", "pyproject.toml"]);
+  expect(resolveServerForFile(path.join(root, "app.py"), root)?.id).toBe("python");
+});
+
+test("resolveServerForFile: a ty.toml-ONLY repo does not strand a pyright user", () => {
+  // ty.toml matches ty and nothing else, so a pool built from "candidates whose
+  // own marker hit at this dir" would contain ty alone and hand a pyright-only
+  // machine a server it cannot run — losing navigation that worked before ty
+  // existed in the table. The pool is every non-exclusive candidate for the
+  // extension, which is what keeps pyright reachable here.
+  withStubBins(["pyright-langserver"]);
+  const root = makeRepo(["ty.toml"]);
+  expect(resolveServerForFile(path.join(root, "app.py"), root)?.id).toBe("python");
+});
+
+test("resolveServerForFile: a ty.toml does NOT override preference — it only selects the family", () => {
+  // Deliberate: a marker decides WHICH directory selects a server, never which
+  // server wins there (only `exclusive` does that, and ty is not exclusive —
+  // pyright reads a ty-configured project perfectly well). So the documented
+  // rule holds without exception: the first column wins wherever it can run.
+  // A repo that genuinely wants ty sets lsp: {"python": false}.
+  withStubBins(["pyright-langserver", "ty"]);
+  const root = makeRepo(["ty.toml"]);
+  expect(resolveServerForFile(path.join(root, "app.py"), root)?.id).toBe("python");
+  expect(resolveServerForFile(path.join(root, "app.py"), root, { python: false })?.id).toBe("ty");
+});
+
+test("resolveServerForFile: a deno repo with NO deno binary stays on deno", () => {
+  // The exclusion is a correctness rule, not a preference: tsserver resolves a
+  // Deno project's URL imports and globals wrongly, so a missing deno must
+  // surface as "deno not found" rather than a silent wrong-semantics answer.
+  // deno is alone in its match set, so the tiebreak can never reach past it.
+  withStubBins(["typescript-language-server", "tsgo"]);
+  const root = makeRepo(["deno.json", "package.json"]);
+  expect(resolveServerForFile(path.join(root, "mod.ts"), root)?.id).toBe("deno");
+});
+
+test("resolveServerForFile: nothing installed still names the repo's own server", () => {
+  // An empty match set falls back to its first member so the caller's notice
+  // names what the repo asked for, instead of resolving to null (no notice) or
+  // to a server the repo excluded.
+  withStubBins([]);
+  const root = makeRepo(["deno.json"]);
+  expect(resolveServerForFile(path.join(root, "mod.ts"), root)?.id).toBe("deno");
+});
+
+test("resolveServerForFile: a config-disabled server hands off instead of going dark", () => {
+  // lsp: {"typescript": false} is the documented way to opt into tsgo. Without
+  // config in the resolver it would pick typescript, then report "disabled" —
+  // killing ts navigation entirely rather than falling through.
+  withStubBins(["typescript-language-server", "tsgo"]);
+  const root = makeRepo(["tsconfig.json"]);
+  const resolved = resolveServerForFile(path.join(root, "main.ts"), root, {
+    typescript: false,
+  });
+  expect(resolved?.id).toBe("tsgo");
+});
+
+test("resolveServerForFile: an lsp.command override counts as installed", () => {
+  // The override points at a binary that is NOT the built-in argv0; probing the
+  // built-in name would read as "not installed" and skip a server the user
+  // explicitly configured.
+  withStubBins(["my-custom-tsgo"]);
+  const root = makeRepo(["tsconfig.json"]);
+  const resolved = resolveServerForFile(path.join(root, "main.ts"), root, {
+    tsgo: { command: ["my-custom-tsgo", "--lsp", "--stdio"] },
+  });
+  expect(resolved?.id).toBe("tsgo");
+});
+
+test("resolveServerForFile: `lsp: false` is ignored here, not read as all-disabled", () => {
+  // The feature-off decision belongs to resolveEffectiveServer, which still
+  // needs a def to word its notice from — so the resolver must not treat the
+  // whole-feature switch as per-server information. Only tsgo is installed, so
+  // "ignored" (tsgo) and "read as all-disabled" (typescript, the unusable
+  // preferred) give DIFFERENT answers — with both installed the case would pass
+  // either way and prove nothing.
+  withStubBins(["tsgo"]);
+  const root = makeRepo(["tsconfig.json"]);
+  expect(resolveServerForFile(path.join(root, "main.ts"), root, false)?.id).toBe("tsgo");
 });
 
 // ── resolveWorkspaceRoot: the tiered monorepo walk ─────────────────────────────

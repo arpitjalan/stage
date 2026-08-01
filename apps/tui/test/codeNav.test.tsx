@@ -65,10 +65,13 @@ afterEach(async () => {
 });
 
 /** Write the lsp config section pointing `typescript` at a chosen command. */
-function writeLspConfig(command: string[]) {
+/** Point the `typescript` server at a command. `extra` merges into the same lsp
+ *  map — needed whenever a case must pin what happens with NO usable ts-family
+ *  server, since resolution now hands off to tsgo rather than giving up. */
+function writeLspConfig(command: string[], extra: Record<string, unknown> = {}) {
   const file = configPath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ lsp: { typescript: { command } } }, null, 2));
+  fs.writeFileSync(file, JSON.stringify({ lsp: { typescript: { command }, ...extra } }, null, 2));
 }
 
 /** Point the fake server's canned definition at a file + 0-based position (the
@@ -545,7 +548,12 @@ test("ineligible view (commit) notices instead of navigating", async () => {
 });
 
 test("missing server binary degrades to a notice", async () => {
-  writeLspConfig(["stage-nonexistent-lsp-binary-xyz"]);
+  // tsgo is disabled explicitly: with a second ts-family candidate in the table
+  // a missing typescript binary now HANDS OFF instead of failing, so the
+  // not-found path only exists when no candidate can run. On a developer
+  // machine that has tsgo installed, omitting this would silently test the
+  // fallback and never reach the notice.
+  writeLspConfig(["stage-nonexistent-lsp-binary-xyz"], { tsgo: false });
   const repo = seedCodeRepo();
   harness = await launchApp(repo, { width: 170 });
   await openMainFileView(harness);
@@ -554,6 +562,23 @@ test("missing server binary degrades to a notice", async () => {
   expect(cursorToken(harness)).toBe("greet");
   await harness.press("g");
   await harness.waitForText("not found");
+});
+
+test("an unusable preferred server hands off to the next candidate", async () => {
+  // The regression this whole change exists to prevent: typescript is preferred
+  // but not installed, so tsgo must answer instead of navigation going dark.
+  // tsgo's command is overridden to the fake server, so the case is
+  // deterministic on a machine that has never installed tsgo.
+  writeLspConfig(["stage-nonexistent-lsp-binary-xyz"], { tsgo: { command: ["bun", SERVER] } });
+  const repo = seedCodeRepo();
+  setDefTarget("util.ts", 0, 16);
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("w");
+  expect(cursorToken(harness)).toBe("greet");
+  await harness.press("g");
+  await harness.waitForText("jumped to util.ts:1");
 });
 
 test("g on a null-definition result notices, leaving the view and cursor intact", async () => {

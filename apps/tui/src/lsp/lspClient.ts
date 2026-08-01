@@ -26,10 +26,10 @@ import {
   StreamMessageWriter,
   type MessageConnection,
 } from "vscode-jsonrpc/node";
-import { loadConfig } from "../core/config";
-import { languageIdForFile, LSP_SERVERS, type LspServerDef, serverForFile } from "./servers";
+import { loadConfig, type StageConfig } from "../core/config";
+import { languageIdForFile, LSP_SERVERS, type LspServerDef } from "./servers";
 
-export { serverForFile, type LspServerDef };
+export { type LspServerDef };
 
 /** One resolved definition target (absolute path + 0-based position). */
 export interface LspLocation {
@@ -142,6 +142,17 @@ function clientKey(workspaceRoot: string, serverId: string): string {
   return `${workspaceRoot}\0${serverId}`;
 }
 
+/** Whether argv0 resolves on PATH. PATH is passed EXPLICITLY because bare
+ *  Bun.which does not observe a mutated process.env.PATH — it answers from the
+ *  PATH the process started with, so a test's setEnv is silently ignored.
+ *  Deliberately unmemoized: a cache keyed on PATH cannot see the mutation that
+ *  actually happens (installing a binary into a directory already on PATH), and
+ *  every probe site is a keypress or a modal open, not a hot loop. */
+function onPath(argv0: string): boolean {
+  const pathEnv = process.env["PATH"] ?? "";
+  return Boolean(Bun.which(argv0, { PATH: pathEnv }));
+}
+
 // ── the diagnostics bus ───────────────────────────────────────────────────────
 //
 // publishDiagnostics arrives UNSOLICITED, ~half a second after didOpen, from a
@@ -227,17 +238,33 @@ function normalizeDiagnostics(raw: unknown): LspDiagnostic[] {
   return out;
 }
 
+/** Resolution + config in one answer. A string is a reason the caller turns
+ *  into a notice; `disabled` carries the def so the notice can name it. */
+export type EffectiveServer =
+  | { kind: "ok"; def: LspServerDef }
+  | { kind: "disabled"; def: LspServerDef }
+  | "no-server"
+  | "feature-off"
+  | "feature-off-settings";
+
 /**
- * The effective server def after config: `false` (feature-off / per-server
- * disabled) or a def whose command may be overridden. Read LAZILY on every
- * resolution — config.json is loaded once at process start and threaded as
- * Session props, so the App never re-reads it and the test harness never calls
- * loadConfig at all; reading here (per the STAGE_NO_LSP precedent) is what lets
- * a test's config file actually reach this module.
+ * Resolve a file to its config-effective server: pick the candidate (PATH,
+ * config and this session's failures all count — see resolveServerForFile),
+ * then apply the feature toggles and any command override.
+ *
+ * Resolution and config are ONE step because resolution needs config: a
+ * disabled or command-overridden server changes which candidate is usable, and
+ * splitting them would either read config.json twice per keypress or let the
+ * per-server map pick a server it had already been told not to use. Read LAZILY
+ * — config.json is loaded once at process start and threaded as Session props,
+ * so the App never re-reads it and the test harness never calls loadConfig at
+ * all; reading here (per the STAGE_NO_LSP precedent) is what lets a test's
+ * config file actually reach this module.
  */
-export async function effectiveServerDef(
-  def: LspServerDef,
-): Promise<LspServerDef | "feature-off" | "feature-off-settings" | "disabled"> {
+export async function resolveEffectiveServer(
+  absFilePath: string,
+  repoRoot: string,
+): Promise<EffectiveServer> {
   const config = await loadConfig();
   // The options-tab "Code nav" toggle owns `codeNav` (kept SEPARATE from `lsp`
   // so a toggle cycle can't clobber a user's per-server map). A distinct value
@@ -246,18 +273,26 @@ export async function effectiveServerDef(
   if (config.codeNav === false) {
     return "feature-off-settings";
   }
-  const lsp = config.lsp;
-  if (lsp === false) {
+  if (config.lsp === false) {
     return "feature-off";
   }
-  const entry = lsp?.[def.id];
+  const resolved = resolveServerForFile(absFilePath, repoRoot, config.lsp);
+  if (!resolved) {
+    return "no-server";
+  }
+  const entry = config.lsp?.[resolved.id];
+  // Reached when no candidate was usable AND the preferred one is the disabled
+  // one — so the notice can be a half-truth (the fallback may simply not be
+  // installed). It still names a server the user did turn off, which is the
+  // most actionable thing available without a reason channel.
   if (entry === false) {
-    return "disabled";
+    return { kind: "disabled", def: resolved };
   }
-  if (entry && entry.command && entry.command.length > 0) {
-    return { ...def, command: entry.command };
-  }
-  return def;
+  const def =
+    entry && entry.command && entry.command.length > 0
+      ? { ...resolved, command: entry.command }
+      : resolved;
+  return { kind: "ok", def };
 }
 
 /**
@@ -270,7 +305,7 @@ export function lspAvailability(def: LspServerDef): LspAvailability {
     return "disabled (STAGE_NO_LSP)";
   }
   const argv0 = def.command[0] ?? "";
-  if (!Bun.which(argv0)) {
+  if (!onPath(argv0)) {
     return { kind: "not found", argv0 };
   }
   // A key can only be broken for a specific workspace; without the workspace
@@ -333,17 +368,25 @@ export function resolveWorkspaceRoot(
 }
 
 /**
- * The server for a file, resolving the deno/tsserver ambiguity a plain
- * extension lookup can't (serverForFile answers deno for every ts-family file
- * because deno is first in the table). Single-candidate extensions skip the
- * walk; a ts-family file walks its dir → repo root and, at EACH level, picks the
- * first candidate whose root marker is present (deno.json/deno.jsonc before
- * tsconfig.json/jsconfig.json/package.json — opencode's rule that a deno.json
- * EXCLUDES tsserver). No marker anywhere falls back to typescript, the
- * plain-node default. Lives here (with the fs code), keeping servers.ts pure
- * data; does NOT change resolveWorkspaceRoot's behavior.
+ * The server for a file, resolving the ambiguity a plain extension lookup can't
+ * (three servers claim the ts-family, two claim .py). Single-candidate
+ * extensions skip the walk; otherwise the file's dir → repo root is climbed and
+ * the FIRST dir carrying any candidate's marker decides.
+ *
+ * What that dir decides is only whether an `exclusive` server claimed it. Among
+ * the rest, preference is table order and a candidate that cannot actually run
+ * is passed over, so a table entry for a server the user has not installed
+ * cannot take navigation away from one they have. The pool is every
+ * NON-EXCLUSIVE candidate for the extension, not just the ones whose own marker
+ * hit: ty declares `ty.toml` on top of python's markers, so a dir carrying only
+ * `ty.toml` matches ty alone, and a matched-only pool would strand a
+ * pyright-user with no fallback.
  */
-export function resolveServerForFile(absFilePath: string, repoRoot: string): LspServerDef | null {
+export function resolveServerForFile(
+  absFilePath: string,
+  repoRoot: string,
+  lsp?: StageConfig["lsp"],
+): LspServerDef | null {
   const lower = absFilePath.toLowerCase();
   const dot = lower.lastIndexOf(".");
   if (dot < 0) {
@@ -354,15 +397,50 @@ export function resolveServerForFile(absFilePath: string, repoRoot: string): Lsp
   if (candidates.length <= 1) {
     return candidates[0] ?? null;
   }
+  // `lsp: false` is the whole feature off, NOT per-server information: ignored
+  // here so the caller still receives a def to word its feature-off notice from.
+  const perServer = lsp === false ? undefined : lsp;
+  const usable = (candidate: LspServerDef): boolean => {
+    const entry = perServer?.[candidate.id];
+    if (entry === false) {
+      return false;
+    }
+    // The override's argv0, not the built-in one — a user who points
+    // lsp.<id>.command at a custom binary must not read as "not installed".
+    if (!onPath(entry?.command?.[0] ?? candidate.command[0] ?? "")) {
+      return false;
+    }
+    return !broken.has(
+      clientKey(resolveWorkspaceRoot(candidate, absFilePath, repoRoot), candidate.id),
+    );
+  };
+  // Preferred-but-unusable still wins over nothing: the caller's "not found" /
+  // "disabled" notice must name the server the repo asked for.
+  const pool = candidates.filter((candidate) => !candidate.exclusive);
+  const fromPool = (): LspServerDef | null => pool.find(usable) ?? pool[0] ?? null;
   let dir = path.dirname(absFilePath);
   const stop = path.resolve(repoRoot);
   for (;;) {
-    for (const candidate of candidates) {
-      for (const marker of candidate.rootMarkers) {
-        if (fs.existsSync(path.join(dir, marker))) {
-          return candidate;
-        }
-      }
+    // An exclusive marker (deno.json) means this server and nothing else, even
+    // when its binary is missing. Directories are NOT partitioned by marker
+    // family — a Deno project with npm interop carries deno.json beside
+    // package.json — so this is checked before any usability tiebreak, or a
+    // missing deno would hand that project to tsserver, which resolves its URL
+    // imports and globals wrongly.
+    const claimed = candidates.find(
+      (candidate) =>
+        candidate.exclusive &&
+        candidate.rootMarkers.some((marker) => fs.existsSync(path.join(dir, marker))),
+    );
+    if (claimed) {
+      return claimed;
+    }
+    if (
+      candidates.some((candidate) =>
+        candidate.rootMarkers.some((marker) => fs.existsSync(path.join(dir, marker))),
+      )
+    ) {
+      return fromPool();
     }
     if (path.resolve(dir) === stop) {
       break;
@@ -373,25 +451,30 @@ export function resolveServerForFile(absFilePath: string, repoRoot: string): Lsp
     }
     dir = parent;
   }
-  return candidates.find((candidate) => candidate.id === "typescript") ?? candidates[0]!;
+  return fromPool();
 }
 
 /**
  * A synchronous PATH probe of every server's argv0 for the about-tab diagnostic
  * row — binaries only, no spawning and no config read (the toggle row reports
- * config; this row reports what is installed). e.g. "typescript, go on PATH
- * (2/11)", "none on PATH (0/11)", or the STAGE_NO_LSP escape hatch.
+ * config; this row reports what is installed). e.g. "2/13 on PATH — typescript,
+ * go", "0/13 on PATH", or the STAGE_NO_LSP escape hatch.
+ *
+ * An inventory, NOT an attribution: `lsp` flips which of two same-extension
+ * servers wins per repo, so a PATH-only row cannot name the winner without
+ * being wrong for whoever configured one. The COUNT leads because the about row
+ * clamps its value column — a trailing count is the first thing cut.
  */
 export function lspAvailabilitySummary(): string {
   if (process.env["STAGE_NO_LSP"] === "1") {
     return "disabled (STAGE_NO_LSP)";
   }
-  const onPath = LSP_SERVERS.filter((server) => Bun.which(server.command[0] ?? ""));
+  const installed = LSP_SERVERS.filter((server) => onPath(server.command[0] ?? ""));
   const total = LSP_SERVERS.length;
-  if (onPath.length === 0) {
-    return `none on PATH (0/${total})`;
+  if (installed.length === 0) {
+    return `0/${total} on PATH`;
   }
-  return `${onPath.map((server) => server.id).join(", ")} on PATH (${onPath.length}/${total})`;
+  return `${installed.length}/${total} on PATH — ${installed.map((server) => server.id).join(", ")}`;
 }
 
 /** Answer server→client requests an unanswering client would hang the server
@@ -443,7 +526,7 @@ async function createClient(
   // Resolve argv0 up front (the availability probe): a missing binary spawns a
   // child whose streams die instantly, and writing initialize into a destroyed
   // stdin throws from inside the transport — refuse before spawning.
-  if (!Bun.which(def.command[0] ?? "")) {
+  if (!onPath(def.command[0] ?? "")) {
     return null;
   }
   let child: ChildProcessWithoutNullStreams;
@@ -911,14 +994,31 @@ export function activeClientForFile(absFilePath: string, repoRoot: string): LspC
   if (clients.size === 0) {
     return null;
   }
-  const def = resolveServerForFile(absFilePath, repoRoot);
-  if (!def) {
+  // Every candidate for the extension is tried, NOT the resolved preference:
+  // resolution now depends on config, and this path deliberately reads none, so
+  // asking it which server "should" own the file would look up typescript while
+  // an opted-into tsgo holds the live client — silently ending diagnostics for
+  // exactly the users who configured the non-default. A live client for this
+  // file's workspace is the answer regardless of which candidate it is; the
+  // command override never changes def.id, so the key stays correct.
+  const lower = absFilePath.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  if (dot < 0) {
     return null;
   }
-  // The config command override never changes def.id, and the key is
-  // workspaceRoot\0id — so this lookup is correct without reading config.
-  const workspaceRoot = resolveWorkspaceRoot(def, absFilePath, repoRoot);
-  return clients.get(clientKey(workspaceRoot, def.id)) ?? null;
+  const ext = lower.slice(dot);
+  for (const candidate of LSP_SERVERS) {
+    if (!candidate.extensions.includes(ext)) {
+      continue;
+    }
+    const client = clients.get(
+      clientKey(resolveWorkspaceRoot(candidate, absFilePath, repoRoot), candidate.id),
+    );
+    if (client) {
+      return client;
+    }
+  }
+  return null;
 }
 
 /**
