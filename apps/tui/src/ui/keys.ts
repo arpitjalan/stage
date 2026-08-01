@@ -18,19 +18,16 @@ export type PanelId =
 export type FocusArea = PanelId | "main";
 
 /**
- * The JUMP SLOTS, in order — position IS the jump digit (see panelJumpTarget).
- * Not the panel inventory: a slot can hold several tabbed panels, so `tags` is
- * absent here and reachable through the branches slot. Adding an entry renumbers
- * every later panel's key, so append rather than insert.
+ * The GIT WINDOW's jump slots, in order — position IS the jump digit (see
+ * panelJumpTarget), and the array is also what Tab and h/l cycle. Not the panel
+ * inventory, twice over: a slot can hold several tabbed panels (so `tags` is
+ * absent, reachable through the branches slot), and the explorer slot is a
+ * WINDOW of its own (E / <c-g>, its two tabs), not part of this stack —
+ * cycling must not be able to leave the window it started in, and a digit must
+ * not address a sidebar that replaces this one wholesale.
+ * Adding an entry renumbers every later panel's key, so append rather than insert.
  */
-export const PANEL_ORDER: PanelId[] = [
-  "status",
-  "files",
-  "branches",
-  "commits",
-  "stash",
-  "explorer",
-];
+export const PANEL_ORDER: PanelId[] = ["status", "files", "branches", "commits", "stash"];
 
 /** Every panel, tabs included — the list to iterate when you mean "all of them". */
 export const ALL_PANELS: PanelId[] = [
@@ -59,6 +56,10 @@ export const PANEL_TABS: Partial<Record<PanelId, Array<Exclude<PanelId, "status"
   files: ["files", "worktrees", "submodules"], // lazygit's files window + Submodules
   branches: ["branches", "remotes", "tags"], // lazygit's order: Local · Remotes · Tags
   commits: ["commits", "reflog"], // lazygit's commits window: Commits · Reflog
+  // The non-git window's two halves: find by NAME (the tree's fuzzy filter) and
+  // find by TEXT (live grep). Different questions, one place to ask them — ]/[
+  // swaps without a trip back through the git panels.
+  explorer: ["explorer", "search"],
 };
 
 /** The jump slot a panel renders in — itself, unless it is someone's tab. */
@@ -753,7 +754,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // while a kitty-protocol terminal reports ctrl+i DISTINCTLY (caught by
       // ctrl("i")) — the commits.moveUp ctrl+k / alt+↑ pairing precedent. This
       // deliberately SHADOWS global.nextPanel while the main pane is focused
-      // (main precedes global in contextChain); esc/h and the 1-6 digit jumps
+      // (main precedes global in contextChain); esc/h and the 1-5 digit jumps
       // still leave the pane, and every other context keeps tab = next panel.
       // CTRL_ALIASED gates only the CONFIG notation parser, so a user cannot
       // rebind to <c-i> — the table may still carry it.
@@ -1176,6 +1177,7 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Enter opens: expand/collapse on a dir row, focus the main pane on a
       // file row (the shell branches on the selected row's kind).
       { id: "explorer.open", keys: [sp("enter")], label: "open" },
+      ...TAB_ROWS,
       // Footer label rewritten live per state; the static label (help modal)
       // describes the whole cycle.
       // <c-v> to match files.viewFile — the same action must not move key
@@ -1188,20 +1190,21 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // jump badges) are off screen. Same handler behavior.
       {
         id: "explorer.jumpBack",
-        keys: JUMP_DIGITS.slice(0, 5),
+        keys: JUMP_DIGITS,
         label: "git panels",
         display: "1-5",
       },
     ],
 
     search: [
+      ...TAB_ROWS,
       // The panel's `/` input IS the grep query (the filter idiom); enter on
       // a hit focuses the main pane at the match's line via generic
       // list.open. This row exists so the footer tells the way back while
       // the git panels are off screen (dispatch-wise global.jump covers it).
       {
         id: "search.jumpBack",
-        keys: JUMP_DIGITS.slice(0, 5),
+        keys: JUMP_DIGITS,
         label: "git panels",
         display: "1-5",
       },
@@ -1307,9 +1310,16 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
         id: "global.jump",
         keys: JUMP_DIGITS,
         label: "jump to panel",
-        display: "1-6",
+        display: "1-5",
         footer: false,
       },
+      // The explorer WINDOW (the sidebar swaps wholesale), toggling back to the
+      // git panel it was opened from. E is free in every context stage binds,
+      // and lazygit spends it only on editSelectHunk inside its staging main
+      // view — which stage isolates as its own chain, so no reflex collides.
+      // Not a digit any more: 1-5 address the git stack, and a digit that
+      // REPLACED that stack read as a peer of panels it is not.
+      { id: "global.explorer", keys: [sh("e")], label: "explorer", footer: false },
       { id: "global.nextPanel", keys: [sp("tab")], label: "next panel", footer: false },
       { id: "global.prevPanel", keys: [sp("tab", true)], label: "prev panel", footer: false },
       // Uppercase, matching lazygit: r stays free for panel verbs (branches
@@ -2278,9 +2288,11 @@ export const HELP_SECTIONS: Array<{ title: string; context: KeyContext; keyId?: 
     context: "submodules",
     keyId: "branches.nextTab",
   },
-  // The explorer's digit is PANEL_ORDER's 6th slot, not one binding's display
-  // (global.jump shows "1-6"), so this one stays prose.
-  { title: "Explorer (6 — the whole repo)", context: "explorer" },
+  {
+    title: "Explorer ({key} — the whole repo)",
+    context: "explorer",
+    keyId: "global.explorer",
+  },
   { title: "Search ({key} — live grep)", context: "search", keyId: "global.grep" },
   { title: "Staging editor ({key} on a file)", context: "staging", keyId: "files.editHunks" },
   {

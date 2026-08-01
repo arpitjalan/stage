@@ -1,5 +1,5 @@
 /**
- * The [6] Explorer: the whole sidebar swaps to one full-height repo tree
+ * The Explorer WINDOW (E): the whole sidebar swaps to one full-height repo tree
  * (VS Code's activity-bar model). Dirs start collapsed; changed files keep
  * their status decorations; selecting a file shows its CONTENT by default
  * (v flips a changed file to the compact diff); 1-5 jump back to the git
@@ -25,15 +25,16 @@ function seedExplorerRepo() {
   return repo;
 }
 
-test("6 swaps the sidebar to the full-height explorer; 2 swaps back", async () => {
+test("E swaps the sidebar to the full-height explorer; 2 swaps back", async () => {
   const repo = seedExplorerRepo();
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText(".M src/app.ts"); // DATA loaded, not just chrome
 
-  await harness.press("6");
+  await harness.press("E");
   const explorer = await harness.waitForText("▸  docs/");
-  // The git panels are gone — the explorer owns the whole sidebar.
-  expect(explorer).toContain("[6] Explorer");
+  // The git panels are gone — the explorer owns the whole sidebar. Its title
+  // carries no jump badge any more: the strip owns the key.
+  expect(explorer).not.toContain("[6]");
   expect(explorer).not.toContain("[2] Files");
   expect(explorer).not.toContain("[4] Commits");
   // Top-level dirs start COLLAPSED; root files show; changed files decorated.
@@ -51,7 +52,7 @@ test("6 swaps the sidebar to the full-height explorer; 2 swaps back", async () =
 
   await harness.press("2");
   const git = await harness.waitForText("[2] Files");
-  expect(git).not.toContain("[6] Explorer");
+  expect(git).not.toContain("▸  docs/"); // the explorer's rows are gone
 });
 
 test("enter expands/collapses dirs; a changed file shows changes in place; v flips to diff", async () => {
@@ -59,7 +60,7 @@ test("enter expands/collapses dirs; a changed file shows changes in place; v fli
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText("▸  src/"); // data-dependent: rows are live
   // Rows: docs/(0), src/(1), README.md(2). Expand src/.
   await harness.press("j");
@@ -101,7 +102,7 @@ test("explorer `/` filter flattens to full paths and narrows", async () => {
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
 
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText("▸  src/");
   await harness.press("/");
   await harness.type("notes");
@@ -129,7 +130,7 @@ test("mid-merge, the conflict continue/abort hints survive in the explorer foote
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("UU");
 
-  await harness.press("6");
+  await harness.press("E");
   const explorer = await harness.waitForText("UU README.md");
   // The Status panel (with its operation banner) is off screen, but the
   // conflict context still owns the footer — the way out stays visible.
@@ -142,7 +143,7 @@ test("= unfolds the whole explorer tree, - folds it back", async () => {
   repo.write("src/ui/panel.ts", "export const p = 1;\n");
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText(".M src/app.ts");
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText("▸  src/");
 
   // Default-collapsed is the explorer's whole point, so = is the only way to

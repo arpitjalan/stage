@@ -111,6 +111,7 @@ import {
   type ListPanelId,
   type PanelSelection,
   type RangeAnchors,
+  type WindowId,
 } from "./panels";
 import { PaneErrorBoundary } from "./components/ErrorBoundary";
 import { usePatchBuilder } from "./controllers/usePatchBuilder";
@@ -2880,6 +2881,19 @@ export function App({
     setCmdlogFocused(false); // same pointer-wins rule as focusPanel
   }, []);
 
+  // ── windows (git · explorer) ────────────────────────────────────────────────
+  // Main-pane focus keeps the window its CONTENT came from, the rule the
+  // rendered sidebar already follows. Resolved through the SLOT: the search
+  // panel is the explorer slot's second tab, so it belongs to that window.
+  const windowFocus: PanelId = focus === "main" ? contentSource : focus;
+  const activeWindow: WindowId = slotOf(windowFocus) === "explorer" ? "explorer" : "git";
+  // Where the git window resumes. A render-time mirror, safe because it is only
+  // READ later (a keypress or a click), never during this render.
+  const lastGitPanelRef = useRef<PanelId>("files");
+  if (activeWindow === "git") {
+    lastGitPanelRef.current = windowFocus;
+  }
+
   /** The tab a slot is currently showing (the slot itself when it has none). */
   const activeTabOf = useCallback((slot: PanelId) => activeTabs[slot] ?? slot, [activeTabs]);
 
@@ -2890,6 +2904,10 @@ export function App({
     (slot: PanelId) => focusPanel(activeTabOf(slot)),
     [focusPanel, activeTabOf],
   );
+
+  // Through the SLOT: focus and a slot's active tab can legitimately disagree
+  // (see Sidebar), and resuming the raw id would restore that disagreement.
+  const showGitWindow = useCallback(() => focusSlot(slotOf(lastGitPanelRef.current)), [focusSlot]);
 
   /**
    * Cycle the focused slot's tabs, following lazygit's [ / ]. Only dispatched
@@ -3042,6 +3060,12 @@ export function App({
   const cyclePanel = (direction: 1 | -1) => {
     const current: PanelId = focus === "main" ? contentSource : focus;
     const index = PANEL_ORDER.indexOf(slotOf(current));
+    // The explorer and search windows hold ONE panel and are not in
+    // PANEL_ORDER: cycling there is a no-op, never a silent hop back into the
+    // git stack.
+    if (index < 0) {
+      return;
+    }
     const next = PANEL_ORDER[(index + direction + PANEL_ORDER.length) % PANEL_ORDER.length]!;
     focusSlot(next);
   };
@@ -3380,6 +3404,41 @@ export function App({
     beginPop(onPopRepo);
   };
 
+  // The explorer window on its Search tab.
+  const openSearchWindow = () => {
+    getSearchClient(repo.root); // lazy engine bring-up; null = honest absence
+    setActiveTabs((current) => ({ ...current, explorer: "search" }));
+    focusPanel("search");
+    clearRange("search");
+    // Only an EMPTY query opens the input: re-entry keeps its hits navigable.
+    if (panelFilters.search.trim() === "") {
+      setFilterEditing("search");
+    }
+  };
+
+  /** The explorer window on its tree tab. */
+  const openExplorerWindow = () => {
+    setActiveTabs((current) => ({ ...current, explorer: "explorer" }));
+    focusPanel("explorer");
+  };
+
+  /** Strip clicks. The keys toggle; a click is a destination, so it never
+   *  navigates AWAY from the window whose entry was clicked. */
+  const selectWindow = (id: WindowId) => {
+    // The strip stays on screen under a main-pane mode (the sidebar does), so
+    // it needs every other click handler's isolation: switching windows from
+    // under an open staging editor desyncs focus/contentSource beneath it.
+    if (modeOpenRef.current || id === activeWindow) {
+      return;
+    }
+    if (id === "explorer") {
+      // The SLOT, so the tab the user left is the tab they come back to.
+      focusSlot("explorer");
+    } else {
+      showGitWindow();
+    }
+  };
+
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {
     ...staging.handlers,
     ...resolveCtl.handlers,
@@ -3585,18 +3644,23 @@ export function App({
         showNotice("no commit selected");
       }
     },
+    // Both keys TOGGLE against their OWN tab: pressing one while its tab is
+    // showing goes back to the git panel the window was opened from, and
+    // pressing the other switches tabs rather than leaving. (1-5 stays the way
+    // back to a SPECIFIC panel.)
     "global.grep": () => {
-      // The Search PANEL (UX redesign stage C): sidebar swaps like the
-      // explorer, the panel's `/` input is the query. Results persist —
-      // re-entering shows the last hits.
-      getSearchClient(repo.root); // lazy engine bring-up; null = honest absence
-      focusPanel("search");
-      clearRange("search");
-      // Re-entry with results keeps them NAVIGABLE (F is also the way back —
-      // search has no jump digit, Niko's call); `/` edits the query again.
-      if (panelFilters.search.trim() === "") {
-        setFilterEditing("search");
+      if (windowFocus === "search") {
+        showGitWindow();
+        return;
       }
+      openSearchWindow();
+    },
+    "global.explorer": () => {
+      if (windowFocus === "explorer") {
+        showGitWindow();
+        return;
+      }
+      openExplorerWindow();
     },
     "global.patchOptions": () => patchCtl.openOptionsMenu(),
     "commits.rebasePlan": () => {
@@ -4740,18 +4804,9 @@ export function App({
   // short terminal can't leave the scrollbox with no rows at all.
   const mainPaneHeight = Math.max(3, terminal.height - 1 - (commandLogVisible ? cmdlogHeight : 0));
 
-  // Which sidebar renders: the explorer swaps in WHOLESALE (VS Code's
-  // activity-bar model). Focusing the main pane keeps whichever sidebar the
-  // content came from; jumping to any git panel swaps back.
-  const sidebarGroup =
-    focus === "explorer" || (focus === "main" && contentSource === "explorer")
-      ? "explorer"
-      : focus === "search" || (focus === "main" && contentSource === "search")
-        ? "search"
-        : "git";
   // Live inputs for the watcher's ignored-channel gate (see onIgnoredPaths).
   ignoredGateRef.current = {
-    on: settings.explorerIgnored.value && sidebarGroup === "explorer" && !explorerRev,
+    on: settings.explorerIgnored.value && activeWindow === "explorer" && !explorerRev,
     childDirs: new Set(explorerCtl.ignoredChildren.keys()),
     viewed: contentSource === "explorer" ? selectedExplorerFile?.path : undefined,
   };
@@ -4771,6 +4826,13 @@ export function App({
       active: tab === active,
     }));
   }, [activeTabOf]);
+  const explorerSlotTabs = useMemo(() => {
+    const active = activeTabOf("explorer");
+    return PANEL_TABS.explorer?.map((tab) => ({
+      title: PANEL_DEFS[tab].title,
+      active: tab === active,
+    }));
+  }, [activeTabOf]);
   const commitsSlotTabs = useMemo(() => {
     const active = activeTabOf("commits");
     return PANEL_TABS.commits?.map((tab) => ({
@@ -4781,8 +4843,8 @@ export function App({
   // Swapping sidebar groups renders a DIFFERENT subtree — a crash in one
   // must retry when the user switches to the other, not wait for a refresh.
   const sidebarResetKey = useMemo(
-    () => ({ items: visibleItems, group: sidebarGroup }),
-    [visibleItems, sidebarGroup],
+    () => ({ items: visibleItems, group: activeWindow }),
+    [visibleItems, activeWindow],
   );
 
   if (terminalTooSmall) {
@@ -4815,7 +4877,10 @@ export function App({
       <box style={{ flexGrow: 1, flexBasis: 0, width: "100%", flexDirection: "row" }}>
         {sidebarVisible ? (
           <Sidebar
-            group={sidebarGroup}
+            group={activeWindow}
+            onSelectWindow={selectWindow}
+            explorerTab={activeTabOf("explorer")}
+            explorerSlotTabs={explorerSlotTabs}
             width={sidebarWidth}
             // A grown sidebar shows the focused panel's SLOT alone (lazygit's
             // half/full). The explorer and search groups already render alone,

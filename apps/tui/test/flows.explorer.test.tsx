@@ -39,7 +39,7 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     expect(before).not.toContain(".env");
     expect(before).not.toContain("dist");
 
-    await harness.press("6");
+    await harness.press("E");
     const explorer = await harness.waitForText(".env"); // the ignored layer
     expect(explorer).toContain("dist/");
     expect(explorer).not.toContain("inner.txt"); // lazy: contents unread
@@ -100,7 +100,7 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("ignore rules"); // git views loaded
 
-    await harness.press("6");
+    await harness.press("E");
     await harness.waitForText(".env"); // explorer's ignored layer in
     await harness.press("<");
     await harness.press("RETURN"); // expand dist/
@@ -114,7 +114,7 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     const repo = createFixtureRepo();
     seedIgnoredRepo(repo);
     harness = await launchApp(repo, { width: 170 });
-    await harness.press("6");
+    await harness.press("E");
     await harness.waitForText(".env");
 
     await harness.press(";");
@@ -153,7 +153,7 @@ describe("explorer row windowing (scale pass stage 2)", () => {
     const repo = createFixtureRepo();
     seedBulkRepo(repo);
     harness = await launchApp(repo);
-    await harness.press("6");
+    await harness.press("E");
     await harness.waitForText("f000.txt");
 
     // `>` = list.last: the cursor slice mounts the tail while the viewport
@@ -186,7 +186,7 @@ describe("explorer row windowing (scale pass stage 2)", () => {
     const repo = createFixtureRepo();
     seedBulkRepo(repo);
     harness = await launchApp(repo);
-    await harness.press("6");
+    await harness.press("E");
     await harness.waitForText("f000.txt");
 
     // Wheel over the list: scrollTop moves without the selection, the
@@ -230,7 +230,7 @@ describe("fff-served explorer filter (UX redesign stage A)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("add watcher");
 
-    await harness.press("6");
+    await harness.press("E");
     await harness.waitForText("README.md");
     // The nested file lives under a COLLAPSED subtree — the old substring
     // filter could not see it; fff searches the whole index.
@@ -265,7 +265,7 @@ describe("fff-served explorer filter (UX redesign stage A)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("1 changed");
 
-    await harness.press("6");
+    await harness.press("E");
     await harness.waitForText("README.md");
     await harness.press("/");
     await harness.type("app");
@@ -291,7 +291,7 @@ describe("fff-served explorer filter (UX redesign stage A)", () => {
     harness = await launchApp(repo);
     await harness.waitForText("initial commit");
 
-    await harness.press("6");
+    await harness.press("E");
     await harness.waitForText("README.md");
     await harness.press("/");
     // Substring over the flat listing still works (collapsed tracked files
@@ -377,7 +377,7 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("long doc");
 
     await harness.press("g", { ctrl: true });
-    await harness.waitForText("Search");
+    await harness.waitForText("esc clear"); // the query input, not the strip's own "Search"
     await harness.type("grepNeedle");
     await harness.press("RETURN"); // commit the query (the filter idiom)
     await harness.waitForText("docs/long.md:61");
@@ -387,8 +387,8 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("neighborBelowMarker");
     expect(harness.screen()).not.toContain("filler line 0"); // not at top
 
-    // Results persist: jump to a git panel; F is the way back (no jump
-    // digit — Niko's call) and re-entry keeps hits NAVIGABLE (no input).
+    // Results persist: jump to a git panel; ctrl+g is the way back (the
+    // search window has no jump digit) and re-entry keeps hits NAVIGABLE.
     await harness.press("1");
     await harness.waitForGone("docs/long.md:61");
     await harness.press("g", { ctrl: true });
@@ -410,7 +410,7 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("deep file");
 
     await harness.press("g", { ctrl: true });
-    await harness.waitForText("Search");
+    await harness.waitForText("esc clear"); // the query input, not the strip's own "Search"
     await harness.type("clipNeedle");
     await harness.press("RETURN");
     // Sync on the HIT itself. "…" is not a hit signal — `loading…` in the
@@ -444,7 +444,7 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("twins");
 
     await harness.press("g", { ctrl: true });
-    await harness.waitForText("Search");
+    await harness.waitForText("esc clear"); // the query input, not the strip's own "Search"
     await harness.type("twinNeedle");
     await harness.press("RETURN");
     await harness.waitForText("a.txt:31");
@@ -482,7 +482,7 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("two tokens");
 
     await harness.press("g", { ctrl: true });
-    await harness.waitForText("Search");
+    await harness.waitForText("esc clear"); // the query input, not the strip's own "Search"
     // The shared prefix matches BOTH files (plain substring).
     await harness.type("zebraToken");
     await harness.waitForText("alpha.txt:1");
@@ -501,7 +501,7 @@ describe("search panel (UX redesign stage C)", () => {
     await harness.waitForText("initial commit");
 
     await harness.press("g", { ctrl: true });
-    await harness.waitForText("Search");
+    await harness.waitForText("esc clear"); // the query input, not the strip's own "Search"
     await harness.type("nothinghere");
     await harness.press("RETURN");
     await harness.waitForText("no matches");
@@ -513,7 +513,7 @@ describe("search panel (UX redesign stage C)", () => {
 
     process.env["STAGE_NO_FFF"] = "1";
     await harness.press("g", { ctrl: true });
-    await harness.waitForText("Search");
+    await harness.waitForText("esc clear"); // the query input, not the strip's own "Search"
     await harness.type("anything");
     await harness.press("RETURN");
     await harness.waitForText("grep needs fff");

@@ -553,7 +553,7 @@ function SubmodulesPanelComponent(props: ListPanelProps<Submodule>) {
   return <ListPanel id="submodules" {...props} renderItem={renderSubmoduleRow} />;
 }
 
-/** [6] Explorer — the WHOLE repo as a tree (rendered alone, full sidebar
+/** The Explorer window — the WHOLE repo as a tree (rendered alone, full sidebar
  *  height); changed files keep their status decorations, clean files render
  *  plain. A pinned revision lens retitles the panel and swaps decorations. */
 function ExplorerPanelComponent({

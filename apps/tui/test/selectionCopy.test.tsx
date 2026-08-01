@@ -43,7 +43,7 @@ function seedContentRepo() {
 
 async function openFileView(app: AppHarness) {
   await app.waitForText("[2] Files");
-  await app.press("6");
+  await app.press("E");
   await app.waitForText("▸  src/");
   await app.press(">");
   await app.waitForText("zz.txt (file)");

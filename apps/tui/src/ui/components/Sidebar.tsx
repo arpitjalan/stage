@@ -3,7 +3,13 @@ import type { RebaseStop } from "../../core/repo";
 import type { statusCounts } from "../../core/status";
 import type { FileStats, RepoActivity, StatusModel, Worktree } from "../../core/types";
 import { slotOf, type FocusArea, type PanelId } from "../keys";
-import { panelHotkey, type ListPanelId, type PanelFilters, type PanelItems } from "../panels";
+import {
+  panelHotkey,
+  type ListPanelId,
+  type PanelFilters,
+  type PanelItems,
+  type WindowId,
+} from "../panels";
 import type { StageTheme } from "../theme";
 import { PaneErrorBoundary } from "./ErrorBoundary";
 import {
@@ -20,6 +26,7 @@ import {
   TagsPanel,
   WorktreesPanel,
 } from "./SidePanels";
+import { WindowStrip } from "./WindowStrip";
 
 interface SlotTab {
   title: string;
@@ -27,15 +34,21 @@ interface SlotTab {
 }
 
 /**
- * The whole sidebar: one of three groups (git panels / explorer / search)
+ * The whole sidebar: one of three WINDOWS (git panels / explorer / search)
  * swapped in WHOLESALE (VS Code's activity-bar model), inside one error
  * boundary — the five git panels share the registry-driven ListPanel, so
  * crashes are near-certain to be correlated; resetKey changes on every data
  * refresh or filter edit, so r retries. Presentation-only: every behavior
  * arrives as a handler prop.
+ *
+ * The window strip sits OUTSIDE that boundary, for the Footer's reason: it is
+ * the way out of a crashed sidebar, so it must survive one.
  */
 export function Sidebar({
   group,
+  onSelectWindow,
+  explorerTab,
+  explorerSlotTabs,
   width,
   solo,
   theme,
@@ -74,7 +87,12 @@ export function Sidebar({
   commitsMarkedBase,
   graphEnabled,
 }: {
-  group: "git" | "explorer" | "search";
+  group: WindowId;
+  /** Strip clicks: switch windows (each entry resumes what it last showed). */
+  onSelectWindow: (id: WindowId) => void;
+  /** Which tab the explorer window shows, and its strip (activeTabOf). */
+  explorerTab: PanelId;
+  explorerSlotTabs: SlotTab[] | undefined;
   width: number;
   /** Screen mode's grown sidebar: render only this panel's SLOT (null = the
    *  stack). Never "main" — a grown main pane hides the sidebar instead. */
@@ -131,42 +149,54 @@ export function Sidebar({
   const show = (id: PanelId) => soloSlot === null || slotOf(id) === soloSlot;
   return (
     <box style={{ width, height: "100%", flexDirection: "column" }}>
+      {/* Inside the sidebar column, not above both: the strip switches
+          SIDEBARS, and a full-width bar would spend a row of the diff to say
+          so. The cost is that the sidebar's chrome sits one row below the main
+          pane's — deliberate, and visible in the committed mockups. */}
+      <WindowStrip active={group} theme={theme} width={width} onSelect={onSelectWindow} />
       <PaneErrorBoundary label="Sidebar" theme={theme} width={width} resetKey={resetKey}>
-        {group === "search" ? (
-          <SearchPanel
-            focused={focus === "search"}
-            hotkey={panelHotkey("search")}
-            items={items.search}
-            selectedIndex={selection.search}
-            filterQuery={filters.search}
-            filterEditing={filterEditing === "search"}
-            range={null}
-            onFilterInput={onFilterInput.search}
-            emptyText={searchEmptyText}
-            theme={theme}
-            width={width}
-            onFocus={panelCallbacks.search.onFocus}
-            onSelect={panelCallbacks.search.onSelect}
-          />
-        ) : group === "explorer" ? (
-          <ExplorerPanel
-            focused={focus === "explorer"}
-            hotkey={panelHotkey("explorer")}
-            items={items.explorer}
-            selectedIndex={selection.explorer}
-            filterQuery={filters.explorer}
-            filterEditing={filterEditing === "explorer"}
-            range={rangeOf("explorer")}
-            onFilterInput={onFilterInput.explorer}
-            statsByPath={explorerStats}
-            countsByPath={reviewCounts}
-            title={explorerTitle}
-            loading={explorerLoading}
-            theme={theme}
-            width={width}
-            onFocus={panelCallbacks.explorer.onFocus}
-            onSelect={onExplorerSelect}
-          />
+        {group === "explorer" ? (
+          explorerTab === "search" ? (
+            <SearchPanel
+              focused={focus === "search"}
+              hotkey={panelHotkey("search")}
+              tabs={explorerSlotTabs}
+              items={items.search}
+              selectedIndex={selection.search}
+              filterQuery={filters.search}
+              filterEditing={filterEditing === "search"}
+              range={null}
+              onFilterInput={onFilterInput.search}
+              emptyText={searchEmptyText}
+              theme={theme}
+              width={width}
+              onFocus={panelCallbacks.search.onFocus}
+              onSelect={panelCallbacks.search.onSelect}
+            />
+          ) : (
+            <ExplorerPanel
+              focused={focus === "explorer"}
+              hotkey={panelHotkey("explorer")}
+              // A pinned revision lens claims the title row, as the commits
+              // panel's patch indicator does — the tab strip yields to it, and
+              // ]/[ keeps working regardless.
+              tabs={explorerTitle ? undefined : explorerSlotTabs}
+              items={items.explorer}
+              selectedIndex={selection.explorer}
+              filterQuery={filters.explorer}
+              filterEditing={filterEditing === "explorer"}
+              range={rangeOf("explorer")}
+              onFilterInput={onFilterInput.explorer}
+              statsByPath={explorerStats}
+              countsByPath={reviewCounts}
+              title={explorerTitle}
+              loading={explorerLoading}
+              theme={theme}
+              width={width}
+              onFocus={panelCallbacks.explorer.onFocus}
+              onSelect={onExplorerSelect}
+            />
+          )
         ) : (
           <>
             {show("status") ? (

@@ -75,7 +75,7 @@ test("t on a commit pins the explorer to that rev; esc peels back to the worktre
   await harness.press("ESCAPE");
   await harness.waitForText(".? new.txt"); // worktree rows are back…
   await harness.waitForGone(`@ ${firstShort}`); // …and the pane catches up async
-  expect(harness.screen()).toContain("[6] Explorer");
+  expect(harness.screen()).not.toContain("Explorer @"); // the lens label is gone
 });
 
 test("a commit lens decorates exactly what the commit touched", async () => {
@@ -175,7 +175,7 @@ test("`/` inside a lens flattens the REV paths; deleting the lensed branch drops
   // and unpins. Poll on the BEHAVIOR (the unpin notice races the delete
   // action's own notice for the footer, and "doomed" itself lingers in the
   // main pane's log title until content rebuilds).
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText(".? new.txt", 150); // worktree rows: lens dropped
   await harness.waitForGone("Explorer @ doomed", 150);
 });

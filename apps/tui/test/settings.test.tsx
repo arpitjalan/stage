@@ -581,7 +581,7 @@ test("code nav: the settings row toggles off, persists, and disables g", async (
   await harness.waitForGone("Settings");
 
   // The session value is live: g in a file view short-circuits before any spawn.
-  await harness.press("6"); // explorer
+  await harness.press("E"); // explorer
   await harness.waitForText("main.ts (file)");
   await harness.press("RETURN"); // focus the main pane
   await harness.press("w"); // activate the identifier cursor

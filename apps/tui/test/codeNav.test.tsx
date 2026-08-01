@@ -148,7 +148,7 @@ function underlinedSpans(app: AppHarness) {
  *  among the root files, so it is the explorer's default selection. */
 async function openMainFileView(app: AppHarness) {
   await app.waitForText("[2] Files");
-  await app.press("6"); // explorer
+  await app.press("E"); // explorer
   await app.waitForText("main.ts (file)"); // preview of the selected file
   await app.waitForText("const extra = 1;");
   await app.press("RETURN"); // focus the main pane
@@ -192,7 +192,7 @@ test("clicking an identifier BELOW an inline review card lands on it", async () 
   repo.write("main.ts", body + "const extra = 1;\n");
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText("main.ts (file)");
   await harness.waitForText("const tok0 = 0;");
   await harness.press("RETURN");
@@ -253,7 +253,7 @@ test("clicking a tab-indented identifier maps the rendered column back through t
   repo.write("indent.ts", "const top = 1;\n\t\tqq = 2;\nconst tail = 3;\n");
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
-  await harness.press("6"); // explorer
+  await harness.press("E"); // explorer
   await harness.waitForText("indent.ts (file)");
   await harness.press("RETURN"); // focus the main pane on the file view
 
@@ -351,7 +351,7 @@ test("w re-anchors to the viewport when the cursor scrolled off-screen", async (
   repo.write("tall.ts", body + "const extra = 1;\n");
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
-  await harness.press("6"); // explorer
+  await harness.press("E"); // explorer
   await harness.waitForText("tall.ts (file)");
   await harness.press("RETURN"); // focus main
 
@@ -586,7 +586,7 @@ test("w on a view with no identifiers notices and paints no cursor", async () =>
   harness = await launchApp(repo, { width: 170 });
 
   await harness.waitForText("[2] Files");
-  await harness.press("6"); // explorer
+  await harness.press("E"); // explorer
   await harness.waitForText("punct.ts (file)");
   await harness.press("RETURN"); // focus the main pane
 
@@ -614,7 +614,7 @@ test("g on an executesCode server confirms once, then trusts the session", async
   harness = await launchApp(repo, { width: 170 });
 
   await harness.waitForText("[2] Files");
-  await harness.press("6"); // explorer
+  await harness.press("E"); // explorer
   // Cargo.toml sorts before lib.rs, so step down to lib.rs before focusing.
   await harness.waitForText("Cargo.toml (file)");
   await harness.press("j");
@@ -671,7 +671,7 @@ test("trust PERSISTS across sessions: a second launch skips the confirm", async 
 
   const openLibAndJump = async (app: AppHarness) => {
     await app.waitForText("[2] Files");
-    await app.press("6"); // explorer
+    await app.press("E"); // explorer
     await app.waitForText("Cargo.toml (file)");
     await app.press("j");
     await app.waitForText("lib.rs (file)");
@@ -949,7 +949,7 @@ test("a full unwind then navigating AWAY clears the forward stack (no tab resurr
   // Return to the main file view and tab: a surviving forward entry would
   // resurrect the jump into util.ts. The invalidation effect must have cleared
   // it, so tab has nothing ahead.
-  await harness.press("6"); // explorer
+  await harness.press("E"); // explorer
   await harness.waitForText("main.ts (file)");
   await harness.press("RETURN"); // focus the main pane
   await harness.press("TAB");

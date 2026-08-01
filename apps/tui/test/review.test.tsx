@@ -406,7 +406,7 @@ test("c on a file view records a comment against that file's line", async () => 
   repo.git('commit -qm "add zz"');
   harness = await launchApp(repo);
   await harness.waitForText("[2] Files");
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText("▸  src/");
   await harness.press(">");
   await harness.waitForText("zz.txt (file)");
@@ -1110,7 +1110,7 @@ test("the select cursor steps OVER a card, and a yank across one omits its text"
   repo.git('commit -qm "add zz"');
   harness = await launchApp(repo);
   await harness.waitForText("[2] Files");
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText("▸  src/");
   await harness.press(">");
   await harness.waitForText("zz.txt (file)");
@@ -1242,7 +1242,7 @@ test("the painted cursor band and the recorded line agree ACROSS a card", async 
   repo.git('commit -qm "add zz"');
   harness = await launchApp(repo);
   await harness.waitForText("[2] Files");
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText("▸  src/");
   await harness.press(">");
   await harness.waitForText("zz.txt (file)");
@@ -1281,12 +1281,15 @@ test("a collapsed explorer dir badges the comments underneath it", async () => {
 
   await harness.press("h"); // leave select mode — it isolates the key chain
   await harness.waitForGone("v anchor");
-  await harness.press("6");
+  await harness.press("E");
   const explorer = await harness.waitForText("▸  src/");
   const row = explorer.split("\n").find((line) => line.includes("▸  src/"))!;
   expect(row).toContain("(1)");
-  // README.md is a sibling FILE with no comment — no phantom badge.
-  expect(explorer.split("\n").find((line) => line.includes("README.md"))!).not.toContain("(1)");
+  // README.md is a sibling FILE with no comment — no phantom badge. Anchored
+  // at line start so it matches the SIDEBAR's row: the main pane renders file
+  // names too, and a substring search picks up whichever row it shares.
+  const readmeRow = explorer.split("\n").find((line) => /^\s+(?:\S\S\s+)?README\.md/.test(line))!;
+  expect(readmeRow).not.toContain("(1)");
 });
 
 test("# opens the review list and closes back to the previous content", async () => {

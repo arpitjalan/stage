@@ -31,10 +31,10 @@ function seedDeepNeedleRepo() {
   return repo;
 }
 
-/** 6 → last row (zz.txt sorts after src/) → enter = focused file view. */
+/** E → last row (zz.txt sorts after src/) → enter = focused file view. */
 async function openDeepNeedleView(app: AppHarness) {
   await app.waitForText("[2] Files");
-  await app.press("6");
+  await app.press("E");
   await app.waitForText("▸  src/");
   await app.press(">");
   await app.waitForText("zz.txt (file)");
@@ -189,7 +189,7 @@ function seedThreeNeedleRepo(slots = [10, 30, 50]) {
 
 async function openZzView(app: AppHarness) {
   await app.waitForText("[2] Files");
-  await app.press("6");
+  await app.press("E");
   await app.waitForText("▸  src/");
   await app.press(">");
   await app.waitForText("zz.txt (file)");

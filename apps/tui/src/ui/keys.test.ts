@@ -85,12 +85,10 @@ describe("keymap table ↔ handler map exhaustiveness", () => {
   // `F` had meanwhile become force-checkout. Titles must use {key} + keyId so
   // the display is substituted live.
   test("no help-section title hand-writes a key", () => {
-    // Any single-letter/punct token in parens that is not the {key} placeholder
-    // (allow the explorer's digit, which is a PANEL_ORDER slot, not a binding).
+    // Any single-letter/punct token in parens that is not the {key} placeholder.
     const suspicious = HELP_SECTIONS.filter(
       (section) =>
         section.keyId === undefined &&
-        section.context !== "explorer" &&
         /\((?!shared)[^)]*\b(?:enter|esc|tab|space|ctrl\+\w|[a-zA-Z@#/\][]) /.test(section.title),
     );
     expect(suspicious.map((section) => section.title)).toEqual([]);
@@ -756,9 +754,14 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
     ["main:global.nextPanel", "main tab = LSP jump-forward (the jumplist pair)"],
     [
       "main:global.prevPanel",
-      "main shift+tab = LSP jump-back, the other half of that pair — esc/h/← and the 1-6 digits still leave the pane",
+      "main shift+tab = LSP jump-back, the other half of that pair — esc/h/← and the 1-5 digits still leave the pane",
     ],
     ["main:log:global.recentRepos", "the log view carries the reset-picks row, as commits does"],
+    // The two non-git WINDOWS carry their own copy of the digits (jumpBack) so
+    // the footer names the way home while the git panels are off screen. Same
+    // keys, same handler behavior — the burial is the row doing its job.
+    ["explorer:global.jump", "explorer 1-5 = explorer.jumpBack, the same jump"],
+    ["search:global.jump", "search 1-5 = search.jumpBack, the same jump"],
   ]);
 
   test("every per-chain burial is one the table means", () => {

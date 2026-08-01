@@ -48,10 +48,10 @@ function seedFileViewRepo() {
   return repo;
 }
 
-/** 6 → last row (zz.txt sorts after README/src) → enter = focused file view. */
+/** E → last row (zz.txt sorts after README/src) → enter = focused file view. */
 async function openFileView(app: AppHarness) {
   await app.waitForText("[2] Files");
-  await app.press("6");
+  await app.press("E");
   await app.waitForText("▸  src/");
   await app.press(">");
   await app.waitForText("zz.txt (file)");
@@ -114,7 +114,7 @@ test("far jumps land on mounted rows and the view follows the cursor (tall file)
   const repo = seedTallFileRepo();
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText("▸  src/");
   await harness.press(">");
   await harness.waitForText("zz.txt (file)");
@@ -147,7 +147,7 @@ test("a same-title refresh that shrinks the file re-clamps instead of wedging", 
   const repo = seedTallFileRepo();
   harness = await launchApp(repo, { width: 170 });
   await harness.waitForText("[2] Files");
-  await harness.press("6");
+  await harness.press("E");
   await harness.waitForText("▸  src/");
   await harness.press(">");
   await harness.waitForText("zz.txt (file)");

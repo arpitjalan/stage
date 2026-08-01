@@ -146,7 +146,10 @@ gui:
     // input and no help modal could appear.
     await harness.type("n");
     await harness.type("?");
-    await harness.waitForText("Panels (shared)");
+    // The FIRST section, not a later one: sections scroll below the fold as the
+    // global list grows, and "Panels (shared)" fell off when it did.
+    await harness.waitForText("stage — keyboard reference");
+    expect(harness.screen()).toContain("Global");
 
     // Finally: a refusing keymap must never be written — the same check boot
     // runs on the file.
