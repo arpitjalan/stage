@@ -41,22 +41,65 @@ The signature from `K` appears under the diff, above the footer.
 
 stage looks for these language servers on your `PATH`:
 
-| Language | Server |
-| --- | --- |
-| TypeScript, JavaScript | `typescript-language-server` |
-| Deno | `deno` |
-| Rust | `rust-analyzer` |
-| Go | `gopls` |
-| Python | `pyright-langserver` |
-| C, C++ | `clangd` |
-| Zig | `zls` |
-| Lua | `lua-language-server` |
-| Bash | `bash-language-server` |
-| Ruby | `ruby-lsp` |
-| Swift | `sourcekit-lsp` |
+| Language | Server | Second server |
+| --- | --- | --- |
+| TypeScript, JavaScript | `typescript-language-server` | `tsgo` |
+| Deno | `deno` | |
+| Python | `pyright-langserver` | `ty` |
+| Rust | `rust-analyzer` | |
+| Go | `gopls` | |
+| C, C++ | `clangd` | |
+| Zig | `zls` | |
+| Lua | `lua-language-server` | |
+| Bash | `bash-language-server` | |
+| Ruby | `ruby-lsp` | |
+| Swift | `sourcekit-lsp` | |
+| PHP | `intelephense` | |
+| Svelte | `svelteserver` | |
+| Dart | `dart` | |
+| Terraform | `terraform-ls` | |
+| Gleam | `gleam` | |
 
 A language with no server gives no navigation. Nothing else changes, and stage
 starts normally.
+
+## Second servers
+
+Two languages have a second server. `tsgo` is the TypeScript 7 compiler. `ty` is
+the Python type checker from Astral.
+
+Both are preview software. For this reason stage prefers the server in the first
+column. stage uses the second server in these conditions:
+
+- The first server is not on your `PATH`.
+- The first server is off in the configuration.
+- The first server failed earlier in this session.
+
+To make stage use the second server, turn the first one off:
+
+```json
+{ "lsp": { "typescript": false } }
+```
+
+The files in a repository do not change this order. A repository with a `ty.toml`
+file still uses `pyright-langserver` when that server is available.
+
+## Deno is an exception
+
+A repository with a `deno.json` file always uses `deno`. stage does not use
+another server for that repository.
+
+If `deno` is not on your `PATH`, stage shows a notice and stops.
+`typescript-language-server` reads a Deno project incorrectly, and a wrong
+answer is worse than no answer.
+
+## A server that stops
+
+If a language server stops during a session, stage does not start it again. For
+a language with a second server, stage uses that second server. For every other
+language, `g` shows a notice.
+
+Open the repository again to clear this state.
 
 ## The trust prompt
 
@@ -70,7 +113,8 @@ stage asks before it starts one of these two servers. stage remembers the answer
 for that repository, so the prompt appears one time. The answer goes to
 `<cache>/stage/trust/`, where `<cache>` is `XDG_CACHE_HOME` or `~/.cache`.
 
-The other nine servers do not run repository code. They start without a prompt.
+The other sixteen servers do not run repository code. They start without a
+prompt.
 
 ## Turn it off
 
