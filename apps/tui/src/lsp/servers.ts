@@ -160,6 +160,38 @@ export const LSP_SERVERS: LspServerDef[] = [
     command: ["sourcekit-lsp"],
     executesCode: true,
   },
+  {
+    id: "php",
+    extensions: [".php"],
+    rootMarkers: ["composer.json"],
+    command: ["intelephense", "--stdio"],
+  },
+  {
+    id: "svelte",
+    extensions: [".svelte"],
+    rootMarkers: ["svelte.config.js", "svelte.config.ts", "package.json"],
+    command: ["svelteserver", "--stdio"],
+  },
+  {
+    id: "dart",
+    extensions: [".dart"],
+    rootMarkers: ["pubspec.yaml"],
+    command: ["dart", "language-server", "--protocol=lsp"],
+  },
+  {
+    // No marker in wide use before `terraform init` — the workspace walk falls
+    // back to the repo root, which is where terraform-ls wants to be anyway.
+    id: "terraform",
+    extensions: [".tf", ".tfvars"],
+    rootMarkers: [".terraform", "terraform.tfvars"],
+    command: ["terraform-ls", "serve"],
+  },
+  {
+    id: "gleam",
+    extensions: [".gleam"],
+    rootMarkers: ["gleam.toml"],
+    command: ["gleam", "lsp"],
+  },
 ];
 
 /** The LSP `languageId` for a file, best-effort from its extension. The value
@@ -211,6 +243,21 @@ export function languageIdForFile(filePath: string): string {
   }
   if (lower.endsWith(".swift")) {
     return "swift";
+  }
+  if (lower.endsWith(".php")) {
+    return "php";
+  }
+  if (lower.endsWith(".svelte")) {
+    return "svelte";
+  }
+  if (lower.endsWith(".dart")) {
+    return "dart";
+  }
+  if (/\.(tf|tfvars)$/.test(lower)) {
+    return "terraform";
+  }
+  if (lower.endsWith(".gleam")) {
+    return "gleam";
   }
   return "plaintext";
 }

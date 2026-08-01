@@ -464,8 +464,8 @@ export function resolveServerForFile(
 /**
  * A synchronous PATH probe of every server's argv0 for the about-tab diagnostic
  * row — binaries only, no spawning and no config read (the toggle row reports
- * config; this row reports what is installed). e.g. "2/13 on PATH — typescript,
- * go", "0/13 on PATH", or the STAGE_NO_LSP escape hatch.
+ * config; this row reports what is installed). e.g. "2/18 on PATH — typescript,
+ * go", "0/18 on PATH", or the STAGE_NO_LSP escape hatch.
  *
  * An inventory, NOT an attribution: `lsp` flips which of two same-extension
  * servers wins per repo, so a PATH-only row cannot name the winner without
