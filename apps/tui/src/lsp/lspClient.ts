@@ -1,10 +1,10 @@
 /**
  * The LSP boundary: stage's single door to language servers, cloning the fff
  * availability-is-a-value rule (src/search/fffClient.ts). A missing binary, an
- * unsupported file type, STAGE_NO_LSP=1, or a server that dies on start makes
- * the feature degrade to a notice — go-to-definition is never a boot
- * dependency, and a broken server is remembered so one failed spawn isn't one
- * per keypress.
+ * unsupported file type, STAGE_NO_LSP=1, or a server that dies — at start or
+ * long after it — makes the feature degrade to a notice. Go-to-definition is
+ * never a boot dependency, and a dead server is remembered so one failure isn't
+ * one per keypress.
  *
  * Transport is vscode-jsonrpc over a Node child process. This is the one place
  * stage spawns through node:child_process instead of gitRunner's Bun.spawn:
@@ -300,7 +300,7 @@ export async function resolveEffectiveServer(
  * call (mid-session toggling must work — the fff precedent). "broken" reports a
  * server that already died this session for some workspace.
  */
-export function lspAvailability(def: LspServerDef): LspAvailability {
+export function lspAvailability(def: LspServerDef, workspaceRoot?: string): LspAvailability {
   if (process.env["STAGE_NO_LSP"] === "1") {
     return "disabled (STAGE_NO_LSP)";
   }
@@ -308,9 +308,16 @@ export function lspAvailability(def: LspServerDef): LspAvailability {
   if (!onPath(argv0)) {
     return { kind: "not found", argv0 };
   }
-  // A key can only be broken for a specific workspace; without the workspace
-  // here, report broken when EVERY live/broken key for this id is broken. The
-  // common case (one workspace) is exact; the notice is advisory anyway.
+  // Brokenness is PER WORKSPACE, and callers that can say which one must, now
+  // that an ordinary crash marks a key: a monorepo runs one client per package
+  // (rootMarkerTiers), so the id-wide fallback below reports a crash in one
+  // package as "broken" for every sibling and the controller notices out
+  // instead of spawning a server that would work. Without a workspace the
+  // fallback stands — every live/broken key for this id is broken — which is
+  // exact for the one-workspace case the about tab asks about.
+  if (workspaceRoot !== undefined) {
+    return broken.has(clientKey(workspaceRoot, def.id)) ? "broken" : "active";
+  }
   const anyBroken = [...broken].some((key) => key.endsWith(`\0${def.id}`));
   const anyLive = [...clients.keys()].some((key) => key.endsWith(`\0${def.id}`));
   if (anyBroken && !anyLive) {
@@ -576,10 +583,48 @@ async function createClient(
       }
     }
   };
+  // Set by destroy() before it disposes/kills, so the exit and close events its
+  // own teardown raises are not read as a crash. Load-bearing for a server that
+  // ignores shutdown/exit and is only reaped by child.kill(): that exit lands
+  // after destroyLspClients has already swept `broken`, so without the flag the
+  // key stays poisoned and the next open of that repo has no server. A server
+  // that honours the exit notification dies inside destroy()'s own awaits, ahead
+  // of the sweep — which is why the shipped test cannot tell the two apart.
+  let destroying = false;
   const die = () => {
+    // ONE SHOT. die is wired to four channels (child error/exit, connection
+    // close/error) and they fire in combination. Idempotence is not cosmetic:
+    // this closure captures `key`, not the client, so a SECOND firing long after
+    // this client lost the key would evict whatever holds it now. A stray
+    // unframed byte on stdout raises onError alone with the process still
+    // healthy, which is exactly how a client can be evicted, replaced, and then
+    // hit by its predecessor's exit event.
+    if (!alive) {
+      return;
+    }
     alive = false;
     dropDiagnostics();
     signalDeath();
+    if (destroying) {
+      return;
+    }
+    // A server that started cleanly and then died is remembered exactly like one
+    // that never started. Evicting it is what stops getLspClient handing out a
+    // corpse that answers every request "server unavailable" for the rest of the
+    // session; marking it broken is what stops the next keypress respawning a
+    // crasher, and what lets resolveServerForFile hand the file to another
+    // candidate. Both were missing: `broken` only ever recorded failed STARTS.
+    clients.delete(key);
+    broken.add(key);
+    // Evicting means destroyLspClients can no longer reap this child — it walks
+    // `clients`. The connection channels can fire with the PROCESS still alive,
+    // so without this the repo switch that used to kill the server now leaves it
+    // running against the old worktree for the rest of the session.
+    try {
+      child.kill();
+    } catch {
+      // already dead — the ordinary case, since most deaths are the exit event
+    }
   };
   child.on("error", die);
   child.on("exit", die);
@@ -811,6 +856,7 @@ async function createClient(
       }
     },
     async destroy() {
+      destroying = true;
       dropDiagnostics();
       clients.delete(key);
       if (alive) {
@@ -964,12 +1010,17 @@ export async function getLspClient(
   }
   const promise = (async () => {
     const client = await createClient(repoRoot, def, workspaceRoot);
-    if (client) {
+    // The broken re-check is not redundant: createClient can hand back a client
+    // that died inside its own last await (the `initialized` write), and die()
+    // has already marked the key. Registering it anyway would strand the pair —
+    // getLspClient checks broken first and returns null forever, while
+    // activeClientForFile keeps finding the corpse in `clients`.
+    if (client && !broken.has(key)) {
       clients.set(key, client);
     } else {
       broken.add(key);
     }
-    return client;
+    return broken.has(key) ? null : client;
   })().finally(() => {
     inflight.delete(key);
   });

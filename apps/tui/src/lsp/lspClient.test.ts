@@ -507,6 +507,123 @@ test("diagnostics: a crashed server's stored squiggles are purged and subscriber
   }
 });
 
+test("a server that crashes AFTER starting is evicted, not handed out as a corpse", async () => {
+  // die() used to only set alive=false: the dead client stayed in `clients`, so
+  // getLspClient kept returning it and every request answered "server
+  // unavailable" for the rest of the session. `broken` recorded failed STARTS
+  // only, so resolution also had no way to hand the file to another candidate.
+  const root = tempRoot();
+  roots.push(root);
+  const spawnLog = path.join(root, "spawns.log");
+  setEnv("STAGE_TEST_SPAWN_LOG", spawnLog);
+  setEnv("STAGE_TEST_DIAGNOSTICS", "1");
+  setEnv("STAGE_TEST_DIE", "after-diagnostics");
+  const main = path.join(root, "main.ts");
+
+  const first = await getLspClient(root, tsDef(), root);
+  expect(first).not.toBeNull();
+  await first!.openIfActive(main);
+  await until(() => diagnosticsFor(main).length > 0);
+  await until(() => diagnosticsFor(main).length === 0); // the child exited
+
+  // Not the corpse, and not a respawn either: a crasher retried per keypress is
+  // the exact cost the broken set exists to avoid.
+  const second = await getLspClient(root, tsDef(), root);
+  expect(second).toBeNull();
+  expect(fs.readFileSync(spawnLog, "utf8").length).toBe(1);
+  // Availability can now SEE the death, because the corpse left `clients`.
+  expect(lspAvailability(tsDef())).toBe("broken");
+});
+
+test("one workspace's crash does not report the server broken for its siblings", async () => {
+  // Now that an ordinary crash marks a key, the id-wide "broken" answer became
+  // actively harmful: rootMarkerTiers gives a monorepo one client PER PACKAGE
+  // (this repo is that shape — apps/tui + apps/website), and withServer notices
+  // and RETURNS on "broken" without ever spawning. So a crash in one package
+  // would kill code navigation in every sibling for the rest of the session.
+  const root = tempRoot();
+  roots.push(root);
+  const crashed = path.join(root, "pkg-a");
+  const healthy = path.join(root, "pkg-b");
+  fs.mkdirSync(crashed, { recursive: true });
+  fs.mkdirSync(healthy, { recursive: true });
+
+  setEnv("STAGE_TEST_DIE", "initialize");
+  expect(await getLspClient(root, tsDef(), crashed)).toBeNull();
+
+  expect(lspAvailability(tsDef(), crashed)).toBe("broken");
+  expect(lspAvailability(tsDef(), healthy)).toBe("active");
+  // And the sibling really can still start one.
+  setEnv("STAGE_TEST_DIE", undefined);
+  expect(await getLspClient(root, tsDef(), healthy)).not.toBeNull();
+});
+
+test("a transport death kills the process it orphaned", async () => {
+  // die() is wired to four channels, and connection.onError is the one that can
+  // fire with the child STILL RUNNING (unframed bytes on stdout). Evicting from
+  // `clients` without killing would leave destroyLspClients — which reaps only
+  // `clients.values()` — nothing to find, so the server would outlive the repo
+  // switch that exists to stop exactly that.
+  const root = tempRoot();
+  roots.push(root);
+  const exitLog = path.join(root, "exits.log");
+  setEnv("STAGE_TEST_EXIT_LOG", exitLog);
+  setEnv("STAGE_TEST_CORRUPT_AFTER_INIT", "1");
+
+  await getLspClient(root, tsDef(), root);
+  await until(() => lspAvailability(tsDef(), root) === "broken");
+  expect(await getLspClient(root, tsDef(), root)).toBeNull();
+  // The point of the test: the child is GONE, not merely forgotten. Without
+  // die()'s kill this file never appears — nothing else reaps an evicted client.
+  await until(() => fs.existsSync(exitLog));
+  expect(fs.readFileSync(exitLog, "utf8").length).toBeGreaterThan(0);
+});
+
+test("a late death event cannot evict the client that replaced it", async () => {
+  // die() closes over `key`, not over its own client. A second firing — the
+  // predecessor's exit arriving after its key was reused — would otherwise
+  // delete a HEALTHY client from `clients` and poison the key while that client
+  // is still alive, unreachable and never reaped.
+  const root = tempRoot();
+  roots.push(root);
+  setEnv("STAGE_TEST_DIE", "initialize");
+  expect(await getLspClient(root, tsDef(), root)).toBeNull(); // generation 1 dies
+
+  // The sweep clears the key, exactly as a repo reopen would.
+  await destroyLspClients(root);
+  setEnv("STAGE_TEST_DIE", undefined);
+  const second = await getLspClient(root, tsDef(), root); // generation 2, healthy
+  expect(second).not.toBeNull();
+
+  // Any straggling event from generation 1 has had its turn by now; generation 2
+  // must still be the registered, reachable client.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(await getLspClient(root, tsDef(), root)).toBe(second!);
+  const result = await second!.definition(path.join(root, "main.ts"), 0, 13);
+  expect(result.ok).toBe(true);
+});
+
+test("an intentional destroy does not poison the key for the next open", async () => {
+  // A repo teardown must leave the key reusable, now that death marks it broken.
+  // Behavioural on purpose: two mechanisms deliver it (the destroying flag, and
+  // destroyLspClients' sweep), and this pins the OUTCOME rather than either one
+  // — removing the flag alone still passes, because the sweep covers it today.
+  const root = tempRoot();
+  roots.push(root);
+  const spawnLog = path.join(root, "spawns.log");
+  setEnv("STAGE_TEST_SPAWN_LOG", spawnLog);
+
+  const first = await getLspClient(root, tsDef(), root);
+  expect(first).not.toBeNull();
+  await destroyLspClients(root);
+  // Give the child's exit event the turn it needs to land.
+  await until(() => lspAvailability(tsDef()) !== "broken");
+
+  const second = await getLspClient(root, tsDef(), root);
+  expect(second).not.toBeNull();
+  expect(fs.readFileSync(spawnLog, "utf8").length).toBe(2); // a real respawn
+});
+
 test("lspAvailabilitySummary lists installed servers and honors STAGE_NO_LSP", async () => {
   // No spawning — a pure PATH probe of every server's argv0.
   const summary = lspAvailabilitySummary();

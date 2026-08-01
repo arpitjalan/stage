@@ -413,7 +413,13 @@ export function useCodeNav(
         return;
       }
       const effective = resolved.def;
-      const availability = lspAvailability(effective);
+      // Scoped to THIS file's workspace: in a monorepo one package's crash must
+      // not notice out navigation in its siblings, which each run their own
+      // client. The same root is recomputed downstream for the spawn.
+      const availability = lspAvailability(
+        effective,
+        resolveWorkspaceRoot(effective, absPath, root),
+      );
       if (availability === "disabled (STAGE_NO_LSP)") {
         ctx.showNotice("code navigation disabled (STAGE_NO_LSP)");
         return;

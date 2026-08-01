@@ -17,7 +17,15 @@
  *
  * Env hooks (all optional):
  *  - STAGE_TEST_SPAWN_LOG: append a byte on startup (spawn counter for dedup).
+ *  - STAGE_TEST_EXIT_LOG: append a byte on process exit. Separate from the spawn
+ *    log because the dedup tests count that one exactly; this is how a test
+ *    proves the CHILD died rather than just that the client stopped using it.
  *  - STAGE_TEST_DIE=initialize: exit the instant initialize arrives (broken set).
+ *  - STAGE_TEST_CORRUPT_AFTER_INIT=1: write one UNFRAMED line to stdout right
+ *    after answering initialize, then stay alive and keep serving. The client's
+ *    reader cannot parse it, so connection.onError fires with the PROCESS still
+ *    healthy — the one death channel that does not imply an exited child, and
+ *    the shape that lets a client be evicted while its process keeps running.
  *  - STAGE_TEST_HANG=definition: never answer definition (timeout / kill tests).
  *  - STAGE_TEST_DEF_MODE=null: answer definition with null (no-definition-found).
  *  - STAGE_TEST_DEF_FILE (default "util.ts"), STAGE_TEST_DEF_LINE (default "2"),
@@ -57,6 +65,24 @@ if (process.env["STAGE_TEST_SPAWN_LOG"]) {
   }
 }
 
+if (process.env["STAGE_TEST_EXIT_LOG"]) {
+  const noteExit = () => {
+    try {
+      fs.appendFileSync(process.env["STAGE_TEST_EXIT_LOG"]!, "x");
+    } catch {
+      // best-effort
+    }
+  };
+  process.on("exit", noteExit);
+  // child.kill() sends SIGTERM, and a default SIGTERM death runs no "exit"
+  // handler at all — without this the log stays empty however dead the process
+  // is. Gated on the env var so no other test's server changes behaviour.
+  process.on("SIGTERM", () => {
+    noteExit();
+    process.exit(0);
+  });
+}
+
 const connection = createMessageConnection(
   new StreamMessageReader(process.stdin),
   new StreamMessageWriter(process.stdout),
@@ -88,6 +114,11 @@ connection.onRequest("initialize", () => {
 
 connection.onNotification("initialized", () => {
   initialized = true;
+  if (process.env["STAGE_TEST_CORRUPT_AFTER_INIT"] === "1") {
+    // Unframed bytes: no Content-Length header, so the client's reader errors
+    // out while this process stays up and keeps serving.
+    process.stdout.write("this is not a framed lsp message\n");
+  }
   // The landmine: server→client request. If the client's stub doesn't answer,
   // this promise never resolves and later requests would still work — but the
   // happy-path test asserts a definition round-trips, which needs the client
