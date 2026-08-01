@@ -113,6 +113,31 @@ test("]/[ swaps the explorer window's two halves; each key lands on its own", as
   expect(back).not.toContain("[2] Files");
 });
 
+test("clicking a tab title switches to it, in every tabbed slot", async () => {
+  harness = await launchApp(seedRepo(), { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  // The git slots. Asserted on each tab's CONTENT: the strip lists all three
+  // titles whichever is up, so the titles prove nothing about what switched.
+  await harness.clickText("Worktrees");
+  await harness.waitForText("current main"); // the main worktree's row
+  await harness.clickText("Submodules");
+  await harness.waitForText("no submodules");
+  await harness.clickText("Remotes");
+  await harness.waitForText("no remotes — n adds one");
+  await harness.clickText("Tags");
+  await harness.waitForText("no tags");
+  await harness.clickText("Reflog");
+  await harness.waitForText("commit (initial)"); // a reflog row, not a commit
+
+  // …and the explorer window's own strip, one row under the window strip.
+  await harness.press("E");
+  await harness.waitForText("▸  src/");
+  await harness.clickText("Search");
+  const grep = await harness.waitForText("press / and type to grep");
+  expect(grep).not.toContain("▸  src/");
+});
+
 test("tab and h/l cannot leave the window they are in", async () => {
   harness = await launchApp(seedRepo(), { width: 170 });
   await harness.waitForText("[2] Files");

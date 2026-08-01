@@ -2929,6 +2929,27 @@ export function App({
     [focus, activeTabOf, focusPanel],
   );
 
+  /**
+   * Tab-strip clicks, the pointer's ]/[ — one memoized callback per tabbed
+   * slot, since the panels are memo()ized and a fresh closure would defeat it.
+   */
+  const tabCallbacks = useMemo(() => {
+    const make = (slot: PanelId) => (index: number) => {
+      if (modeOpenRef.current) {
+        return;
+      }
+      const tab = PANEL_TABS[slot]?.[index];
+      if (tab === undefined) {
+        return;
+      }
+      setActiveTabs((current) => ({ ...current, [slot]: tab }));
+      focusPanel(tab);
+    };
+    return Object.fromEntries(
+      (Object.keys(PANEL_TABS) as PanelId[]).map((slot) => [slot, make(slot)]),
+    ) as Record<PanelId, (index: number) => void>;
+  }, [focusPanel]);
+
   // The keyboard treats staging as an isolated mode; mouse handlers must too,
   // or a stray click mid-hunk-edit desyncs focus/contentSource under the editor.
   // Plain render-time mirror, not an effect: the ref only needs the latest
@@ -4881,6 +4902,7 @@ export function App({
             onSelectWindow={selectWindow}
             explorerTab={activeTabOf("explorer")}
             explorerSlotTabs={explorerSlotTabs}
+            tabCallbacks={tabCallbacks}
             width={sidebarWidth}
             // A grown sidebar shows the focused panel's SLOT alone (lazygit's
             // half/full). The explorer and search groups already render alone,

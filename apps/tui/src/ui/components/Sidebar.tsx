@@ -49,6 +49,7 @@ export function Sidebar({
   onSelectWindow,
   explorerTab,
   explorerSlotTabs,
+  tabCallbacks,
   width,
   solo,
   theme,
@@ -93,6 +94,8 @@ export function Sidebar({
   /** Which tab the explorer window shows, and its strip (activeTabOf). */
   explorerTab: PanelId;
   explorerSlotTabs: SlotTab[] | undefined;
+  /** Tab-strip clicks, keyed by the SLOT the strip belongs to. */
+  tabCallbacks: Record<PanelId, (index: number) => void>;
   width: number;
   /** Screen mode's grown sidebar: render only this panel's SLOT (null = the
    *  stack). Never "main" — a grown main pane hides the sidebar instead. */
@@ -161,6 +164,7 @@ export function Sidebar({
               focused={focus === "search"}
               hotkey={panelHotkey("search")}
               tabs={explorerSlotTabs}
+              onSelectTab={tabCallbacks.explorer}
               items={items.search}
               selectedIndex={selection.search}
               filterQuery={filters.search}
@@ -181,6 +185,7 @@ export function Sidebar({
               // panel's patch indicator does — the tab strip yields to it, and
               // ]/[ keeps working regardless.
               tabs={explorerTitle ? undefined : explorerSlotTabs}
+              onSelectTab={tabCallbacks.explorer}
               items={items.explorer}
               selectedIndex={selection.explorer}
               filterQuery={filters.explorer}
@@ -218,6 +223,7 @@ export function Sidebar({
                 focused={focus === "worktrees"}
                 hotkey={panelHotkey("worktrees")}
                 tabs={filesSlotTabs}
+                onSelectTab={tabCallbacks.files}
                 items={items.worktrees}
                 selectedIndex={selection.worktrees}
                 filterQuery={filters.worktrees}
@@ -234,6 +240,7 @@ export function Sidebar({
                 focused={focus === "submodules"}
                 hotkey={panelHotkey("submodules")}
                 tabs={filesSlotTabs}
+                onSelectTab={tabCallbacks.files}
                 items={items.submodules}
                 selectedIndex={selection.submodules}
                 filterQuery={filters.submodules}
@@ -251,6 +258,7 @@ export function Sidebar({
                 hotkey={panelHotkey("files")}
                 note={filesNote}
                 tabs={filesSlotTabs}
+                onSelectTab={tabCallbacks.files}
                 items={items.files}
                 selectedIndex={selection.files}
                 filterQuery={filters.files}
@@ -270,6 +278,7 @@ export function Sidebar({
                 focused={focus === "remotes"}
                 hotkey={panelHotkey("remotes")}
                 tabs={branchSlotTabs}
+                onSelectTab={tabCallbacks.branches}
                 items={items.remotes}
                 selectedIndex={selection.remotes}
                 filterQuery={filters.remotes}
@@ -286,6 +295,7 @@ export function Sidebar({
                 focused={focus === "tags"}
                 hotkey={panelHotkey("tags")}
                 tabs={branchSlotTabs}
+                onSelectTab={tabCallbacks.branches}
                 items={items.tags}
                 selectedIndex={selection.tags}
                 filterQuery={filters.tags}
@@ -302,6 +312,7 @@ export function Sidebar({
                 focused={focus === "branches"}
                 hotkey={panelHotkey("branches")}
                 tabs={branchSlotTabs}
+                onSelectTab={tabCallbacks.branches}
                 items={items.branches}
                 selectedIndex={selection.branches}
                 filterQuery={filters.branches}
@@ -321,6 +332,7 @@ export function Sidebar({
                 focused={focus === "reflog"}
                 hotkey={panelHotkey("reflog")}
                 tabs={commitsSlotTabs}
+                onSelectTab={tabCallbacks.commits}
                 items={items.reflog}
                 selectedIndex={selection.reflog}
                 filterQuery={filters.reflog}
@@ -343,6 +355,7 @@ export function Sidebar({
                 // wins while it is up (the ] binding still cycles regardless).
                 title={commitsTitle}
                 tabs={commitsTitle ? undefined : commitsSlotTabs}
+                onSelectTab={tabCallbacks.commits}
                 items={items.commits}
                 selectedIndex={selection.commits}
                 filterQuery={filters.commits}

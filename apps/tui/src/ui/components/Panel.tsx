@@ -29,6 +29,7 @@ export function Panel({
   height,
   flexGrow,
   onFocus,
+  onSelectTab,
 }: {
   children: ReactNode;
   focused: boolean;
@@ -38,6 +39,8 @@ export function Panel({
   position?: string;
   /** Tabs sharing this slot; the active one replaces the plain title. */
   tabs?: Array<{ title: string; active: boolean }>;
+  /** Click a tab title to switch to it (]/[ is the keyboard's way). */
+  onSelectTab?: (index: number) => void;
   theme: StageTheme;
   title: string;
   width: number;
@@ -95,23 +98,36 @@ export function Panel({
           // tab is the one lit, so the row still reads as "what am I looking at".
           // The trailing pad keeps the position marker right-aligned with every
           // other panel's — the spans cannot be padded as one string.
-          <text>
-            {hotkey === null ? (
-              ""
-            ) : (
-              <span fg={focused ? theme.accent : theme.muted}>{`[${hotkey}] `}</span>
+          // One box per tab, so each title is its own click target. The hit
+          // regions come from the FITTED titles, which is what is drawn, so a
+          // narrowed strip cannot leave them pointing at the wrong tab.
+          <>
+            {hotkey === null ? null : (
+              <text fg={focused ? theme.accent : theme.muted}>{`[${hotkey}] `}</text>
             )}
             {fittedTabs.map((tab, index) => (
               // Keyed by slot position: fitting can shorten two titles alike.
-              <span
+              <box
                 key={index}
-                fg={tab.active ? (focused ? theme.accent : theme.text) : theme.muted}
+                style={{ height: 1, flexDirection: "row" }}
+                onMouseDown={(event) => {
+                  if (!onSelectTab) {
+                    return;
+                  }
+                  // The panel box below would otherwise ALSO focus this slot's
+                  // current tab, landing focus on a panel the click just
+                  // replaced.
+                  event.stopPropagation();
+                  onSelectTab(index);
+                }}
               >
-                {index === 0 ? tab.title : ` ${tab.title}`}
-              </span>
+                <text fg={tab.active ? (focused ? theme.accent : theme.text) : theme.muted}>
+                  {index === 0 ? tab.title : ` ${tab.title}`}
+                </text>
+              </box>
             ))}
-            <span>{" ".repeat(Math.max(0, titleWidth - tabsWidth))}</span>
-          </text>
+            <text>{" ".repeat(Math.max(0, titleWidth - tabsWidth))}</text>
+          </>
         ) : (
           <text fg={focused ? theme.accent : theme.muted}>
             {padText(hotkey === null ? title : `[${hotkey}] ${title}`, titleWidth)}

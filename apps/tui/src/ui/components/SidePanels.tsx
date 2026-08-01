@@ -33,6 +33,8 @@ interface ListPanelProps<T> {
   hotkey: string | null;
   /** Tabs sharing this slot, when it has any; computed by App like `hotkey`. */
   tabs?: Array<{ title: string; active: boolean }>;
+  /** Click a tab title to switch to it; absent = this slot has no tabs. */
+  onSelectTab?: (index: number) => void;
   /** Title override (the commits panel appends the custom-patch indicator). */
   title?: string;
   /** A narrowing this panel is under, shown as its own row (files: ctrl+b). */
@@ -210,6 +212,7 @@ function ListPanelComponent<Id extends ListPanelId>({
   focused,
   hotkey,
   tabs,
+  onSelectTab,
   items,
   selectedIndex,
   filterQuery,
@@ -235,6 +238,8 @@ function ListPanelComponent<Id extends ListPanelId>({
   hotkey: string | null;
   /** Tabs sharing this slot; replaces the title row. */
   tabs?: Array<{ title: string; active: boolean }>;
+  /** See ListPanelProps.onSelectTab. */
+  onSelectTab?: (index: number) => void;
   items: PanelItems[Id];
   selectedIndex: number;
   filterQuery: string;
@@ -270,6 +275,7 @@ function ListPanelComponent<Id extends ListPanelId>({
           : positionLabel(selectedIndex, items.length)
       }
       tabs={tabs}
+      onSelectTab={onSelectTab}
       theme={theme}
       title={title ?? def.title}
       width={width}
