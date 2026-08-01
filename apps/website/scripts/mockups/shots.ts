@@ -102,7 +102,7 @@ export const SHOTS: Shot[] = [
     // panel remounts its rows, and a swallowed `down` silently expands the wrong
     // directory (the capture would still succeed, just showing the wrong tree).
     setup: [
-      { keys: ["text:6"], waitFor: "Explorer", label: "jump to the explorer" },
+      { keys: ["text:E"], waitFor: "git panels", label: "jump to the explorer" },
       { keys: ["down"], label: "cursor to src/" },
       { keys: ["enter"], waitFor: "core/", label: "expand src/" },
       { keys: ["down"], label: "cursor to src/core/" },
@@ -118,7 +118,7 @@ export const SHOTS: Shot[] = [
     rows: 34,
     config: LANDING_CONFIG,
     setup: [
-      { keys: ["text:6"], waitFor: "Explorer", label: "jump to the explorer" },
+      { keys: ["text:E"], waitFor: "git panels", label: "jump to the explorer" },
       // The input must be focused before the query is typed, or the letters
       // dispatch as global keys (a stray "c" opens the commit modal).
       { keys: ["text:/"], waitFor: "esc clear", label: "focus the filter input" },
@@ -193,7 +193,7 @@ export const SHOTS: Shot[] = [
     config: { ...LANDING_CONFIG, wrap: false },
     trustServers: ["typescript"],
     setup: [
-      { keys: ["text:6"], waitFor: "Explorer", label: "jump to the explorer" },
+      { keys: ["text:E"], waitFor: "git panels", label: "jump to the explorer" },
       { keys: ["text:/"], waitFor: "esc clear", label: "focus the filter" },
       { keys: ["text:patchts"], waitFor: "patch.ts", label: "find patch.ts" },
       { keys: ["enter"], label: "open it" },

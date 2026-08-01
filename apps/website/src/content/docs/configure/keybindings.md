@@ -88,7 +88,8 @@ the footer and the `?` modal. Section titles are the app's too.
 | --- | --- | --- |
 | `c` | commit | `global.commit` |
 | `A` | amend | `global.amend` |
-| `1-6` | jump to panel | `global.jump` |
+| `1-5` | jump to panel | `global.jump` |
+| `E` | explorer | `global.explorer` |
 | `tab` | next panel | `global.nextPanel` |
 | `shift+tab` | prev panel | `global.prevPanel` |
 | `R` | refresh | `global.refresh` |
@@ -204,11 +205,13 @@ the footer and the `?` modal. Section titles are the app's too.
 | `]/[` | tab | `branches.nextTab` |
 | `[` | prev tab | `branches.prevTab` |
 
-### Explorer (6 — the whole repo)
+### Explorer (`E` — the whole repo)
 
 | Key | Action | Binding id |
 | --- | --- | --- |
 | `enter` | open | `explorer.open` |
+| `]/[` | tab | `branches.nextTab` |
+| `[` | prev tab | `branches.prevTab` |
 | `ctrl+v` | cycle view | `explorer.viewFile` |
 | `-` | collapse all | `list.collapseAll` |
 | `=` | expand all | `list.expandAll` |
@@ -218,6 +221,8 @@ the footer and the `?` modal. Section titles are the app's too.
 
 | Key | Action | Binding id |
 | --- | --- | --- |
+| `]/[` | tab | `branches.nextTab` |
+| `[` | prev tab | `branches.prevTab` |
 | `1-5` | git panels | `search.jumpBack` |
 
 ### Staging editor (`enter` on a file)
@@ -581,6 +586,6 @@ the footer and the `?` modal. Section titles are the app's too.
 | `?` | help | `global.help` |
 | `q` | quit | `global.quit` |
 
-_354 bindings across 29 contexts._
+_359 bindings across 29 contexts._
 
 <!-- generated:keybindings end -->

@@ -3,13 +3,29 @@ title: Panels, modes and contexts
 description: The mental model behind every key stage binds.
 ---
 
-stage binds 354 keys. You do not learn them, because the same few keys mean the
+stage binds 359 keys. You do not learn them, because the same few keys mean the
 right thing wherever you are. This page explains how that works.
 
 ## The layout
 
-A sidebar of panels on the left, one main pane on the right, and a footer that
-lists the keys you can press now.
+A sidebar on the left, one main pane on the right, and a footer that lists the
+keys you can press now. A window strip at the top of the sidebar names the two
+windows and their keys.
+
+## The two windows
+
+A window is a sidebar. Only one window is on screen. The window that you open
+replaces the window that you see.
+
+| Window | Key | Shows |
+| --- | --- | --- |
+| Git | `1`-`5` | The five git panels |
+| Explorer | `E`, `ctrl+g` | The working tree and a repository grep |
+
+`E` opens the file tree. `ctrl+g` opens the grep. Press the same key again to go
+back to the git panel that you used before.
+
+The Git window holds these panels:
 
 | Key | Panel |
 | --- | --- |
@@ -18,7 +34,6 @@ lists the keys you can press now.
 | `3` | Branches |
 | `4` | Commits |
 | `5` | Stash |
-| `6` | Explorer |
 
 Three of those hold more than one panel. Press `]` and `[` to move between them:
 
@@ -27,6 +42,21 @@ Three of those hold more than one panel. Press `]` and `[` to move between them:
 | Files | Files, Worktrees, Submodules |
 | Branches | Local branches, Remotes, Tags |
 | Commits | Commits, Reflog |
+
+The Explorer window has one slot with two panels: Explorer and Search. `]` and
+`[` move between them, as they do in a git slot.
+
+You can also click the name of a panel to go to it. A click on a window name in
+the window strip changes the window.
+
+`tab`, `h` and `l` move between the panels of the window on screen. They do not
+leave that window. The Explorer window has one slot, so these three keys do
+nothing in it.
+
+:::note
+The keyboard does not change with the window. `c` commits, `z` undoes and `m`
+opens the operation menu in the two windows. An open input is the one exception.
+:::
 
 ## The panel and the pane
 
@@ -37,8 +67,8 @@ has under its cursor.
 | --- | --- |
 | `0` | Move into the main pane |
 | `esc` | Go back to the panel |
-| `h` / `l` | Move to the previous or next panel |
-| `tab` | Cycle the panels |
+| `h` / `l` | Move to the previous or the next panel of this window |
+| `tab` | Cycle the panels of this window |
 | `J` / `K` | Scroll the main pane without leaving the panel |
 
 `J` and `K` are the ones to learn. Reading a long diff while keeping the file

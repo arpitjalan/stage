@@ -12,7 +12,7 @@ Most of stage is therefore already in your hands.
 
 | Area | Keys |
 | --- | --- |
-| Panels | `1`-`6`, `tab`, `h` and `l`, `[` and `]` |
+| Panels | `1`-`5`, `tab`, `h` and `l`, `[` and `]` |
 | Files | `space`, `a`, `d`, `enter`, `s` |
 | Committing | `c`, `A`, `C`, `w` |
 | Commits | `r`, `s`, `f`, `d`, `t`, `g`, `e`, `i` |

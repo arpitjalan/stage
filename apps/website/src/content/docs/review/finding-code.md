@@ -8,22 +8,28 @@ different questions.
 
 | Question | Tool | Keys |
 | --- | --- | --- |
-| Where is that file? | Explorer | `6`, then `/` |
-| Where is that text, in the repository? | Search panel | `ctrl+g` |
+| Where is that file? | Explorer | `E`, then `/` |
+| Where is that text, in the repository? | Search | `ctrl+g` |
 | Where is that text, in this file? | Find in view | `/` in the main pane |
 | Show me less of this list | Panel filter | `/` in a panel |
 
 ## The explorer
 
-Press `6` to open the explorer. The explorer shows the whole working tree, not
-only the files you changed.
+Press `E` to open the explorer. The explorer shows the whole working tree, and
+not only the files that you changed. Press `E` again to go back to the git panel
+that you used before.
+
+The explorer and the search are the two panels of one window. Press `]` or `[`
+to move between them. You can also click the name of a panel.
 
 | Keys | Action |
 | --- | --- |
 | `enter` | Open the file, or expand the directory |
 | `-` / `=` | Collapse or expand everything |
 | `ctrl+v` | Change what the main pane shows |
-| `1`-`5` | Go back to the git panels |
+| `]` / `[` | Move to the search, and back |
+| `E` | Go back to the git panel that you used before |
+| `1`-`5` | Go to a git panel |
 
 Files that git ignores are shown in grey.
 
@@ -43,13 +49,16 @@ also accepts a small number of wrong letters, so `wathcer` finds `watcher.ts`.
 
 ## Search the whole repository
 
-Press `ctrl+g` to open the Search panel. This is the search that other editors
-put behind a global search command.
+Press `ctrl+g` to open the search. Other editors put this search behind a global
+search command. The search is the second panel of the explorer window, so `]`
+and `[` also reach it.
 
-1. Press `/` in the Search panel. The input takes the keys.
+1. Press `/` in the search. The input takes the keys.
 2. Type the text you want.
 3. Press `j` or `k` to move through the results.
-4. Press `1`-`5` to go back to the git panels.
+4. If the input is open, press `esc` first. An input takes every key.
+5. Press `ctrl+g` to go back to the git panel that you used before. Press
+   `1`-`5` to go to a different panel.
 
 The results change while you type. stage waits for a short pause before it runs
 the search. A fast typist gets one search, and not one search per letter. The
@@ -85,11 +94,11 @@ commits panel and press a key, the key acts on the commits you can see.
 ## The search engine
 
 stage embeds fff, a search engine written in Rust. stage uses it for the file
-filter and for the Search panel. Git information never comes from fff — the
+filter and for the search. Git information never comes from fff — the
 `git` binary is the only source for that.
 
-If fff cannot load, the filter matches plain substrings instead, and the Search
-panel says that it is not available. stage starts either way.
+If fff cannot load, the filter matches plain substrings instead, and the search
+says that it is not available. stage starts either way.
 
 To read which mode you are in, press `;` and open the about tab.
 

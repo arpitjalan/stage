@@ -166,7 +166,7 @@ export const FLOWS: Flow[] = [
     // Hover and definition results render in the info strip above the footer.
     overlayClearRows: 2,
     setup: [
-      { keys: ["text:6"], waitFor: "Explorer", settleMs: 400 },
+      { keys: ["text:E"], waitFor: "git panels", settleMs: 400 },
       { keys: ["text:/"], waitFor: "esc clear", settleMs: 300 },
       { keys: ["text:patchts"], waitFor: "patch.ts", settleMs: 400 },
       { keys: ["enter"], settleMs: 600 },
@@ -259,7 +259,7 @@ export const FLOWS: Flow[] = [
     cols: 100,
     rows: 28,
     config: FLOW_CONFIG,
-    setup: [{ keys: ["text:6"], waitFor: "Explorer", settleMs: 600 }],
+    setup: [{ keys: ["text:E"], waitFor: "git panels", settleMs: 600 }],
     beats: [
       step("text:/", "filter the whole working tree", { waitFor: "esc clear", settleMs: 400 }),
       // Typed one character at a time: the point of this flow is watching the
