@@ -148,12 +148,13 @@ export interface StageConfig {
    * `false` disables the whole feature; a per-server `false` disables one
    * (keyed by the server id — e.g. "typescript", "rust", "go", "python"); a
    * `{ command }` overrides that server's spawn argv (also the test hook).
-   * Where two servers claim the same files ("typescript"/"tsgo",
-   * "python"/"ty") the earlier one is preferred and the other answers only
-   * when the first is absent, disabled, or failed to start this session — so
-   * {"typescript": false} is how you opt into tsgo. Absent = the built-in
-   * table, discovered on PATH. Read lazily by src/lsp at spawn-resolution
-   * time, NOT threaded through Session props.
+   * Where two servers claim the same files, the faster one is preferred when
+   * it is on PATH ("tsgo" over "typescript", "ty" over "python") — neither is
+   * ever installed by accident, so having it is the request to use it. The
+   * other answers when the first is absent, disabled, or failed this session,
+   * so {"tsgo": false} is how you keep tsserver. Absent = the built-in table,
+   * discovered on PATH. Read lazily by src/lsp at spawn-resolution time, NOT
+   * threaded through Session props.
    */
   lsp?: false | Record<string, false | { command?: string[] }>;
   /**

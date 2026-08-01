@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppTheme, InlineNotesByFile } from "../../hunkdiff/opentui";
 import {
   activeClientForFile,
+  candidateCommands,
   diagnosticsFor,
   getLspClient,
   lspAvailability,
@@ -425,7 +426,10 @@ export function useCodeNav(
         return;
       }
       if (typeof availability === "object") {
-        ctx.showNotice(`✗ ${availability.argv0} not found (needed for code navigation)`);
+        // Every candidate, not just the one resolution settled on: with two
+        // servers per language, naming one is arbitrary advice.
+        const wanted = candidateCommands(effective).join(", ");
+        ctx.showNotice(`✗ ${wanted} not found (needed for code navigation)`);
         return;
       }
       if (availability === "broken") {

@@ -327,6 +327,23 @@ export function lspAvailability(def: LspServerDef, workspaceRoot?: string): LspA
 }
 
 /**
+ * Every command stage would try for a file this server claims, in preference
+ * order. The not-found notice names them ALL: with two candidates per language
+ * the first one is an arbitrary thing to recommend, and a reader who has
+ * neither installed needs to know both exist rather than be pointed at whichever
+ * happens to lead the table. An `exclusive` server answers alone — a deno.json
+ * repo must not be told to install tsserver, which would read it wrongly.
+ */
+export function candidateCommands(def: LspServerDef): string[] {
+  if (def.exclusive) {
+    return [def.command[0] ?? ""];
+  }
+  return LSP_SERVERS.filter(
+    (server) => !server.exclusive && server.extensions.some((ext) => def.extensions.includes(ext)),
+  ).map((server) => server.command[0] ?? "");
+}
+
+/**
  * The workspace root for a file. When the server declares rootMarkerTiers, the
  * walk is TIERED: the whole file-dir → repo-root climb runs for tier 1, and only
  * if no dir in the path carries a tier-1 marker does it retry for tier 2, etc.;
@@ -422,9 +439,17 @@ export function resolveServerForFile(
     );
   };
   // Preferred-but-unusable still wins over nothing: the caller's "not found" /
-  // "disabled" notice must name the server the repo asked for.
+  // "disabled" notice must name a server the repo asked for. When nothing can
+  // run, a candidate the user did NOT switch off is the more useful thing to
+  // name — otherwise turning off the leading server on a machine that has
+  // neither reports "disabled for tsgo", which blames the config for a missing
+  // install. "disabled" is then reserved for when every candidate is off.
   const pool = candidates.filter((candidate) => !candidate.exclusive);
-  const fromPool = (): LspServerDef | null => pool.find(usable) ?? pool[0] ?? null;
+  const fromPool = (): LspServerDef | null =>
+    pool.find(usable) ??
+    pool.find((candidate) => perServer?.[candidate.id] !== false) ??
+    pool[0] ??
+    null;
   let dir = path.dirname(absFilePath);
   const stop = path.resolve(repoRoot);
   for (;;) {

@@ -5,7 +5,29 @@
  * cannot distinguish from "no definition here".
  */
 import { expect, test } from "bun:test";
+import { candidateCommands } from "./lspClient";
 import { languageIdForFile, LSP_SERVERS } from "./servers";
+
+test("the not-found notice names every server for the language, in preference order", () => {
+  // With two servers per language, naming only the one resolution settled on is
+  // arbitrary advice — a reader with neither installed needs both names.
+  const tsgo = LSP_SERVERS.find((server) => server.id === "tsgo")!;
+  expect(candidateCommands(tsgo)).toEqual(["tsgo", "typescript-language-server"]);
+  const python = LSP_SERVERS.find((server) => server.id === "python")!;
+  expect(candidateCommands(python)).toEqual(["ty", "pyright-langserver"]);
+});
+
+test("an exclusive server is named alone — a deno repo is never told to install tsserver", () => {
+  // deno.json means deno and nothing else, so listing the node servers here
+  // would recommend the one that reads a Deno project incorrectly.
+  const deno = LSP_SERVERS.find((server) => server.id === "deno")!;
+  expect(candidateCommands(deno)).toEqual(["deno"]);
+});
+
+test("a single-candidate language names just its own server", () => {
+  const rust = LSP_SERVERS.find((server) => server.id === "rust")!;
+  expect(candidateCommands(rust)).toEqual(["rust-analyzer"]);
+});
 
 test("every table extension has a languageId — none falls through to plaintext", () => {
   // languageIdForFile is a hand-maintained list PARALLEL to the table, so a new

@@ -41,11 +41,11 @@ The signature from `K` appears under the diff, above the footer.
 
 stage looks for these language servers on your `PATH`:
 
-| Language | Server | Second server |
+| Language | Server | Other server |
 | --- | --- | --- |
-| TypeScript, JavaScript | `typescript-language-server` | `tsgo` |
+| TypeScript, JavaScript | `tsgo` | `typescript-language-server` |
 | Deno | `deno` | |
-| Python | `pyright-langserver` | `ty` |
+| Python | `ty` | `pyright-langserver` |
 | Rust | `rust-analyzer` | |
 | Go | `gopls` | |
 | C, C++ | `clangd` | |
@@ -63,26 +63,31 @@ stage looks for these language servers on your `PATH`:
 A language with no server gives no navigation. Nothing else changes, and stage
 starts normally.
 
-## Second servers
+## Two servers for one language
 
-Two languages have a second server. `tsgo` is the TypeScript 7 compiler. `ty` is
-the Python type checker from Astral.
+`tsgo` is the TypeScript 7 compiler. `ty` is the Python type checker from
+Astral. Both start faster than the server beside them.
 
-Both are preview software. For this reason stage prefers the server in the first
-column. stage uses the second server in these conditions:
+Neither one arrives with an editor or a package install. You get them because
+you asked for them. For this reason stage uses them first when they are on your
+`PATH`.
+
+stage uses the other server in these conditions:
 
 - The first server is not on your `PATH`.
 - The first server is off in the configuration.
 - The first server failed earlier in this session.
 
-To make stage use the second server, turn the first one off:
+To keep the conventional server, turn the first one off:
 
 ```json
-{ "lsp": { "typescript": false } }
+{ "lsp": { "tsgo": false } }
 ```
 
 The files in a repository do not change this order. A repository with a `ty.toml`
-file still uses `pyright-langserver` when that server is available.
+file still uses `ty` only when `ty` is on your `PATH`.
+
+If no server for the language is on your `PATH`, the notice names all of them.
 
 ## Deno is an exception
 
@@ -96,7 +101,7 @@ answer is worse than no answer.
 ## A server that stops
 
 If a language server stops during a session, stage does not start it again. For
-a language with a second server, stage uses that second server. For every other
+a language with two servers, stage uses the other one. For every other
 language, `g` shows a notice.
 
 Open the repository again to clear this state.

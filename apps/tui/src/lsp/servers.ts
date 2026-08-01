@@ -56,6 +56,23 @@ export const LSP_SERVERS: LspServerDef[] = [
     exclusive: true,
   },
   {
+    // BEFORE typescript: nothing installs tsgo by accident — no editor bootstrap
+    // pulls it in, so a machine that has it has it on purpose, and the reason to
+    // want it (a cold spawn on the first g, where tsserver's project load is the
+    // whole latency) is exactly stage's usage pattern. `lsp: {"tsgo": false}`
+    // opts back out. Markers are IDENTICAL to typescript's, which is what makes
+    // the usable-candidate tiebreak between them safe in both directions.
+    id: "tsgo",
+    extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
+    rootMarkers: ["tsconfig.json", "jsconfig.json", "package.json"],
+    rootMarkerTiers: [
+      ["tsconfig.json", "jsconfig.json"],
+      ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"],
+      ["package.json"],
+    ],
+    command: ["tsgo", "--lsp", "--stdio"],
+  },
+  {
     id: "typescript",
     extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
     // Flat markers (resolveServerForFile / the deno exclusion) stay unchanged.
@@ -72,23 +89,6 @@ export const LSP_SERVERS: LspServerDef[] = [
     command: ["typescript-language-server", "--stdio"],
   },
   {
-    // AFTER typescript deliberately: tsgo's module resolution still diverges,
-    // and a divergence shows up as an EMPTY definition result — indistinguishable
-    // from "no definition here", so stage cannot detect it and fall back. The
-    // stable server wins when both are installed; `lsp: {"typescript": false}`
-    // opts in. Markers are IDENTICAL to typescript's, which is what makes the
-    // usable-candidate tiebreak between them safe.
-    id: "tsgo",
-    extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
-    rootMarkers: ["tsconfig.json", "jsconfig.json", "package.json"],
-    rootMarkerTiers: [
-      ["tsconfig.json", "jsconfig.json"],
-      ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"],
-      ["package.json"],
-    ],
-    command: ["tsgo", "--lsp", "--stdio"],
-  },
-  {
     id: "rust",
     extensions: [".rs"],
     rootMarkers: ["Cargo.toml"],
@@ -102,22 +102,24 @@ export const LSP_SERVERS: LspServerDef[] = [
     command: ["gopls"],
   },
   {
-    id: "python",
-    extensions: [".py", ".pyi"],
-    rootMarkers: ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"],
-    command: ["pyright-langserver", "--stdio"],
-  },
-  {
-    // AFTER python for the same reason tsgo sits after typescript: pre-1.0, and
-    // an independent implementation rather than a pyright fork, so it ignores
-    // pyrightconfig.json and can resolve fewer third-party symbols. Its markers
-    // are a SUPERSET of python's — ty.toml matches where pyright does not, which
-    // is why resolveServerForFile pools every non-exclusive candidate for the
-    // extension rather than only the ones whose own marker hit.
+    // BEFORE python, for the same reason tsgo precedes typescript: ty is never a
+    // transitive install, so its presence is a choice. It is an independent
+    // implementation rather than a pyright fork — it reads [tool.ty]/ty.toml and
+    // ignores pyrightconfig.json — so a repo that configured pyright's paths can
+    // resolve fewer third-party symbols under ty. `lsp: {"ty": false}` opts out.
+    // Its markers are a SUPERSET of python's: ty.toml matches where pyright does
+    // not, which is why resolveServerForFile pools every non-exclusive candidate
+    // for the extension rather than only the ones whose own marker hit.
     id: "ty",
     extensions: [".py", ".pyi"],
     rootMarkers: ["ty.toml", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"],
     command: ["ty", "server"],
+  },
+  {
+    id: "python",
+    extensions: [".py", ".pyi"],
+    rootMarkers: ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"],
+    command: ["pyright-langserver", "--stdio"],
   },
   {
     id: "clangd",

@@ -65,13 +65,20 @@ afterEach(async () => {
 });
 
 /** Write the lsp config section pointing `typescript` at a chosen command. */
-/** Point the `typescript` server at a command. `extra` merges into the same lsp
- *  map — needed whenever a case must pin what happens with NO usable ts-family
- *  server, since resolution now hands off to tsgo rather than giving up. */
+/**
+ * Point the `typescript` server at a command, and turn tsgo OFF by default.
+ * tsgo outranks typescript, so on a machine that has the real binary these
+ * cases would silently drive tsgo instead of the fake server and assert against
+ * whatever it happens to answer. `extra` merges into the same lsp map and can
+ * put tsgo back for the cases that are about the handoff itself.
+ */
 function writeLspConfig(command: string[], extra: Record<string, unknown> = {}) {
   const file = configPath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ lsp: { typescript: { command }, ...extra } }, null, 2));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ lsp: { tsgo: false, typescript: { command }, ...extra } }, null, 2),
+  );
 }
 
 /** Point the fake server's canned definition at a file + 0-based position (the
@@ -548,12 +555,9 @@ test("ineligible view (commit) notices instead of navigating", async () => {
 });
 
 test("missing server binary degrades to a notice", async () => {
-  // tsgo is disabled explicitly: with a second ts-family candidate in the table
-  // a missing typescript binary now HANDS OFF instead of failing, so the
-  // not-found path only exists when no candidate can run. On a developer
-  // machine that has tsgo installed, omitting this would silently test the
-  // fallback and never reach the notice.
-  writeLspConfig(["stage-nonexistent-lsp-binary-xyz"], { tsgo: false });
+  // The not-found path exists only when NO candidate can run: tsgo is off (the
+  // helper's default) and typescript points at nothing.
+  writeLspConfig(["stage-nonexistent-lsp-binary-xyz"]);
   const repo = seedCodeRepo();
   harness = await launchApp(repo, { width: 170 });
   await openMainFileView(harness);
@@ -565,11 +569,11 @@ test("missing server binary degrades to a notice", async () => {
 });
 
 test("an unusable preferred server hands off to the next candidate", async () => {
-  // The regression this whole change exists to prevent: typescript is preferred
-  // but not installed, so tsgo must answer instead of navigation going dark.
-  // tsgo's command is overridden to the fake server, so the case is
-  // deterministic on a machine that has never installed tsgo.
-  writeLspConfig(["stage-nonexistent-lsp-binary-xyz"], { tsgo: { command: ["bun", SERVER] } });
+  // The regression this whole change exists to prevent: tsgo is PREFERRED but
+  // its binary does not exist, so typescript must answer instead of navigation
+  // going dark. Both commands are pinned, so the case does not depend on what
+  // the developer happens to have installed.
+  writeLspConfig(["bun", SERVER], { tsgo: { command: ["stage-nonexistent-lsp-binary-xyz"] } });
   const repo = seedCodeRepo();
   setDefTarget("util.ts", 0, 16);
   harness = await launchApp(repo, { width: 170 });
