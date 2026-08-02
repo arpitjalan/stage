@@ -43,6 +43,7 @@ The rows come in four groups.
 | Diff | Diff context | The unchanged lines around each hunk |
 | Diff | Rename similarity | How alike two files must be to count as a rename |
 | Interface | Sidebar width | The share of the terminal the panels take |
+| Interface | Sidebar side | The side of the terminal the panels sit on |
 | Interface | File tree | The files panel as a tree instead of a flat list |
 | Interface | Commit graph | The lanes beside the commits |
 | Interface | Command log | The strip that shows the git commands |

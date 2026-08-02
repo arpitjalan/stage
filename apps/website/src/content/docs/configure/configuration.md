@@ -111,6 +111,7 @@ where the code exports one. The rest state theirs in the description.
 | `diffLayout` | `DiffLayoutMode` | — | Read-only diff layout; "auto" (default) picks split when the pane is wide. Values: `"auto"` · `"split"` · `"stack"`. |
 | `wrap` | `boolean` | — | Wrap long lines (diff views, staging editor, commit bodies) instead of clipping. |
 | `sidebarWidth` | `number` | `0.3` | Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth). Values: `0.2` · `0.25` · `0.3` · `0.35` · `0.4`. |
+| `sidebarSide` | `SidebarSide` | — | Which side the sidebar sits on; default "left". Values: `"left"` · `"right"`. |
 | `screenMode` | `ScreenMode` | — | Screen mode the app starts in, and returns to on a reload — see ScreenMode. Values: `"normal"` · `"half"` · `"full"`. |
 | `diffContext` | `number` | `3` | Context lines around view-diff hunks (lazygit's diffContextSize). |
 | `renameThreshold` | `number` | `50` | Rename-detection similarity threshold, percent (lazygit's git.renameSimilarityThreshold); )/( nudge it live. |
@@ -134,6 +135,6 @@ where the code exports one. The rest state theirs in the description.
 | `lsp` | `false \| Record<string, false \| { command?: string[] }>` | — | Language servers for code navigation (go-to-definition in file views). `false` disables the whole feature; a per-server `false` disables one (keyed by the server id — e.g. "typescript", "rust", "go", "python"); a `{ command }` overrides that server's spawn argv (also the test hook). Where two servers claim the same files, the faster one is preferred when it is on PATH ("tsgo" over "typescript", "ty" over "python") — neither is ever installed by accident, so having it is the request to use it. The other answers when the first is absent, disabled, or failed this session, so {"tsgo": false} is how you keep tsserver. Absent = the built-in table, discovered on PATH. Read lazily by src/lsp at spawn-resolution time, NOT threaded through Session props. |
 | `codeNav` | `boolean` | — | The code-navigation feature master switch (the options-tab "Code nav" toggle). Default true. Kept SEPARATE from `lsp` so toggling it off/on can't clobber a user's per-server map: `lsp: false` is the hard config-only off, this owns the live toggle. Read lazily by src/lsp at spawn-resolution time. |
 
-_28 keys, all optional._
+_29 keys, all optional._
 
 <!-- generated:configuration end -->

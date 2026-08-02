@@ -110,6 +110,7 @@ the meaning matches:
     "diffLayout": "auto",
     "wrap": true,
     "sidePanelWidth": 0.3,
+    "sidebarSide": "left",
     "screenMode": "normal",
     "scrollHeight": 2,
     "showFileTree": false,
@@ -163,15 +164,18 @@ answer settles it, so you are asked exactly once. Nothing is written unless you
 say yes.
 
 Press `;` in the app for the settings modal: switch the theme (applies live,
-previewing each one), the diff layout, line wrapping, the sidebar width, diff
-context, scroll speed, quit confirmation, and background transparency — all
+previewing each one), the diff layout, line wrapping, the sidebar width and side,
+diff context, scroll speed, quit confirmation, and background transparency — all
 persisted back to config.json. `gui.wrap` folds long lines onto continuation rows everywhere — diff views,
 the staging editor, and commit bodies — instead of clipping them (on by default; set it to
 false for lazygit-style clipping).
 `gui.diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
 or `"stack"`. `gui.sidePanelWidth` is a fraction of the terminal width (lazygit's
 `sidePanelWidth`), 0.15–0.5, default 0.3; the settings modal cycles 20–40%
-presets, hand-edited values in between are kept. `gui.screenMode` is the mode the
+presets, hand-edited values in between are kept. `gui.sidebarSide` is `"left"`
+(default) or `"right"` — the side of the terminal the panels sit on, and stage's
+own key, since lazygit's sidebar is always on the left.
+`gui.screenMode` is the mode the
 app starts in — `"normal"` (default), `"half"` or `"full"`; `+`/`_` cycle it
 live (wrapping both ways) and grow whatever holds focus: a panel takes half or
 all of the screen on its own, while the diff pane instead drops the sidebar.
