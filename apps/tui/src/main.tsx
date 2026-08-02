@@ -236,6 +236,7 @@ async function main() {
       initialDiffLayout={config.diffLayout ?? "auto"}
       initialWrap={config.wrap ?? true}
       initialSidebarWidth={config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH}
+      initialSidebarSide={config.sidebarSide ?? "left"}
       initialScreenMode={config.screenMode ?? "normal"}
       initialDiffContext={config.diffContext ?? DEFAULT_DIFF_CONTEXT}
       initialRenameThreshold={config.renameThreshold ?? DEFAULT_RENAME_THRESHOLD}

@@ -6,6 +6,10 @@ import { REMOTE_BRANCH_SORTS, type RemoteBranchSort } from "./remotes";
 
 export type DiffLayoutMode = "auto" | "split" | "stack";
 
+/** Which side of the terminal the sidebar (git panels / explorer / search)
+ *  occupies. STAGE-ONLY — lazygit's side panels are always on the left. */
+export type SidebarSide = "left" | "right";
+
 /** How much room the FOCUSED area gets (lazygit's gui.screenMode + its
  *  --screen-mode flag). Session state: +/_ never write it back, and the config
  *  value drives it only at startup and on a config-editor reload. */
@@ -79,6 +83,8 @@ export interface StageConfig {
   wrap?: boolean;
   /** Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth). */
   sidebarWidth?: number;
+  /** Which side the sidebar sits on; default "left". */
+  sidebarSide?: SidebarSide;
   /** Screen mode the app starts in, and returns to on a reload — see ScreenMode. */
   screenMode?: ScreenMode;
   /** Context lines around view-diff hunks (lazygit's diffContextSize). */
@@ -321,6 +327,8 @@ export const SCREEN_MODES: readonly ScreenMode[] = ["normal", "half", "full"];
 
 export const PULL_MODES: readonly PullMode[] = ["auto", "merge", "rebase", "ff-only"];
 
+export const SIDEBAR_SIDES: readonly SidebarSide[] = ["left", "right"];
+
 /** Settings-modal presets; hand-edited values anywhere in the bounds are kept. */
 export const SIDEBAR_WIDTHS: readonly number[] = [0.2, 0.25, 0.3, 0.35, 0.4];
 export const DEFAULT_SIDEBAR_WIDTH = 0.3;
@@ -368,6 +376,8 @@ export const CONFIG_PATHS = {
   diffLayout: ["gui", "diffLayout"],
   wrap: ["gui", "wrap"],
   sidebarWidth: ["gui", "sidePanelWidth"],
+  // Stage's own leaf: lazygit has no such option, so there is nothing to mirror.
+  sidebarSide: ["gui", "sidebarSide"],
   screenMode: ["gui", "screenMode"],
   scrollSpeed: ["gui", "scrollHeight"],
   fileTree: ["gui", "showFileTree"],
@@ -483,6 +493,9 @@ export async function loadConfig(): Promise<StageConfig> {
       : undefined,
     wrap: bool("wrap"),
     sidebarWidth: fraction("sidebarWidth", SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX),
+    sidebarSide: SIDEBAR_SIDES.includes(at("sidebarSide") as SidebarSide)
+      ? (at("sidebarSide") as SidebarSide)
+      : undefined,
     screenMode: SCREEN_MODES.includes(at("screenMode") as ScreenMode)
       ? (at("screenMode") as ScreenMode)
       : undefined,

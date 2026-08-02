@@ -77,6 +77,7 @@ import {
   type DiffLayoutMode,
   type PullMode,
   type ScreenMode,
+  type SidebarSide,
   loadConfig,
   saveKeyOverrides,
 } from "../core/config";
@@ -335,6 +336,7 @@ export function App({
   initialDiffLayout = "auto",
   initialWrap = true,
   initialSidebarWidth = DEFAULT_SIDEBAR_WIDTH,
+  initialSidebarSide = "left",
   initialScreenMode = "normal",
   initialDiffContext = DEFAULT_DIFF_CONTEXT,
   initialRenameThreshold = DEFAULT_RENAME_THRESHOLD,
@@ -377,6 +379,8 @@ export function App({
   initialWrap?: boolean;
   /** Sidebar width as a fraction of the terminal width. */
   initialSidebarWidth?: number;
+  /** Which side of the terminal the sidebar sits on (config `sidebarSide`). */
+  initialSidebarSide?: SidebarSide;
   /** Screen mode to start in (config `screenMode`). */
   initialScreenMode?: ScreenMode;
   /** Context lines around view-diff hunks. */
@@ -733,6 +737,7 @@ export function App({
       diffLayout: initialDiffLayout,
       wrap: initialWrap,
       sidebarWidth: initialSidebarWidth,
+      sidebarSide: initialSidebarSide,
       diffContext: initialDiffContext,
       renameThreshold: initialRenameThreshold,
       scrollSpeed: initialScrollSpeed,
@@ -840,6 +845,7 @@ export function App({
   // DECISION, and it wins over a live selection (which the select controller
   // then closes with its own notice). Only the incidental case defers.
   const diffLayout = diffLayoutMode === "auto" ? (pinnedAutoLayout ?? autoLayout) : diffLayoutMode;
+  const sidebarSide = settings.sidebarSide.value;
   const wrapLines = settings.wrap.value;
   const diffContext = settings.diffContext.value;
   const scrollSpeed = settings.scrollSpeed.value;
@@ -4982,7 +4988,18 @@ export function App({
         backgroundColor: theme.background,
       }}
     >
-      <box style={{ flexGrow: 1, flexBasis: 0, width: "100%", flexDirection: "row" }}>
+      {/* The sidebar's side is the ROW DIRECTION, not the child order: every
+          width above is computed from the terminal, never from an x offset, and
+          the panes read their own position off the laid-out box (mouse, drag
+          select). Reversing here mirrors the whole row and nothing else. */}
+      <box
+        style={{
+          flexGrow: 1,
+          flexBasis: 0,
+          width: "100%",
+          flexDirection: sidebarSide === "right" ? "row-reverse" : "row",
+        }}
+      >
         {sidebarVisible ? (
           <Sidebar
             group={activeWindow}

@@ -49,7 +49,12 @@ console.error = (...args: unknown[]) => {
   originalConsoleError(...args);
 };
 import { clearEntries as clearCmdlogEntries } from "../src/core/cmdlog";
-import { flushConfigWrites, type PullMode, type ScreenMode } from "../src/core/config";
+import {
+  flushConfigWrites,
+  type PullMode,
+  type ScreenMode,
+  type SidebarSide,
+} from "../src/core/config";
 import { detectRepo } from "../src/core/repo";
 import { flushStateWrites } from "../src/core/state";
 import type { UpdateAvailable } from "../src/updateCheck";
@@ -72,12 +77,32 @@ import { resolveThemeSelection } from "../src/ui/theme";
  * `not.toContain` on the result pass vacuously — the same silent-green this
  * helper exists to remove.
  */
-export function sidebarOf(frame: string): string {
+export function sidebarOf(frame: string, side: SidebarSide = sidebarSideOf(frame)): string {
   const lines = frame.split("\n");
+  const frameWidth = Math.max(...lines.map((line) => line.length));
+  // A rule spanning the WHOLE frame is a horizontal strip separator (the
+  // command log), never a pane edge — measuring off one hands back every
+  // column, which is the vacuous pass this helper exists to remove.
+  // The rule the sidebar owns is the one anchored to ITS edge of the frame:
+  // the main pane draws one too, and on a right-side sidebar that one leads
+  // the line. Both directions calibrate off the widest such rule.
+  if (side === "right") {
+    let start = Number.POSITIVE_INFINITY;
+    for (const line of lines) {
+      const rule = /─+ ?$/.exec(line);
+      if (rule && rule.index > 0) {
+        start = Math.min(start, rule.index);
+      }
+    }
+    if (!Number.isFinite(start)) {
+      throw new Error(`sidebarOf: no sidebar rule on this frame:\n${frame}`);
+    }
+    return lines.map((line) => line.slice(start)).join("\n");
+  }
   let width = 0;
   for (const line of lines) {
     const rule = /^ ?─+/.exec(line);
-    if (rule) {
+    if (rule && rule[0].length < frameWidth) {
       width = Math.max(width, rule[0].length);
     }
   }
@@ -85,6 +110,22 @@ export function sidebarOf(frame: string): string {
     throw new Error(`sidebarOf: no sidebar rule on this frame:\n${frame}`);
   }
   return lines.map((line) => line.slice(0, width)).join("\n");
+}
+
+/**
+ * Which side THIS frame draws the sidebar on. The first row is the main pane's
+ * top border (the sidebar opens with its window tabs, not a rule), so the
+ * sidebar owns the opposite edge.
+ *
+ * Read off the frame rather than remembered from launch: the side is a live
+ * setting, and a stale answer slices the MAIN pane's columns — every
+ * `not.toContain` on it then passes for the wrong reason.
+ */
+export function sidebarSideOf(frame: string): SidebarSide {
+  const first = frame.split("\n")[0] ?? "";
+  if (/^ ?─/.test(first)) return "right";
+  if (/─ ?$/.test(first)) return "left";
+  throw new Error(`sidebarOf: no main-pane border on this frame:\n${frame}`);
 }
 
 export interface AppHarness {
@@ -240,6 +281,8 @@ export async function launchApp(
     pullMode?: PullMode;
     /** Screen mode to boot in (config screenMode; default normal). */
     screenMode?: ScreenMode;
+    /** Which side the sidebar sits on (config sidebarSide; default left). */
+    sidebarSide?: SidebarSide;
   } = {},
 ): Promise<AppHarness> {
   const initialCwd = process.cwd();
@@ -279,6 +322,7 @@ export async function launchApp(
           checkUpdate={options.checkUpdate}
           initialPullMode={options.pullMode}
           initialScreenMode={options.screenMode}
+          initialSidebarSide={options.sidebarSide}
           onQuit={() => (quit = true)}
         />,
         { width: options.width ?? 120, height: options.height ?? 34 },
@@ -357,6 +401,9 @@ export async function launchApp(
     setup,
     repo,
     screen: () => setup.captureCharFrame(),
+    // The side is read off the CURRENT frame, not the launch option: a test may
+    // move the sidebar at runtime, and slicing the stale side would hand back
+    // the main pane's columns.
     sidebar: () => sidebarOf(setup.captureCharFrame()),
     press: async (key, modifiers) => {
       await runAct(() => {

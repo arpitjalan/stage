@@ -240,6 +240,15 @@ describe("config", () => {
     }
   });
 
+  test("sidebarSide round-trips; anything but left/right is dropped", async () => {
+    await saveConfig({ sidebarSide: "right" });
+    expect((await loadConfig()).sidebarSide).toBe("right");
+    for (const bad of ["top", "", true, null]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ gui: { sidebarSide: bad } }));
+      expect((await loadConfig()).sidebarSide).toBeUndefined();
+    }
+  });
+
   test("diffContext / scrollSpeed / confirmOnQuit round-trip and validate", async () => {
     await saveConfig({
       diffContext: 0,

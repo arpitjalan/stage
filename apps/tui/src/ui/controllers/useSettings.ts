@@ -18,6 +18,7 @@ import {
   type StageConfig,
   type DiffLayoutMode,
   type PullMode,
+  type SidebarSide,
 } from "../../core/config";
 import { BRANCH_SORTS, type BranchSort } from "../../core/branches";
 import { REMOTE_BRANCH_SORTS, type RemoteBranchSort } from "../../core/remotes";
@@ -58,6 +59,7 @@ export type SettingsRowId =
   | "diffLayout"
   | "wrap"
   | "sidebarWidth"
+  | "sidebarSide"
   | "diffContext"
   | "renameThreshold"
   | "scrollSpeed"
@@ -194,6 +196,7 @@ export interface InitialSettings {
   diffLayout: DiffLayoutMode;
   wrap: boolean;
   sidebarWidth: number;
+  sidebarSide: SidebarSide;
   diffContext: number;
   renameThreshold: number;
   scrollSpeed: number;
@@ -251,6 +254,7 @@ export function useSettings(
   const diffLayout = useSettingState(initial.diffLayout);
   const wrap = useSettingState(initial.wrap);
   const sidebarWidth = useSettingState(initial.sidebarWidth);
+  const sidebarSide = useSettingState(initial.sidebarSide);
   const diffContext = useSettingState(initial.diffContext);
   const renameThreshold = useSettingState(initial.renameThreshold);
   const scrollSpeed = useSettingState(initial.scrollSpeed);
@@ -358,6 +362,7 @@ export function useSettings(
     diffLayout.set(config.diffLayout ?? "auto");
     wrap.set(config.wrap ?? true);
     sidebarWidth.set(config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH);
+    sidebarSide.set(config.sidebarSide ?? "left");
     diffContext.set(config.diffContext ?? DEFAULT_DIFF_CONTEXT);
     renameThreshold.set(config.renameThreshold ?? DEFAULT_RENAME_THRESHOLD);
     scrollSpeed.set(config.scrollSpeed ?? DEFAULT_SCROLL_SPEED);
@@ -405,6 +410,12 @@ export function useSettings(
       group: "Interface",
       label: "Sidebar width",
       value: `${Math.round(sidebarWidth.value * 100)}%`,
+    },
+    {
+      id: "sidebarSide",
+      group: "Interface",
+      label: "Sidebar side",
+      value: sidebarSide.value,
     },
     {
       id: "fileTree",
@@ -529,6 +540,10 @@ export function useSettings(
         SIDEBAR_WIDTHS[(index + direction + SIDEBAR_WIDTHS.length) % SIDEBAR_WIDTHS.length]!;
       sidebarWidth.set(next);
       void saveConfig({ sidebarWidth: next }).catch(onSaveError);
+    } else if (row.id === "sidebarSide") {
+      const next: SidebarSide = sidebarSide.ref.current === "left" ? "right" : "left";
+      sidebarSide.set(next);
+      void saveConfig({ sidebarSide: next }).catch(onSaveError);
     } else if (row.id === "diffContext") {
       const steps = DIFF_CONTEXT_MAX + 1; // 0..MAX inclusive, wrapping
       const next = (diffContext.ref.current + direction + steps) % steps;
@@ -621,6 +636,7 @@ export function useSettings(
     diffLayout,
     wrap,
     sidebarWidth,
+    sidebarSide,
     diffContext,
     renameThreshold,
     scrollSpeed,

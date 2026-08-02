@@ -183,6 +183,24 @@ test("clicking an identifier places the cursor on it", async () => {
   expect(cursorToken(harness)).toBe("name");
 });
 
+test("clicking an identifier lands on it with the sidebar on the RIGHT", async () => {
+  writeLspConfig(["bun", SERVER]);
+  // gui.sidebarSide moves the main pane's origin from column 52 to column 0.
+  // Click-to-place resolves the rendered COLUMN off the laid-out box, so a
+  // later origin derived from the sidebar width instead would paint the cursor
+  // ~51 cells away from the identifier the reader clicked — in this mode only.
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170, sidebarSide: "right" });
+  await openMainFileView(harness);
+
+  // Both clicks land on the SAME line, so only the column tells them apart —
+  // a shifted origin resolves the wrong token (or none) instead.
+  await harness.clickText("greet(name)");
+  expect(cursorToken(harness)).toBe("greet");
+  await harness.clickText("greet(name)", { dx: 6 });
+  expect(cursorToken(harness)).toBe("name");
+});
+
 test("clicking an identifier BELOW an inline review card lands on it", async () => {
   writeLspConfig(["bun", SERVER]);
   // Click-to-place resolves screen y → body row → line through MainPane's own

@@ -289,6 +289,40 @@ test("ctrl+c closes the modal even while editing the theme filter", async () => 
   expect(harness.quitCalled()).toBe(false); // closed the modal, not the app
 });
 
+test("sidebar side cycles live and persists", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  expect(harness.locateText("[2] Files").x).toBeLessThan(85);
+
+  await harness.press(";");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await gotoOption(harness, "Sidebar side");
+  await harness.press("l"); // left → right
+  await harness.waitForText("‹ right ›");
+  expect((await savedConfig()).gui?.sidebarSide).toBe("right");
+
+  // h is the other direction on every option row, this one included.
+  await harness.press("h");
+  await harness.waitForText("‹ left ›");
+  expect((await savedConfig()).gui?.sidebarSide).toBe("left");
+  await harness.press("l");
+  await harness.waitForText("‹ right ›");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+  // The panels crossed the terminal without a restart.
+  await harness.waitUntil(
+    () => harness!.locateText("[2] Files").x > 85,
+    "sidebar moved to the right",
+  );
+  // sidebarOf follows the side the FRAME shows: pinned to the launch side it
+  // would slice the main pane's columns and pass any assertion vacuously.
+  expect(harness.sidebar()).toContain("[2] Files");
+});
+
 test("sidebar width cycles live and persists as a fraction", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
@@ -571,7 +605,7 @@ test("options tab: / narrows the list, and h/l cycles the row the FILTER put und
   await harness.press("ESCAPE");
   const cleared = await harness.waitForGone("/pull");
   expect(cleared).toContain("/filter options");
-  expect(cleared).toContain("13/18");
+  expect(cleared).toContain("14/19");
   expect(cleared).toContain("▌ Pull mode");
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");

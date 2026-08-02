@@ -159,6 +159,28 @@ test("a reload without a theme key keeps the session theme (not the default)", a
   expect(harness.screen()).toContain("‹ off ›"); // the reload did land
 });
 
+test("a reload moves the sidebar to the edited side", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  installEditor(repo.root, `printf '{ "gui": { "sidebarSide": "right" } }' > "$1"`);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+  expect(harness.locateText("[2] Files").x).toBeLessThan(85);
+
+  await harness.press(";");
+  await harness.waitForText("Settings");
+  await harness.press("e");
+  await harness.waitForText("config.json applied");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+
+  // The reload is the only thing that can move it — no restart in between.
+  await harness.waitUntil(
+    () => harness!.locateText("[2] Files").x > 85,
+    "the reload crossed the sidebar",
+  );
+});
+
 test("a reload applies screenMode — App state, not a persisted setting", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
