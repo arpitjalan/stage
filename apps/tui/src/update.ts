@@ -7,7 +7,7 @@ import path from "node:path";
  *  reaches every user immediately, including ones on a broken version. */
 const DEFAULT_INSTALL_URL = "https://raw.githubusercontent.com/nikok6/stage/main/install.sh";
 
-export type InstallOwner = "homebrew" | "npm" | "nix";
+export type InstallOwner = "homebrew" | "npm";
 
 /** Homebrew's keg layout: <prefix>/Cellar/<formula>/<version>/bin/<formula>.
  *  Structural, not a substring match, so a directory that merely contains
@@ -27,7 +27,6 @@ function isHomebrewKeg(exePath: string): boolean {
  *  it. Writing into a keg or a node_modules bin SUCCEEDS and then desyncs that
  *  manager's manifest, so a permission check cannot catch these. */
 export function installOwner(exePath: string): InstallOwner | null {
-  if (exePath.startsWith(`${path.sep}nix${path.sep}store${path.sep}`)) return "nix";
   if (exePath.split(path.sep).includes("node_modules")) return "npm";
   if (isHomebrewKeg(exePath)) return "homebrew";
   return null;
@@ -39,8 +38,6 @@ export function ownerGuidance(owner: InstallOwner): string {
       return "brew update && brew upgrade stage";
     case "npm":
       return "npm install -g stage@latest";
-    case "nix":
-      return "nix profile upgrade, or update the flake input that provides stage";
   }
 }
 

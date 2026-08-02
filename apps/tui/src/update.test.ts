@@ -32,8 +32,11 @@ describe("installOwner", () => {
     expect(installOwner("/home/me/app/node_modules/.bin/stage")).toBe("npm");
   });
 
-  test("nix store", () => {
-    expect(installOwner("/nix/store/9k3xa-stage-0.2.0/bin/stage")).toBe("nix");
+  // stage is not packaged for nix, so a /nix/store path is nobody's install:
+  // it is replaceable like any other, and the store's own read-only mode is
+  // what stops a write there.
+  test("a nix store path is not an owner", () => {
+    expect(installOwner("/nix/store/9k3xa-stage-0.2.0/bin/stage")).toBeNull();
   });
 
   test("install.sh default location is replaceable", () => {
@@ -53,6 +56,5 @@ describe("ownerGuidance", () => {
   test("names the manager's own upgrade command", () => {
     expect(ownerGuidance("homebrew")).toContain("brew upgrade stage");
     expect(ownerGuidance("npm")).toContain("npm install -g stage");
-    expect(ownerGuidance("nix")).toContain("nix profile upgrade");
   });
 });
