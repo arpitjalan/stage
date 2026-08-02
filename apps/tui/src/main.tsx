@@ -20,43 +20,10 @@ import { detectHost } from "./host";
 import { Session } from "./ui/Session";
 import { overrideConflicts, setBindingAvailability, setKeyOverrides } from "./ui/keys";
 import { compileCustomCommands } from "./ui/customCommands";
-import { AUTO_THEME_ID, availableThemeIds, resolveThemeSelection } from "./ui/theme";
+import { AUTO_THEME_ID, resolveThemeSelection } from "./ui/theme";
+import { type CliArgs, CliError, HELP_TEXT, readArgs } from "./cli";
 import { runUpdate } from "./update";
 import { VERSION } from "./version";
-
-function parseArgs(argv: string[]) {
-  const args = {
-    theme: undefined as string | undefined,
-    help: false,
-    version: false,
-    update: false,
-    import: false,
-    importFrom: undefined as string | undefined,
-  };
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--theme" || arg === "-t") {
-      args.theme = argv[index + 1];
-      index += 1;
-    } else if (arg === "--help" || arg === "-h") {
-      args.help = true;
-    } else if (arg === "--version" || arg === "-v") {
-      args.version = true;
-    } else if (arg === "update") {
-      args.update = true;
-    } else if (arg === "--import") {
-      args.import = true;
-      // An optional path: importing a colleague's config, or one lazygit keeps
-      // somewhere its own --print-config-dir would not name.
-      const next = argv[index + 1];
-      if (next && !next.startsWith("-")) {
-        args.importFrom = next;
-        index += 1;
-      }
-    }
-  }
-  return args;
-}
 
 /** One line from stdin (the pre-renderer world: no TUI, no raw mode yet).
  *  EOF (ctrl+d on an empty line emits `end`, not `data`) resolves "" so the
@@ -75,30 +42,15 @@ function readStdinLine(): Promise<string> {
   });
 }
 
-const HELP_TEXT = `stage — a lazygit-style git TUI with hunk's diff rendering
-
-Usage:
-  stage [--theme <id>]
-  stage update
-
-Commands:
-  update               Install the newest release over this binary
-
-Options:
-  --theme,   -t <id>   Any hunkdiff theme id, or "auto" to follow the terminal's
-                       light/dark background (default: github-dark-default)
-  --version, -v        Print the version and exit
-  --help,    -h        Show this help
-
-  --import [path]      Translate lazygit's config.yml into stage's
-                       config (keybindings and the settings that match), then
-                       report what it left alone
-
-Themes include: ${availableThemeIds().slice(0, 6).join(", ")}, …
-`;
-
 async function main() {
-  const args = parseArgs(process.argv.slice(2));
+  let args: CliArgs;
+  try {
+    args = readArgs(process.argv.slice(2));
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    process.stderr.write(`stage: ${error.message}\n`);
+    process.exit(1);
+  }
   if (args.version) {
     process.stdout.write(`stage ${VERSION}\n`);
     process.exit(0);
