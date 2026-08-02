@@ -21,6 +21,7 @@ import { Session } from "./ui/Session";
 import { overrideConflicts, setBindingAvailability, setKeyOverrides } from "./ui/keys";
 import { compileCustomCommands } from "./ui/customCommands";
 import { AUTO_THEME_ID, availableThemeIds, resolveThemeSelection } from "./ui/theme";
+import { runUpdate } from "./update";
 import { VERSION } from "./version";
 
 function parseArgs(argv: string[]) {
@@ -28,6 +29,7 @@ function parseArgs(argv: string[]) {
     theme: undefined as string | undefined,
     help: false,
     version: false,
+    update: false,
     import: false,
     importFrom: undefined as string | undefined,
   };
@@ -40,6 +42,8 @@ function parseArgs(argv: string[]) {
       args.help = true;
     } else if (arg === "--version" || arg === "-v") {
       args.version = true;
+    } else if (arg === "update") {
+      args.update = true;
     } else if (arg === "--import") {
       args.import = true;
       // An optional path: importing a colleague's config, or one lazygit keeps
@@ -75,6 +79,10 @@ const HELP_TEXT = `stage — a lazygit-style git TUI with hunk's diff rendering
 
 Usage:
   stage [--theme <id>]
+  stage update
+
+Commands:
+  update               Install the newest release over this binary
 
 Options:
   --theme,   -t <id>   Any hunkdiff theme id, or "auto" to follow the terminal's
@@ -98,6 +106,11 @@ async function main() {
   if (args.help) {
     process.stdout.write(HELP_TEXT);
     process.exit(0);
+  }
+  // Never reaches repo detection: updating is not a repo operation, and a user
+  // whose stage is too old to run is exactly who needs it.
+  if (args.update) {
+    process.exit(await runUpdate());
   }
   // Before any repo detection: importing a config is not a repo operation, so it
   // works from anywhere (a lazygit user's first run is likely outside one).
