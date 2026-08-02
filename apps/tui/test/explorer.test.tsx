@@ -7,6 +7,9 @@
  */
 
 import { afterEach, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
 let harness: AppHarness | null = null;
@@ -158,4 +161,225 @@ test("= unfolds the whole explorer tree, - folds it back", async () => {
   const folded = await harness.waitForText("▸  src/");
   expect(folded).toContain("▸  docs/");
   expect(folded).not.toContain("panel.ts");
+});
+
+test("l unfolds then descends, h folds, and h from inside walks out to the parent", async () => {
+  const repo = seedExplorerRepo();
+  repo.write("src/ui/panel.ts", "export const p = 1;\n");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText(".M src/app.ts");
+  await harness.press("E");
+  await harness.waitForText("▸  src/");
+  // The footer teaches the pair (h/l is new; -/= stay help-only).
+  expect(harness.screen()).toContain("h/l fold");
+
+  // Rows: docs/(0), src/(1), README.md(2). l on a FOLDED dir opens it under
+  // the cursor — the row does not move, so its children appear below.
+  await harness.press("j");
+  await harness.press("l");
+  const opened = await harness.waitForText("▾  src/");
+  expect(opened).toContain("▸  ui/");
+  expect(opened).toContain(".M app.ts");
+  expect(opened).toContain("▸  docs/"); // the sibling is untouched
+
+  // l again DESCENDS (the dir is already open) and the next l opens ui/, so
+  // three presses walk src/ui/ open without changing keys.
+  await harness.press("l");
+  await harness.press("l");
+  const deep = await harness.waitForText("▾  ui/");
+  expect(deep).toContain("panel.ts");
+
+  // h folds the dir under the cursor…
+  await harness.press("h");
+  await harness.waitForText("▸  ui/");
+  await harness.waitForGone("panel.ts");
+
+  // …and from an already-folded row it walks OUT: the cursor lands on src/ and
+  // folds it, which is the gesture enter cannot express.
+  await harness.press("h");
+  await harness.waitForText("▸  src/");
+  await harness.waitForGone(".M app.ts");
+
+  // At the top level there is nothing left to fold — h is inert, not a crash.
+  await harness.press("h");
+  expect(await harness.waitForText("▸  src/")).toContain("▸  docs/");
+
+  // The same walk-out from a FILE row (the common case): open src/, step onto
+  // app.ts, and h folds the dir holding it.
+  await harness.press("l");
+  await harness.waitForText("▾  src/");
+  await harness.press("j"); // ui/
+  await harness.press("j"); // app.ts
+  await harness.waitForText("src/app.ts (file)");
+  await harness.press("h");
+  await harness.waitForText("▸  src/");
+  await harness.waitForGone(".M app.ts");
+});
+
+test("←/→ mirror h/l (they were inert here: the explorer is a window, not a panel slot)", async () => {
+  const repo = seedExplorerRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText(".M src/app.ts");
+  await harness.press("E");
+  await harness.waitForText("▸  src/");
+
+  await harness.press("j");
+  await harness.press("ARROW_RIGHT");
+  expect(await harness.waitForText("▾  src/")).toContain(".M app.ts");
+  await harness.press("ARROW_LEFT");
+  await harness.waitForText("▸  src/");
+  await harness.waitForGone(".M app.ts");
+  // The git panels are still off screen: neither arrow cycled anything.
+  expect(harness.screen()).not.toContain("[2] Files");
+});
+
+test("l on a file focuses the main pane, like enter", async () => {
+  const repo = seedExplorerRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText(".M src/app.ts");
+  await harness.press("E");
+  await harness.waitForText("▸  src/");
+
+  await harness.press(">"); // README.md, the last row
+  await harness.waitForText("README.md (file)");
+  await harness.press("l");
+  // Focus moved: the main pane's own bindings own the footer now…
+  await harness.waitForText("esc back");
+  // …and behaviourally — j now SCROLLS the view instead of moving the tree
+  // cursor, which no notice on screen could fake.
+  await harness.press("j");
+  expect(harness.screen()).toContain("README.md (file)"); // still README, not the row below
+  await harness.press("h"); // back to the panel: h is the main pane's own "back"
+  await harness.waitForText("h/l fold");
+});
+
+/**
+ * A fake editor recording its argv, installed as repo-local core.editor (the
+ * top of the guess chain, so ambient $EDITOR cannot interfere). Both files live
+ * OUTSIDE the repo so they never appear as untracked rows. Returns the marker
+ * path and a reader; the caller registers the cleanup.
+ */
+function fakeEditor(repo: ReturnType<typeof createFixtureRepo>) {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "stage-explorer-editor-"));
+  const marker = path.join(outside, "editor-args.txt");
+  const fake = path.join(outside, "fake-editor.sh");
+  fs.writeFileSync(fake, `#!/bin/sh\necho "$@" > ${JSON.stringify(marker)}\n`);
+  fs.chmodSync(fake, 0o755);
+  repo.git(`config core.editor ${JSON.stringify(fake)}`);
+  return {
+    dir: outside,
+    // The handler resolves the editor asynchronously (a real `git config`
+    // spawn), so poll instead of trusting one settled frame.
+    argv: async (expected?: string) => {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (fs.existsSync(marker)) {
+          const seen = fs.readFileSync(marker, "utf8").trim();
+          if (expected === undefined || seen === expected) {
+            return seen;
+          }
+        }
+        await Bun.sleep(20);
+      }
+      return fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").trim() : "<not spawned>";
+    },
+  };
+}
+
+test("e edits a CLEAN file — the files panel lists only changed ones", async () => {
+  const repo = seedExplorerRepo();
+  const editor = fakeEditor(repo);
+  try {
+    harness = await launchApp(repo, { width: 170 });
+    await harness.waitForText(".M src/app.ts");
+    await harness.press("E");
+    await harness.waitForText("▸  src/");
+
+    await harness.press(">"); // README.md: committed, unmodified, invisible to [2]
+    await harness.waitForText("README.md (file)");
+    await harness.press("e");
+    expect(await editor.argv("-- README.md")).toBe("-- README.md");
+  } finally {
+    fs.rmSync(editor.dir, { recursive: true, force: true });
+  }
+});
+
+test("e refuses inside a revision lens: the worktree file is not what is on screen", async () => {
+  const repo = seedExplorerRepo();
+  // The fake editor is the POINT here: without it, a regression that only
+  // notices and forgets to return spawns the developer's real $EDITOR inside
+  // `bun test` (guessEditorCommand falls back to vi, suspend and all).
+  const editor = fakeEditor(repo);
+  try {
+    harness = await launchApp(repo, { width: 170 });
+    await harness.waitForText(".M src/app.ts");
+
+    await harness.press("4"); // commits
+    await harness.waitForText("[4] Commits");
+    await harness.press("u", { shift: true }); // browse the tree at that commit
+    await harness.waitForText("▸  src/");
+
+    await harness.press(">"); // README.md as of the commit
+    await harness.waitForText("README.md");
+    await harness.press("e");
+    await harness.waitForText("— esc back to the worktree");
+    // The refusal RETURNED: nothing was spawned on the worktree copy.
+    expect(await editor.argv()).toBe("<not spawned>");
+  } finally {
+    fs.rmSync(editor.dir, { recursive: true, force: true });
+  }
+});
+
+test("batched fold keys act on the row the cursor is on NOW, not last render's", async () => {
+  // Key repeat delivers several keys in ONE input chunk, so they dispatch in
+  // one React tick. `type` reproduces that exactly; `press` settles between
+  // keys and cannot see the bug.
+  const repo = seedExplorerRepo();
+  repo.write("src/ui/panel.ts", "export const p = 1;\n");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText(".M src/app.ts");
+  await harness.press("E");
+  await harness.waitForText("▸  src/");
+
+  // Rows: docs/ src/ ui/ panel.ts app.ts README.md, cursor back on src/.
+  await harness.press("j");
+  await harness.press("l");
+  await harness.press("l");
+  await harness.press("l");
+  await harness.waitForText("▾  ui/");
+  await harness.press("k");
+
+  // j steps onto ui/, h must fold UI — not src/, the row j moved off.
+  await harness.type("jh");
+  const folded = await harness.waitForText("▸  ui/");
+  expect(folded).toContain("▾  src/"); // the parent stayed open
+  expect(folded).toContain(".M app.ts"); // …so its other child is still on screen
+
+  // Batched h h walks OUT twice instead of re-toggling one stale row: ui/ is
+  // already folded, so the first h folds src/ and the second finds no parent.
+  await harness.type("hh");
+  const out = await harness.waitForText("▸  src/");
+  expect(out).toContain("▸  docs/");
+  expect(out).not.toContain("app.ts"); // src/ really folded, not reopened
+});
+
+test("batched l does not expand a dir and then descend past it", async () => {
+  const repo = seedExplorerRepo();
+  repo.write("src/ui/panel.ts", "export const p = 1;\n");
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText(".M src/app.ts");
+  await harness.press("E");
+  await harness.waitForText("▸  src/");
+
+  // "jll": j onto src/, l expands it, the second l may only descend INTO it.
+  // Reading the row's stale `collapsed` flag instead of the live fold state
+  // re-ran the descend branch against the pre-expand rows and skipped the
+  // cursor clean past the subtree onto app.ts.
+  await harness.type("jll");
+  const opened = await harness.waitForText("▾  src/");
+  expect(opened).not.toContain("src/app.ts (file)"); // the cursor never left src/
+
+  // And the walk still works from there, one settled key at a time.
+  await harness.press("l"); // descend to ui/
+  await harness.press("l"); // expand it
+  await harness.waitForText("▾  ui/");
 });

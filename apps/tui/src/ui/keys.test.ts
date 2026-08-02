@@ -761,6 +761,11 @@ describe("no binding is unreachable (dispatch shadowing)", () => {
     // the footer names the way home while the git panels are off screen. Same
     // keys, same handler behavior — the burial is the row doing its job.
     ["explorer:global.jump", "explorer 1-5 = explorer.jumpBack, the same jump"],
+    // h/l/←/→ become the tree's fold keys there. Nothing is lost: the explorer
+    // is a window, not a PANEL_ORDER slot, so cyclePanel already returned
+    // without moving — these two rows were inert in this chain before.
+    ["explorer:list.prevPanel", "explorer h/← = collapse (no panels to cycle)"],
+    ["explorer:list.nextPanel", "explorer l/→ = expand (no panels to cycle)"],
     ["search:global.jump", "search 1-5 = search.jumpBack, the same jump"],
   ]);
 

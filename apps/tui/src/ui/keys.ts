@@ -1177,6 +1177,31 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       // Enter opens: expand/collapse on a dir row, focus the main pane on a
       // file row (the shell branches on the selected row's kind).
       { id: "explorer.open", keys: [sp("enter")], label: "open" },
+      // The tree keys every vim file explorer ships (nvim-tree, neo-tree, lf),
+      // one level at a time and asymmetric where enter is a toggle: l unfolds
+      // or descends, h folds, or from a file walks OUT to the parent and folds
+      // that — the gesture the panel had no key for at all.
+      // They take h/l/←/→ off list.prevPanel/nextPanel, which are INERT here:
+      // the explorer is a WINDOW, not a PANEL_ORDER slot, so cyclePanel returns
+      // without moving. Blessed as intended shadows in keys.test.
+      // "fold", not "collapse/expand": the pair sits AHEAD of explorer.jumpBack,
+      // and the footer drops its tail wholesale on overflow (Footer.tsx), so
+      // the longer label cost the "1-5 git panels" signpost every terminal
+      // under 89 columns — the row that exists precisely to name the way back
+      // while the git panels are off screen. This label keeps both at 80.
+      { id: "explorer.collapse", keys: [ch("h"), sp("left")], label: "fold", display: "h/l" },
+      {
+        id: "explorer.expand",
+        keys: [ch("l"), sp("right")],
+        label: "expand",
+        footer: false,
+        help: false,
+      },
+      // lazygit's e, reaching what its files panel cannot: that panel lists
+      // CHANGED files, so a clean file had no route into $EDITOR from anywhere
+      // in stage. Its own id, not files.edit — same key and meaning, but the
+      // selection comes from a different panel, so it needs its own handler.
+      { id: "explorer.edit", keys: [ch("e")], label: "edit", footer: false },
       ...TAB_ROWS,
       // Footer label rewritten live per state; the static label (help modal)
       // describes the whole cycle.

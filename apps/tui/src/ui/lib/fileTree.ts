@@ -236,6 +236,34 @@ export function allDirPaths(
   return dirs;
 }
 
+/**
+ * The dir row that CONTAINS `index` — the nearest dir above it at a shallower
+ * depth — with its own index, or null when the row sits at the top level.
+ *
+ * Read off the rendered rows rather than the path, deliberately: compression
+ * means the parent of `src/ui/lib/scroll.ts` may be a single `src/ui/lib` row,
+ * and a lazily-grafted ignored dir has no item to derive an ancestor from.
+ * A parent found this way is EXPANDED by construction (its descendants are on
+ * screen), which is what makes it safe to fold. Flat rows (a committed `/`
+ * query) are all depth 0, so this correctly finds nothing there.
+ */
+export function parentDirRow<T extends TreeItem>(
+  rows: readonly FileTreeRow<T>[],
+  index: number,
+): { index: number; row: Extract<FileTreeRow<T>, { kind: "dir" }> } | null {
+  const start = rows[index];
+  if (!start) {
+    return null;
+  }
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const row = rows[cursor]!;
+    if (row.kind === "dir" && row.depth < start.depth) {
+      return { index: cursor, row };
+    }
+  }
+  return null;
+}
+
 /** Row identity for selection restore and React keys. A file and a dir can
  *  briefly share a path (a dir replaced by a file mid-status), so the kind
  *  participates. */

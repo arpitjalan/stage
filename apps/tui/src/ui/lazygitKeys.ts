@@ -469,6 +469,7 @@ export const LAZYGIT_MAP: Record<string, LazygitMapping> = {
       { id: "submodules.editUrl", spec: "e" },
       { id: "staging.edit", spec: "e" },
       { id: "commits.editCommit", spec: "e" },
+      { id: "explorer.edit", spec: "e" },
     ],
   },
   "universal.openFile": {

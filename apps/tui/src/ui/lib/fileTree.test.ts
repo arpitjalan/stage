@@ -4,6 +4,7 @@ import {
   buildFileTreeRows,
   fileRowKey,
   flatFileRows,
+  parentDirRow,
   type FileTreeRow,
 } from "./fileTree";
 
@@ -323,5 +324,42 @@ describe("allDirPaths", () => {
     // no descendants, so what is left IS the top level.
     expect(rows.every((row) => row.depth === 0)).toBe(true);
     expect(rows.every((row) => row.kind === "dir")).toBe(true);
+  });
+});
+
+describe("parentDirRow", () => {
+  // The explorer's h: fold the dir you are INSIDE, from wherever the cursor is.
+  const items = [item("src/ui/panel.ts"), item("src/app.ts"), item("README.md")];
+  const rows = buildFileTreeRows(items, { collapsedDirs: NONE });
+
+  test("a file's parent is the dir row that contains it", () => {
+    // dir:src@0, dir:src/ui@1, file:src/ui/panel.ts@2, file:src/app.ts@1, file:README.md@0
+    expect(sketch(rows)).toEqual([
+      "dir:src@0",
+      "dir:src/ui@1",
+      "file:src/ui/panel.ts@2",
+      "file:src/app.ts@1",
+      "file:README.md@0",
+    ]);
+    expect(parentDirRow(rows, 2)?.row.path).toBe("src/ui");
+    expect(parentDirRow(rows, 3)?.row.path).toBe("src"); // skips the deeper ui/
+    expect(parentDirRow(rows, 1)?.index).toBe(0);
+  });
+
+  test("top-level rows have none", () => {
+    expect(parentDirRow(rows, 0)).toBeNull();
+    expect(parentDirRow(rows, 4)).toBeNull();
+    expect(parentDirRow(rows, 99)).toBeNull();
+  });
+
+  test("compressed chains resolve to the single row that stands for them", () => {
+    // a/b/c is ONE row: the parent of a file inside it is that row, not "a/b".
+    const compressed = buildFileTreeRows([item("a/b/c/deep.ts")], { collapsedDirs: NONE });
+    expect(parentDirRow(compressed, 1)?.row.path).toBe("a/b/c");
+  });
+
+  test("flat rows (a committed filter) have no parents at all", () => {
+    const flat = flatFileRows(items);
+    expect(flat.map((_, index) => parentDirRow(flat, index))).toEqual([null, null, null]);
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listIgnoredDirChildren, listTreeFiles, revExists } from "../../core/blob";
 import { loadRevStats } from "../../core/diffs";
 import type { FileStats, StatusEntry } from "../../core/types";
@@ -62,26 +62,52 @@ export function useExplorerController(deps: {
   // orientation and because expanding everything would mount every row.
   // Changed files keep their real status entries; clean files get synthetic
   // "." entries so both share the FileRow shape and renderer.
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-  const toggleDir = useCallback((dir: { path: string; collapsed: boolean; chain: string[] }) => {
-    setExpanded((current) => {
-      const next = new Set(current);
+  const [expanded, setExpandedState] = useState<ReadonlySet<string>>(() => new Set());
+  // State+ref lockstep (the shell's selectionRef idiom, App.tsx). Batched fold
+  // keys — "hh" from key repeat arrives as ONE input chunk, so one React tick —
+  // must read the state the previous handler wrote. A ROW cannot serve: its
+  // `collapsed` flag was baked in by buildFileTreeRows at the last render, so
+  // the second h would see the dir it just folded as still open. Every write
+  // goes through setExpanded.
+  const expandedRef = useRef(expanded);
+  const setExpanded = useCallback((next: ReadonlySet<string>) => {
+    expandedRef.current = next;
+    setExpandedState(next);
+  }, []);
+  /** Is this dir open AS OF NOW? Mirrors buildFileTreeRows' rule exactly —
+   *  any chain prefix counts (see `collapsed` there). */
+  const isDirExpanded = useCallback(
+    (chain: readonly string[]) => chain.some((prefix) => expandedRef.current.has(prefix)),
+    [],
+  );
+  /** Directional, unlike toggleDir: a batched pair of fold keys must not
+   *  toggle a dir back open behind the user. */
+  const setDirExpanded = useCallback(
+    (chain: readonly string[], expand: boolean) => {
+      const next = new Set(expandedRef.current);
       // SYMMETRIC over the whole chain, both ways: a compression boundary
       // can split at a SHALLOWER level on any refresh (a sibling file
       // appears), and if only the deepest path were recorded the newly
       // independent parent would fold the subtree the user just opened.
-      if (dir.collapsed) {
-        for (const prefix of dir.chain) {
+      for (const prefix of chain) {
+        if (expand) {
           next.add(prefix);
-        }
-      } else {
-        for (const prefix of dir.chain) {
+        } else {
           next.delete(prefix);
         }
       }
-      return next;
-    });
-  }, []);
+      setExpanded(next);
+    },
+    [setExpanded],
+  );
+  const toggleDir = useCallback(
+    (dir: { path: string; chain: string[] }) => {
+      // Off the LIVE state, not the row's `collapsed`, so enter and the mouse
+      // are batch-safe on the same terms as h/l.
+      setDirExpanded(dir.chain, !isDirExpanded(dir.chain));
+    },
+    [isDirExpanded, setDirExpanded],
+  );
 
   // The lazily-read children of EXPANDED ignored dirs (one level each).
   const [ignoredChildren, setIgnoredChildren] = useState<
@@ -310,12 +336,22 @@ export function useExplorerController(deps: {
     if (!filtered()) {
       setExpanded(allDirPaths(corpus.entries));
     }
-  }, [corpus, filterQuery]);
+  }, [corpus, filterQuery, setExpanded]);
   const collapseAll = useCallback(() => {
     if (!filtered()) {
       setExpanded(new Set());
     }
-  }, [filterQuery]);
+  }, [filterQuery, setExpanded]);
 
-  return { toggleDir, expandAll, collapseAll, ignoredChildren, activeRevListing, stats, rows };
+  return {
+    toggleDir,
+    isDirExpanded,
+    setDirExpanded,
+    expandAll,
+    collapseAll,
+    ignoredChildren,
+    activeRevListing,
+    stats,
+    rows,
+  };
 }

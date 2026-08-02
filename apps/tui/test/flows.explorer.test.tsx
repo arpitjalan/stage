@@ -5,6 +5,8 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
 let harness: AppHarness | null = null;
@@ -131,6 +133,31 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     // The ROW form ("▸  dist/") — the main-pane title may briefly hold the
     // previously selected dir's name while content re-derives.
     expect(harness.screen()).not.toContain("▸  dist/");
+  });
+
+  test("l on an expanded dir with nothing under it yet does NOT step onto its sibling", async () => {
+    // The depth guard in explorer.expand. An EMPTY ignored dir is the only
+    // deterministic way to hold that state: git lists it (--directory), the
+    // lazy read returns nothing, and it stays childless forever — whereas a
+    // dir whose children are merely still loading closes the window on its own.
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write(".gitignore", "empty/\n");
+    repo.git("add .gitignore");
+    repo.git('commit -qm "ignore rules"');
+    fs.mkdirSync(path.join(repo.root, "empty"), { recursive: true });
+    harness = await launchApp(repo, { width: 170 });
+    await harness.press("E");
+    await harness.waitForText("▸  empty/"); // grafted, collapsed, contents unread
+
+    await harness.press("<"); // dirs sort first, so this IS empty/
+    await harness.press("l"); // expands it — to nothing
+    await harness.waitForText("▾  empty/");
+    await harness.press("l"); // must NOT descend: the next row is a SIBLING
+    // Proof by the cursor: h from empty/ folds empty/. Had l stepped onto the
+    // sibling, h would have walked out from there and left empty/ open.
+    await harness.press("h");
+    await harness.waitForText("▸  empty/");
   });
 });
 

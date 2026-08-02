@@ -89,7 +89,7 @@ import { makeRepoSwitch } from "./lib/repoSwitch";
 import type { PatchRow } from "./lib/patchLayout";
 import { listIgnoredEntries, listRepoFiles } from "../core/blob";
 import { fffFilterEntries } from "./lib/fffFilter";
-import { allDirPaths, buildFileTreeRows, flatFileRows } from "./lib/fileTree";
+import { allDirPaths, buildFileTreeRows, flatFileRows, parentDirRow } from "./lib/fileTree";
 import {
   FILE_STATUS_FILTERS,
   matchesStatusFilter,
@@ -3460,6 +3460,20 @@ export function App({
     }
   };
 
+  /**
+   * The explorer row under the cursor AS OF NOW. The selection comes from the
+   * ref, never this render's snapshot: batched keys ("jh" from key repeat)
+   * arrive as one input chunk and run in one React tick, and reading `selection`
+   * there folded the row the cursor had just moved OFF.
+   *
+   * The ROWS are still this render's — they cannot be rebuilt mid-tick — which
+   * is sound for the fold keys because they only reach the cursor row, the rows
+   * ABOVE it (the parent scan) and the one below (the descend guard, which
+   * fails closed). A fold or unfold at index p leaves every index ≤ p mapping
+   * to the same row; only what is below p shifts.
+   */
+  const explorerRowNow = () => visibleItems.explorer[selectionRef.current.explorer];
+
   const bindingHandlers: Record<string, (key: KeyEvent) => void> = {
     ...staging.handlers,
     ...resolveCtl.handlers,
@@ -3800,11 +3814,72 @@ export function App({
         mode === "diff" ? "hints" : mode === "hints" ? "inplace" : "diff",
       ),
     "explorer.open": () => {
-      if (selectedExplorerDir) {
-        explorerCtl.toggleDir(selectedExplorerDir);
-      } else if (selectedExplorerFile) {
+      const row = explorerRowNow();
+      if (row?.kind === "dir") {
+        explorerCtl.toggleDir(row);
+      } else if (row) {
         setFocus("main"); // read the file: scroll keys move the pane
       }
+    },
+    // l: unfold, then descend. A folded dir opens under the cursor (the row
+    // stays put, as every tree does); pressing it again steps onto the first
+    // child, which is the NEXT row by construction — the builder emits a dir's
+    // descendants immediately after it. The depth guard is what keeps that
+    // true for an expanded dir with nothing under it yet (a grafted ignored
+    // dir reads its children one refresh later): the next row is a sibling
+    // then, and stepping onto it would read as "l skipped a row". It is also
+    // what makes the descend fail CLOSED on the one stale read left here —
+    // rows batched behind an expand in the same tick have no children yet.
+    "explorer.expand": () => {
+      const rows = visibleItems.explorer;
+      const index = selectionRef.current.explorer;
+      const row = rows[index];
+      if (row?.kind === "dir") {
+        if (!explorerCtl.isDirExpanded(row.chain)) {
+          explorerCtl.setDirExpanded(row.chain, true);
+          return;
+        }
+        const below = rows[index + 1];
+        if (below && below.depth > row.depth) {
+          moveSelection("explorer", 1);
+        }
+      } else if (row) {
+        setFocus("main"); // same landing as enter — l l l walks a path in
+      }
+    },
+    // h: fold the dir under the cursor; from a file or an already-folded dir,
+    // jump to the parent row and fold THAT (nvim-tree's close_node), so h h h
+    // walks back out.
+    "explorer.collapse": () => {
+      const rows = visibleItems.explorer;
+      const index = selectionRef.current.explorer;
+      const row = rows[index];
+      if (row?.kind === "dir" && explorerCtl.isDirExpanded(row.chain)) {
+        explorerCtl.setDirExpanded(row.chain, false);
+        return;
+      }
+      const parent = parentDirRow(rows, index);
+      if (!parent) {
+        return; // top level, or the flat rows a committed `/` query produces
+      }
+      setSelection((current) => ({ ...current, explorer: parent.index }));
+      explorerCtl.setDirExpanded(parent.row.chain, false);
+    },
+    "explorer.edit": () => {
+      const row = explorerRowNow();
+      const selectedExplorerFile = row?.kind === "file" ? row.item : undefined;
+      if (!selectedExplorerFile) {
+        showNotice("select a file to edit");
+        return;
+      }
+      if (explorerRev) {
+        // The rows are a COMMIT's tree: the worktree file behind that path may
+        // differ from what is on screen, or not exist at all. Editing what you
+        // are not looking at is the trap, so refuse and name the way back.
+        showNotice(`✗ browsing ${explorerRev.label} — esc back to the worktree`);
+        return;
+      }
+      void fileActions.editFile(selectedExplorerFile.path);
     },
     // Enter in the remotes panel: the files-panel dir gesture on a remote
     // header, the ordinary focus-the-log on a branch row. Shell-wired because

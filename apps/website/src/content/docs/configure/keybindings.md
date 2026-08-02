@@ -210,6 +210,9 @@ the footer and the `?` modal. Section titles are the app's too.
 | Key | Action | Binding id |
 | --- | --- | --- |
 | `enter` | open | `explorer.open` |
+| `h/l` | fold | `explorer.collapse` |
+| `l` | expand | `explorer.expand` |
+| `e` | edit | `explorer.edit` |
 | `]/[` | tab | `branches.nextTab` |
 | `[` | prev tab | `branches.prevTab` |
 | `ctrl+v` | cycle view | `explorer.viewFile` |
@@ -586,6 +589,6 @@ the footer and the `?` modal. Section titles are the app's too.
 | `?` | help | `global.help` |
 | `q` | quit | `global.quit` |
 
-_359 bindings across 29 contexts._
+_362 bindings across 29 contexts._
 
 <!-- generated:keybindings end -->
