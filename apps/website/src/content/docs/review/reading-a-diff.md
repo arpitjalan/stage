@@ -37,7 +37,7 @@ under you when you start staging.
 because the two versions sit at the same height. One column is easier in a
 narrow pane, where two columns leave no room for the code.
 
-Change it on the options tab of `;`, or with `diffLayout` in the configuration.
+Change it in the Options section of `;`, or with `diffLayout` in the configuration.
 
 ## Move around
 

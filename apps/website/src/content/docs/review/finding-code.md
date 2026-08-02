@@ -125,7 +125,7 @@ filter and for the search. Git information never comes from fff — the
 If fff cannot load, the filter matches plain substrings instead, and the search
 says that it is not available. stage starts either way.
 
-To read which mode you are in, press `;` and open the about tab.
+To read which mode you are in, press `;` and open the About section.
 
 | Method | Effect |
 | --- | --- |

@@ -56,7 +56,7 @@ a shell is a review that is gone.
 | `STAGE_NO_HERDR=1` | Ignores herdr |
 | `STAGE_NO_CMUX=1` | Ignores cmux |
 
-To read what stage detected, press `;` and open the about tab. The tab
+To read what stage detected, press `;` and open the About section. The section
 separates the two cases: a terminal that stage cannot use, and a terminal that
 you turned off.
 

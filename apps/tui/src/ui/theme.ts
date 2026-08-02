@@ -128,9 +128,9 @@ function readableChromeColor(preferred: string, surfaces: readonly string[]) {
     return preferred;
   }
 
-  // The LAST rung is the extreme one (modal selection), so it decides which
-  // direction to push — anchoring on a mid rung can walk a color toward the
-  // very surface it is least readable on.
+  // The LAST rung is the lightest one passed in, so it decides which direction
+  // to push — anchoring on a mid rung can walk a color toward the very surface
+  // it is least readable on.
   const lightPanel = relativeLuminance(surfaces.at(-1) ?? surfaces[0]!) > 0.45;
   const anchor = lightPanel ? "#000000" : "#ffffff";
   for (const amount of [0.35, 0.5, 0.65, 0.8, 1]) {
@@ -165,9 +165,15 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
   const text = readableForeground(editorForeground ?? codeForeground, panelAlt);
   const muted = readableDimForeground(blendHex(text, background, 0.56), panelAlt);
 
-  // Checked against EVERY rung: a status color that only clears the pane
-  // surfaces can still wash out on the (lighter) modal ones.
-  const surfaces = [panel, panelAlt, surface, surfaceAlt];
+  // Checked against the rungs these colors sit on AT REST — panes, pane
+  // selection, and the modal body. NOT surfaceAlt: a modal's selected row is
+  // the lightest rung, and demanding contrast against it dragged every status
+  // color lighter for the sake of one row that already carries an accent
+  // marker and a highlight band. It cost the diff its green (vitesse-dark's
+  // #4d9375 clears panel at 4.36, panelAlt at 3.93 and surface at 3.52, and
+  // fails surfaceAlt alone at 2.79) — the app's most-read surface paying for
+  // its least.
+  const surfaces = [panel, panelAlt, surface];
   const added = readableChromeColor(diffColors?.added ?? fallback.added, surfaces);
   const removed = readableChromeColor(diffColors?.removed ?? fallback.removed, surfaces);
   const modified = readableChromeColor(diffColors?.modified ?? fallback.modified, surfaces);

@@ -11,7 +11,7 @@ configuration, and it is the last column of the table below.
 
 ## Rebind from the app
 
-Press `;`, then `tab` twice for the keys tab. Find the binding with `/`, press
+Press `;`, then `3` for the Keys section. Find the binding with `/`, press
 `enter` on it, press `enter` again, then press the key you want.
 
 Read [Settings](/configure/settings/) for what stage does with a key that is

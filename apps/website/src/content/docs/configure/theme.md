@@ -11,7 +11,7 @@ restyles the whole app.
 
 ## Pick one
 
-1. Press `;` to open the settings. The theme tab is the first one.
+1. Press `;` to open the settings. The Theme section is the first one.
 2. Press `/` and type part of the name.
 3. Press `enter` on the theme you want.
 

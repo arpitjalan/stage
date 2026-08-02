@@ -125,7 +125,7 @@ prompt.
 
 | Method | Effect |
 | --- | --- |
-| Code nav, on the settings options tab | Turns the feature off |
+| Code navigation, in the settings Options section | Turns the feature off |
 | `codeNav: false` in the configuration | Turns the feature off |
 | `lsp: false` in the configuration | Turns the feature off, and keeps your server map |
 | `STAGE_NO_LSP=1` | Turns the feature off for one run |

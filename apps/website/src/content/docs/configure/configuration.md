@@ -6,8 +6,8 @@ description: The configuration file — where it lives, how it is shaped, and ev
 stage keeps one configuration file. The settings modal writes to it, and you can
 write to it yourself. Both are the same file.
 
-To find it, press `;` and read the `config` row of the about tab. To open it,
-press `e` from the settings.
+To find it, press `;` and read the `config` row of the About section. To open
+it, press `e` from the settings.
 
 ## Its shape
 
