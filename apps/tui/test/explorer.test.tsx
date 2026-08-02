@@ -189,16 +189,19 @@ test("l unfolds then descends, h folds, and h from inside walks out to the paren
   const deep = await harness.waitForText("▾  ui/");
   expect(deep).toContain("panel.ts");
 
-  // h folds the dir under the cursor…
+  // h folds the dir under the cursor… Sidebar-scoped, and asserted rather than
+  // waited on: the cursor now sits on ui/, so the main pane builds that
+  // DIRECTORY's aggregate, which names panel.ts again — a whole-frame
+  // waitForGone passed only while that build was still in flight.
   await harness.press("h");
   await harness.waitForText("▸  ui/");
-  await harness.waitForGone("panel.ts");
+  expect(harness.sidebar()).not.toContain("panel.ts");
 
   // …and from an already-folded row it walks OUT: the cursor lands on src/ and
   // folds it, which is the gesture enter cannot express.
   await harness.press("h");
   await harness.waitForText("▸  src/");
-  await harness.waitForGone(".M app.ts");
+  expect(harness.sidebar()).not.toContain(".M app.ts");
 
   // At the top level there is nothing left to fold — h is inert, not a crash.
   await harness.press("h");

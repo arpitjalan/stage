@@ -57,11 +57,43 @@ import { Session } from "../src/ui/Session";
 import type { CompiledCommand } from "../src/ui/customCommands";
 import { resolveThemeSelection } from "../src/ui/theme";
 
+/**
+ * The sidebar columns of `frame`. The panels' left-edge rule IS the sidebar's
+ * width, so the slice calibrates itself — a column literal silently goes wrong
+ * when a test resizes or the sidebar fraction changes.
+ *
+ * Reach for this on "did this row leave the PANEL?". A selected DIRECTORY makes
+ * the main pane render that directory's aggregate, so a filename can sit on
+ * screen legitimately while its tree row is gone — a whole-frame assertion
+ * there passes only while the aggregate has yet to land.
+ *
+ * THROWS when the frame draws no rule (a screen mode that hands the main pane
+ * the whole terminal). Returning empty columns instead would make every
+ * `not.toContain` on the result pass vacuously — the same silent-green this
+ * helper exists to remove.
+ */
+export function sidebarOf(frame: string): string {
+  const lines = frame.split("\n");
+  let width = 0;
+  for (const line of lines) {
+    const rule = /^ ?─+/.exec(line);
+    if (rule) {
+      width = Math.max(width, rule[0].length);
+    }
+  }
+  if (width === 0) {
+    throw new Error(`sidebarOf: no sidebar rule on this frame:\n${frame}`);
+  }
+  return lines.map((line) => line.slice(0, width)).join("\n");
+}
+
 export interface AppHarness {
   setup: Awaited<ReturnType<typeof testRender>>;
   repo: FixtureRepo;
   /** Current screen as plain text. */
   screen: () => string;
+  /** The current screen's sidebar columns — see {@link sidebarOf}. */
+  sidebar: () => string;
   press: (key: string, modifiers?: { shift?: boolean; ctrl?: boolean }) => Promise<void>;
   type: (text: string) => Promise<void>;
   /** 0-based cell of the first occurrence of `needle` on the current frame
@@ -325,6 +357,7 @@ export async function launchApp(
     setup,
     repo,
     screen: () => setup.captureCharFrame(),
+    sidebar: () => sidebarOf(setup.captureCharFrame()),
     press: async (key, modifiers) => {
       await runAct(() => {
         setup.mockInput.pressKey(key, modifiers);

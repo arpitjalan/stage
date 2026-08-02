@@ -29,7 +29,7 @@ import {
 } from "../src/ui/lib/reviewText";
 import { setBindingAvailability } from "../src/ui/keys";
 import { resolveStageTheme } from "../src/ui/theme";
-import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
+import { createFixtureRepo, launchApp, seedBasicRepo, sidebarOf, type AppHarness } from "./harness";
 
 const CURSOR_BG = resolveStageTheme("github-dark-default").cursorBg;
 
@@ -1030,7 +1030,7 @@ test("cards render in both files of a combined diff, and the files panel badges 
   expect(screen).toContain("· tail note");
 
   // The sidebar badges both commented paths.
-  const sidebar = screen.split("\n").map((line) => line.slice(0, 36));
+  const sidebar = sidebarOf(screen).split("\n");
   expect(sidebar.find((line) => line.includes("README.md"))!).toContain("(1)");
   expect(sidebar.find((line) => line.includes("src/app.ts"))!).toContain("(1)");
 });
@@ -1051,7 +1051,7 @@ test("the files panel reserves the badge's width, so +/- stays right-aligned", a
   await leaveComment(harness, "head note");
   const screen = await harness.waitForText("(1 total)");
 
-  const sidebar = screen.split("\n").map((line) => line.slice(0, 36));
+  const sidebar = sidebarOf(screen).split("\n");
   const readme = sidebar.find((line) => line.includes("README.md"))!;
   const app = sidebar.find((line) => line.includes("src/app.ts"))!;
   expect(app).not.toContain("(");
