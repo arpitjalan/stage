@@ -304,6 +304,14 @@ export function useSettings(
     void saveConfig({ remoteBranchSort: next }).catch(onSaveError);
   };
 
+  /** Write the LIVE sidebar width to the config file. The divider drag sets
+   *  the value through `sidebarWidth.set` on every column it crosses and calls
+   *  this once on release: a write per column would rewrite config.json dozens
+   *  of times per gesture, and only the released width is a decision. */
+  const persistSidebarWidth = () => {
+    void saveConfig({ sidebarWidth: sidebarWidth.ref.current }).catch(onSaveError);
+  };
+
   /** Flip the files-panel tree view and persist — the ` binding and the
    *  options row share this one write path. */
   const toggleFileTree = () => {
@@ -636,6 +644,7 @@ export function useSettings(
     diffLayout,
     wrap,
     sidebarWidth,
+    persistSidebarWidth,
     sidebarSide,
     diffContext,
     renameThreshold,

@@ -145,6 +145,9 @@ export interface AppHarness {
   click: (x: number, y: number) => Promise<void>;
   /** Left-click `needle`'s first cell, offset by dx/dy cells. */
   clickText: (needle: string, offset?: { dx?: number; dy?: number }) => Promise<void>;
+  /** Press at one cell, move across in steps, release at the other — the real
+   *  event shape a divider drag or a selection sweep produces. */
+  drag: (from: { x: number; y: number }, to: { x: number; y: number }) => Promise<void>;
   /** Mouse wheel over a cell. */
   scroll: (x: number, y: number, direction: "up" | "down") => Promise<void>;
   /** Resize the terminal — the auto diff layout resolves off the pane width,
@@ -416,6 +419,12 @@ export async function launchApp(
     clickText: async (needle, offset) => {
       const at = locateText(needle);
       await click(at.x + (offset?.dx ?? 0), at.y + (offset?.dy ?? 0));
+    },
+    drag: async (from, to) => {
+      await runAct(async () => {
+        await setup.mockMouse.drag(from.x, from.y, to.x, to.y);
+      });
+      await settle();
     },
     scroll: async (x, y, direction) => {
       await runAct(async () => {

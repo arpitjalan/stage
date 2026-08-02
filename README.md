@@ -152,7 +152,7 @@ one as you move through the list. The modal writes every change back to
 | `gui.theme` | ~60 theme ids, default `github-dark-default` | The highlighting theme. See [Themes](#themes). |
 | `gui.diffLayout` | `auto` (default), `split`, `stack` | `auto` splits when the diff pane is 100 columns or wider. |
 | `gui.wrap` | `true` (default), `false` | Folds long lines onto continuation rows in diff views, the staging editor, and commit bodies. `false` clips them, as lazygit does. |
-| `gui.sidePanelWidth` | 0.15–0.5, default 0.3 | The sidebar width, as a fraction of the terminal width. The settings modal cycles 20–40% presets, and keeps hand-edited values in between. |
+| `gui.sidePanelWidth` | 0.15–0.5, default 0.3 | The sidebar width, as a fraction of the terminal width. Drag the gap between the sidebar and the main pane to change it. The settings modal cycles 20–40% presets, and keeps hand-edited values in between. |
 | `gui.sidebarSide` | `left` (default), `right` | The side of the terminal the panels sit on. This is stage's own field: lazygit's sidebar is always on the left. |
 | `gui.screenMode` | `normal` (default), `half`, `full` | The mode the app starts in. See [Screen modes](#screen-modes). |
 | `gui.scrollHeight` | 1–10, default 2 | How many rows `j`/`k` scrolls the diff pane. |

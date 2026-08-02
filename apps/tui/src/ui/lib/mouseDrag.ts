@@ -25,6 +25,32 @@ export function selectionDragged(renderer: SelectionReader) {
   );
 }
 
+// The sidebar divider's drag is tracked by the shell (App.tsx), so the panes
+// underneath see the whole gesture — and its mouse-up reaches TWO of them: the
+// captured pane, then, in the same dispatch pass once the capture is released,
+// the row under the release point, which would read it as a click. Click
+// handlers ask here instead of learning about the divider.
+let resizing = false;
+
+/** A divider drag has started; clicks are suppressed until it ends. */
+export function beginPaneResize() {
+  resizing = true;
+}
+
+/** Ends the gesture one microtask late: the shell's handler runs while the
+ *  same mouse-up is still being dispatched and the row's handler is behind it,
+ *  so every listener of THAT up must still see the resize. */
+export function endPaneResize() {
+  queueMicrotask(() => {
+    resizing = false;
+  });
+}
+
+/** True while a divider drag owns the pointer — see {@link beginPaneResize}. */
+export function paneResizing() {
+  return resizing;
+}
+
 /** True when `renderable` sits inside `ancestor`'s subtree — the ownership
  *  test for a finished selection (its renderables live in the pane the drag
  *  started in; coordinates cannot make that call because auto-scroll

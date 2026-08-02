@@ -20,7 +20,7 @@ import {
 import { NOTE_CARD_DRAFT_CHROME, noteCardDraftRows } from "../../hunkdiff/ui/diff/noteCard";
 import type { NoteDraftHandlers } from "../../hunkdiff/ui/diff/renderRows";
 import { notesByFile, renderedReviewFiles, type ReviewComment } from "../lib/reviewText";
-import { selectionDragged } from "../lib/mouseDrag";
+import { paneResizing, selectionDragged } from "../lib/mouseDrag";
 import { codeNavClickTarget, renderedDiagnosticSpans, renderedIdentSpan } from "../lib/codeNavView";
 import { matchScrollRow } from "../lib/mainSearch";
 import { fitText, padText, wrapText } from "../../lib/text";
@@ -692,8 +692,8 @@ function MainPaneComponent({
     if (!onPlaceCursorFromClick || !navTarget) {
       return;
     }
-    if (event.isDragging && selectionDragged(renderer)) {
-      return; // a drag-select-copy that ended on a row, not a click
+    if (paneResizing() || (event.isDragging && selectionDragged(renderer))) {
+      return; // a drag that ended on a row — selection-copy or a sidebar resize
     }
     const box = scrollRef.current;
     if (!box) {

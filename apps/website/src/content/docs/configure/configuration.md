@@ -110,7 +110,7 @@ where the code exports one. The rest state theirs in the description.
 | `themeDark` | `string` | — | Theme "auto" resolves to this id on a dark terminal (default github-dark-default). |
 | `diffLayout` | `DiffLayoutMode` | — | Read-only diff layout; "auto" (default) picks split when the pane is wide. Values: `"auto"` · `"split"` · `"stack"`. |
 | `wrap` | `boolean` | — | Wrap long lines (diff views, staging editor, commit bodies) instead of clipping. |
-| `sidebarWidth` | `number` | `0.3` | Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth). Values: `0.2` · `0.25` · `0.3` · `0.35` · `0.4`. |
+| `sidebarWidth` | `number` | `0.3` | Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth). Drag the gap between the sidebar and the main pane to change it. Values: `0.2` · `0.25` · `0.3` · `0.35` · `0.4`. |
 | `sidebarSide` | `SidebarSide` | — | Which side the sidebar sits on; default "left". Values: `"left"` · `"right"`. |
 | `screenMode` | `ScreenMode` | — | Screen mode the app starts in, and returns to on a reload — see ScreenMode. Values: `"normal"` · `"half"` · `"full"`. |
 | `diffContext` | `number` | `3` | Context lines around view-diff hunks (lazygit's diffContextSize). |

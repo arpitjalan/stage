@@ -1,5 +1,5 @@
 import nodePath from "node:path";
-import type { KeyEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
+import type { KeyEvent, MouseEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { BRANCH_SORTS, branchCommitHashes, loadBranches, type BranchSort } from "../core/branches";
@@ -74,6 +74,8 @@ import {
   RENAME_THRESHOLD_MAX,
   RENAME_THRESHOLD_MIN,
   SCREEN_MODES,
+  SIDEBAR_WIDTH_MAX,
+  SIDEBAR_WIDTH_MIN,
   type DiffLayoutMode,
   type PullMode,
   type ScreenMode,
@@ -172,7 +174,8 @@ import { useMainSearch } from "./controllers/useMainSearch";
 import { useCodeNav } from "./controllers/useCodeNav";
 import { useSelectionCopy } from "./controllers/useSelectionCopy";
 import { mainSelectContentWidth, mainSelectionCopyText } from "./lib/mainSelectView";
-import { descendsFrom } from "./lib/mouseDrag";
+import { beginPaneResize, descendsFrom, endPaneResize } from "./lib/mouseDrag";
+import { sidebarFractionAt } from "./lib/sidebarResize";
 import { useStagingController } from "./controllers/useStagingController";
 import {
   fileWithinHighlightBudget,
@@ -850,6 +853,63 @@ export function App({
   const diffContext = settings.diffContext.value;
   const scrollSpeed = settings.scrollSpeed.value;
   const confirmOnQuit = settings.confirmOnQuit.value;
+
+  // The divider drag, tracked HERE rather than on the divider box: a
+  // one-column target loses the pointer on the first cell of motion, and
+  // OpenTUI then captures whatever pane the pointer moved onto. Its events
+  // still bubble to the root box, which is what these handlers hang off; the
+  // panes' own click handlers ask paneResizing() whether the release was
+  // theirs (mouseDrag.ts).
+  // The column the press landed on, or null between gestures; a drag that
+  // never left that column is a CLICK, and must not write a width.
+  const sidebarResizeFrom = useRef<number | null>(null);
+  const applySidebarResize = (x: number) => {
+    const next = sidebarFractionAt(x, {
+      terminalWidth: terminal.width,
+      side: sidebarSide,
+      minColumns: SIDEBAR_MIN_COLUMNS,
+      minFraction: SIDEBAR_WIDTH_MIN,
+      maxFraction: SIDEBAR_WIDTH_MAX,
+    });
+    if (next === null) {
+      return false; // a terminal too narrow to hold both bounds
+    }
+    if (next !== settings.sidebarWidth.ref.current) {
+      settings.sidebarWidth.set(next);
+    }
+    return true;
+  };
+  const startSidebarResize = (event: MouseEvent) => {
+    if (screenMode !== "normal") {
+      return; // half/full size the sidebar themselves — a drag would move nothing
+    }
+    // Keeps the root box's stale-gesture reset (below) off this fresh one.
+    event.stopPropagation();
+    sidebarResizeFrom.current = event.x;
+    beginPaneResize();
+  };
+  const dragSidebarResize = (event: MouseEvent) => {
+    if (sidebarResizeFrom.current !== null) {
+      applySidebarResize(event.x);
+    }
+  };
+  /** Release: the last column wins and the width reaches config.json. Runs on
+   *  the FIRST of the two mouse-ups the gesture produces (the captured pane's,
+   *  then the row's) — clearing the ref makes the second a no-op. */
+  const endSidebarResize = (event: MouseEvent) => {
+    const from = sidebarResizeFrom.current;
+    if (from === null) {
+      return;
+    }
+    sidebarResizeFrom.current = null;
+    endPaneResize();
+    if (event.x === from) {
+      return; // a click on the gap: no width was chosen, so none is stored
+    }
+    if (applySidebarResize(event.x)) {
+      settings.persistSidebarWidth();
+    }
+  };
 
   // renameThreshold is MODULE state in core/diffs (read at spawn time, like
   // whitespace — not a reactive loader arg the way diffContext is), so every
@@ -4987,6 +5047,18 @@ export function App({
         flexDirection: "column",
         backgroundColor: theme.background,
       }}
+      // The divider drag hangs off the ROOT box — see startSidebarResize. A
+      // press also ends a gesture whose mouse-up never arrived (focus lost
+      // mid-drag); the divider's own press stops propagating before it lands
+      // here, so a fresh gesture survives.
+      onMouseDown={() => {
+        if (sidebarResizeFrom.current !== null) {
+          sidebarResizeFrom.current = null;
+          endPaneResize();
+        }
+      }}
+      onMouseDrag={dragSidebarResize}
+      onMouseUp={endSidebarResize}
     >
       {/* The sidebar's side is the ROW DIRECTION, not the child order: every
           width above is computed from the terminal, never from an x offset, and
@@ -5070,7 +5142,14 @@ export function App({
         ) : null}
 
         {sidebarVisible && mainVisible ? (
-          <box style={{ width: 1, height: "100%", backgroundColor: theme.background }} />
+          /* The gap between the panes is also the resize handle: pressing it
+             hands the sidebar width to the pointer until the button is
+             released. Nothing is painted for it — the sidebar moving under
+             the drag is the feedback. */
+          <box
+            style={{ width: 1, height: "100%", backgroundColor: theme.background }}
+            onMouseDown={startSidebarResize}
+          />
         ) : null}
 
         {mainVisible ? (

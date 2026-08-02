@@ -4,7 +4,7 @@ import { memo, useRef, type ReactNode, type RefObject } from "react";
 import { clampIndex } from "../../lib/list";
 import { fitText, padText } from "../../lib/text";
 import { resolveListWindows } from "../lib/listWindow";
-import { selectionDragged } from "../lib/mouseDrag";
+import { paneResizing, selectionDragged } from "../lib/mouseDrag";
 import { scrollboxChrome, useScrollRowIntoView } from "../lib/scroll";
 import { useScrollViewport } from "../lib/scrollViewport";
 import type { StageTheme } from "../theme";
@@ -346,10 +346,11 @@ function ListRowComponent<T>({
       }}
       // A drag-END is not a click: releasing a text selection over a row
       // must not retarget the panel (the selection-copy feature makes
-      // drags routine). isDragging alone is true for plain clicks on
-      // selectable text — see mouseDrag.ts.
+      // drags routine), and neither must the release that sizes the sidebar
+      // — it lands on a row whenever the divider moved left. isDragging
+      // alone is true for plain clicks on selectable text — see mouseDrag.ts.
       onMouseUp={(event) => {
-        if (event.isDragging && selectionDragged(renderer)) {
+        if (paneResizing() || (event.isDragging && selectionDragged(renderer))) {
           return;
         }
         onSelect(index);

@@ -81,7 +81,8 @@ export interface StageConfig {
   diffLayout?: DiffLayoutMode;
   /** Wrap long lines (diff views, staging editor, commit bodies) instead of clipping. */
   wrap?: boolean;
-  /** Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth). */
+  /** Sidebar width as a fraction of the terminal (lazygit's sidePanelWidth).
+   *  Drag the gap between the sidebar and the main pane to change it. */
   sidebarWidth?: number;
   /** Which side the sidebar sits on; default "left". */
   sidebarSide?: SidebarSide;
@@ -333,9 +334,11 @@ export const SIDEBAR_SIDES: readonly SidebarSide[] = ["left", "right"];
 export const SIDEBAR_WIDTHS: readonly number[] = [0.2, 0.25, 0.3, 0.35, 0.4];
 export const DEFAULT_SIDEBAR_WIDTH = 0.3;
 // Below 0.15 the panels can't fit their chrome on small terminals; above 0.5
-// the main pane loses the room the diff renderer needs.
-const SIDEBAR_WIDTH_MIN = 0.15;
-const SIDEBAR_WIDTH_MAX = 0.5;
+// the main pane loses the room the diff renderer needs. Exported because the
+// divider drag clamps to them too — a dragged fraction the loader would reject
+// on the next launch is a setting that silently forgets itself.
+export const SIDEBAR_WIDTH_MIN = 0.15;
+export const SIDEBAR_WIDTH_MAX = 0.5;
 
 export const DEFAULT_DIFF_CONTEXT = 3; // git's own -U default
 export const DIFF_CONTEXT_MAX = 12;
