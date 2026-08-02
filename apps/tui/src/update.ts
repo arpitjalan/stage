@@ -4,8 +4,9 @@ import path from "node:path";
 
 /** Where `stage update` fetches the installer. install.sh owns the download,
  *  checksum, atomic swap and rollback — keeping that in one place means a fix
- *  reaches every user immediately, including ones on a broken version. */
-const DEFAULT_INSTALL_URL = "https://raw.githubusercontent.com/nikok6/stage/main/install.sh";
+ *  reaches every user immediately, including ones on a broken version.
+ *  /raw/ 302s to raw.githubusercontent.com; fetch follows that by default. */
+const DEFAULT_INSTALL_URL = "https://github.com/nikok6/stage/raw/main/install.sh";
 
 export type InstallOwner = "homebrew" | "npm";
 

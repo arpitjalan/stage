@@ -4,7 +4,8 @@ description: Get stage onto your machine, and run it in a repository.
 ---
 
 :::caution[Not released yet]
-The installer and its domain are not live. Build from source until they are.
+There is no published release, so the installer has nothing to download. Build
+from source until the first release lands.
 :::
 
 ## Build from source
@@ -32,7 +33,7 @@ The binary lands in `apps/tui/dist/stage`. Copy it anywhere on your `PATH`.
 ## The installer, when it ships
 
 ```bash
-curl -fsSL https://stage.dev/install.sh | sh
+curl -fsSL https://github.com/nikok6/stage/raw/main/install.sh | sh
 ```
 
 The installer reads your platform, downloads the matching binary from
@@ -54,7 +55,7 @@ Options go after `--`:
 To read the script before you run it:
 
 ```bash
-curl -fsSL -O https://stage.dev/install.sh
+curl -fsSL -O https://github.com/nikok6/stage/raw/main/install.sh
 less install.sh && sh install.sh
 ```
 
@@ -72,12 +73,6 @@ version. When the version on disk is the newest one, the installer says so and
 downloads nothing.
 
 `stage update` does not touch a shell profile.
-
-:::note
-When Homebrew or npm owns the binary, `stage update` stops and prints the
-command for that package manager. A write into a keg or a `node_modules`
-directory succeeds and then desyncs the manifest of that manager.
-:::
 
 :::note
 The Linux binaries are built against glibc. On a musl system such as Alpine, the

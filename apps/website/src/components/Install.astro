@@ -1,23 +1,11 @@
 ---
-// Install methods: the script is primary; npm and brew are the package routes.
-// The from-source path (the README's current method) stays as a footnote.
-const methods = [
-  {
-    id: "script",
-    label: "curl",
-    lines: ["curl -fsSL https://raw.githubusercontent.com/nikok6/stage/main/install.sh | sh"],
-  },
-  { id: "npm", label: "npm", lines: ["npm install -g stage"] },
-  { id: "brew", label: "brew", lines: ["brew install nikok6/tap/stage"] },
-].map((m) => ({
-  ...m,
-  html: [...m.lines, "stage          # inside any git repository"]
-    .map((line) => {
-      const commented = line.replace(/#(.*)$/, '<span class="c">#$1</span>');
-      return `<span class="p">$ </span>${commented}`;
-    })
-    .join("\n"),
-}));
+const repo = "https://github.com/nikok6/stage";
+const installHtml = [`curl -fsSL ${repo}/raw/main/install.sh | sh`, "stage          # inside any git repository"]
+  .map((line) => {
+    const commented = line.replace(/#(.*)$/, '<span class="c">#$1</span>');
+    return `<span class="p">$ </span>${commented}`;
+  })
+  .join("\n");
 ---
 
 <section class="install container" id="install">
@@ -31,31 +19,13 @@ const methods = [
     </div>
     <div class="term">
       <div class="term-bar">
-        <div class="tabs" role="tablist" aria-label="Install method">
-          {
-            methods.map((m, i) => (
-              <button
-                type="button"
-                role="tab"
-                class:list={["tab", { active: i === 0 }]}
-                data-method={m.id}
-                aria-selected={i === 0 ? "true" : "false"}
-              >
-                {m.label}
-              </button>
-            ))
-          }
-        </div>
+        <span class="tab-label">curl</span>
         <button id="install-copy" type="button" aria-label="Copy install commands">
           <span class="label-copy">Copy</span>
           <span class="label-check">Copied</span>
         </button>
       </div>
-      {
-        methods.map((m, i) => (
-          <pre class:list={["method", { active: i === 0 }]} data-method={m.id}><code set:html={m.html} /></pre>
-        ))
-      }
+      <pre class="method"><code set:html={installHtml} /></pre>
     </div>
   </div>
 </section>
@@ -98,26 +68,13 @@ const methods = [
     padding: 8px 10px;
     border-bottom: 1px solid var(--term-border);
   }
-  .tabs {
-    display: flex;
-    gap: 4px;
-  }
-  .tab {
+  .tab-label {
     padding: 5px 12px;
-    border: 0;
     border-radius: 7px;
-    background: transparent;
-    color: var(--term-muted);
-    font-family: var(--mono);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .tab:hover {
-    color: var(--term-text);
-  }
-  .tab.active {
     background: var(--surface-2);
     color: var(--term-text);
+    font-family: var(--mono);
+    font-size: 12px;
   }
   .term-bar > button#install-copy {
     padding: 5px 10px;
@@ -145,16 +102,12 @@ const methods = [
   }
 
   .method {
-    display: none;
     margin: 0;
     padding: 20px 22px;
     font-size: 13px;
     line-height: 1.9;
     color: var(--term-text);
     overflow-x: auto;
-  }
-  .method.active {
-    display: block;
   }
   .p {
     color: var(--term-muted);
@@ -187,24 +140,11 @@ const methods = [
 </style>
 
 <script>
-  const tabs = Array.from(document.querySelectorAll(".install .tab"));
-  const panels = Array.from(document.querySelectorAll(".install .method"));
+  const panel = document.querySelector(".install .method");
   const copyBtn = document.getElementById("install-copy");
 
-  tabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const id = tab.dataset.method;
-      tabs.forEach((t) => {
-        t.classList.toggle("active", t === tab);
-        t.setAttribute("aria-selected", t === tab ? "true" : "false");
-      });
-      panels.forEach((p) => p.classList.toggle("active", p.dataset.method === id));
-    });
-  });
-
   copyBtn?.addEventListener("click", async () => {
-    const active = panels.find((p) => p.classList.contains("active"));
-    const text = (active?.textContent ?? "")
+    const text = (panel?.textContent ?? "")
       .split("\n")
       .map((l) => l.replace(/^\$\s*/, "").replace(/\s*#.*$/, "").trimEnd())
       .filter(Boolean)

@@ -48,7 +48,22 @@ syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
   back to plain substring matching and grep says so honestly; `STAGE_NO_FFF=1`
   forces that mode.
 
-## Install & run
+## Install
+
+```bash
+curl -fsSL https://github.com/nikok6/stage/raw/main/install.sh | sh
+```
+
+The script reads your platform, downloads the matching binary from the newest
+[GitHub Release](https://github.com/nikok6/stage/releases), verifies its SHA-256
+against that release's `checksums.txt`, and installs to `~/.local/bin` — no
+`sudo`, no daemon, no package manager. `stage update` re-runs it in place;
+`--uninstall` removes it. Binaries ship for darwin and linux, x64 and arm64;
+the linux ones are glibc-only.
+
+`git` is the only runtime requirement — stage shells out to it for everything.
+
+## Build from source
 
 Requires [Bun](https://bun.sh) and git. The TUI lives in `apps/tui/`; root scripts
 forward there.
@@ -57,6 +72,7 @@ forward there.
 bun install --cwd apps/tui
 bun start                                # inside any git repository
 bun start -- --theme catppuccin-mocha    # one-off theme override
+bun run build                            # standalone binary → apps/tui/dist/stage
 ```
 
 ## Keys

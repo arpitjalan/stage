@@ -1,13 +1,11 @@
 #!/bin/sh
 # stage installer — https://github.com/nikok6/stage
 #
-# stage.dev is a PLACEHOLDER; until it is registered the working URL is
-# https://raw.githubusercontent.com/nikok6/stage/main/install.sh
-#
-#   curl -fsSL https://stage.dev/install.sh | sh
-#   curl -fsSL https://stage.dev/install.sh | sh -s -- --version v0.2.0
-#   curl -fsSL https://stage.dev/install.sh | sh -s -- --dir ~/bin --no-modify-path
-#   curl -fsSL https://stage.dev/install.sh | sh -s -- --uninstall
+#   URL=https://github.com/nikok6/stage/raw/main/install.sh
+#   curl -fsSL $URL | sh
+#   curl -fsSL $URL | sh -s -- --version v0.2.0
+#   curl -fsSL $URL | sh -s -- --dir ~/bin --no-modify-path
+#   curl -fsSL $URL | sh -s -- --uninstall
 #
 # Everything lives in a function and main() runs on the LAST line: a truncated
 # download can only define functions, never run half an install.
@@ -30,11 +28,11 @@ setup_style() {
     TTY=1
     BOLD="${ESC}[1m"; DIM="${ESC}[2m"; RESET="${ESC}[0m"
     RED="${ESC}[31m"; GREEN="${ESC}[32m"; YELLOW="${ESC}[33m"
-    BLUE="${ESC}[34m"; CYAN="${ESC}[36m"
+    CYAN="${ESC}[36m"
   else
     TTY=0
     BOLD=""; DIM=""; RESET=""
-    RED=""; GREEN=""; YELLOW=""; BLUE=""; CYAN=""
+    RED=""; GREEN=""; YELLOW=""; CYAN=""
   fi
 
   # The installer reports itself as a patch: + added, " " context, ! warning,
