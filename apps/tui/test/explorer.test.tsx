@@ -10,7 +10,7 @@ import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
+import { createFixtureRepo, launchApp, seedBasicRepo, sidebarOf, type AppHarness } from "./harness";
 
 let harness: AppHarness | null = null;
 
@@ -160,7 +160,7 @@ test("= unfolds the whole explorer tree, - folds it back", async () => {
   await harness.press("-");
   const folded = await harness.waitForText("▸  src/");
   expect(folded).toContain("▸  docs/");
-  expect(folded).not.toContain("panel.ts");
+  expect(sidebarOf(folded)).not.toContain("panel.ts");
 });
 
 test("l unfolds then descends, h folds, and h from inside walks out to the parent", async () => {
@@ -362,7 +362,9 @@ test("batched fold keys act on the row the cursor is on NOW, not last render's",
   await harness.type("hh");
   const out = await harness.waitForText("▸  src/");
   expect(out).toContain("▸  docs/");
-  expect(out).not.toContain("app.ts"); // src/ really folded, not reopened
+  // Sidebar-scoped: the cursor rests on src/, so the main pane lists that
+  // directory's files — app.ts among them — however folded the tree is.
+  expect(sidebarOf(out)).not.toContain("app.ts"); // src/ really folded, not reopened
 });
 
 test("batched l does not expand a dir and then descend past it", async () => {
