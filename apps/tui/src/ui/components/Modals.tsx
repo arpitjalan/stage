@@ -1,4 +1,4 @@
-import type { KeyEvent, TextareaRenderable } from "@opentui/core";
+import { RGBA, type KeyEvent, type TextareaRenderable } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fitText, fitTextEnd, measureTextWidth, padText } from "../../lib/text";
@@ -25,31 +25,50 @@ function modalGeometry(
 
 /**
  * Inner text width for a modal of the given design width: ModalFrame spends 2
- * cells on border and 2 on padding, and clamps to terminalWidth - 2 on narrow
- * terminals (mirroring modalGeometry).
+ * cells on the left (rule gutter + pad) and 2 on the right pad, and clamps to
+ * terminalWidth - 2 on narrow terminals (mirroring modalGeometry).
  */
 export function modalTextWidth(designWidth: number, terminalWidth: number) {
   return Math.max(1, Math.min(designWidth, terminalWidth - 2) - 4);
 }
 
+/** Padding rows ModalFrame adds around `contentHeight` (one top, one bottom). */
+const FRAME_PADDING_ROWS = 2;
+
+/** Backdrop scrim strength (0-255 alpha over black). Light themes take half:
+ *  the same veil that reads as "dimmed" over a dark UI reads as "the app
+ *  died" over a light one, and the modal is already the lightest thing on
+ *  screen there once the backdrop drops at all. */
+const SCRIM_ALPHA = { dark: 128, light: 64 };
+
 /**
  * Shared modal chrome: the full-screen click-to-dismiss backdrop plus the
- * centered bordered frame. Every modal renders inside this — the chrome
- * (z-order, dismissal, clamping) lives in exactly one place.
+ * centered frame. Every modal renders inside this — the chrome (z-order,
+ * dismissal, clamping, elevation) lives in exactly one place.
+ *
+ * Borderless by design. Three things replace the box that used to be drawn:
+ * `theme.surface` sits an elevation step above `theme.panel` so the frame
+ * reads as a layer, the backdrop dims everything behind it, and a row of
+ * padding top and bottom keeps content off the edge. All three matter — drop
+ * the padding and the result is a smear against the panes, not a panel.
  */
 export function ModalFrame({
-  borderColor,
   children,
-  height,
+  contentHeight,
+  rule,
   terminalHeight,
   terminalWidth,
   theme,
   width,
   onDismiss,
 }: {
-  borderColor: string;
   children: ReactNode;
-  height: number;
+  /** Rows of CONTENT; the frame adds its own padding rows on top. */
+  contentHeight: number;
+  /** Accent color for the left rule. Set only by the modals that carry a
+   *  signal the border used to carry — danger (confirm) and warning (stalled).
+   *  Everything else leaves the gutter blank, which is the quiet default. */
+  rule?: string;
   terminalHeight: number;
   terminalWidth: number;
   theme: StageTheme;
@@ -57,7 +76,16 @@ export function ModalFrame({
   onDismiss: () => void;
 }) {
   const renderer = useRenderer();
-  const geometry = modalGeometry(terminalWidth, terminalHeight, width, height);
+  const geometry = modalGeometry(
+    terminalWidth,
+    terminalHeight,
+    width,
+    contentHeight + FRAME_PADDING_ROWS,
+  );
+  // Under transparentBackground the scrim would paint the whole screen opaque
+  // black — the exact see-through the setting exists to keep. There the
+  // elevation step carries the separation alone.
+  const transparent = theme.background === "transparent";
 
   return (
     <>
@@ -69,6 +97,18 @@ export function ModalFrame({
           width: terminalWidth,
           height: terminalHeight,
           zIndex: 55,
+          // Alpha composites in the native renderer: this dims the panes AND
+          // their text, which is what separates a borderless modal from them.
+          ...(transparent
+            ? {}
+            : {
+                backgroundColor: RGBA.fromInts(
+                  0,
+                  0,
+                  0,
+                  theme.isLight ? SCRIM_ALPHA.light : SCRIM_ALPHA.dark,
+                ),
+              }),
         }}
         // Click-to-dismiss only: releasing a text-selection drag over the
         // backdrop must not close the modal (isDragging alone is true for
@@ -85,16 +125,28 @@ export function ModalFrame({
           position: "absolute",
           ...geometry,
           zIndex: 60,
-          border: true,
-          borderColor,
           backgroundColor: theme.surface,
-          flexDirection: "column",
-          paddingLeft: 1,
-          paddingRight: 1,
+          flexDirection: "row",
         }}
         onMouseUp={(event) => event.stopPropagation()}
       >
-        {children}
+        {/* Always present, colored only when `rule` is: reserving the column
+            unconditionally keeps the text column identical across every modal,
+            so modalTextWidth stays one number. */}
+        <box style={{ width: 1, height: "100%", backgroundColor: rule ?? theme.surface }} />
+        <box
+          style={{
+            flexGrow: 1,
+            height: "100%",
+            flexDirection: "column",
+            paddingLeft: 1,
+            paddingRight: 2,
+            paddingTop: 1,
+            paddingBottom: 1,
+          }}
+        >
+          {children}
+        </box>
       </box>
     </>
   );
@@ -130,9 +182,11 @@ export function ConfirmModal({
 
   return (
     <ModalFrame
-      borderColor={theme.removed}
+      // The red frame was this modal's "you are about to lose work" signal;
+      // borderless, the rule carries it.
+      rule={theme.removed}
       width={56}
-      height={7 + detailLines}
+      contentHeight={5 + detailLines}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -181,9 +235,10 @@ export function StalledModal({
 
   return (
     <ModalFrame
-      borderColor={theme.modified}
+      // Warning tone, same reason as the confirm modal's red rule.
+      rule={theme.modified}
       width={60}
-      height={10}
+      contentHeight={8}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -258,9 +313,8 @@ export function MenuModal({
 
   return (
     <ModalFrame
-      borderColor={theme.accent}
       width={56}
-      height={items.length + 4}
+      contentHeight={items.length + 2}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -282,7 +336,9 @@ export function MenuModal({
               width: "100%",
               height: 1,
               flexDirection: "row",
-              backgroundColor: selected ? theme.panelAlt : theme.panel,
+              // surface, NOT panel: transparentBackground clears `panel`, so
+              // these rows used to punch see-through holes in an opaque modal.
+              backgroundColor: selected ? theme.surfaceAlt : theme.surface,
             }}
             onMouseUp={(event) => {
               event.stopPropagation();
@@ -330,9 +386,8 @@ export function InputModal({
 
   return (
     <ModalFrame
-      borderColor={theme.accent}
       width={60}
-      height={6}
+      contentHeight={4}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -569,11 +624,10 @@ export function TypeaheadModal({
 
   return (
     <ModalFrame
-      borderColor={theme.accent}
-      // title + input(marginTop 1 + 1) + blank + body rows + footer, plus
-      // border — and the delete hint's own line when there is one.
+      // title + input(marginTop 1 + 1) + blank + body rows + footer — and the
+      // delete hint's own line when there is one.
       width={60}
-      height={7 + bodyLines + (canForget ? 1 : 0)}
+      contentHeight={5 + bodyLines + (canForget ? 1 : 0)}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -657,7 +711,7 @@ export function TypeaheadModal({
                 width: "100%",
                 height: 1,
                 flexDirection: "row",
-                backgroundColor: selected ? theme.panelAlt : theme.surface,
+                backgroundColor: selected ? theme.surfaceAlt : theme.surface,
               }}
             >
               <text>
@@ -778,9 +832,8 @@ export function TagModal({
 
   return (
     <ModalFrame
-      borderColor={theme.accent}
       width={72}
-      height={14}
+      contentHeight={12}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -892,9 +945,8 @@ export function IdentityModal({
 
   return (
     <ModalFrame
-      borderColor={theme.accent}
       width={72}
-      height={10}
+      contentHeight={8}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -964,9 +1016,9 @@ export function IdentityModal({
  */
 function TextareaModal({
   caret = "start",
+  contentHeight,
   ctaLabel,
   extraHint,
-  height,
   initialValue,
   onEmpty,
   placeholder,
@@ -980,11 +1032,11 @@ function TextareaModal({
   /** Where the caret opens in a PREFILLED textarea. "start" (the default) suits
    *  a commit message being prefixed; "end" suits prose being continued. */
   caret?: "start" | "end";
+  contentHeight: number;
   ctaLabel: string;
   /** One more key on the hint row. The KEY itself is the shell's (modal-local
    *  fixed matchers live in App's gate); this is only its advertisement. */
   extraHint?: { keys: string; label: string };
-  height: number;
   initialValue: string;
   onEmpty: "cancel" | "ignore";
   placeholder: string;
@@ -1021,9 +1073,8 @@ function TextareaModal({
 
   return (
     <ModalFrame
-      borderColor={theme.accent}
       width={72}
-      height={height}
+      contentHeight={contentHeight}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -1100,7 +1151,7 @@ export function CommitModal({
     <TextareaModal
       ctaLabel={ctaLabel}
       extraHint={signingConfigured ? { keys: "ctrl+g", label: "unlock signer" } : undefined}
-      height={14}
+      contentHeight={12}
       initialValue={initialMessage}
       onEmpty="ignore"
       placeholder="Commit message (first line becomes the subject)"
@@ -1135,7 +1186,7 @@ export function CommentModal({
       // a commit message, which is normally prefixed.
       caret="end"
       ctaLabel="save comment"
-      height={9}
+      contentHeight={7}
       initialValue={initialBody}
       onEmpty="cancel"
       placeholder="what should the agent change here?"

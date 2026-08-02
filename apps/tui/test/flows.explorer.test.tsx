@@ -7,7 +7,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
+import {
+  createFixtureRepo,
+  gotoOption,
+  launchApp,
+  seedBasicRepo,
+  type AppHarness,
+} from "./harness";
 
 let harness: AppHarness | null = null;
 
@@ -123,9 +129,7 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     await harness.waitForText("Settings");
     await harness.press("TAB");
     await harness.waitForText("Ignored files");
-    for (let i = 0; i < 11; i += 1) {
-      await harness.press("j"); // down to the Ignored files row
-    }
+    await gotoOption(harness, "Ignored files");
     await harness.press("l"); // on → off
     await harness.press("ESCAPE");
     await harness.waitForGone("Settings");

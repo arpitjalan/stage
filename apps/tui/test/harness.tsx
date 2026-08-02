@@ -406,3 +406,23 @@ export async function launchApp(
     },
   };
 }
+
+/** Upper bound on presses for gotoOption — larger than the options tab. */
+const OPTIONS_ROW_MAX = 40;
+
+/**
+ * Walk the settings options cursor onto the row with this label. Hard-coded
+ * `j` counts used to stand in for the row ORDER, so regrouping the tab
+ * silently moved every caller onto a different setting — and a test that
+ * toggles the wrong row still passes when both settings are booleans. Find the
+ * row instead.
+ */
+export async function gotoOption(h: AppHarness, label: string): Promise<void> {
+  for (let step = 0; step <= OPTIONS_ROW_MAX; step += 1) {
+    if (h.screen().includes(`▌ ${label}`)) {
+      return;
+    }
+    await h.press("j");
+  }
+  throw new Error(`the options cursor never reached "${label}"`);
+}

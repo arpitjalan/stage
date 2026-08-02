@@ -14,6 +14,7 @@ import { VERSION } from "../src/version";
 import {
   claimTempConfigHome,
   createFixtureRepo,
+  gotoOption,
   launchApp,
   seedBasicRepo,
   type AppHarness,
@@ -310,8 +311,7 @@ test("sidebar width cycles live and persists as a fraction", async () => {
   await harness.press("TAB");
   await harness.waitForText("Sidebar width");
   expect(harness.screen()).toContain("30%");
-  await harness.press("j");
-  await harness.press("j"); // diff layout → wrap → sidebar width
+  await gotoOption(harness, "Sidebar width");
   await harness.press("l"); // 30% → 35%
   await harness.waitForText("35%");
   expect((await savedConfig()).gui?.sidePanelWidth).toBe(0.35);
@@ -342,9 +342,7 @@ test("diff context applies live: 0 lines hides the context rows", async () => {
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Diff context");
-  for (let i = 0; i < 3; i += 1) {
-    await harness.press("j"); // layout → wrap → sidebar → diff context
-  }
+  await gotoOption(harness, "Diff context");
   await harness.press("h");
   await harness.press("h");
   await harness.press("h"); // 3 → 2 → 1 → 0 lines
@@ -367,10 +365,8 @@ test("rename similarity row cycles by 5 and persists", async () => {
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Rename sim.");
-  for (let i = 0; i < 4; i += 1) {
-    await harness.press("j"); // layout → wrap → sidebar → diff context → rename sim.
-  }
+  await harness.waitForText("Rename similarity");
+  await gotoOption(harness, "Rename similarity");
   await harness.press("l"); // 50% → 55%
   await harness.waitForText("55%");
   await harness.press("l"); // 55% → 60%
@@ -391,10 +387,8 @@ test("confirm-on-quit gates q behind a confirm modal", async () => {
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Confirm quit");
-  for (let i = 0; i < 6; i += 1) {
-    await harness.press("j"); // down to the Confirm quit row
-  }
+  await harness.waitForText("Confirm on quit");
+  await gotoOption(harness, "Confirm on quit");
   await harness.press("l"); // off → on
   await harness.waitForText("on");
   await harness.press("ESCAPE");
@@ -428,9 +422,7 @@ test("scroll speed changes how far j scrolls the diff pane", async () => {
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Scroll speed");
-  for (let i = 0; i < 5; i += 1) {
-    await harness.press("j"); // down to the Scroll speed row
-  }
+  await gotoOption(harness, "Scroll speed");
   for (let i = 0; i < 6; i += 1) {
     await harness.press("l"); // 2 → 8 rows
   }
@@ -459,9 +451,7 @@ test("transparency toggles and persists", async () => {
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Transparency");
-  for (let i = 0; i < 7; i += 1) {
-    await harness.press("j"); // down to the Transparency row
-  }
+  await gotoOption(harness, "Transparency");
   await harness.press("l"); // off → on
   await harness.waitForText("on");
   expect((await savedConfig()).gui?.transparentBackground).toBe(true);
@@ -491,9 +481,7 @@ test("command log: the settings row persists, the @ menu toggle does not", async
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Command log");
-  for (let i = 0; i < 9; i += 1) {
-    await harness.press("j"); // down to the Command log row
-  }
+  await gotoOption(harness, "Command log");
   await harness.press("l"); // the session toggle above turned it on → off
   await harness.waitForText("off");
   expect((await savedConfig()).gui?.showCommandLog).toBe(false);
@@ -516,9 +504,7 @@ test("commit graph: the settings row toggles the lanes live and persists", async
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Commit graph");
-  for (let i = 0; i < 10; i += 1) {
-    await harness.press("j"); // down to the Commit graph row
-  }
+  await gotoOption(harness, "Commit graph");
   await harness.press("l"); // on → off, applies live and persists
   await harness.waitForText("Commit graph");
   expect((await savedConfig()).git?.log?.showGraph).toBe(false);
@@ -537,9 +523,7 @@ test("pull mode cycles and persists", async () => {
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("Pull mode");
-  for (let i = 0; i < 13; i += 1) {
-    await harness.press("j"); // down to the Pull mode row (Code nav now follows it)
-  }
+  await gotoOption(harness, "Pull mode");
   await harness.press("l"); // auto → merge
   await harness.waitForText("merge");
   expect((await savedConfig()).git?.pull?.mode).toBe("merge");
@@ -567,12 +551,7 @@ test("code nav: the settings row toggles off, persists, and disables g", async (
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.waitForText("[ options ]");
-  // Code nav is at options index 14 (Branch sort / Remote sort follow it) (index 14): walk down to it and confirm
-  // the walk landed before toggling.
-  for (let i = 0; i < 14; i += 1) {
-    await harness.press("j");
-  }
-  await harness.waitForText("▌ Code nav");
+  await gotoOption(harness, "Code navigation");
   await harness.press(" "); // space cycles the toggle: on → off
   await harness.waitForText("off");
   expect((await savedConfig()).codeNav).toBe(false);
@@ -793,6 +772,48 @@ test('committing auto persists theme "auto" and reopening lands on it', async ()
 });
 
 // ── the "about" tab (read-only diagnostics) ──────────────────────────────────
+
+test("keys tab: groups and labels render, and re-filtering leaves no stale header", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(";");
+  await harness.waitForText("[ theme ]");
+  await harness.press("TAB");
+  await harness.waitForText("[ options ]");
+  await harness.press("TAB");
+  await harness.waitForText("[ keys ]");
+
+  // Rows carry the binding's LABEL, not just its id — `plan.moveDown` alone
+  // never said what it does. The filter reaches the label too: op.menu has no
+  // "rebase" anywhere in its id.
+  await harness.type("/stash");
+  await harness.waitForText("files.stash");
+  expect(harness.screen()).toContain("files"); // the group header for those rows
+
+  // Re-filtering must REPLACE the group headers, not accumulate them. Mixing
+  // element types in the body's keyed list used to strand the previous
+  // filter's first header on screen and push every real row down a row.
+  await harness.press("RETURN"); // keep the filter, back to list nav
+  await harness.press("ESCAPE"); // clear it
+  await harness.waitForGone("/stash");
+  await harness.type("/rebase");
+  const refiltered = await harness.waitForText("merge/rebase options");
+  expect(refiltered).toContain("op.menu"); // matched on its LABEL alone
+  // No `files.*` binding matches "rebase", so its header must be gone with it.
+  expect(refiltered).not.toContain("files");
+
+  await harness.press("RETURN"); // keep the filter, back to list nav
+  await harness.press("ESCAPE"); // clear it
+  // NOT waitForGone("/rebase"): op.menu's own label is "merge/rebase options",
+  // so that string survives the clear. A binding the filter EXCLUDED coming
+  // back is what proves the list is whole again.
+  await harness.waitForText("plan.execute");
+  await harness.press("ESCAPE"); // only now does esc close the modal
+  await harness.waitForGone("Settings");
+});
 
 test("tab cycles theme → options → keys → about; about shows read-only diagnostics", async () => {
   const repo = createFixtureRepo();

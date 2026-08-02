@@ -43,6 +43,7 @@ describe("withTransparentSurfaces", () => {
     // Semantic surfaces survive: diff tints, selection highlight, and the
     // modal surface (an overlay must never be see-through).
     expect(transparent.surface).toBe(base.surface);
+    expect(transparent.surfaceAlt).toBe(base.surfaceAlt);
     expect(transparent.panelAlt).toBe(base.panelAlt);
     expect(transparent.addedBg).toBe(base.addedBg);
     expect(transparent.removedBg).toBe(base.removedBg);
@@ -58,7 +59,11 @@ describe("withTransparentSurfaces", () => {
     withTransparentSurfaces(base);
     expect(base.background).not.toBe("transparent");
     expect(base.panel).not.toBe("transparent");
-    // surface mirrors the opaque panel at build time.
-    expect(base.surface).toBe(base.panel);
+    // Modals carry no border, so `surface` is the only thing separating an
+    // overlay from the panes behind it — it must never collapse onto `panel`,
+    // and `surfaceAlt` must clear `surface` or a selected modal row reads as a
+    // hole rather than a highlight.
+    expect(base.surface).not.toBe(base.panel);
+    expect(base.surfaceAlt).not.toBe(base.surface);
   });
 });

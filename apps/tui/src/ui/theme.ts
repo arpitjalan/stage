@@ -48,12 +48,22 @@ const FALLBACK_DIFF_COLORS = {
 /** Everything stage's own chrome (panels, lists, footer, modals) needs from a theme. */
 export interface StageTheme {
   id: BundledShikiThemeId;
+  /** Which way this theme's surfaces run. Consumers that have to pick a
+   *  treatment rather than a color need it — ModalFrame's backdrop scrim is
+   *  half as strong on a light theme, where a heavy black veil reads as a
+   *  crash rather than a dimmed background. */
+  isLight: boolean;
   background: string;
   panel: string;
-  /** Always-opaque panel color: overlays (modals) must never be see-through,
-   *  even when transparentBackground clears `panel` itself. */
+  /** Always-opaque MODAL body, one elevation step above panelAlt. Modals carry
+   *  no border, so this step is the only thing separating an overlay from the
+   *  panes behind it — it must never collapse back onto `panel`, and it stays
+   *  painted even when transparentBackground clears `panel` itself. */
   surface: string;
   panelAlt: string;
+  /** Selection highlight INSIDE a modal. panelAlt sits below `surface` now, so
+   *  a modal row that reused it would read as a hole rather than a highlight. */
+  surfaceAlt: string;
   border: string;
   accent: string;
   text: string;
@@ -110,23 +120,22 @@ function readableTintedBackground(
   return background;
 }
 
-/** Keep semantic status colors readable on both panel surfaces. */
-function readableChromeColor(preferred: string, panel: string, panelAlt: string) {
-  if (
-    contrastRatio(preferred, panel) >= MIN_SIGN_CONTRAST &&
-    contrastRatio(preferred, panelAlt) >= MIN_SIGN_CONTRAST
-  ) {
+/** Keep semantic status colors readable on every chrome surface they can land on. */
+function readableChromeColor(preferred: string, surfaces: readonly string[]) {
+  const readable = (color: string) =>
+    surfaces.every((surface) => contrastRatio(color, surface) >= MIN_SIGN_CONTRAST);
+  if (readable(preferred)) {
     return preferred;
   }
 
-  const lightPanel = relativeLuminance(panelAlt) > 0.45;
+  // The LAST rung is the extreme one (modal selection), so it decides which
+  // direction to push — anchoring on a mid rung can walk a color toward the
+  // very surface it is least readable on.
+  const lightPanel = relativeLuminance(surfaces.at(-1) ?? surfaces[0]!) > 0.45;
   const anchor = lightPanel ? "#000000" : "#ffffff";
   for (const amount of [0.35, 0.5, 0.65, 0.8, 1]) {
     const candidate = blendHex(anchor, preferred, amount);
-    if (
-      contrastRatio(candidate, panel) >= MIN_SIGN_CONTRAST &&
-      contrastRatio(candidate, panelAlt) >= MIN_SIGN_CONTRAST
-    ) {
+    if (readable(candidate)) {
       return candidate;
     }
   }
@@ -144,17 +153,26 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
   const fallback = FALLBACK_DIFF_COLORS[isLight ? "light" : "dark"];
 
   const codeForeground = readableForeground(editorForeground, background);
+  // One ladder, four rungs: panes, pane selection, modal body, modal selection.
+  // Each step must clear the one below it or the layer it defines disappears —
+  // see `surface`/`surfaceAlt` on StageTheme for what each rung is load-bearing
+  // for.
   const panel = blendHex(codeForeground, background, isLight ? 0.04 : 0.08);
   const panelAlt = blendHex(codeForeground, background, isLight ? 0.08 : 0.12);
+  const surface = blendHex(codeForeground, background, isLight ? 0.1 : 0.16);
+  const surfaceAlt = blendHex(codeForeground, background, isLight ? 0.16 : 0.24);
   const border = blendHex(codeForeground, background, isLight ? 0.15 : 0.18);
   const text = readableForeground(editorForeground ?? codeForeground, panelAlt);
   const muted = readableDimForeground(blendHex(text, background, 0.56), panelAlt);
 
-  const added = readableChromeColor(diffColors?.added ?? fallback.added, panel, panelAlt);
-  const removed = readableChromeColor(diffColors?.removed ?? fallback.removed, panel, panelAlt);
-  const modified = readableChromeColor(diffColors?.modified ?? fallback.modified, panel, panelAlt);
+  // Checked against EVERY rung: a status color that only clears the pane
+  // surfaces can still wash out on the (lighter) modal ones.
+  const surfaces = [panel, panelAlt, surface, surfaceAlt];
+  const added = readableChromeColor(diffColors?.added ?? fallback.added, surfaces);
+  const removed = readableChromeColor(diffColors?.removed ?? fallback.removed, surfaces);
+  const modified = readableChromeColor(diffColors?.modified ?? fallback.modified, surfaces);
   // GitHub's merged-PR purple, contrast-adjusted for the panel like the rest.
-  const prMerged = readableChromeColor(isLight ? "#8250df" : "#a371f7", panel, panelAlt);
+  const prMerged = readableChromeColor(isLight ? "#8250df" : "#a371f7", surfaces);
 
   const rowTint = isLight ? 0.12 : 0.2;
   const addedBg = readableTintedBackground(
@@ -190,10 +208,12 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
 
   return {
     id: themeId,
+    isLight,
     background,
     panel,
-    surface: panel,
+    surface,
     panelAlt,
+    surfaceAlt,
     border,
     accent: modified,
     text,
@@ -252,8 +272,13 @@ export function resolveThemeSelection(
  * The hunk treatment for translucent terminals: neutral surfaces stop being
  * painted so the terminal background (and its opacity) shows through, while
  * everything SEMANTIC stays: diff row tints (addedBg/removedBg/cursorBg),
- * selection highlight (panelAlt), and the opaque modal surface. Foregrounds
- * are untouched — the user picks a base theme that suits their terminal.
+ * selection highlight (panelAlt), and the opaque modal surfaces
+ * (surface/surfaceAlt). Foregrounds are untouched — the user picks a base
+ * theme that suits their terminal.
+ *
+ * `background: "transparent"` is also the SIGNAL that transparency is on:
+ * ModalFrame reads it to suppress its backdrop scrim, which would otherwise
+ * fill the screen with opaque black behind every modal.
  */
 export function withTransparentSurfaces(theme: StageTheme): StageTheme {
   return { ...theme, background: "transparent", panel: "transparent" };
@@ -289,7 +314,8 @@ export function graphLaneColor(author: string, theme: StageTheme): string {
   const cacheKey = `${theme.id}:${author}`;
   let color = LANE_COLOR_CACHE.get(cacheKey);
   if (!color) {
-    color = readableChromeColor(authorHueHex(author), theme.panel, theme.panelAlt);
+    // Pane surfaces only — the graph never renders inside a modal.
+    color = readableChromeColor(authorHueHex(author), [theme.panel, theme.panelAlt]);
     LANE_COLOR_CACHE.set(cacheKey, color);
   }
   return color;

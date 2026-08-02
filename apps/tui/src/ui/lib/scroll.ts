@@ -48,9 +48,14 @@ export function useScrollRowIntoView(
 
 /**
  * The chrome every stage scrollbox shares: never focusABLE (the app's keymap
- * drives scrolling), panel background on all four layers, scrollbars hidden.
+ * drives scrolling), one background on all four layers, scrollbars hidden.
+ *
+ * A scrollbox inside a MODAL must pass `theme.surface`: `panel` is a darker
+ * rung of the elevation ladder and is cleared entirely under
+ * transparentBackground, so the default would cut a see-through well into an
+ * opaque overlay.
  */
-export function scrollboxChrome(theme: StageTheme) {
+export function scrollboxChrome(theme: StageTheme, background: string = theme.panel) {
   return {
     // `focused: false` alone is only the initial state — ScrollBox defaults
     // to focusable, and a focused scrollbox's own keypress listener maps
@@ -60,10 +65,10 @@ export function scrollboxChrome(theme: StageTheme) {
     focusable: false,
     focused: false,
     scrollY: true,
-    rootOptions: { backgroundColor: theme.panel },
-    wrapperOptions: { backgroundColor: theme.panel },
-    viewportOptions: { backgroundColor: theme.panel },
-    contentOptions: { backgroundColor: theme.panel },
+    rootOptions: { backgroundColor: background },
+    wrapperOptions: { backgroundColor: background },
+    viewportOptions: { backgroundColor: background },
+    contentOptions: { backgroundColor: background },
     verticalScrollbarOptions: { visible: false },
     horizontalScrollbarOptions: { visible: false },
   } as const;

@@ -21,7 +21,7 @@ import {
 } from "../../core/config";
 import { BRANCH_SORTS, type BranchSort } from "../../core/branches";
 import { REMOTE_BRANCH_SORTS, type RemoteBranchSort } from "../../core/remotes";
-import { allBindingIds, bindingDisplayById } from "../keys";
+import { allBindingIds, bindingDisplayById, bindingLabelById } from "../keys";
 import {
   AUTO_THEME_ID,
   availableThemeIds,
@@ -73,8 +73,15 @@ export type SettingsRowId =
   | "branchSort"
   | "remoteBranchSort";
 
+/** Options-tab sections, in render order. A row carries its group rather than
+ *  the list carrying headers: the cursor keeps indexing `optionsRows` exactly
+ *  as before, and the modal derives a header wherever the group changes. */
+export const SETTINGS_GROUPS = ["Diff", "Interface", "Git", "Behavior"] as const;
+export type SettingsGroup = (typeof SETTINGS_GROUPS)[number];
+
 export interface SettingsRow {
   id: SettingsRowId;
+  group: SettingsGroup;
   label: string;
   value: string;
 }
@@ -96,15 +103,52 @@ export interface AboutRow {
 /** One keys-tab row: a binding with its LIVE keys and override state. */
 export interface KeysRow {
   id: string;
+  /** The binding's human label — `plan.moveDown` does not say what it does. */
+  label: string;
   /** Live display ("" while disabled). */
   display: string;
   state: "default" | "custom" | "disabled";
 }
 
-/** Keys-tab rows matching a narrowing filter (case-insensitive substring). */
+/** The context an id belongs to ("global.settings" → "global"); the keys tab
+ *  draws a header per context, the way the help reference already does. */
+export function keysRowGroup(id: string): string {
+  const dot = id.indexOf(".");
+  return dot === -1 ? id : id.slice(0, dot);
+}
+
+/**
+ * Collect each context's rows into one contiguous run, in the order the
+ * contexts first appear. Without this a context can span several runs, and the
+ * settings modal would then draw its header once per run — which React sees as
+ * duplicate keys and answers by duplicating or dropping rows.
+ */
+function groupByContext(rows: KeysRow[]): KeysRow[] {
+  const order: string[] = [];
+  const sections = new Map<string, KeysRow[]>();
+  for (const row of rows) {
+    const group = keysRowGroup(row.id);
+    let section = sections.get(group);
+    if (section === undefined) {
+      section = [];
+      sections.set(group, section);
+      order.push(group);
+    }
+    section.push(row);
+  }
+  return order.flatMap((group) => sections.get(group) ?? []);
+}
+
+/** Keys-tab rows matching a narrowing filter (case-insensitive substring over
+ *  the id AND the label — searching "stash" should find `stash.apply` whether
+ *  the user is thinking in ids or in words). */
 export function filterKeysRows(rows: KeysRow[], filter: string): KeysRow[] {
   const query = filter.trim().toLowerCase();
-  return query === "" ? rows : rows.filter((row) => row.id.toLowerCase().includes(query));
+  return query === ""
+    ? rows
+    : rows.filter(
+        (row) => row.id.toLowerCase().includes(query) || row.label.toLowerCase().includes(query),
+      );
 }
 
 /**
@@ -311,70 +355,115 @@ export function useSettings(
   // The single source for the options-tab rows this render: the modal renders
   // it, the keyboard gate derives its row count from it, and cycle() switches
   // on row id — adding a row cannot silently miss a site.
+  // Grouped and ordered for READING: related settings sit together, and the
+  // modal draws a header wherever `group` changes. Labels are spelled out —
+  // the old abbreviations ("Rename sim.", "Remote sort") were forced by a
+  // fixed 14-cell label column that the right-aligned value layout retired.
   const optionsRows: SettingsRow[] = [
-    { id: "diffLayout", label: "Diff layout", value: diffLayout.value },
-    { id: "wrap", label: "Wrap lines", value: wrap.value ? "on" : "off" },
+    { id: "diffLayout", group: "Diff", label: "Diff layout", value: diffLayout.value },
+    { id: "wrap", group: "Diff", label: "Wrap lines", value: wrap.value ? "on" : "off" },
+    {
+      id: "diffContext",
+      group: "Diff",
+      label: "Diff context",
+      value: `${diffContext.value} line${diffContext.value === 1 ? "" : "s"}`,
+    },
+    {
+      id: "renameThreshold",
+      group: "Diff",
+      label: "Rename similarity",
+      value: `${renameThreshold.value}%`,
+    },
     {
       id: "sidebarWidth",
+      group: "Interface",
       label: "Sidebar width",
       value: `${Math.round(sidebarWidth.value * 100)}%`,
     },
     {
-      id: "diffContext",
-      label: "Diff context",
-      value: `${diffContext.value} line${diffContext.value === 1 ? "" : "s"}`,
-    },
-    // "Rename sim." not "Rename similarity": the modal's label column clamps
-    // past ~13 cells (the "Ignored files" precedent above).
-    {
-      id: "renameThreshold",
-      label: "Rename sim.",
-      value: `${renameThreshold.value}%`,
+      id: "fileTree",
+      group: "Interface",
+      label: "File tree",
+      value: fileTree.value ? "on" : "off",
     },
     {
-      id: "scrollSpeed",
-      label: "Scroll speed",
-      value: `${scrollSpeed.value} row${scrollSpeed.value === 1 ? "" : "s"}`,
+      id: "commitGraph",
+      group: "Interface",
+      label: "Commit graph",
+      value: commitGraph.value ? "on" : "off",
     },
     {
-      id: "confirmOnQuit",
-      label: "Confirm quit",
-      value: confirmOnQuit.value ? "on" : "off",
+      id: "commandLog",
+      group: "Interface",
+      label: "Command log",
+      value: commandLog.value ? "on" : "off",
+    },
+    // "Ignored files" (not "Explorer ignored") because it is the clearer name,
+    // not because of width.
+    {
+      id: "explorerIgnored",
+      group: "Interface",
+      label: "Ignored files",
+      value: explorerIgnored.value ? "on" : "off",
     },
     {
       id: "transparentBackground",
+      group: "Interface",
       label: "Transparency",
       value: transparentBackground.value ? "on" : "off",
     },
-    { id: "fileTree", label: "File tree", value: fileTree.value ? "on" : "off" },
-    { id: "commandLog", label: "Command log", value: commandLog.value ? "on" : "off" },
-    { id: "commitGraph", label: "Commit graph", value: commitGraph.value ? "on" : "off" },
-    // "Ignored files" (not "Explorer ignored"): the modal's label column
-    // truncates past 13 cells — flow-caught.
-    { id: "explorerIgnored", label: "Ignored files", value: explorerIgnored.value ? "on" : "off" },
-    { id: "autoFetch", label: "Auto fetch", value: autoFetch.value ? "on" : "off" },
-    { id: "pullMode", label: "Pull mode", value: pullMode.value },
-    // Appended LAST: the settings TUI tests navigate options by hard-coded j
-    // counts, so a new row anywhere but the end shifts them.
-    { id: "codeNav", label: "Code nav", value: codeNav.value ? "on" : "off" },
-    { id: "branchSort", label: "Branch sort", value: branchSort.value },
-    // "Remote sort" not "Remote branch sort": the label column clamps past ~13
-    // cells (the "Rename sim." precedent above).
-    { id: "remoteBranchSort", label: "Remote sort", value: remoteBranchSort.value },
+    {
+      id: "scrollSpeed",
+      group: "Interface",
+      label: "Scroll speed",
+      value: `${scrollSpeed.value} row${scrollSpeed.value === 1 ? "" : "s"}`,
+    },
+    { id: "autoFetch", group: "Git", label: "Auto fetch", value: autoFetch.value ? "on" : "off" },
+    { id: "pullMode", group: "Git", label: "Pull mode", value: pullMode.value },
+    { id: "branchSort", group: "Git", label: "Branch sort", value: branchSort.value },
+    {
+      id: "remoteBranchSort",
+      group: "Git",
+      label: "Remote branch sort",
+      value: remoteBranchSort.value,
+    },
+    {
+      id: "confirmOnQuit",
+      group: "Behavior",
+      label: "Confirm on quit",
+      value: confirmOnQuit.value ? "on" : "off",
+    },
+    {
+      id: "codeNav",
+      group: "Behavior",
+      label: "Code navigation",
+      value: codeNav.value ? "on" : "off",
+    },
   ];
 
   // Keys-tab rows: EVERY binding with its LIVE display (bindingDisplayById —
   // a row here can never disagree with dispatch) and its override state.
   // The shell owns the actions (record/disable/reset live in App).
   const overridden = new Set(keyOverrideIds);
-  const keysRows: KeysRow[] = allBindingIds().map((id) => {
-    const display = bindingDisplayById(id);
-    return {
-      id,
-      display,
-      state: overridden.has(id) ? (display === "" ? "disabled" : "custom") : "default",
-    };
-  });
+  // Grouped by context here, at the SOURCE, not just when rendering: the
+  // cursor indexes this array, so display order has to equal row order or j/k
+  // would jump around the grouped list. allBindingIds returns PRIMARY-context
+  // order, in which one id prefix can appear in several separate runs.
+  const keysRows: KeysRow[] = groupByContext(
+    allBindingIds().map((id) => {
+      const display = bindingDisplayById(id);
+      return {
+        id,
+        label: bindingLabelById(id),
+        display,
+        state: (overridden.has(id)
+          ? display === ""
+            ? "disabled"
+            : "custom"
+          : "default") as KeysRow["state"],
+      };
+    }),
+  );
 
   const cycle = (rowIndex: number, direction: 1 | -1) => {
     const row = optionsRows[rowIndex];

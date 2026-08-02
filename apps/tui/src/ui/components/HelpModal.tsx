@@ -74,11 +74,13 @@ export function HelpModal({
       hints.reduce((max, hint) => Math.max(max, measureTextWidth(hint.keys)), 10),
     );
   const contentRows = groups.reduce((sum, group) => sum + group.hints.length + 2, 0);
-  const maxHeight = Math.max(6, terminalHeight - 2);
-  const height = Math.min(contentRows + 3, maxHeight);
+  // The title row, plus the blank + hint row the scroll advertisement adds.
+  const wanted = contentRows + 1;
+  const maxHeight = Math.max(4, terminalHeight - 4);
+  const contentHeight = Math.min(wanted, maxHeight);
   // Advertise scrolling only when there IS something below the fold — a
   // hint on a fully-visible reference would lie.
-  const clipped = contentRows + 3 > maxHeight;
+  const clipped = wanted > maxHeight;
   const width = Math.min(52, Math.max(30, terminalWidth - 4));
   const textWidth = Math.max(1, width - 4);
   // The gate scrolls via the LIVE list bindings, so the hint must read the
@@ -87,9 +89,8 @@ export function HelpModal({
 
   return (
     <ModalFrame
-      borderColor={theme.accent}
       width={width}
-      height={height}
+      contentHeight={contentHeight}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -105,7 +106,7 @@ export function HelpModal({
         ref={scrollRef}
         width="100%"
         style={{ flexGrow: 1, flexBasis: 0 }}
-        {...scrollboxChrome(theme)}
+        {...scrollboxChrome(theme, theme.surface)}
         // Unlike the panes (which hide it), the reference SHOWS its scrollbar:
         // it is the ambient signal that there is more below the fold.
         verticalScrollbarOptions={{ visible: clipped }}

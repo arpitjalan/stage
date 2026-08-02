@@ -27,10 +27,10 @@ const LIST_ANCHOR_LINES = 2;
 /** Selection marker + gutter gap + margin around a row's text. */
 const ROW_CHROME_W = 4;
 
-/** Rows the frame spends on fixed chrome: border ×2, title, and the two blanks
+/** CONTENT rows the frame spends on fixed chrome: the title and the two blanks
  *  around the hint strip. The strip's own rows are added per render — it wraps
- *  (see wrapHints). */
-const FRAME_CHROME_ROWS = 5;
+ *  (see wrapHints). ModalFrame's padding rows are its own business. */
+const FRAME_CHROME_ROWS = 3;
 
 /** The `· ` between two hints, plus the space that precedes it. */
 const HINT_SEPARATOR_W = 3;
@@ -138,16 +138,15 @@ function ReviewModalComponent({
   // instead of silently losing its tail off the bottom.
   const chromeRows = FRAME_CHROME_ROWS + hintRows.length;
   const wanted = rows.length + chromeRows;
-  const height = Math.min(wanted, Math.max(8, terminalHeight - 2));
-  const listHeight = Math.max(1, height - chromeRows);
+  const contentHeight = Math.min(wanted, Math.max(6, terminalHeight - 4));
+  const listHeight = Math.max(1, contentHeight - chromeRows);
   const start = windowStart(rowForComment[cursor] ?? 0, listHeight, rows.length);
   const visible = rows.slice(start, start + listHeight);
 
   return (
     <ModalFrame
-      borderColor={theme.accent}
       width={76}
-      height={height}
+      contentHeight={contentHeight}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}
@@ -211,7 +210,7 @@ function ReviewModalComponent({
                 width: "100%",
                 height: 1,
                 flexDirection: "row",
-                backgroundColor: selected ? theme.panelAlt : theme.surface,
+                backgroundColor: selected ? theme.surfaceAlt : theme.surface,
               }}
             >
               <text>

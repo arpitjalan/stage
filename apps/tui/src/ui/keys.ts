@@ -1860,6 +1860,12 @@ export function bindingDisplayById(id: string): string {
   return binding ? bindingDisplay(binding) : "";
 }
 
+/** The human label for one binding id ("" when unknown) — the settings keys tab
+ *  shows it beside the id, which alone does not say what `plan.moveDown` does. */
+export function bindingLabelById(id: string): string {
+  return primaryBindingById(id)?.label ?? "";
+}
+
 /** Every binding id, deduped, each at its PRIMARY (default-table) position —
  *  stable across overrides, so recording never re-sorts the keys tab.
  *  Environment-unavailable ids are omitted: the settings keys tab would
