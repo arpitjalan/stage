@@ -16,16 +16,35 @@ import {
 import type { StageTheme } from "../theme";
 import { ModalFrame, modalTextWidth } from "./Modals";
 
-// 88: wide enough for the theme tab's full hint strip on one row (a wrapped
-// footer would break the frame's fixed height) plus a value column the
-// right-aligned rows can breathe in. Narrow terminals clamp; fitHints then
-// drops what no longer fits rather than wrapping.
-const WIDTH = 88;
+// 92: the nav column and its divider, plus a content pane that still fits the
+// theme tab's full hint strip on one row (a wrapped footer would break the
+// frame's fixed height). Narrow terminals clamp; fitHints then drops what no
+// longer fits rather than wrapping, and below TWO_PANE_MIN the nav goes away.
+const WIDTH = 92;
+
+/** The section list's column. Sized for "e edit config", the widest thing in
+ *  it — the section names are all shorter. */
+const NAV_WIDTH = 18;
+
+/**
+ * Text cells the whole modal needs before the nav column earns its keep.
+ * 62 is what the keys tab — the widest content — costs with a label column
+ * still worth reading: gutter 2 + id 24 + label 20 + keys 14 + mark 2. Below
+ * that the nav is charging 19 cells to squeeze the labels into nothing, so the
+ * single-pane tab bar takes over. The app itself refuses to run under 70
+ * columns, which leaves 70..86 as the range this branch actually serves.
+ */
+const TWO_PANE_MIN = NAV_WIDTH + 1 + 62;
 
 /** Cells reserved left of every line for the cursor marker. Chrome lines lead
  *  with the same blank, so the modal has exactly ONE text column and the
  *  marker is the only thing that ever sits outside it. */
 const GUTTER = 2;
+
+/** Nav-pane label for a section id ("theme" → "Theme"). */
+function sectionTitle(section: SettingsTab): string {
+  return section.charAt(0).toUpperCase() + section.slice(1);
+}
 
 /**
  * List rows visible at once. The modal's size is FIXED per terminal: every
@@ -254,8 +273,12 @@ export function SettingsModal({
 }) {
   const renderer = useRenderer();
   const textWidth = modalTextWidth(WIDTH, terminalWidth);
+  const twoPane = textWidth >= TWO_PANE_MIN;
+  /** The pane the list actually renders into — the whole frame when the nav
+   *  column has been dropped. */
+  const paneWidth = twoPane ? textWidth - NAV_WIDTH - 1 : textWidth;
   /** Text column width — everything but the cursor marker lives here. */
-  const bodyWidth = Math.max(1, textWidth - GUTTER);
+  const bodyWidth = Math.max(1, paneWidth - GUTTER);
   const listHeight = tabListHeight(terminalHeight);
 
   const marker = (selected: boolean) => (
@@ -418,10 +441,15 @@ export function SettingsModal({
     cursor = Math.min(selectedIndex, Math.max(0, rows.length - 1));
     counter = counterRow(rows.length, cursor, true);
     empty = rows.length === 0 ? "no matching bindings" : undefined;
-    const idWidth = 24; // longest id ("commits.amendInto") + breathing room
+    // The id stays WHOLE. Stripping its context prefix would have paid for
+    // the nav column outright, but the group header that would have carried
+    // it scrolls out of a windowed list — leaving rows reading `discard` with
+    // nothing to say which panel's discard they are. The override column
+    // shrinks to a one-cell mark instead, which is what actually pays.
+    const idWidth = 24; // fits all but a handful; the outliers truncate as before
     const keysWidth = 14;
-    const stateWidth = 9; // "disabled" + a gap
-    const labelWidth = Math.max(1, bodyWidth - idWidth - keysWidth - stateWidth);
+    const markWidth = 2; // the override mark and its gap
+    const labelWidth = Math.max(1, bodyWidth - idWidth - keysWidth - markWidth);
     lines = withGroupHeaders(
       rows,
       (row) => keysRowGroup(row.id),
@@ -429,6 +457,7 @@ export function SettingsModal({
       (row, index) => {
         const selected = index === cursor;
         const capture = recording && selected;
+        const overridden = row.state !== "default";
         return rowShell(
           index,
           row.id,
@@ -438,9 +467,7 @@ export function SettingsModal({
             <span fg={theme.text}>{padText(fitText(row.id, idWidth), idWidth)}</span>
             <span fg={theme.muted}>{padText(fitText(row.label, labelWidth), labelWidth)}</span>
             {capture ? (
-              <span fg={theme.accent}>
-                {fitText("press a key… (esc cancels)", keysWidth + stateWidth)}
-              </span>
+              <span fg={theme.accent}>{fitText("press a key…", keysWidth + markWidth)}</span>
             ) : (
               <>
                 <span fg={row.state === "disabled" ? theme.removed : theme.modified}>
@@ -449,8 +476,10 @@ export function SettingsModal({
                     keysWidth,
                   )}
                 </span>
-                <span fg={row.state === "disabled" ? theme.removed : theme.muted}>
-                  {fitText(row.state === "default" ? "" : row.state, stateWidth)}
+                {/* Not color alone: an override has to survive a low-contrast
+                    terminal, so it carries a glyph too. */}
+                <span fg={row.state === "disabled" ? theme.removed : theme.accent}>
+                  {overridden ? " *" : "  "}
                 </span>
               </>
             )}
@@ -485,42 +514,13 @@ export function SettingsModal({
   const start = windowStart(cursorLine, listHeight, lines.length);
   const visible = lines.slice(start, start + listHeight);
 
-  return (
-    <ModalFrame
-      width={WIDTH}
-      // Fixed for every tab: the theme list's height + its counter line + the
-      // 5 chrome rows. Shorter tabs pad via the flex spacer.
-      contentHeight={listHeight + 6}
-      terminalHeight={terminalHeight}
-      terminalWidth={terminalWidth}
-      theme={theme}
-      onDismiss={onClose}
-    >
-      <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
-        <text>
-          <span>{" ".repeat(GUTTER)}</span>
-          <span fg={theme.accent}>{padText("Settings", Math.max(1, bodyWidth - 13))}</span>
-        </text>
-        {/* Reachable from EVERY tab, so it lives in the title row rather than
-            among the section tabs — navigation and actions stay separate. */}
-        <box
-          style={{ height: 1 }}
-          onMouseUp={(event) => {
-            event.stopPropagation();
-            if (event.isDragging && selectionDragged(renderer)) {
-              return;
-            }
-            onEditConfig();
-          }}
-        >
-          <text>
-            <span fg={theme.accent}>e</span>
-            <span fg={theme.muted}> edit config</span>
-          </text>
-        </box>
-      </box>
-      <TabBar active={tab} theme={theme} onSelectTab={onSelectTab} />
-      <text> </text>
+  // The nav pane lists the sections AND their digit shortcuts, so the footer's
+  // own "tab section" hint would be saying twice what the pane already shows —
+  // and the hint strip is the one row here with no space to spare.
+  const shownHints = twoPane ? hints.filter(([key]) => key !== "tab") : hints;
+
+  const body = (
+    <>
       {counter}
       <box
         style={{ width: "100%", flexDirection: "column" }}
@@ -564,9 +564,125 @@ export function SettingsModal({
           })
         )}
       </box>
+      {/* Absorbs the row the two-pane chrome does not spend, so BOTH layouts
+          are exactly listHeight + 6 and the frame never resizes. */}
       <box style={{ flexGrow: 1 }} />
       <text> </text>
-      <FooterHints hints={fitHints(hints, bodyWidth)} theme={theme} />
+      <FooterHints hints={fitHints(shownHints, bodyWidth)} theme={theme} />
+    </>
+  );
+
+  return (
+    <ModalFrame
+      width={WIDTH}
+      // Fixed for every tab AND both layouts: the theme list's height + its
+      // counter line + the 5 chrome rows. Shorter tabs pad via the flex spacer.
+      contentHeight={listHeight + 6}
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      onDismiss={onClose}
+    >
+      {twoPane ? (
+        <box style={{ width: "100%", flexGrow: 1, flexDirection: "row" }}>
+          <box style={{ width: NAV_WIDTH, flexDirection: "column" }}>
+            <text>
+              <span>{" ".repeat(GUTTER)}</span>
+              <span fg={theme.accent}>Settings</span>
+            </text>
+            <text> </text>
+            {SETTINGS_TABS.map((section, position) => {
+              const active = section === tab;
+              return (
+                <box
+                  key={section}
+                  style={{
+                    width: "100%",
+                    height: 1,
+                    flexDirection: "row",
+                    backgroundColor: active ? theme.surfaceAlt : theme.surface,
+                  }}
+                  onMouseUp={(event) => {
+                    event.stopPropagation();
+                    if (event.isDragging && selectionDragged(renderer)) {
+                      return;
+                    }
+                    onSelectTab(section);
+                  }}
+                >
+                  <text>
+                    <span fg={active ? theme.accent : theme.muted}>{active ? "▌ " : "  "}</span>
+                    <span fg={active ? theme.text : theme.muted}>
+                      {padText(sectionTitle(section), NAV_WIDTH - GUTTER - 1)}
+                    </span>
+                    {/* The shortcut IS the advertisement — see shownHints. */}
+                    <span fg={theme.muted}>{position + 1}</span>
+                  </text>
+                </box>
+              );
+            })}
+            <box style={{ flexGrow: 1 }} />
+            {/* Reachable from EVERY section, so it sits under the section list
+                rather than inside one — navigation and actions stay separate. */}
+            <box
+              style={{ height: 1 }}
+              onMouseUp={(event) => {
+                event.stopPropagation();
+                if (event.isDragging && selectionDragged(renderer)) {
+                  return;
+                }
+                onEditConfig();
+              }}
+            >
+              <text>
+                <span>{" ".repeat(GUTTER)}</span>
+                <span fg={theme.accent}>e</span>
+                <span fg={theme.muted}> edit config</span>
+              </text>
+            </box>
+          </box>
+          {/* A painted rule, not `│` glyphs: `theme.border` is a 0.18 blend
+              and `surface` a 0.16 one, so a drawn line is invisible against
+              the modal body. One rung up the elevation ladder reads as the
+              soft divider it is meant to be. */}
+          <box style={{ width: 1, height: "100%", backgroundColor: theme.surfaceAlt }} />
+          <box style={{ flexGrow: 1, flexDirection: "column" }}>
+            <text>
+              <span>{" ".repeat(GUTTER)}</span>
+              <span fg={theme.accent}>{sectionTitle(tab)}</span>
+            </text>
+            <text> </text>
+            {body}
+          </box>
+        </box>
+      ) : (
+        <>
+          <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
+            <text>
+              <span>{" ".repeat(GUTTER)}</span>
+              <span fg={theme.accent}>{padText("Settings", Math.max(1, bodyWidth - 13))}</span>
+            </text>
+            <box
+              style={{ height: 1 }}
+              onMouseUp={(event) => {
+                event.stopPropagation();
+                if (event.isDragging && selectionDragged(renderer)) {
+                  return;
+                }
+                onEditConfig();
+              }}
+            >
+              <text>
+                <span fg={theme.accent}>e</span>
+                <span fg={theme.muted}> edit config</span>
+              </text>
+            </box>
+          </box>
+          <TabBar active={tab} theme={theme} onSelectTab={onSelectTab} />
+          <text> </text>
+          {body}
+        </>
+      )}
     </ModalFrame>
   );
 }

@@ -64,16 +64,22 @@ test("the settings keys tab shows override state with live displays", async () =
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.press("TAB"); // theme → options → keys
-  await harness.waitForText("[ keys ]");
+  await harness.waitForText("▌ Keys");
 
   // The bindings window past one screen; the filter narrows to the files.sta*
   // rows (stage, stash, statusFilter — table order, not alphabetical).
   await harness.type("/files.sta");
   const frame = await harness.waitForText("files.stage");
-  expect(frame).toContain("custom"); // the override marker
-  expect(frame).toContain("x"); // the LIVE display, not the default "space"
-  expect(frame).toContain("files.stash");
-  expect(frame).toContain("disabled");
+  // The override marker is a glyph, not a spelled-out column: the pane it used
+  // to occupy went to the nav. A rebound row keeps its live key and gains a
+  // "*"; a disabled one shows "—" (in the removed color) and the same mark.
+  expect(frame).toContain("files.stage             stage/unstage              x              *");
+  expect(frame).toContain("files.stash             stash                      —              *");
+  // Untouched rows carry neither.
+  expect(frame).toContain("files.stageAll          toggle all                 a");
+  expect(frame).not.toContain(
+    "files.stageAll          toggle all                 a              *",
+  );
 
   await harness.press("RETURN"); // keep the filter
   await harness.press(">"); // list.last inside the narrowed rows
@@ -104,7 +110,7 @@ describe("a boot-time keybinding collision", () => {
 
     // r goes to the buried row in the keys tab, where enter records.
     await harness.press("r");
-    await harness.waitForText("[ keys ]");
+    await harness.waitForText("▌ Keys");
     expect(harness.screen()).toContain("global.settings");
   });
 

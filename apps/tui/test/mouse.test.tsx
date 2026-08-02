@@ -98,11 +98,11 @@ test("settings modal: tab click switches, row clicks select then activate, wheel
   await harness.waitForText("[2] Files");
 
   await harness.press(";");
-  await harness.waitForText("[ theme ]");
+  await harness.waitForText("▌ Theme");
 
-  // Tab bar: click the options label.
-  await harness.clickText("options");
-  await harness.waitForText("[ options ]");
+  // Nav pane: click the section's row.
+  await harness.clickText("Options");
+  await harness.waitForText("▌ Options");
 
   // Row protocol: first click SELECTS (cursor moves, nothing changes)…
   await harness.clickText("Wrap lines");
@@ -113,9 +113,9 @@ test("settings modal: tab click switches, row clicks select then activate, wheel
   await harness.waitForText("off");
   expect((await savedConfig()).gui?.wrap).toBe(false);
 
-  // Theme tab: same protocol commits the clicked theme.
-  await harness.clickText(" theme  ");
-  await harness.waitForText("[ theme ]");
+  // Theme section: same protocol commits the clicked theme.
+  await harness.clickText("Theme");
+  await harness.waitForText("▌ Theme");
   await harness.clickText("everforest-light");
   await harness.waitForText("▌   everforest-light"); // selected + previewing, not committed
   expect((await savedConfig()).gui?.theme).toBeUndefined();
@@ -196,9 +196,9 @@ test("keys-tab recording ignores clicks and wheel — the capture row cannot be 
   await harness.waitForText("[2] Files");
 
   await harness.press(";");
-  await harness.waitForText("[ theme ]");
-  await harness.clickText(" keys  ");
-  await harness.waitForText("[ keys ]");
+  await harness.waitForText("▌ Theme");
+  await harness.clickText("Keys");
+  await harness.waitForText("▌ Keys");
 
   await harness.type("/files.st"); // files.stage/stageAll/stash (never pbfiles.*)
   await harness.press("RETURN"); // keep the filter

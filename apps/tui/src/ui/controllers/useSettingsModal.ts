@@ -467,6 +467,19 @@ export function useSettingsModal(
       return;
     }
 
+    // Section by number — the shortcut the nav pane prints beside each row.
+    // Safe as a fixed modal-local matcher for the same reason `e` below is:
+    // the settings chain is ISOLATED, so a digit here can never reach the
+    // panel jumps, and filter editing has already returned above with the
+    // digit treated as text.
+    if (!key.ctrl && !key.meta && !key.option && /^[1-9]$/.test(key.sequence ?? "")) {
+      const section = SETTINGS_TABS[Number(key.sequence) - 1];
+      if (section) {
+        selectTab(section);
+        return;
+      }
+    }
+
     // Config-in-$EDITOR from ANY tab (a fixed modal-local key, like the
     // cycle keys; inside filter editing `e` stays text — handled above).
     if (matchKeySpec({ char: "e" }, key)) {

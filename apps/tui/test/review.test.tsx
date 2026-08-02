@@ -686,7 +686,7 @@ test("a late agent list never evicts the modal the reviewer opened meanwhile", a
   await app.press("TAB");
   // waitForText, not a bare screen() read: the section switch is a re-render,
   // and reading the frame in the same tick catches the modal pre-update.
-  const after = await app.waitForText("[ options ]");
+  const after = await app.waitForText("▌ Options");
   expect(after).not.toContain("Send review to");
   // …and nothing was sent behind the reviewer's back.
   expect(host.methods()).toEqual(["agent.list"]);

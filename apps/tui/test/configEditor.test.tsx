@@ -85,9 +85,10 @@ EOF`,
   expect(harness.screen()).toContain("‹ rebase ›");
 
   await harness.press("TAB");
-  await harness.waitForText("[ keys ]");
+  await harness.waitForText("▌ Keys");
   await harness.type("/files.stage");
-  const keysFrame = await harness.waitForText("custom"); // the reloaded override
+  // The reloaded override shows as the "*" mark beside the live key.
+  const keysFrame = await harness.waitForText("x              *");
   expect(keysFrame).toContain("files.stage");
 
   await harness.press("ESCAPE"); // clears the filter (still editing)

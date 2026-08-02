@@ -61,7 +61,7 @@ async function openKeysTab(width = 170) {
   await harness.waitForText("Settings");
   await harness.press("TAB");
   await harness.press("TAB");
-  await harness.waitForText("[ keys ]");
+  await harness.waitForText("▌ Keys");
   return harness;
 }
 
@@ -188,14 +188,18 @@ test("recording a key the default already covers restores the default, not custo
   await app.press("Z");
   await app.waitForText("global.quit = Z");
   await waitForSavedKey("global.quit", "Z");
-  await app.waitForText("custom");
+  // The override marker is a "*" beside the live key, not a spelled-out
+  // column — the row reads "global.quit  quit  Z  *".
+  await app.waitForText("Z              *");
 
   await app.press("RETURN"); // record again — back to the default key
   await app.waitForText("press a key…");
   await app.press("q");
   await app.waitForText("default restored");
   await waitForSavedKey("global.quit", undefined);
-  expect(app.screen()).not.toContain("custom");
+  // NOT a bare "*" — the branch panel's current-branch marker is one too.
+  expect(app.screen()).toContain("global.quit             quit                       q");
+  expect(app.screen()).not.toContain("q              *");
 
   await app.press("RETURN"); // recording the default with NO override: no-op
   await app.waitForText("press a key…");

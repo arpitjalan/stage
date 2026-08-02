@@ -96,13 +96,13 @@ afterEach(async () => {
 /** Open settings and step theme → options → keys → about. */
 async function openAboutTab(h: AppHarness): Promise<void> {
   await h.press(";");
-  await h.waitForText("[ theme ]");
+  await h.waitForText("▌ Theme");
   await h.press("TAB");
-  await h.waitForText("[ options ]");
+  await h.waitForText("▌ Options");
   await h.press("TAB");
-  await h.waitForText("[ keys ]");
+  await h.waitForText("▌ Keys");
   await h.press("TAB");
-  await h.waitForText("[ about ]");
+  await h.waitForText("▌ About");
 }
 
 // saveConfig() is fire-and-forget behind a module-global chain, so a settings
@@ -125,14 +125,16 @@ test("; opens the theme tab; tab reaches options; cycling diff layout persists",
   await harness.press(";");
   const frame = await harness.waitForText("Settings");
   // Opens on the theme tab with the cursor AND checkmark on the active theme.
-  expect(frame).toContain("[ theme ]");
+  expect(frame).toContain("▌ Theme");
   expect(frame).toContain("✓ github-dark-default");
 
   await harness.press("TAB");
-  const options = await harness.waitForText("[ options ]");
+  const options = await harness.waitForText("▌ Options");
   expect(options).toContain("Diff layout");
   expect(options).toContain("auto");
-  expect(options).not.toContain("Theme"); // the theme row moved to its own tab
+  // The theme row moved to its own section — the nav lists "Theme" from every
+  // section now, so the tell is that no theme VALUE is cyclable here.
+  expect(options).not.toContain("github-dark-default");
 
   await harness.press("l"); // first row IS diff layout now: auto → split
   await harness.waitForText("split");
@@ -141,7 +143,7 @@ test("; opens the theme tab; tab reaches options; cycling diff layout persists",
   expect((await savedConfig()).gui?.diffLayout).toBe("split");
 
   await harness.press("TAB"); // options → keys
-  const keys = await harness.waitForText("[ keys ]");
+  const keys = await harness.waitForText("▌ Keys");
   expect(keys).toContain("op.menu"); // the full binding table, defaults shown
 
   await harness.press("ESCAPE");
@@ -550,7 +552,7 @@ test("code nav: the settings row toggles off, persists, and disables g", async (
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("[ options ]");
+  await harness.waitForText("▌ Options");
   await gotoOption(harness, "Code navigation");
   await harness.press(" "); // space cycles the toggle: on → off
   await harness.waitForText("off");
@@ -773,6 +775,58 @@ test('committing auto persists theme "auto" and reopening lands on it', async ()
 
 // ── the "about" tab (read-only diagnostics) ──────────────────────────────────
 
+test("the nav pane's digits jump straight to a section", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(";");
+  await harness.waitForText("▌ Theme");
+
+  // The nav prints these shortcuts beside each row, so they have to work —
+  // they are the only advertisement, the footer's "tab section" hint having
+  // been dropped from the two-pane layout.
+  await harness.press("3");
+  const keys = await harness.waitForText("▌ Keys");
+  expect(keys).toContain("op.menu");
+
+  await harness.press("1");
+  await harness.waitForText("▌ Theme");
+  await harness.press("2");
+  const options = await harness.waitForText("▌ Options");
+  expect(options).toContain("Diff layout");
+
+  // A digit past the last section is inert, not a crash or a blank pane.
+  await harness.press("9");
+  expect(harness.screen()).toContain("▌ Options");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
+test("a narrow terminal drops the nav pane for the tab bar", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  // Under TWO_PANE_MIN the nav column would leave a content pane too narrow to
+  // read, so the single-pane layout takes over — every section still reachable.
+  // 80 is inside the 70..86 band that branch serves (the app refuses under 70).
+  harness = await launchApp(repo, { width: 80 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(";");
+  const frame = await harness.waitForText("Settings");
+  expect(frame).toContain("[ theme ]"); // the tab bar, not the nav column
+  expect(frame).not.toContain("▌ Theme");
+
+  await harness.press("TAB");
+  const options = await harness.waitForText("[ options ]");
+  expect(options).toContain("Diff layout");
+
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
 test("keys tab: groups and labels render, and re-filtering leaves no stale header", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
@@ -780,11 +834,11 @@ test("keys tab: groups and labels render, and re-filtering leaves no stale heade
   await harness.waitForText("[2] Files");
 
   await harness.press(";");
-  await harness.waitForText("[ theme ]");
+  await harness.waitForText("▌ Theme");
   await harness.press("TAB");
-  await harness.waitForText("[ options ]");
+  await harness.waitForText("▌ Options");
   await harness.press("TAB");
-  await harness.waitForText("[ keys ]");
+  await harness.waitForText("▌ Keys");
 
   // Rows carry the binding's LABEL, not just its id — `plan.moveDown` alone
   // never said what it does. The filter reaches the label too: op.menu has no
@@ -987,7 +1041,7 @@ test("about: j/k picks a row, enter opens the prefilled editor, edit + submit wr
   await harness.press("RETURN"); // submit
 
   // Returned to the settings about tab with the new value shown.
-  await harness.waitForText("[ about ]");
+  await harness.waitForText("▌ About");
   await harness.waitForText("Test <ada@example.com>");
   // The real write in the fixture repo.
   expect(repo.git("config user.email").trim()).toBe("ada@example.com");
@@ -1013,7 +1067,7 @@ test("about: esc from the identity editor returns to settings and writes nothing
 
   // Back on the about tab, identity unchanged (await the reopen before the
   // next key — esc must clear the parser's disambiguation window).
-  await harness.waitForText("[ about ]");
+  await harness.waitForText("▌ About");
   await harness.waitForText("Test <test@example.com>");
   expect(repo.git("config user.email").trim()).toBe("test@example.com");
   expect(repo.git("config user.name").trim()).toBe("Test");
@@ -1044,7 +1098,7 @@ test("about: an unset repo identity prefills empty, showing the inherited value 
   expect(form).toContain("Inherited Dev");
 
   await harness.press("ESCAPE");
-  await harness.waitForText("[ about ]");
+  await harness.waitForText("▌ About");
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
 });
@@ -1072,7 +1126,7 @@ test("about: submitting the identity editor with both fields empty writes nothin
   // tab, with NO git write (not even an empty-string write that would blank the
   // key — the regression this guards against).
   await harness.waitForText("nothing to change");
-  await harness.waitForText("[ about ]");
+  await harness.waitForText("▌ About");
   const localValue = (key: string): string | null => {
     try {
       return repo.git(`config --local --get ${key}`).trim();
@@ -1114,7 +1168,7 @@ test("about: j selects the global row, and submitting writes global — not the 
   await harness.type("new@example.com");
   await harness.press("RETURN"); // submit
 
-  await harness.waitForText("[ about ]");
+  await harness.waitForText("▌ About");
   // The notice names the value WRITTEN AT THE GLOBAL SCOPE (global name
   // untouched + new global email), never git's unscoped effective value, which
   // the local override "Test <test@example.com>" would otherwise shadow in.
