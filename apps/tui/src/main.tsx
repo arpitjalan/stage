@@ -247,6 +247,7 @@ async function main() {
       initialCommitGraph={config.commitGraph ?? true}
       initialAutoFetch={config.autoFetch ?? true}
       initialAutoFetchInterval={config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL}
+      initialUpdateCheck={config.updateCheck ?? true}
       initialPullMode={config.pullMode ?? "auto"}
       initialBranchSort={config.branchSort ?? "date"}
       initialRemoteBranchSort={config.remoteBranchSort ?? "date"}

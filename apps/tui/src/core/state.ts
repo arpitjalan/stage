@@ -20,6 +20,12 @@ export interface StageState {
    * on every launch, and one with a config they declined would be re-imported.
    */
   onboarded?: boolean;
+  /**
+   * Epoch ms of the last release check (see updateCheck.ts). State, not
+   * config: writing it into the hand-edited config.json would accumulate
+   * machine bookkeeping in a file the user owns.
+   */
+  lastUpdateCheck?: number;
 }
 
 /** The two capped MRU lists, by state key. */
@@ -51,6 +57,10 @@ export async function readState(): Promise<StageState> {
   }
   if (raw["onboarded"] === true) {
     state.onboarded = true;
+  }
+  const lastUpdateCheck = raw["lastUpdateCheck"];
+  if (typeof lastUpdateCheck === "number" && Number.isFinite(lastUpdateCheck)) {
+    state.lastUpdateCheck = lastUpdateCheck;
   }
   return state;
 }

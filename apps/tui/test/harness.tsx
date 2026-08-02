@@ -52,6 +52,7 @@ import { clearEntries as clearCmdlogEntries } from "../src/core/cmdlog";
 import { flushConfigWrites, type PullMode, type ScreenMode } from "../src/core/config";
 import { detectRepo } from "../src/core/repo";
 import { flushStateWrites } from "../src/core/state";
+import type { UpdateAvailable } from "../src/updateCheck";
 import { Session } from "../src/ui/Session";
 import type { CompiledCommand } from "../src/ui/customCommands";
 import { resolveThemeSelection } from "../src/ui/theme";
@@ -197,6 +198,12 @@ export async function launchApp(
     autoFetch?: boolean;
     /** Seconds between background fetches (config autoFetchInterval). */
     autoFetchInterval?: number;
+    /** Launch-time release check. Like autoFetch this ships default-on and the
+     *  harness defaults it OFF: the real checker reaches github.com and writes
+     *  a state file in the user's config dir. Pass `checkUpdate` with it. */
+    updateCheck?: boolean;
+    /** Stubbed checker — the seam that keeps the notice testable offline. */
+    checkUpdate?: () => Promise<UpdateAvailable | null>;
     /** How pull integrates upstream work (config pullMode; default auto). */
     pullMode?: PullMode;
     /** Screen mode to boot in (config screenMode; default normal). */
@@ -236,6 +243,8 @@ export async function launchApp(
           initialCommitGraph={options.commitGraph}
           initialAutoFetch={options.autoFetch ?? false}
           initialAutoFetchInterval={options.autoFetchInterval}
+          initialUpdateCheck={options.updateCheck ?? false}
+          checkUpdate={options.checkUpdate}
           initialPullMode={options.pullMode}
           initialScreenMode={options.screenMode}
           onQuit={() => (quit = true)}

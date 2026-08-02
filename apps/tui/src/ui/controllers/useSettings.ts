@@ -68,6 +68,7 @@ export type SettingsRowId =
   | "commitGraph"
   | "explorerIgnored"
   | "autoFetch"
+  | "updateCheck"
   | "pullMode"
   | "codeNav"
   | "branchSort"
@@ -187,6 +188,8 @@ export interface InitialSettings {
   explorerIgnored: boolean;
   autoFetch: boolean;
   autoFetchInterval: number;
+  /** Launch-time check for a newer release (a notice only, never installs). */
+  updateCheck: boolean;
   pullMode: PullMode;
   branchSort: BranchSort;
   remoteBranchSort: RemoteBranchSort;
@@ -249,6 +252,11 @@ export function useSettings(
   // config-editor reload applies it live like every other numeric pref.
   const autoFetch = useSettingState(initial.autoFetch);
   const autoFetchInterval = useSettingState(initial.autoFetchInterval);
+  // Latched at mount by useUpdateCheck, so a mid-session toggle takes effect at
+  // the NEXT launch (see the comment there — a live re-arm would pop a notice
+  // over the settings modal the user is standing in). It lives here for the
+  // config-editor reload and the row, like every other pref.
+  const updateCheck = useSettingState(initial.updateCheck);
   // Read at pull time via the ref (the handler lives in a controller).
   const pullMode = useSettingState(initial.pullMode);
   // Panel ORDER, so the batch refresh reads these refs when it reloads the
@@ -344,6 +352,7 @@ export function useSettings(
     explorerIgnored.set(config.explorerIgnored ?? true);
     autoFetch.set(config.autoFetch ?? true);
     autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
+    updateCheck.set(config.updateCheck ?? true);
     pullMode.set(config.pullMode ?? "auto");
     branchSort.set(config.branchSort ?? "date");
     remoteBranchSort.set(config.remoteBranchSort ?? "date");
@@ -438,6 +447,12 @@ export function useSettings(
       group: "Behavior",
       label: "Code navigation",
       value: codeNav.value ? "on" : "off",
+    },
+    {
+      id: "updateCheck",
+      group: "Behavior",
+      label: "Update check",
+      value: updateCheck.value ? "on" : "off",
     },
   ];
 
@@ -543,6 +558,10 @@ export function useSettings(
       const next = !autoFetch.ref.current;
       autoFetch.set(next);
       void saveConfig({ autoFetch: next }).catch(onSaveError);
+    } else if (row.id === "updateCheck") {
+      const next = !updateCheck.ref.current;
+      updateCheck.set(next);
+      void saveConfig({ updateCheck: next }).catch(onSaveError);
     } else if (row.id === "pullMode") {
       const index = PULL_MODES.indexOf(pullMode.ref.current);
       const next = PULL_MODES[(index + direction + PULL_MODES.length) % PULL_MODES.length]!;
@@ -594,6 +613,7 @@ export function useSettings(
     explorerIgnored,
     autoFetch,
     autoFetchInterval,
+    updateCheck,
     pullMode,
     branchSort,
     setBranchSort,

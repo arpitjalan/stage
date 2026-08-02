@@ -7,6 +7,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { flushStateWrites, readState } from "../src/core/state";
+import { checkForUpdate } from "../src/updateCheck";
 import {
   createFixtureRepo,
   launchApp,
@@ -337,5 +339,119 @@ describe("refresh", () => {
     // here would have torn the renderer down and this would never repaint.
     await app.resize(120);
     await app.waitForText("[1] Status");
+  });
+});
+
+describe("update notice", () => {
+  // No mock checker: a real Bun server stands in for github.com's
+  // /releases/latest, so the redirect parse, the version compare, the state
+  // file and the throttle all run for REAL. Only the packaged-build gate is
+  // forced — a test run is by definition not a compiled binary.
+  let server: ReturnType<typeof Bun.serve> | null = null;
+  const savedLatestUrl = process.env["STAGE_LATEST_URL"];
+
+  afterEach(() => {
+    void server?.stop(true);
+    server = null;
+    if (savedLatestUrl === undefined) {
+      delete process.env["STAGE_LATEST_URL"];
+    } else {
+      process.env["STAGE_LATEST_URL"] = savedLatestUrl;
+    }
+  });
+
+  /** Serve GitHub's shape: /releases/latest 302s to /releases/tag/<tag>.
+   *  A `tag` of null serves the no-releases redirect (straight to /releases). */
+  function serveRelease(tag: string | null) {
+    server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const { pathname } = new URL(request.url);
+        if (pathname.endsWith("/releases/latest")) {
+          return new Response(null, {
+            status: 302,
+            headers: { Location: tag === null ? "/releases" : `/releases/tag/${tag}` },
+          });
+        }
+        return new Response("ok");
+      },
+    });
+    process.env["STAGE_LATEST_URL"] = `http://localhost:${server.port}/releases/latest`;
+  }
+
+  async function launchAgainstRelease(
+    tag: string | null,
+    options: { updateCheck?: boolean; currentVersion?: string; execPath?: string } = {},
+  ) {
+    serveRelease(tag);
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.write("notes.txt", "an untracked note\n");
+    harness = await launchApp(repo, {
+      updateCheck: options.updateCheck ?? true,
+      checkUpdate: () =>
+        checkForUpdate({
+          packaged: true,
+          currentVersion: options.currentVersion ?? "0.1.0",
+          execPath: options.execPath ?? "/usr/local/bin/stage",
+        }),
+    });
+    await harness.waitForText("notes.txt");
+    return harness;
+  }
+
+  test("a newer published tag reports through the footer notice", async () => {
+    const app = await launchAgainstRelease("v0.2.0");
+
+    const frame = await app.waitForText("stage v0.2.0 available");
+    expect(frame).toContain("stage update");
+    // It IS the footer notice, so it takes the hint row for its lifetime —
+    // the cost this placement accepts (see useUpdateCheck).
+    expect(frame).not.toContain("toggle all");
+    expect(frame).toContain("[1] Status");
+  });
+
+  test("the hints come back once the notice times out", async () => {
+    const app = await launchAgainstRelease("v0.2.0");
+    await app.waitForText("stage v0.2.0 available");
+
+    // NOTICE_TIMEOUT_MS is 3s; the harness polls, so this is a real wait.
+    expect(await app.waitForGone("stage v0.2.0 available", 400)).toContain("toggle all");
+  });
+
+  test("the notice names the owning package manager instead of stage update", async () => {
+    const app = await launchAgainstRelease("v0.2.0", {
+      execPath: "/opt/homebrew/Cellar/stage/0.1.0/bin/stage",
+    });
+
+    expect(await app.waitForText("brew update && brew upgrade stage")).toContain("v0.2.0");
+  });
+
+  test("nothing is said when the published tag is the running version", async () => {
+    const app = await launchAgainstRelease("v0.1.0");
+    expect(app.screen()).not.toContain("available");
+  });
+
+  test("nothing is said when the repository has no releases", async () => {
+    const app = await launchAgainstRelease(null);
+    expect(app.screen()).not.toContain("available");
+  });
+
+  test("the setting off means the release is never fetched", async () => {
+    const app = await launchAgainstRelease("v9.9.9", { updateCheck: false });
+    expect(app.screen()).not.toContain("v9.9.9");
+    // The check never ran, so it left no timestamp to throttle the next launch.
+    expect((await readState()).lastUpdateCheck).toBeUndefined();
+  });
+
+  test("a check records its timestamp in the shared state file", async () => {
+    const app = await launchAgainstRelease("v0.2.0");
+    await app.waitForText("stage v0.2.0 available");
+    await flushStateWrites();
+
+    const state = await readState();
+    expect(typeof state.lastUpdateCheck).toBe("number");
+    // The harness records the open repo on the same file; the merge keeps both.
+    expect(state.recentRepos?.length).toBeGreaterThan(0);
   });
 });

@@ -1176,3 +1176,54 @@ test("about: j selects the global row, and submitting writes global — not the 
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
 });
+
+test("options: the update-check row toggles and persists under update.check", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(";");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await harness.waitForText("▌ Options");
+  await gotoOption(harness, "Update check");
+  // Ships default-ON, but the harness launches it OFF (a hermetic test must not
+  // reach github.com), so the toggle here runs off → on.
+  await harness.press(" ");
+  await harness.waitForText("‹ on ›");
+
+  // The nested path is the point: a flat "updateCheck" key would be ignored on
+  // the next load (CONFIG_PATHS owns the on-disk shape).
+  const saved = await savedConfig();
+  expect(saved.update.check).toBe(true);
+  expect(saved.updateCheck).toBeUndefined();
+});
+
+test("options: toggling update check ON does not fire a check mid-session", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  let calls = 0;
+  harness = await launchApp(repo, {
+    width: 170,
+    updateCheck: false,
+    checkUpdate: async () => {
+      calls += 1;
+      return { tag: "v9.9.9", command: "stage update" };
+    },
+  });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(";");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  await harness.waitForText("▌ Options");
+  await gotoOption(harness, "Update check");
+  await harness.press(" ");
+  await harness.waitForText("‹ on ›");
+
+  // useUpdateCheck latches `enabled` at MOUNT: without that, this toggle would
+  // fire a live check and pop its notice over the modal the user is standing in.
+  expect(calls).toBe(0);
+  expect(harness.screen()).not.toContain("v9.9.9");
+});

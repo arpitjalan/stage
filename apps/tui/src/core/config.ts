@@ -120,6 +120,18 @@ export interface StageConfig {
   autoFetch?: boolean;
   /** Seconds between background fetches (lazygit's refresher.fetchInterval). */
   autoFetchInterval?: number;
+  // A boolean where lazygit has an enum (update.method: prompt / background /
+  // never). Its "background" mode installs with no prompt, which stage never
+  // does, so two of the three values have no meaning here. This note sits
+  // ABOVE the doc comment deliberately: the website's config table takes the
+  // doc block immediately before the field, and anything between the two
+  // breaks that match (parseFields, apps/website/scripts/docs/config.ts).
+  /**
+   * At launch, stage asks GitHub for the newest release, one time each day
+   * (default on). stage shows a notice and does not install the release. The
+   * `stage update` command installs it.
+   */
+  updateCheck?: boolean;
   /**
    * Keybinding overrides: binding id → lazygit-style key notation, e.g.
    * {"files.stage": "x", "global.quit": "<c-q>", "files.stash": "<disabled>"}.
@@ -371,6 +383,9 @@ export const CONFIG_PATHS = {
   autoFetch: ["git", "autoFetch"],
   worktreeDefaultPath: ["git", "worktreeDefaultPath"],
   autoFetchInterval: ["refresher", "fetchInterval"],
+  // lazygit nests this under `update` too (update.method); the leaf differs
+  // because the value does — see StageConfig.updateCheck.
+  updateCheck: ["update", "check"],
   confirmOnQuit: ["confirmOnQuit"],
   keys: ["keybinding"],
   customCommands: ["customCommands"],
@@ -500,6 +515,7 @@ export async function loadConfig(): Promise<StageConfig> {
       AUTO_FETCH_INTERVAL_MIN,
       AUTO_FETCH_INTERVAL_MAX,
     ),
+    updateCheck: bool("updateCheck"),
     keys: parseKeysSection(at("keys")),
     customCommands: parseCustomCommands(at("customCommands")),
     services: parseServices(at("services")),

@@ -3,6 +3,7 @@ import type { KeyEvent, ScrollBoxRenderable, ThemeMode } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { BRANCH_SORTS, branchCommitHashes, loadBranches, type BranchSort } from "../core/branches";
+import type { UpdateAvailable } from "../updateCheck";
 import {
   getEntries as getCmdlogEntries,
   getVersion as getCmdlogVersion,
@@ -140,6 +141,7 @@ import {
 import { useDiffingMode } from "./controllers/useDiffingMode";
 import { usePathFilter } from "./controllers/usePathFilter";
 import { useAutoFetch } from "./controllers/useAutoFetch";
+import { useUpdateCheck } from "./controllers/useUpdateCheck";
 import { usePrStatus } from "./controllers/usePrStatus";
 import { useAbout } from "./controllers/useAbout";
 import { useBranchActions, useStashActions } from "./controllers/useBranchActions";
@@ -344,6 +346,8 @@ export function App({
   initialCommitGraph = true,
   initialAutoFetch = true,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
+  initialUpdateCheck = true,
+  checkUpdate,
   initialPullMode = "auto",
   initialBranchSort = "date",
   initialRemoteBranchSort = "date",
@@ -396,6 +400,12 @@ export function App({
   /** Seconds between background fetches (config-file only; the config-editor
    *  reload applies changes live — it seeds useSettings state). */
   initialAutoFetchInterval?: number;
+  /** Launch-time release check (the settings "Update check" row toggles it). */
+  initialUpdateCheck?: boolean;
+  /** Seam for the tests: the real checker talks to github.com and is throttled
+   *  by a state file in the user's config dir, neither of which belongs in a
+   *  test run. Defaults to the real one. */
+  checkUpdate?: () => Promise<UpdateAvailable | null>;
   /** How pull integrates upstream work; "auto" defers to git's own config. */
   initialPullMode?: PullMode;
   initialBranchSort?: BranchSort;
@@ -733,6 +743,7 @@ export function App({
       commitGraph: initialCommitGraph,
       autoFetch: initialAutoFetch,
       autoFetchInterval: initialAutoFetchInterval,
+      updateCheck: initialUpdateCheck,
       pullMode: initialPullMode,
       branchSort: initialBranchSort,
       remoteBranchSort: initialRemoteBranchSort,
@@ -1163,6 +1174,7 @@ export function App({
 
   // Quiet background fetch (comment + guards live with the hook).
   useAutoFetch(repo.root, settings.autoFetch.value, settings.autoFetchInterval.value, bumpRefresh);
+  useUpdateCheck(settings.updateCheck.value, showNotice, checkUpdate);
 
   // GitHub PR status markers (comment + guards live with the hook). Keyed on the
   // branch/remote data so the async initial load triggers the first fetch.
