@@ -16,15 +16,21 @@ import {
 import type { StageTheme } from "../theme";
 import { ModalFrame, modalTextWidth } from "./Modals";
 
-// 92: the nav column and its divider, plus a content pane that still fits the
-// theme tab's full hint strip on one row (a wrapped footer would break the
-// frame's fixed height). Narrow terminals clamp; fitHints then drops what no
-// longer fits rather than wrapping, and below TWO_PANE_MIN the nav goes away.
-const WIDTH = 92;
+// 80: the nav column and its divider, plus a content pane with room to spare
+// over the widest row (the keys section's 44). It does NOT try to fit every
+// hint strip on one row — fitHints drops what will not fit rather than
+// wrapping past the frame's fixed height, and sizing the whole modal to the
+// longest footer made it wider than any of its content warranted. Narrow
+// terminals clamp; below TWO_PANE_MIN the nav goes away.
+const WIDTH = 80;
 
 /** The section list's column. Sized for "e edit config", the widest thing in
  *  it — the section names are all shorter. */
 const NAV_WIDTH = 18;
+
+/** Blank cells between a section's shortcut digit and the divider, so the
+ *  numbers do not sit flush against the rule. */
+const NAV_TRAIL = 2;
 
 /**
  * Text cells the whole modal needs before the nav column earns its keep.
@@ -55,12 +61,14 @@ function sectionTitle(section: SettingsTab): string {
  * (2 frame padding rows + header + tabs + 2 blanks + footer + the counter
  * line) — one more list row and the FOOTER is what gets clipped.
  *
- * 24 is the grouped options tab's full height (17 rows + 4 headers + the 3
- * blanks between groups): the one tab whose list has a natural end, so a tall
- * terminal shows all of it rather than scrolling for no reason.
+ * 18 is a deliberate ceiling rather than a content measurement. Sizing it to
+ * the grouped options tab's full 24 lines meant every OTHER section — about
+ * has nine — carried that height as blank space, because the frame is one
+ * size for all four. A shorter frame costs the options list a little
+ * scrolling and gives back a modal that does not swallow the screen.
  */
 function tabListHeight(terminalHeight: number) {
-  return Math.max(3, Math.min(24, terminalHeight - 10, filterThemeIds("").length));
+  return Math.max(3, Math.min(18, terminalHeight - 10, filterThemeIds("").length));
 }
 
 /** Window `rowCount` rows around the cursor; returns the slice start. */
@@ -201,7 +209,7 @@ function FooterHints({ hints, theme }: { hints: [string, string][]; theme: Stage
         <span key={key + label}>
           <span fg={theme.accent}>{key}</span>
           <span fg={theme.muted}>{` ${label}`}</span>
-          {index < hints.length - 1 ? <span fg={theme.border}>{" · "}</span> : null}
+          {index < hints.length - 1 ? <span fg={theme.muted}>{" · "}</span> : null}
         </span>
       ))}
     </text>
@@ -612,10 +620,11 @@ export function SettingsModal({
                   <text>
                     <span fg={active ? theme.accent : theme.muted}>{active ? "▌ " : "  "}</span>
                     <span fg={active ? theme.text : theme.muted}>
-                      {padText(sectionTitle(section), NAV_WIDTH - GUTTER - 1)}
+                      {padText(sectionTitle(section), NAV_WIDTH - GUTTER - 1 - NAV_TRAIL)}
                     </span>
                     {/* The shortcut IS the advertisement — see shownHints. */}
                     <span fg={theme.muted}>{position + 1}</span>
+                    <span>{" ".repeat(NAV_TRAIL)}</span>
                   </text>
                 </box>
               );
@@ -644,7 +653,7 @@ export function SettingsModal({
               and `surface` a 0.16 one, so a drawn line is invisible against
               the modal body. One rung up the elevation ladder reads as the
               soft divider it is meant to be. */}
-          <box style={{ width: 1, height: "100%", backgroundColor: theme.surfaceAlt }} />
+          <box style={{ width: 1, backgroundColor: theme.surfaceAlt }} />
           <box style={{ flexGrow: 1, flexDirection: "column" }}>
             <text>
               <span>{" ".repeat(GUTTER)}</span>

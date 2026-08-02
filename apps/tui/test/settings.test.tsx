@@ -263,12 +263,12 @@ test("short terminal: theme list windows around the cursor, footer stays visible
 
   await harness.press(";");
   const frame = await harness.waitForText("Settings");
-  expect(frame).toContain("/ filter"); // footer hint row survived the clamp
+  expect(frame).toContain("esc close"); // footer hint row survived the clamp
 
   await harness.press(">"); // list.last — jumps AND scrolls the window
   const bottom = await harness.waitForText("▌   vitesse-light");
   expect(bottom).toContain("66/66"); // 65 themes + the auto pseudo-entry
-  expect(bottom).toContain("/ filter");
+  expect(bottom).toContain("esc close");
 
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
@@ -343,7 +343,6 @@ test("diff context applies live: 0 lines hides the context rows", async () => {
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Diff context");
   await gotoOption(harness, "Diff context");
   await harness.press("h");
   await harness.press("h");
@@ -367,7 +366,6 @@ test("rename similarity row cycles by 5 and persists", async () => {
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Rename similarity");
   await gotoOption(harness, "Rename similarity");
   await harness.press("l"); // 50% → 55%
   await harness.waitForText("55%");
@@ -389,7 +387,6 @@ test("confirm-on-quit gates q behind a confirm modal", async () => {
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Confirm on quit");
   await gotoOption(harness, "Confirm on quit");
   await harness.press("l"); // off → on
   await harness.waitForText("on");
@@ -423,7 +420,6 @@ test("scroll speed changes how far j scrolls the diff pane", async () => {
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Scroll speed");
   await gotoOption(harness, "Scroll speed");
   for (let i = 0; i < 6; i += 1) {
     await harness.press("l"); // 2 → 8 rows
@@ -452,7 +448,6 @@ test("transparency toggles and persists", async () => {
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Transparency");
   await gotoOption(harness, "Transparency");
   await harness.press("l"); // off → on
   await harness.waitForText("on");
@@ -482,7 +477,6 @@ test("command log: the settings row persists, the @ menu toggle does not", async
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Command log");
   await gotoOption(harness, "Command log");
   await harness.press("l"); // the session toggle above turned it on → off
   await harness.waitForText("off");
@@ -505,7 +499,6 @@ test("commit graph: the settings row toggles the lanes live and persists", async
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Commit graph");
   await gotoOption(harness, "Commit graph");
   await harness.press("l"); // on → off, applies live and persists
   await harness.waitForText("Commit graph");
@@ -524,7 +517,6 @@ test("pull mode cycles and persists", async () => {
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Pull mode");
   await gotoOption(harness, "Pull mode");
   await harness.press("l"); // auto → merge
   await harness.waitForText("merge");
