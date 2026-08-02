@@ -46,7 +46,11 @@ jobs:
           fi
       - run: bun install --frozen-lockfile
       - run: bun run lint
-      - run: bun test --timeout 30000
+      # No test run here: a tag points at a commit ci.yml already tested, and
+      # `bun test` crashes in teardown often enough (see ci.yml) that four
+      # runners re-running it would fail most tags over nothing. What this job
+      # still proves is what CI cannot — that THIS platform's artifact builds,
+      # embeds the fff lib, and execs.
       - run: bun run build
       # The fff native lib must be EMBEDDED (search ships inside the binary): a
       # silent embed failure — missing FFF_LIBC define on Linux, a renamed bin
@@ -54,6 +58,9 @@ jobs:
       # no other build signal. Match the filename stem (libfff_c-*.{so,dylib}),
       # not just the JS FFI symbol string (that ships even when the .so does not).
       - run: grep -qa "libfff_c" dist/stage
+      # The published artifact itself must exec — install.sh's smoke test runs
+      # exactly this and rolls back when it fails.
+      - run: ./dist/stage --version </dev/null
       - run: mv dist/stage "dist/stage-${{ matrix.target }}"
       - uses: actions/upload-artifact@v7
         with:

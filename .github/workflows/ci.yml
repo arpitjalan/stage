@@ -12,7 +12,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Room for three suite runs: a timeout mid-retry would defeat the retry.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: apps/tui
@@ -24,7 +25,39 @@ jobs:
           bun-version: "1.3.14"
       - run: bun install --frozen-lockfile
       - run: bun run lint
-      - run: bun test --timeout 30000
+      # bun 1.3.14 segfaults in process TEARDOWN here — after every test has
+      # run, before the summary prints — and took 6 of the 9 CI failures before
+      # this over suites that had fully passed. 1.3.14 is the newest release,
+      # so there is no version to move to.
+      #
+      # Retry ONLY that crash. Reaching the summary line means the run produced
+      # a real verdict, so it propagates on the spot however it exited; that is
+      # what keeps this a retry of a crash and not of a failing test.
+      - name: test
+        run: |
+          log="$RUNNER_TEMP/test.log"
+          for attempt in 1 2 3; do
+            set +e
+            bun test --timeout 30000 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if grep -q "^Ran [0-9]* tests across" "$log"; then exit "$status"; fi
+            # 132/139: SIGILL from bun's panic handler, or a raw SIGSEGV.
+            if [ "$status" -ne 132 ] && [ "$status" -ne 139 ]; then exit "$status"; fi
+            echo "::warning::bun crashed in teardown (exit $status), attempt $attempt of 3"
+          done
+          exit 1
+
+  # install.sh is served from the default branch, so a merge here is a deploy —
+  # there is no release to gate it behind.
+  installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # /bin/sh is dash here, which is the strictest shell it must parse under.
+      - run: sh -n install.sh
 
   # The docs' generated reference tables are committed, so `astro build` never
   # needs the TUI runnable. This is what keeps them honest: regenerate from
