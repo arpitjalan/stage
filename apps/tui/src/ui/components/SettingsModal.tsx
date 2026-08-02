@@ -312,18 +312,18 @@ export function SettingsModal({
   );
 
   /**
-   * The search bar and the position counter share ONE row, rendered on every
-   * tab so the list starts at the same line in all four.
+   * The search bar and the position counter share ONE row, on the three tabs
+   * that HAVE a filter — about renders no bar at all (see its branch).
    *
-   * `placeholder` is what makes a tab searchable: the bar then states itself
-   * even while empty (accent `/` + the muted prompt). It used to render blank
-   * until you typed, which left `/` discoverable only through the footer hint
-   * the two-pane layout drops. Sharing the counter's row is deliberate — a
-   * dedicated line would cost the frame one row of list height on every tab.
-   * The `/` sits flush against the query and the focused field carries a
-   * background, the same shape the sidebar's panel filter bars use.
+   * The bar states itself even while empty (accent `/` + the muted prompt). It
+   * used to render blank until you typed, which left `/` discoverable only
+   * through the footer hint the two-pane layout drops. Sharing the counter's
+   * row is deliberate — a dedicated line would cost the frame one row of list
+   * height on every tab. The `/` sits flush against the query and the focused
+   * field carries a background, the same shape the sidebar's panel filter bars
+   * use.
    */
-  const counterRow = (count: number, cursor: number, placeholder?: string) => {
+  const counterRow = (count: number, cursor: number, placeholder: string) => {
     const position = count === 0 ? "0/0" : `${cursor + 1}/${count}`;
     const fieldWidth = Math.max(1, bodyWidth - position.length - 1);
     const showQuery = filterEditing || filter !== "";
@@ -338,22 +338,16 @@ export function SettingsModal({
       >
         <text>
           <span>{" ".repeat(GUTTER)}</span>
-          {placeholder === undefined ? (
-            <span>{" ".repeat(fieldWidth)}</span>
-          ) : (
-            <>
-              {/* Accent even while idle: muted, the sigil merged into the
-                  placeholder and the row read as the string "/filter
-                  options" — a command, not a prompt with a hint in it. */}
-              <span fg={theme.accent}>/</span>
-              <span fg={showQuery ? theme.text : theme.muted}>
-                {padText(
-                  showQuery ? `${filter}${filterEditing ? "▎" : ""}` : placeholder,
-                  Math.max(1, fieldWidth - 1),
-                )}
-              </span>
-            </>
-          )}
+          {/* Accent even while idle: muted, the sigil merged into the
+              placeholder and the row read as the string "/filter options" —
+              a command, not a prompt with a hint in it. */}
+          <span fg={theme.accent}>/</span>
+          <span fg={showQuery ? theme.text : theme.muted}>
+            {padText(
+              showQuery ? `${filter}${filterEditing ? "▎" : ""}` : placeholder,
+              Math.max(1, fieldWidth - 1),
+            )}
+          </span>
           <span fg={theme.muted}> {position}</span>
         </text>
       </box>
@@ -362,7 +356,8 @@ export function SettingsModal({
 
   let lines: BodyLine[];
   let cursor: number;
-  let counter: ReactNode;
+  /** null on a tab with no filter — the bar and its spacer are then skipped. */
+  let counter: ReactNode | null;
   let empty: string | undefined;
   let hints: [string, string][];
 
@@ -464,7 +459,11 @@ export function SettingsModal({
     let ordinal = -1;
     const rows = aboutRows.map((row) => ({ row, ordinal: row.scope ? (ordinal += 1) : -1 }));
     cursor = selectedIndex;
-    counter = counterRow(ordinal + 1, cursor);
+    // No filter here, so no bar — an empty one read as a rendering slip, and
+    // its position counter named two identity rows sitting eight lines below
+    // it. The frame does not shrink: contentHeight is fixed and the flex
+    // spacer under the list absorbs the two rows.
+    counter = null;
     lines = withGroupHeaders(
       rows,
       ({ row }) => (row.scope === undefined ? "Diagnostics" : "Identity"),
@@ -571,8 +570,9 @@ export function SettingsModal({
       {counter}
       {/* The bar is chrome, not the list's first row — without this the
           options tab's "Diff" header sat directly under it and read as one
-          more entry in the same column. */}
-      <text> </text>
+          more entry in the same column. Both go together: a spacer under a
+          bar that is not there is the padding it was meant to separate. */}
+      {counter === null ? null : <text> </text>}
       <box
         style={{ width: "100%", flexDirection: "column" }}
         onMouseScroll={(event) => {
@@ -627,8 +627,8 @@ export function SettingsModal({
     <ModalFrame
       width={WIDTH}
       // Fixed for every tab AND both layouts: the theme list's height + the
-      // search bar, its blank, and the 5 chrome rows. Shorter tabs pad via the
-      // flex spacer.
+      // search bar, its blank, and the 5 chrome rows. Shorter tabs — and about,
+      // which spends neither of the first two — pad via the flex spacer.
       contentHeight={listHeight + 7}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
