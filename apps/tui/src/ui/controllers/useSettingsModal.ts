@@ -27,9 +27,11 @@ import type { ActiveModal, ControllerContext } from "./context";
 import type { IdentityScope } from "../../core/identity";
 import {
   filterKeysRows,
+  filterOptionsRows,
   filterThemeIds,
   IDENTITY_SCOPES,
   SETTINGS_TABS,
+  type SettingsRowId,
   type SettingsTab,
   type useSettings,
 } from "./useSettings";
@@ -103,6 +105,12 @@ export function useSettingsModal(
     const rows = filterKeysRows(settings.keysRows, modal.filter);
     return rows[clampIndex(modal.selectedIndex, rows.length)]?.id ?? null;
   };
+  /** The setting at an options-tab position within the FILTERED list — what
+   *  every cycle site must hand `settings.cycle`. */
+  const optionsRowIdAt = (modal: SettingsModalState, index: number): SettingsRowId | null => {
+    const rows = filterOptionsRows(settings.optionsRows, modal.filter);
+    return rows[clampIndex(index, rows.length)]?.id ?? null;
+  };
   const selectTab = (tab: SettingsTab) =>
     deps.applyModal((current) =>
       current?.kind === "settings" ? settingsTabState(current, tab) : current,
@@ -111,7 +119,7 @@ export function useSettingsModal(
     modal.tab === "theme"
       ? filterThemeIds(modal.filter).length
       : modal.tab === "options"
-        ? settings.optionsRows.length
+        ? filterOptionsRows(settings.optionsRows, modal.filter).length
         : // The about tab's only navigable rows are the two identity rows —
           // j/k/wheel move the cursor between THEM (the fact rows are inert).
           modal.tab === "about"
@@ -164,7 +172,7 @@ export function useSettingsModal(
         settings.commitTheme(id);
       }
     } else if (modal.tab === "options") {
-      settings.cycle(index, 1);
+      settings.cycle(optionsRowIdAt(modal, index), 1);
     } else if (modal.tab === "about") {
       // Clicking the already-selected identity row opens its editor (enter's twin).
       const scope = IDENTITY_SCOPES[clampIndex(index, IDENTITY_SCOPES.length)];
@@ -382,10 +390,14 @@ export function useSettingsModal(
     // Where the cursor lands when the filtered list changes: stick to
     // the row it sat on if it survived the narrowing, else the top.
     const refilter = (current: SettingsModalState, filter: string) => {
-      if (current.tab === "keys") {
-        const before = filterKeysRows(settings.keysRows, current.filter);
+      if (current.tab === "keys" || current.tab === "options") {
+        const rowsFor = (query: string) =>
+          current.tab === "keys"
+            ? filterKeysRows(settings.keysRows, query)
+            : filterOptionsRows(settings.optionsRows, query);
+        const before = rowsFor(current.filter);
         const selected = before[clampIndex(current.selectedIndex, before.length)]?.id;
-        const after = filterKeysRows(settings.keysRows, filter);
+        const after = rowsFor(filter);
         return {
           filter,
           selectedIndex: Math.max(
@@ -418,9 +430,11 @@ export function useSettingsModal(
       return;
     }
 
-    // Theme/keys-tab filter editing: printable keys belong to the query
-    // (same isolation rule as the panel `/` filter).
-    if (modal.tab !== "options" && modal.filterEditing) {
+    // Filter editing (every tab but about, whose two rows need no search):
+    // printable keys belong to the query — same isolation rule as the panel
+    // `/` filter. On options this is what keeps `l`/`e`/digits out of the
+    // cycle, section and edit-config handlers below.
+    if (modal.tab !== "about" && modal.filterEditing) {
       if (isEnterKey(key)) {
         update(() => ({ filterEditing: false }));
       } else if (isEscapeKey(key)) {
@@ -552,9 +566,9 @@ export function useSettingsModal(
     } else if (matchesBindingId("list.last", key)) {
       update(() => ({ selectedIndex: Math.max(0, count - 1) }));
     } else if (modal.tab === "options" && SETTINGS_PREV.some((spec) => matchKeySpec(spec, key))) {
-      settings.cycle(modal.selectedIndex, -1);
+      settings.cycle(optionsRowIdAt(modal, modal.selectedIndex), -1);
     } else if (modal.tab === "options" && SETTINGS_NEXT.some((spec) => matchKeySpec(spec, key))) {
-      settings.cycle(modal.selectedIndex, 1);
+      settings.cycle(optionsRowIdAt(modal, modal.selectedIndex), 1);
     } else if (modal.tab === "keys" && isEnterKey(key)) {
       // No-op on an empty filtered list: recording would be invisible
       // (the capture indicator lives on the selected row).
@@ -577,9 +591,9 @@ export function useSettingsModal(
       if (scope) {
         deps.openIdentityForm(scope);
       }
-    } else if (modal.tab === "keys" && key.sequence === "/") {
+    } else if (modal.tab !== "about" && key.sequence === "/") {
       update(() => ({ filterEditing: true }));
-    } else if (modal.tab === "keys" && isEscapeKey(key) && modal.filter !== "") {
+    } else if (modal.tab !== "about" && isEscapeKey(key) && modal.filter !== "") {
       // First esc clears a kept filter; the next one closes.
       update((current) => refilter(current, ""));
     } else if (

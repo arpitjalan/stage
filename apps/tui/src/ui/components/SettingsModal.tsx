@@ -5,6 +5,7 @@ import { selectionDragged } from "../lib/mouseDrag";
 import {
   SETTINGS_TABS,
   filterKeysRows,
+  filterOptionsRows,
   filterThemeIds,
   keysRowGroup,
   themeSelectionLabel,
@@ -56,10 +57,11 @@ function sectionTitle(section: SettingsTab): string {
 /**
  * List rows visible at once. The modal's size is FIXED per terminal: every
  * tab windows its rows to the height the full theme list gets, so switching
- * sections never resizes the frame. The `terminalHeight - 10` term is exact:
- * ModalFrame clamps to terminalHeight - 2 and the tab chrome spends 8 rows
- * (2 frame padding rows + header + tabs + 2 blanks + footer + the counter
- * line) — one more list row and the FOOTER is what gets clipped.
+ * sections never resizes the frame. The `terminalHeight - 11` term is exact:
+ * ModalFrame clamps to terminalHeight - 2 and the tab chrome spends 9 rows
+ * (2 frame padding rows + header + tabs + 2 blanks + footer + the search bar
+ * and the blank under it) — one more list row and the FOOTER is what gets
+ * clipped.
  *
  * 18 is a deliberate ceiling rather than a content measurement. Sizing it to
  * the grouped options tab's full 24 lines meant every OTHER section — about
@@ -68,7 +70,7 @@ function sectionTitle(section: SettingsTab): string {
  * scrolling and gives back a modal that does not swallow the screen.
  */
 function tabListHeight(terminalHeight: number) {
-  return Math.max(3, Math.min(18, terminalHeight - 10, filterThemeIds("").length));
+  return Math.max(3, Math.min(18, terminalHeight - 11, filterThemeIds("").length));
 }
 
 /** Window `rowCount` rows around the cursor; returns the slice start. */
@@ -223,8 +225,9 @@ function FooterHints({ hints, theme }: { hints: [string, string][]; theme: Stage
  * L/D set the cursored theme as the auto light/dark target (☀/☾ markers).
  * Options tab: j/k picks a row, h/l cycles its value — changes apply live
  * and persist immediately; rows are grouped (Diff / Interface / Git /
- * Behavior), their values right-align on a shared column, and the ‹ › cycle
- * marks show on the CURSOR row alone. Keys tab: EVERY binding, grouped by
+ * Behavior), their values right-align on a shared column, the ‹ › cycle
+ * marks show on the CURSOR row alone, and / filters over label, id AND group
+ * name. Keys tab: EVERY binding, grouped by
  * context with its key right-aligned and an overridden row marked `*` — enter
  * (or clicking the selected row) RECORDS the next keypress as its key, d
  * disables, u resets to default, / filters over id AND label (the label has
@@ -308,20 +311,49 @@ export function SettingsModal({
     <text fg={theme.accent}>{`${" ".repeat(GUTTER)}${fitText(title, bodyWidth)}`}</text>
   );
 
-  /** Position (and, where the tab filters, the live query). Rendered on EVERY
-   *  tab so the list starts at the same row in all four — it used to shift by
-   *  one between the filtering tabs and the rest. */
-  const counterRow = (count: number, cursor: number, filterable: boolean) => {
+  /**
+   * The search bar and the position counter share ONE row, rendered on every
+   * tab so the list starts at the same line in all four.
+   *
+   * `placeholder` is what makes a tab searchable: the bar then states itself
+   * even while empty (accent `/` + the muted prompt). It used to render blank
+   * until you typed, which left `/` discoverable only through the footer hint
+   * the two-pane layout drops. Sharing the counter's row is deliberate — a
+   * dedicated line would cost the frame one row of list height on every tab.
+   * The `/` sits flush against the query and the focused field carries a
+   * background, the same shape the sidebar's panel filter bars use.
+   */
+  const counterRow = (count: number, cursor: number, placeholder?: string) => {
     const position = count === 0 ? "0/0" : `${cursor + 1}/${count}`;
-    const filterLabel =
-      filterable && (filterEditing || filter !== "") ? `/${filter}${filterEditing ? "▎" : ""}` : "";
+    const fieldWidth = Math.max(1, bodyWidth - position.length - 1);
+    const showQuery = filterEditing || filter !== "";
     return (
-      <box style={{ width: "100%", height: 1, flexDirection: "row" }}>
+      <box
+        style={{
+          width: "100%",
+          height: 1,
+          flexDirection: "row",
+          backgroundColor: filterEditing ? theme.surfaceAlt : theme.surface,
+        }}
+      >
         <text>
           <span>{" ".repeat(GUTTER)}</span>
-          <span fg={filterEditing ? theme.accent : theme.muted}>
-            {padText(filterLabel, Math.max(1, bodyWidth - position.length - 1))}
-          </span>
+          {placeholder === undefined ? (
+            <span>{" ".repeat(fieldWidth)}</span>
+          ) : (
+            <>
+              {/* Accent even while idle: muted, the sigil merged into the
+                  placeholder and the row read as the string "/filter
+                  options" — a command, not a prompt with a hint in it. */}
+              <span fg={theme.accent}>/</span>
+              <span fg={showQuery ? theme.text : theme.muted}>
+                {padText(
+                  showQuery ? `${filter}${filterEditing ? "▎" : ""}` : placeholder,
+                  Math.max(1, fieldWidth - 1),
+                )}
+              </span>
+            </>
+          )}
           <span fg={theme.muted}> {position}</span>
         </text>
       </box>
@@ -337,7 +369,7 @@ export function SettingsModal({
   if (tab === "theme") {
     const ids = filterThemeIds(filter);
     cursor = Math.min(selectedIndex, Math.max(0, ids.length - 1));
-    counter = counterRow(ids.length, cursor, true);
+    counter = counterRow(ids.length, cursor, "filter themes");
     empty = ids.length === 0 ? "no matching themes" : undefined;
     lines = ids.map((id, index) => {
       const active = id === activeThemeId;
@@ -377,14 +409,16 @@ export function SettingsModal({
           ["esc", filter === "" ? "close" : "clear"],
         ];
   } else if (tab === "options") {
-    cursor = selectedIndex;
-    counter = counterRow(optionsRows.length, cursor, false);
+    const rows = filterOptionsRows(optionsRows, filter);
+    cursor = Math.min(selectedIndex, Math.max(0, rows.length - 1));
+    counter = counterRow(rows.length, cursor, "filter options");
+    empty = rows.length === 0 ? "no matching options" : undefined;
     lines = withGroupHeaders(
-      optionsRows,
+      rows,
       (row) => row.group,
       groupHeader,
       (row, index) => {
-        const selected = index === selectedIndex;
+        const selected = index === cursor;
         // The chevrons mark what h/l can act on, which is the CURSOR row and
         // nothing else — every other row spent them advertising a gesture it
         // could not serve. Unselected rows reserve the same four cells, so the
@@ -408,12 +442,18 @@ export function SettingsModal({
         );
       },
     );
-    hints = [
-      ["j/k", "row"],
-      ["h/l", "change (live)"],
-      ["tab", "section"],
-      ["esc", "close"],
-    ];
+    hints = filterEditing
+      ? [
+          ["enter", "keep filter"],
+          ["esc", "clear"],
+        ]
+      : [
+          ["j/k", "row"],
+          ["h/l", "change (live)"],
+          ["/", "filter"],
+          ["tab", "section"],
+          ["esc", filter === "" ? "close" : "clear"],
+        ];
   } else if (tab === "about") {
     // Read-only diagnostics, then the two SELECTABLE identity rows under their
     // own header. Only identity rows take the cursor, so a fact row can never
@@ -424,7 +464,7 @@ export function SettingsModal({
     let ordinal = -1;
     const rows = aboutRows.map((row) => ({ row, ordinal: row.scope ? (ordinal += 1) : -1 }));
     cursor = selectedIndex;
-    counter = counterRow(ordinal + 1, cursor, false);
+    counter = counterRow(ordinal + 1, cursor);
     lines = withGroupHeaders(
       rows,
       ({ row }) => (row.scope === undefined ? "Diagnostics" : "Identity"),
@@ -452,7 +492,7 @@ export function SettingsModal({
   } else {
     const rows = filterKeysRows(keysRows, filter);
     cursor = Math.min(selectedIndex, Math.max(0, rows.length - 1));
-    counter = counterRow(rows.length, cursor, true);
+    counter = counterRow(rows.length, cursor, "filter bindings");
     empty = rows.length === 0 ? "no matching bindings" : undefined;
     // Three columns, the same shape the options section uses: name left, value
     // right. There was a fourth — the binding's label — until it was measured:
@@ -529,6 +569,10 @@ export function SettingsModal({
   const body = (
     <>
       {counter}
+      {/* The bar is chrome, not the list's first row — without this the
+          options tab's "Diff" header sat directly under it and read as one
+          more entry in the same column. */}
+      <text> </text>
       <box
         style={{ width: "100%", flexDirection: "column" }}
         onMouseScroll={(event) => {
@@ -572,7 +616,7 @@ export function SettingsModal({
         )}
       </box>
       {/* Absorbs the row the two-pane chrome does not spend, so BOTH layouts
-          are exactly listHeight + 6 and the frame never resizes. */}
+          are exactly listHeight + 7 and the frame never resizes. */}
       <box style={{ flexGrow: 1 }} />
       <text> </text>
       <FooterHints hints={fitHints(shownHints, bodyWidth)} theme={theme} />
@@ -582,9 +626,10 @@ export function SettingsModal({
   return (
     <ModalFrame
       width={WIDTH}
-      // Fixed for every tab AND both layouts: the theme list's height + its
-      // counter line + the 5 chrome rows. Shorter tabs pad via the flex spacer.
-      contentHeight={listHeight + 6}
+      // Fixed for every tab AND both layouts: the theme list's height + the
+      // search bar, its blank, and the 5 chrome rows. Shorter tabs pad via the
+      // flex spacer.
+      contentHeight={listHeight + 7}
       terminalHeight={terminalHeight}
       terminalWidth={terminalWidth}
       theme={theme}

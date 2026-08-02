@@ -87,6 +87,23 @@ export interface SettingsRow {
   value: string;
 }
 
+/** Options-tab rows matching a narrowing filter (case-insensitive substring
+ *  over the label, the id AND the group — the group headers are on screen, so
+ *  "interface" reading as a query is the behavior the layout already promises;
+ *  the id catches config.json spellings like `renameThreshold`). The VALUE is
+ *  deliberately not searched: "on" would match half the list. */
+export function filterOptionsRows(rows: SettingsRow[], filter: string): SettingsRow[] {
+  const query = filter.trim().toLowerCase();
+  return query === ""
+    ? rows
+    : rows.filter(
+        (row) =>
+          row.label.toLowerCase().includes(query) ||
+          row.id.toLowerCase().includes(query) ||
+          row.group.toLowerCase().includes(query),
+      );
+}
+
 /** The two editable identity rows on the about tab, in cursor order. The
  *  ordinal IS the about-tab selectedIndex, so the enter/click dispatch maps a
  *  cursor position straight to its scope. */
@@ -480,8 +497,11 @@ export function useSettings(
     }),
   );
 
-  const cycle = (rowIndex: number, direction: 1 | -1) => {
-    const row = optionsRows[rowIndex];
+  // Takes the row ID, not its position: the options tab filters, so a cursor
+  // index addresses the NARROWED list while this switch reads the full one —
+  // an index would cycle whatever setting happened to sit at that offset.
+  const cycle = (rowId: SettingsRowId | null, direction: 1 | -1) => {
+    const row = optionsRows.find((candidate) => candidate.id === rowId);
     if (!row) {
       return;
     }

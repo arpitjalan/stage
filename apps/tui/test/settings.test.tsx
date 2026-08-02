@@ -530,6 +530,53 @@ test("pull mode cycles and persists", async () => {
   expect((await savedConfig()).git?.pull?.mode).toBe("merge");
 });
 
+test("options tab: / narrows the list, and h/l cycles the row the FILTER put under the cursor", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("[2] Files");
+
+  await harness.press(";");
+  await harness.waitForText("Settings");
+  await harness.press("TAB");
+  const options = await harness.waitForText("▌ Options");
+  // The bar states itself before anything is typed — an empty one used to
+  // render blank, leaving `/` discoverable only through the footer hint that
+  // the two-pane layout drops.
+  expect(options).toContain("filter options");
+
+  // ONE type() call: every keystroke lands in the same tick, so the letters
+  // behind the "/" must already see filterEditing=true (the modal-ref gate).
+  // The `l` and `u` in "pull" prove the isolation too — unfiltered they would
+  // cycle a value and reach nothing respectively.
+  await harness.type("/pull");
+  const narrowed = await harness.waitForText("/pull");
+  expect(narrowed).toContain("Pull mode");
+  expect(narrowed).toContain("1/1"); // one match — position proves narrowing
+  expect(narrowed).not.toContain("Diff layout");
+
+  await harness.press("RETURN"); // keep the filter, back to row nav
+  // The cursor sits at index 0 of the NARROWED list; index 0 of the FULL list
+  // is "Diff layout". Cycling by position rather than by row id would move
+  // that setting instead, which is why cycle() takes an id.
+  await harness.press("l"); // pull mode: auto → merge
+  await harness.waitForText("merge");
+  const saved = await savedConfig();
+  expect(saved.git?.pull?.mode).toBe("merge");
+  expect(saved.gui?.diffLayout).toBeUndefined();
+
+  // Esc clears the kept filter first; only the next esc closes. The whole
+  // list is back (the count, not a row — the list windows around the cursor,
+  // which the restore left down on "Pull mode").
+  await harness.press("ESCAPE");
+  const cleared = await harness.waitForGone("/pull");
+  expect(cleared).toContain("/filter options");
+  expect(cleared).toContain("13/18");
+  expect(cleared).toContain("▌ Pull mode");
+  await harness.press("ESCAPE");
+  await harness.waitForGone("Settings");
+});
+
 test("code nav: the settings row toggles off, persists, and disables g", async () => {
   const repo = createFixtureRepo();
   repo.write("main.ts", "const value = 1;\n");
