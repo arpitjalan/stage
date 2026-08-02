@@ -27,26 +27,26 @@ syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
   included).
 - **Staging at every granularity**: whole files, hunks, or individual lines via the
   staging editor (`enter` on a file) with vim-style cursor and range selection. The
-  patch engine builds minimal patches for `git apply --cached` and is golden-tested
-  against real git, including the no-newline-at-EOF cases that silently corrupt
-  naive implementations.
-- **Commit, amend, and reword any commit**; **squash / fixup / drop / reset / revert /
+  patch engine builds minimal patches for `git apply --cached`, and golden tests run
+  every one through real git. That includes the no-newline-at-EOF cases, where a
+  wrong patch corrupts the staged blob and git reports no error.
+- **Commit, amend, and reword any commit.** **Squash / fixup / drop / reset / revert /
   cherry-pick** — history edits run as todo-injected interactive rebases
-  (`GIT_SEQUENCE_EDITOR`) with `--autostash`, and refuse to flatten merge commits.
+  (`GIT_SEQUENCE_EDITOR`) with `--autostash`. They refuse to flatten merge commits.
 - **Branches & remotes**: checkout, create, delete, rename, merge, pull, push
-  (publishes with `-u` on first push; offers `--force-with-lease` on reject), fetch,
-  stash push/apply/pop/drop.
-- **Conflicts are a state, not an error**: a banner pointing at `m`'s
-  continue/abort/skip menu, and you resolve + stage the conflicted files without
-  leaving the app.
-- **Drift-proof keys**: one declarative keymap table drives dispatch, the footer
+  (publishes with `-u` on first push, and offers `--force-with-lease` on reject),
+  fetch, stash push/apply/pop/drop.
+- **Conflicts are a state, not an error**: a banner points at the
+  continue/abort/skip menu on `m`, and you resolve and stage the conflicted files
+  inside the app.
+- **Drift-proof keys**: one declarative keybinding table drives dispatch, the footer
   hints, and the `?` help modal — the UI cannot advertise a key that does something
   else.
 - **Search** (powered by [fff](https://github.com/dmtrKovalenko/fff), embedded in
   the binary): `/` in the explorer is a whole-repo, typo-tolerant fuzzy file
-  finder (`wathcer` finds `watcher.ts`); `ctrl+g` opens live content grep. Without the fff engine the filter falls
-  back to plain substring matching and grep says so honestly; `STAGE_NO_FFF=1`
-  forces that mode.
+  finder (`wathcer` finds `watcher.ts`). `ctrl+g` opens live content grep. Without
+  the fff engine the filter falls back to plain substring matching, and grep reports
+  that it is in fallback mode. `STAGE_NO_FFF=1` forces that mode.
 
 ## Install
 
@@ -54,18 +54,20 @@ syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
 curl -fsSL https://github.com/nikok6/stage/raw/main/install.sh | sh
 ```
 
-The script reads your platform, downloads the matching binary from the newest
-[GitHub Release](https://github.com/nikok6/stage/releases), verifies its SHA-256
-against that release's `checksums.txt`, and installs to `~/.local/bin` — no
-`sudo`, no daemon, no package manager. `stage update` re-runs it in place;
-`--uninstall` removes it. Binaries ship for darwin and linux, x64 and arm64;
-the linux ones are glibc-only.
+The script does four things. It reads your platform and downloads the matching
+binary from the newest [GitHub Release](https://github.com/nikok6/stage/releases).
+It then verifies the SHA-256 of the binary against `checksums.txt` in that release.
+Last, it installs the binary to `~/.local/bin`. The script needs no `sudo`, no
+daemon, and no package manager.
+
+`stage update` re-runs the script in place. `--uninstall` removes stage. Binaries
+ship for darwin and linux, x64 and arm64. The linux binaries are glibc-only.
 
 `git` is the only runtime requirement — stage shells out to it for everything.
 
 ## Build from source
 
-Requires [Bun](https://bun.sh) and git. The TUI lives in `apps/tui/`; root scripts
+Requires [Bun](https://bun.sh) and git. The TUI lives in `apps/tui/`. Root scripts
 forward there.
 
 ```bash
@@ -77,10 +79,10 @@ bun run build                            # standalone binary → apps/tui/dist/s
 
 ## Keys
 
-Press `?` in the app for the always-current reference. Highlights:
+Press `?` in the app for the always-current reference. The keybindings follow
+lazygit's wherever both tools have the action, so you already know most of them.
 
-The keymap follows lazygit's wherever both tools have the action, so most of it
-should already be in your fingers.
+Highlights:
 
 | Context | Keys |
 |---|---|
@@ -97,11 +99,12 @@ should already be in your fingers.
 
 ## Configuration
 
-`~/.config/stage/config.json`:
+The configuration file is `~/.config/stage/config.json`. stage reads
+`XDG_CONFIG_HOME` for that location.
 
-The shape follows lazygit's config as closely as the two feature sets allow —
+The shape follows lazygit's as closely as the two feature sets allow. It keeps the
 same `gui` / `git` / `refresher` grouping, and lazygit's own field names wherever
-the meaning matches:
+the meaning matches.
 
 ```json
 {
@@ -136,85 +139,112 @@ the meaning matches:
 }
 ```
 
-Three fields keep stage's own name because lazygit's would misdescribe them:
-`gui.wrap` covers diff views, the staging editor and commit bodies, where
-lazygit's `wrapLinesInStagingView` is staging-only; `gui.diffLayout` has a third
-mode (`stack`) its `splitDiff` lacks; and `gui.theme` is a single highlighting
-theme id, not lazygit's colour table.
+Press `;` in the app for the settings modal. It edits the theme, the diff layout,
+line wrapping, the sidebar width and side, diff context, scroll speed, quit
+confirmation, and background transparency. The theme applies live, so you see each
+one as you move through the list. The modal writes every change back to
+`config.json`.
 
-Coming from lazygit? `stage --import` translates your `config.yml`: keybindings
-(each lazygit field replaces the ONE key it owns, so a row's other keys survive)
-and the settings whose meaning matches, then reports everything it left alone and
-why. It only touches what you actually changed — anything still at lazygit's
-default is left at stage's. `stage --import <path>` reads a specific file.
+### Settings
 
-Custom commands come over too, templates and all: stage reads lazygit's own
-template surface — `{{.SelectedCommit.Hash}}`, `{{ .Form.Branch | quote }}`, raw
-unless piped through `quote` — so a `command:` string is copied verbatim rather
-than rewritten. What stage cannot run is reported per entry instead of guessed:
-Go template control flow (`{{if}}`, `{{index}}`, `runCommand`), the lazygit
-fields that would need an extra git call per row, `commandMenu`, and the
-`status`/`subCommits`/`commitFiles` contexts. An entry is all-or-nothing —
-unlike a keybinding, half a shell command still runs.
+| Field | Values | What it does |
+|---|---|---|
+| `gui.theme` | ~60 theme ids, default `github-dark-default` | The highlighting theme. See [Themes](#themes). |
+| `gui.diffLayout` | `auto` (default), `split`, `stack` | `auto` splits when the diff pane is 100 columns or wider. |
+| `gui.wrap` | `true` (default), `false` | Folds long lines onto continuation rows in diff views, the staging editor, and commit bodies. `false` clips them, as lazygit does. |
+| `gui.sidePanelWidth` | 0.15–0.5, default 0.3 | The sidebar width, as a fraction of the terminal width. The settings modal cycles 20–40% presets, and keeps hand-edited values in between. |
+| `gui.sidebarSide` | `left` (default), `right` | The side of the terminal the panels sit on. This is stage's own field: lazygit's sidebar is always on the left. |
+| `gui.screenMode` | `normal` (default), `half`, `full` | The mode the app starts in. See [Screen modes](#screen-modes). |
+| `gui.scrollHeight` | 1–10, default 2 | How many rows `j`/`k` scrolls the diff pane. |
+| `gui.showFileTree` | `true`, `false` (default) | Starts the files panel as a collapsible directory tree instead of flat paths. `` ` `` toggles it. |
+| `gui.showCommandLog` | `true`, `false` (default) | Shows the command-log strip at startup. `@` toggles it for the session. |
+| `gui.transparentBackground` | `true`, `false` (default) | Stops painting the neutral surfaces of the chrome, so the background of your terminal shows through with its own opacity and blur. Diff row tints, selection highlights, and modals stay opaque, for readability. |
+| `git.diffContextSize` | 0–12, default 3 | Context lines around hunks in the read-only diff views. The staging editor always uses git's default, because its patches feed `git apply`. |
+| `git.renameSimilarityThreshold` | 5–100, default 50 | The rename-detection threshold, in percent. `)`/`(` nudge it live. |
+| `git.localBranchSortOrder` | `date` (default), `recency`, `alphabetical` | The branch order in the branches panel. `recency` puts the branch you checked out last at the top. |
+| `git.autoFetch` | `true` (default), `false` | Runs `git fetch` in the background on an interval. It is quiet on failure and cannot ask for credentials. |
+| `git.log.showGraph` | `true` (default), `false` | Graph lanes in the commits panel. |
+| `git.pull.mode` | `auto` (default), `merge`, `rebase`, `ff-only` | How `p` integrates upstream work. `auto` adds no flag, so your own `git config` decides (`pull.rebase`, `pull.ff`). The other three force one mode from stage. |
+| `refresher.fetchInterval` | 1–86400, default 60 | Seconds between background fetches. |
+| `confirmOnQuit` | `true`, `false` (default) | Puts `q` behind a confirm. `ctrl+c` always quits immediately. |
+| `keybinding` | binding id → key notation | See [Keybindings](#keybindings). |
 
-You do not have to remember to run it: the first launch that finds a lazygit
-config — and no stage config of its own — **offers** the import in a modal, `i` to
-take it or `s` to keep stage's defaults. It applies without a restart, and either
-answer settles it, so you are asked exactly once. Nothing is written unless you
-say yes.
+Three fields keep stage's own name, because lazygit's name does not describe them
+correctly:
 
-Press `;` in the app for the settings modal: switch the theme (applies live,
-previewing each one), the diff layout, line wrapping, the sidebar width and side,
-diff context, scroll speed, quit confirmation, and background transparency — all
-persisted back to config.json. `gui.wrap` folds long lines onto continuation rows everywhere — diff views,
-the staging editor, and commit bodies — instead of clipping them (on by default; set it to
-false for lazygit-style clipping).
-`gui.diffLayout` is `"auto"` (split when the diff pane is ≥100 columns), `"split"`,
-or `"stack"`. `gui.sidePanelWidth` is a fraction of the terminal width (lazygit's
-`sidePanelWidth`), 0.15–0.5, default 0.3; the settings modal cycles 20–40%
-presets, hand-edited values in between are kept. `gui.sidebarSide` is `"left"`
-(default) or `"right"` — the side of the terminal the panels sit on, and stage's
-own key, since lazygit's sidebar is always on the left.
-`gui.screenMode` is the mode the
-app starts in — `"normal"` (default), `"half"` or `"full"`; `+`/`_` cycle it
-live (wrapping both ways) and grow whatever holds focus: a panel takes half or
-all of the screen on its own, while the diff pane instead drops the sidebar.
-The cycling is session-only and never written back, but editing `screenMode`
-through `;` → `e` re-applies it like every other key.
-`git.diffContextSize` (0–12, default 3) sets the context lines around hunks in the
-read-only diff views — the
-staging editor always uses git's default, since its patches feed `git apply`.
-`gui.scrollHeight` (1–10, default 2) is how many rows `j`/`k` scrolls the diff pane.
-`confirmOnQuit` gates `q` behind a confirm (ctrl+c always quits immediately).
-`git.pull.mode` sets how `p` integrates upstream work: `"auto"` (default) adds no
-flag, so your own git config decides (`pull.rebase`, `pull.ff`) — set
-`"merge"`, `"rebase"`, or `"ff-only"` to force a mode from stage instead.
-`gui.transparentBackground` stops painting the chrome's neutral surfaces so your
-terminal's own background (and its opacity/blur) shows through — diff row
-tints, selection highlights, and modals stay opaque for readability. `XDG_CONFIG_HOME` is honored for the
-config location.
+- `gui.wrap` covers diff views, the staging editor, and commit bodies. lazygit's
+  `wrapLinesInStagingView` covers the staging view only.
+- `gui.diffLayout` has a third mode (`stack`) that lazygit's `splitDiff` does not have.
+- `gui.theme` is one highlighting theme id, not lazygit's color table.
 
-`--theme <id>` on the command line takes precedence. Any of the ~60 bundled theme ids
-work (`github-dark-default` is the default): `github-{dark,light}-default`,
-`catppuccin-{latte,frappe,macchiato,mocha}`, `dracula`, `tokyo-night`, `nord`,
-`gruvbox-*`, `rose-pine`, `one-dark-pro`, `kanagawa-*`, `everforest-*`,
-`solarized-*`, and more. The app chrome derives its palette from the same theme as
-the diff renderer, so they always match.
+### Screen modes
 
-`keybinding` remaps any binding id to lazygit-style key notation: bare chars (`x`, `X`),
-`<c-x>` for ctrl, specials (`<enter>`, `<esc>`, `<space>`, `<tab>`, `<s-tab>`,
-arrows, `<pgup>`, `<pgdn>`, `<comma>`), comma-separated aliases, and `<disabled>`
-to unbind. (`<c-i>`/`<c-m>`/`<c-h>`/`<c-j>` are rejected — terminals deliver
-those as tab/enter/backspace/linefeed, so such a binding could never fire.)
-The binding ids are the left column of the help modal's source table
+`+` and `_` cycle the screen mode live, in both directions, and they grow whatever
+holds focus. A panel takes half of the screen or all of it. The diff pane instead
+drops the sidebar. This cycling lasts for the session only, and stage never writes
+it back. An edit to `screenMode` through `;` → `e` applies like every other field.
+
+### Themes
+
+`--theme <id>` on the command line takes precedence over the configuration file.
+About 60 theme ids are bundled, and `github-dark-default` is the default:
+`github-{dark,light}-default`, `catppuccin-{latte,frappe,macchiato,mocha}`,
+`dracula`, `tokyo-night`, `nord`, `gruvbox-*`, `rose-pine`, `one-dark-pro`,
+`kanagawa-*`, `everforest-*`, `solarized-*`, and more. The app chrome derives its
+palette from the same theme as the diff renderer, so the two always match.
+
+### Keybindings
+
+`keybinding` remaps any binding id to lazygit-style key notation. The notation
+accepts five forms:
+
+- Bare characters: `x`, `X`
+- `<c-x>` for ctrl
+- Specials: `<enter>`, `<esc>`, `<space>`, `<tab>`, `<s-tab>`, arrows, `<pgup>`,
+  `<pgdn>`, `<comma>`
+- Comma-separated aliases: `j,<down>`
+- `<disabled>`, to unbind
+
+stage rejects
+`<c-i>`, `<c-m>`, `<c-h>`, and `<c-j>`, because terminals deliver those as
+tab, enter, backspace, and linefeed. Such a binding can never fire.
+
+The binding ids are the left column of the source table behind the help modal
 (`src/ui/keys.ts`) — `files.stage`, `branches.checkout`, `commits.reword`, and so
-on. The footer and `?` help always show the effective keys, and stage refuses to
-start (with a precise error) rather than run with a key config it can't parse.
-The **ids are stage's own** — the file's shape is lazygit's, the names are not —
-so a pasted lazygit `keybinding:` block is an error that names the id it means
-(`"universal.return" is lazygit's name — stage calls it "main.back" (+14 more)`).
-Run `stage --import` instead of hand-translating.
-Modal-local keys (`y`/`n` confirms, `esc`, `ctrl+c`) are deliberately fixed.
+on. The footer and the `?` help always show the effective keys. stage refuses to
+start, with a precise error, rather than run with a key configuration it cannot
+parse.
+
+The **ids are stage's own**. The shape of the file is lazygit's, the names are not.
+A pasted lazygit `keybinding:` block is therefore an error, and the error names the
+id it means (`"universal.return" is lazygit's name — stage calls it "main.back"
+(+14 more)`). Run `stage --import` instead of a translation by hand.
+
+Modal-local keys (`y`/`n` confirms, `esc`, `ctrl+c`) are fixed by design.
+
+### Coming from lazygit
+
+`stage --import` translates your `config.yml`. It imports the keybindings and the
+settings whose meaning matches, then reports everything it left alone, and why.
+Each lazygit field replaces the ONE key it owns, so the other keys on that row
+survive. The import only touches what you changed yourself: anything still at
+lazygit's default stays at stage's default. `stage --import <path>` reads a
+specific file.
+
+Custom commands come over too, templates and all. stage reads lazygit's own
+template surface — `{{.SelectedCommit.Hash}}`, `{{ .Form.Branch | quote }}`, raw
+unless piped through `quote` — so stage copies a `command:` string word for word
+instead of a rewrite. stage reports what it cannot run per entry, and never guesses:
+Go template control flow (`{{if}}`, `{{index}}`, `runCommand`), the lazygit fields
+that need an extra git call per row, `commandMenu`, and the
+`status`/`subCommits`/`commitFiles` contexts. An entry is all-or-nothing, because
+half a shell command still runs, unlike half a keybinding.
+
+You do not have to remember to run the import. The first launch that finds a
+lazygit configuration, and no stage configuration of its own, **offers** the import
+in a modal. Press `i` to take it, or `s` to keep stage's defaults. It applies with
+no restart, and either answer settles the question, so stage asks you exactly once.
+stage writes nothing unless you say yes.
 
 ## Architecture
 
@@ -233,7 +263,7 @@ apps/website/      marketing site + docs (Astro / Starlight)
 Diff rendering is hunk's, vendored into `apps/tui/src/hunkdiff` (MIT, attribution in
 file headers) so stage can extend it — first use: full background transparency.
 Everything that *mutates* a repo shells out to the git binary through one serialized
-queue; partial staging works by building minimal unified diffs and piping them to
+queue. Partial staging builds minimal unified diffs and pipes them to
 `git apply --cached [--reverse]`.
 
 ## Development
