@@ -50,8 +50,9 @@ You can also click the name of a panel to go to it. A click on a window name in
 the window strip changes the window.
 
 `tab`, `h` and `l` move between the panels of the window on screen. They do not
-leave that window. The Explorer window has one slot, so these three keys do
-nothing in it.
+leave that window. The Explorer window has one slot, so `tab` does nothing in
+it. In the Explorer, `h` and `l` collapse and expand the tree instead. Read
+[Finding code](/review/finding-code/).
 
 :::note
 The keyboard does not change with the window. `c` commits, `z` undoes and `m`
@@ -73,6 +74,9 @@ has under its cursor.
 
 `J` and `K` are the ones to learn. Reading a long diff while keeping the file
 list under your cursor is most of what reviewing is.
+
+In the Explorer window, `h` and `l` collapse and expand the tree. That window
+has one panel to move between, so the keys are free for the tree.
 
 ## Contexts
 

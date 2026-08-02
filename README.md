@@ -70,6 +70,7 @@ should already be in your fingers.
 |---|---|
 | Global | `1–6` panels · `tab`/`shift+tab` cycle · `c` commit · `A` amend · `ctrl+g` grep · `R` refresh · `m` merge/rebase options · `z`/`Z` undo/redo · `+`/`_` screen mode · `;` settings · `?` help · `q` quit |
 | Panels | `j/k` move · `,`/`.` page · `h`/`l` prev/next panel · `enter` focus diff (`0` when a panel claims enter) · `J`/`K` scroll the diff without leaving the panel · `v` select range · `shift+↓/↑` extend · `ctrl+o` copy · `/` filter · `esc` clear |
+| Explorer (`E`) | `h`/`l` collapse/expand one level (`h` from a file walks out to its directory) · `enter` open/toggle · `-`/`=` collapse/expand all · `e` edit the file · `ctrl+v` cycle view · `]`/`[` search tab · `1`-`5` back to the git panels |
 | Files | `space` stage/unstage · `a` toggle all · `d` discard · `s` stash · `enter` edit hunks · `ctrl+v` cycle file view · `` ` `` tree view · `i` ignore · `r` refresh · `D` discard options · `S` stash options |
 | Staging editor | `j/k` move · `v` select range · `space` apply · `d` discard · `y` yank selection · `]/[` hunk · `tab` staged side · `e` edit at line · `esc` back |
 | Branches | `space` checkout · `c` checkout by name · `n` new · `d` delete · `R` rename · `M` merge · `r` rebase onto · `p`/`P` pull/push · `f` fast-forward · `U` browse tree at this ref · `enter` browse log |

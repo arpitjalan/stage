@@ -58,6 +58,27 @@ curl -fsSL -O https://stage.dev/install.sh
 less install.sh && sh install.sh
 ```
 
+## Update
+
+```bash
+stage update
+```
+
+The command downloads the installer and runs it against the directory of the
+binary that runs it. One installation is therefore replaced in place, and a
+second copy never lands elsewhere on your `PATH`. The installer owns the
+download, the checksum and the swap, so a fix reaches you even on a broken
+version. When the version on disk is the newest one, the installer says so and
+downloads nothing.
+
+`stage update` does not touch a shell profile.
+
+:::note
+When Homebrew or npm owns the binary, `stage update` stops and prints the
+command for that package manager. A write into a keg or a `node_modules`
+directory succeeds and then desyncs the manifest of that manager.
+:::
+
 :::note
 The Linux binaries are built against glibc. On a musl system such as Alpine, the
 installer stops and tells you to build from source.
@@ -82,6 +103,9 @@ offers to translate it, and it asks one time. Read
 | `--import [path]` | Translate a lazygit configuration |
 | `--version`, `-v` | Print the version |
 | `--help`, `-h` | Print the usage |
+
+There is one command, `stage update`. A flag or a command that stage does not
+know stops it with an error that names what you typed.
 
 ## Next
 

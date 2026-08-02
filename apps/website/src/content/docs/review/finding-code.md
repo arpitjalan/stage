@@ -25,6 +25,9 @@ to move between them. You can also click the name of a panel.
 | Keys | Action |
 | --- | --- |
 | `enter` | Open the file, or expand the directory |
+| `l` | Expand the directory, then move into it |
+| `h` | Collapse the directory, or move out to the parent |
+| `e` | Open the file in your editor |
 | `-` / `=` | Collapse or expand everything |
 | `ctrl+v` | Change what the main pane shows |
 | `]` / `[` | Move to the search, and back |
@@ -32,6 +35,28 @@ to move between them. You can also click the name of a panel.
 | `1`-`5` | Go to a git panel |
 
 Files that git ignores are shown in grey.
+
+### Move through the tree
+
+`h` and `l` work one level at a time, as they do in a vim file explorer. The
+arrow keys `←` and `→` do the same. `enter` is different: it is one key for both
+directions.
+
+`l` expands the directory under the cursor. A second `l` moves into it. On a
+file, `l` opens the file in the main pane.
+
+`h` collapses the directory under the cursor. From a file, or from a directory
+that is already collapsed, `h` moves to the parent directory and collapses it.
+`h` walks back out of the tree that `l` walked into.
+
+### Edit a file
+
+`e` opens the file under the cursor in your editor. The files panel shows only
+the files that you changed, so the explorer is the way to edit a clean file.
+
+When the explorer shows the tree of a commit or a branch (`U` in a git panel),
+`e` refuses. The file on screen is the copy from that commit, and your editor
+would open the file on disk. Press `esc` to go back to the working tree.
 
 ## Find a file by name
 
