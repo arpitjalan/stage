@@ -12,6 +12,7 @@ import { setKeyOverrides } from "../src/ui/keys";
 import {
   claimTempConfigHome,
   createFixtureRepo,
+  gotoOption,
   launchApp,
   seedBasicRepo,
   type AppHarness,
@@ -79,16 +80,18 @@ EOF`,
   await harness.waitForText("▌ ✓ catppuccin-mocha");
 
   await harness.press("TAB");
-  await harness.waitForText("Wrap lines");
+  // The ‹ › marks show on the CURSOR row alone, so walk to each row asserted.
+  await gotoOption(harness, "Wrap lines");
   expect(harness.screen()).toContain("‹ off ›");
   // A hand-edited pullMode applies live too (applyLoadedConfig resets it).
+  await gotoOption(harness, "Pull mode");
   expect(harness.screen()).toContain("‹ rebase ›");
 
   await harness.press("TAB");
   await harness.waitForText("▌ Keys");
   await harness.type("/files.stage");
   // The reloaded override shows as the "*" mark beside the live key.
-  const keysFrame = await harness.waitForText("x              *");
+  const keysFrame = await harness.waitForText("x *");
   expect(keysFrame).toContain("files.stage");
 
   await harness.press("ESCAPE"); // clears the filter (still editing)
@@ -119,7 +122,7 @@ EOF`,
 
   await harness.waitForText('✗ invalid "keybinding" in config.json');
   await harness.press("TAB");
-  await harness.waitForText("Wrap lines");
+  await gotoOption(harness, "Wrap lines");
   expect(harness.screen()).toContain("‹ off ›"); // wrap applied despite bad keys
 
   await harness.press("ESCAPE");
@@ -152,7 +155,7 @@ test("a reload without a theme key keeps the session theme (not the default)", a
   await harness.waitForText("▌ ✓ catppuccin-latte");
 
   await harness.press("TAB");
-  await harness.waitForText("Wrap lines");
+  await gotoOption(harness, "Wrap lines");
   expect(harness.screen()).toContain("‹ off ›"); // the reload did land
 });
 
@@ -192,7 +195,7 @@ test("a config left as invalid JSON is refused — no silent reset to defaults",
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB");
-  await harness.waitForText("Wrap lines");
+  await gotoOption(harness, "Wrap lines");
 
   await harness.press("e");
   await harness.waitForText("✗ config.json is not valid JSON — config unchanged");
@@ -209,7 +212,7 @@ test("an aborting editor (exit 1) changes nothing", async () => {
   await harness.press(";");
   await harness.waitForText("Settings");
   await harness.press("TAB"); // options tab
-  await harness.waitForText("Wrap lines");
+  await gotoOption(harness, "Wrap lines");
   expect(harness.screen()).toContain("‹ on ›");
 
   await harness.press("e");

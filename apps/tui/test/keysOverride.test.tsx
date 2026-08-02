@@ -70,16 +70,14 @@ test("the settings keys tab shows override state with live displays", async () =
   // rows (stage, stash, statusFilter — table order, not alphabetical).
   await harness.type("/files.sta");
   const frame = await harness.waitForText("files.stage");
-  // The override marker is a glyph, not a spelled-out column: the pane it used
-  // to occupy went to the nav. A rebound row keeps its live key and gains a
-  // "*"; a disabled one shows "—" (in the removed color) and the same mark.
-  expect(frame).toContain("files.stage             stage/unstage              x              *");
-  expect(frame).toContain("files.stash             stash                      —              *");
-  // Untouched rows carry neither.
-  expect(frame).toContain("files.stageAll          toggle all                 a");
-  expect(frame).not.toContain(
-    "files.stageAll          toggle all                 a              *",
-  );
+  // The override marker is a glyph, not a spelled-out column: the pane it
+  // used to occupy went to the nav. Keys right-align, so assert on the key
+  // and its trailing mark rather than on inter-column spacing.
+  expect(frame).toContain("files.stage");
+  expect(frame).toContain("x *"); // rebound: the LIVE key, marked
+  expect(frame).toContain("— *"); // files.stash, disabled and marked
+  expect(frame).toContain("files.stageAll");
+  expect(frame).not.toContain("a *"); // untouched rows carry no mark
 
   await harness.press("RETURN"); // keep the filter
   await harness.press(">"); // list.last inside the narrowed rows

@@ -28,13 +28,14 @@ const NAV_WIDTH = 18;
 
 /**
  * Text cells the whole modal needs before the nav column earns its keep.
- * 62 is what the keys tab — the widest content — costs with a label column
- * still worth reading: gutter 2 + id 24 + label 20 + keys 14 + mark 2. Below
- * that the nav is charging 19 cells to squeeze the labels into nothing, so the
- * single-pane tab bar takes over. The app itself refuses to run under 70
- * columns, which leaves 70..86 as the range this branch actually serves.
+ * The keys section is the widest content and now costs 44 — gutter 2 + the
+ * longest id 26 + keys 14 + mark 2 — so 52 buys it eight cells of slack
+ * rather than jamming a binding hard against its id. Under that the nav is
+ * charging 19 cells for a pane that can no longer breathe, and the
+ * single-pane tab bar takes over. The app itself refuses to run below 70
+ * columns, which leaves 70..76 as the range this branch actually serves.
  */
-const TWO_PANE_MIN = NAV_WIDTH + 1 + 62;
+const TWO_PANE_MIN = NAV_WIDTH + 1 + 52;
 
 /** Cells reserved left of every line for the cursor marker. Chrome lines lead
  *  with the same blank, so the modal has exactly ONE text column and the
@@ -214,10 +215,13 @@ function FooterHints({ hints, theme }: { hints: [string, string][]; theme: Stage
  * L/D set the cursored theme as the auto light/dark target (☀/☾ markers).
  * Options tab: j/k picks a row, h/l cycles its value — changes apply live
  * and persist immediately; rows are grouped (Diff / Interface / Git /
- * Behavior) and their values right-align on a shared column. Keys tab: EVERY
- * binding, grouped by context and labelled — enter (or clicking the selected
- * row) RECORDS the next keypress as its key, d disables, u resets to default,
- * / filters over id AND label. `e` (or the title-row affordance) opens
+ * Behavior), their values right-align on a shared column, and the ‹ › cycle
+ * marks show on the CURSOR row alone. Keys tab: EVERY binding, grouped by
+ * context with its key right-aligned and an overridden row marked `*` — enter
+ * (or clicking the selected row) RECORDS the next keypress as its key, d
+ * disables, u resets to default, / filters over id AND label (the label has
+ * no column of its own; 59% of them merely restate the id).
+ * `e` (or the nav-pane affordance) opens
  * config.json in $EDITOR from ANY tab, reloading it on return. Mouse: click
  * selects a row, clicking the selected row activates it (commit theme / cycle
  * option / record key); the wheel moves the cursor. About tab: read-only
@@ -373,10 +377,11 @@ export function SettingsModal({
       groupHeader,
       (row, index) => {
         const selected = index === selectedIndex;
-        // `‹ value ›` right-aligns on a shared column, so the label column is
-        // free to be as wide as the longest label rather than a fixed clamp.
-        const cluster = `‹ ${row.value} ›`;
-        const clusterWidth = measureTextWidth(cluster);
+        // The chevrons mark what h/l can act on, which is the CURSOR row and
+        // nothing else — every other row spent them advertising a gesture it
+        // could not serve. Unselected rows reserve the same four cells, so the
+        // value column holds still as the cursor moves over it.
+        const clusterWidth = measureTextWidth(row.value) + 4;
         const labelWidth = Math.max(1, bodyWidth - clusterWidth - 1);
         const label = fitText(row.label, labelWidth);
         const filler = Math.max(1, bodyWidth - measureTextWidth(label) - clusterWidth);
@@ -388,9 +393,9 @@ export function SettingsModal({
             {marker(selected)}
             <span fg={theme.text}>{label}</span>
             <span>{" ".repeat(filler)}</span>
-            <span fg={selected ? theme.accent : theme.muted}>{"‹ "}</span>
+            <span fg={theme.accent}>{selected ? "‹ " : "  "}</span>
             <span fg={theme.modified}>{row.value}</span>
-            <span fg={selected ? theme.accent : theme.muted}>{" ›"}</span>
+            <span fg={theme.accent}>{selected ? " ›" : "  "}</span>
           </text>,
         );
       },
@@ -441,15 +446,14 @@ export function SettingsModal({
     cursor = Math.min(selectedIndex, Math.max(0, rows.length - 1));
     counter = counterRow(rows.length, cursor, true);
     empty = rows.length === 0 ? "no matching bindings" : undefined;
-    // The id stays WHOLE. Stripping its context prefix would have paid for
-    // the nav column outright, but the group header that would have carried
-    // it scrolls out of a windowed list — leaving rows reading `discard` with
-    // nothing to say which panel's discard they are. The override column
-    // shrinks to a one-cell mark instead, which is what actually pays.
-    const idWidth = 24; // fits all but a handful; the outliers truncate as before
-    const keysWidth = 14;
+    // Three columns, the same shape the options section uses: name left, value
+    // right. There was a fourth — the binding's label — until it was measured:
+    // 172 of 290 labels restate their own id suffix (`plan.drop` / "drop"),
+    // because KEY_BINDINGS labels are terse FOOTER hints, not descriptions.
+    // The filter still reads them, so "rebase" finds op.menu; only the column
+    // is gone. The id stays whole: the group header that could have carried
+    // its prefix scrolls out of a windowed list.
     const markWidth = 2; // the override mark and its gap
-    const labelWidth = Math.max(1, bodyWidth - idWidth - keysWidth - markWidth);
     lines = withGroupHeaders(
       rows,
       (row) => keysRowGroup(row.id),
@@ -457,32 +461,27 @@ export function SettingsModal({
       (row, index) => {
         const selected = index === cursor;
         const capture = recording && selected;
-        const overridden = row.state !== "default";
+        const disabled = row.state === "disabled";
+        const keysText = capture ? "press a key…" : disabled ? "—" : row.display;
+        const keysCells = measureTextWidth(keysText);
+        const id = fitText(row.id, Math.max(1, bodyWidth - keysCells - markWidth - 1));
+        const filler = Math.max(1, bodyWidth - measureTextWidth(id) - keysCells - markWidth);
         return rowShell(
           index,
           row.id,
           selected,
           <text>
             {marker(selected)}
-            <span fg={theme.text}>{padText(fitText(row.id, idWidth), idWidth)}</span>
-            <span fg={theme.muted}>{padText(fitText(row.label, labelWidth), labelWidth)}</span>
-            {capture ? (
-              <span fg={theme.accent}>{fitText("press a key…", keysWidth + markWidth)}</span>
-            ) : (
-              <>
-                <span fg={row.state === "disabled" ? theme.removed : theme.modified}>
-                  {padText(
-                    fitText(row.state === "disabled" ? "—" : row.display, keysWidth),
-                    keysWidth,
-                  )}
-                </span>
-                {/* Not color alone: an override has to survive a low-contrast
-                    terminal, so it carries a glyph too. */}
-                <span fg={row.state === "disabled" ? theme.removed : theme.accent}>
-                  {overridden ? " *" : "  "}
-                </span>
-              </>
-            )}
+            <span fg={theme.text}>{id}</span>
+            <span>{" ".repeat(filler)}</span>
+            <span fg={capture ? theme.accent : disabled ? theme.removed : theme.modified}>
+              {keysText}
+            </span>
+            {/* Not color alone: an override has to survive a low-contrast
+                terminal, so it carries a glyph too. */}
+            <span fg={disabled ? theme.removed : theme.accent}>
+              {row.state === "default" || capture ? "  " : " *"}
+            </span>
           </text>,
         );
       },

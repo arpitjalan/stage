@@ -810,8 +810,8 @@ test("a narrow terminal drops the nav pane for the tab bar", async () => {
   seedBasicRepo(repo);
   // Under TWO_PANE_MIN the nav column would leave a content pane too narrow to
   // read, so the single-pane layout takes over — every section still reachable.
-  // 80 is inside the 70..86 band that branch serves (the app refuses under 70).
-  harness = await launchApp(repo, { width: 80 });
+  // 72 is inside the 70..76 band that branch serves (the app refuses under 70).
+  harness = await launchApp(repo, { width: 72 });
   await harness.waitForText("[2] Files");
 
   await harness.press(";");
@@ -854,16 +854,16 @@ test("keys tab: groups and labels render, and re-filtering leaves no stale heade
   await harness.press("ESCAPE"); // clear it
   await harness.waitForGone("/stash");
   await harness.type("/rebase");
-  const refiltered = await harness.waitForText("merge/rebase options");
-  expect(refiltered).toContain("op.menu"); // matched on its LABEL alone
+  // op.menu has no "rebase" in its id — it matches on its LABEL, which the
+  // filter still reads even though the label lost its column.
+  const refiltered = await harness.waitForText("op.menu");
   // No `files.*` binding matches "rebase", so its header must be gone with it.
   expect(refiltered).not.toContain("files");
 
   await harness.press("RETURN"); // keep the filter, back to list nav
   await harness.press("ESCAPE"); // clear it
-  // NOT waitForGone("/rebase"): op.menu's own label is "merge/rebase options",
-  // so that string survives the clear. A binding the filter EXCLUDED coming
-  // back is what proves the list is whole again.
+  // A binding the filter EXCLUDED coming back is what proves the list is
+  // whole again — stronger than waiting for the query text to disappear.
   await harness.waitForText("plan.execute");
   await harness.press("ESCAPE"); // only now does esc close the modal
   await harness.waitForGone("Settings");
