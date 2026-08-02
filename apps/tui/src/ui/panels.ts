@@ -23,11 +23,14 @@ import { ALL_PANELS, panelJumpDisplay, PANEL_ORDER, slotOf, type PanelId } from 
  */
 export type WindowId = "git" | "explorer";
 
-export const WINDOW_DEFS: Array<{ id: WindowId; title: string; keyId: string }> = [
-  // Git advertises the digits themselves: they address a PANEL, which is more
-  // than a window key could do, and no key of its own is worth spending.
-  { id: "git", title: "Git", keyId: "global.jump" },
-  { id: "explorer", title: "Explorer", keyId: "global.explorer" },
+// Names only, no keys. Git never had one to show — the digits it used to
+// advertise address a PANEL, and every one of them is already printed on a jump
+// badge two rows below — which made the row read as "<window> <key that reaches
+// it>" while saying something else. Once the two entries are a switch you can
+// see and click, the explorer's key is the help modal's business.
+export const WINDOW_DEFS: Array<{ id: WindowId; title: string }> = [
+  { id: "git", title: "Git" },
+  { id: "explorer", title: "Explorer" },
 ];
 
 /** What the files panel lists: file rows (flat mode) or a dir/file tree. */

@@ -2,12 +2,35 @@
  * The three WINDOWS (git panels · explorer · search) and the strip that names
  * them. Each replaces the sidebar wholesale, so the questions here are: does a
  * window key take you there and back, can panel CYCLING leak out of a window,
- * and does the strip advertise the live keys and switch on a click.
+ * and does the strip mark the window you are in and switch on a click.
  */
 
 import { afterEach, expect, test } from "bun:test";
 import { setKeyOverrides } from "../src/ui/keys";
+import { resolveStageTheme } from "../src/ui/theme";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
+
+const THEME = resolveStageTheme("github-dark-default");
+
+function sameColor(color: { toInts(): number[] }, hex: string): boolean {
+  const [r = 0, g = 0, b = 0] = color.toInts();
+  const parsed = hex.replace("#", "");
+  return (
+    Math.abs(r - parseInt(parsed.slice(0, 2), 16)) <= 2 &&
+    Math.abs(g - parseInt(parsed.slice(2, 4), 16)) <= 2 &&
+    Math.abs(b - parseInt(parsed.slice(4, 6), 16)) <= 2
+  );
+}
+
+/** The window name painted ON the accent — the strip's active chip, or "". */
+function activeChip(app: AppHarness): string {
+  const first = app.setup.captureSpans().lines[0];
+  return (first?.spans ?? [])
+    .filter((span) => sameColor(span.bg, THEME.accent))
+    .map((span) => span.text)
+    .join("")
+    .trim();
+}
 
 let harness: AppHarness | null = null;
 
@@ -25,19 +48,43 @@ function seedRepo() {
   return repo;
 }
 
-test("the strip names both windows, with the live key for each", async () => {
+test("the strip names both windows, and carries no key for either", async () => {
   harness = await launchApp(seedRepo(), { width: 170 });
   const git = await harness.waitForText("[2] Files");
-  // Keys come from the table, so the strip teaches the way out of the git
-  // window — where nothing else on screen mentions it.
-  expect(git).toContain("Git 1-5");
-  expect(git).toContain("Explorer E");
+  // Names only, evenly padded so the active chip lands on the same geometry
+  // whichever entry it is. Git's old "1-5" addressed a PANEL, not the window,
+  // and every one of those digits is already on a jump badge two rows below.
+  expect(git).toContain(" Git  Explorer ");
+  expect(git).not.toContain("Git 1-5");
+  expect(git).not.toContain("Explorer E");
 
   await harness.press("E");
   const explorer = await harness.waitForText("git panels");
-  expect(explorer).toContain("Explorer E"); // still named while it is active
-  // Which entry is LIT is colour, which a character frame cannot see; that
-  // half was verified against a screenshot of the real binary.
+  expect(explorer).toContain(" Git  Explorer "); // both still named, either way round
+});
+
+test("the chip marks the window you are in, and its name stays legible", async () => {
+  harness = await launchApp(seedRepo(), { width: 170 });
+  await harness.waitForText("[2] Files");
+  // Read off the SPANS: which entry is filled is the whole point of the strip
+  // and a character frame cannot see it, so a char-frame test passes just as
+  // happily when the chip lands on the wrong entry or not at all.
+  expect(activeChip(harness)).toBe("Git");
+
+  await harness.press("E");
+  await harness.waitForText("git panels");
+  await harness.waitUntil(() => activeChip(harness!) === "Explorer", "chip moves to Explorer");
+
+  // The knockout must not be a surface token: `panel` is what a knockout
+  // wants to look like, but transparentBackground blanks it to "transparent",
+  // which as a FOREGROUND paints alpha-zero glyphs — a filled chip with its
+  // name invisible, on the one window you are actually in.
+  const chip = harness.setup
+    .captureSpans()
+    .lines[0]?.spans.find((span) => sameColor(span.bg, THEME.accent));
+  expect(chip).toBeDefined();
+  expect(sameColor(chip!.fg, THEME.accent)).toBe(false);
+  expect(sameColor(chip!.fg, THEME.onAccent)).toBe(true);
 });
 
 test("E toggles: into the explorer, then back to the panel it left", async () => {
@@ -193,20 +240,20 @@ test("clicking the strip switches windows; clicking the active one does nothing"
   expect(await harness.waitForText("[2] Files")).not.toContain("▸  src/");
 });
 
-test("the explorer key survives the minimum sidebar width", async () => {
-  // The explorer's key appears NOWHERE else on screen, so it is the last hint
-  // dropped: Git's digits repeat the panel badges and go first.
+test("both names survive the minimum sidebar width", async () => {
+  // The strip is the only thing on screen saying the explorer EXISTS, so
+  // neither name may be squeezed out of the narrowest sidebar the app allows.
   harness = await launchApp(seedRepo(), { width: 100 });
   const narrow = await harness.waitForText("[2] Files");
-  expect(narrow).toContain("Explorer E");
+  expect(narrow).toContain(" Git  Explorer ");
 });
 
-test("a rebound explorer key moves what the strip advertises, and what dispatches", async () => {
+test("a rebound explorer key moves what dispatches", async () => {
+  // The strip carries no key to keep in step any more; this is the dispatch
+  // half of what used to be one test.
   expect(setKeyOverrides({ "global.explorer": "<c-e>" })).toEqual([]);
   harness = await launchApp(seedRepo(), { width: 170 });
-  const git = await harness.waitForText("[2] Files");
-  expect(git).toContain("Explorer ctrl+e"); // read from the live table, not written
-  expect(git).not.toContain("Explorer E");
+  await harness.waitForText("[2] Files");
 
   await harness.press("E"); // the default is gone, not merely shadowed
   expect(await harness.waitForText("[2] Files")).not.toContain("git panels");

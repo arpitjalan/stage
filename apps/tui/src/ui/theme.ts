@@ -66,6 +66,11 @@ export interface StageTheme {
   surfaceAlt: string;
   border: string;
   accent: string;
+  /** Foreground for text sitting ON `accent` — the window strip's active chip.
+   *  A surface token cannot serve: `panel` is contrast-checked against nothing
+   *  here, and `withTransparentSurfaces` blanks it to "transparent", which as a
+   *  FOREGROUND paints alpha-zero glyphs and hides the very name it fills. */
+  onAccent: string;
   text: string;
   muted: string;
   added: string;
@@ -180,6 +185,22 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
   // GitHub's merged-PR purple, contrast-adjusted for the panel like the rest.
   const prMerged = readableChromeColor(isLight ? "#8250df" : "#a371f7", surfaces);
 
+  // Prefers the panel surface, so a knockout keeps looking like a hole punched
+  // in the chrome — but only where that clears MIN_CHROME_CONTRAST against the
+  // accent, which 13 of the bundled themes do not.
+  //
+  // NOT readableForeground: its fallback splits black from white at luminance
+  // 0.45, while the contrast crossover between them is ~0.18 — so an accent
+  // between the two gets the WORSE pole, and 7 bundled themes land there
+  // (material-theme bottoms out at 2.46). Picking the better pole outright is
+  // always >= 4.58, since that is where the two curves meet.
+  const onAccent =
+    contrastRatio(panel, modified) >= MIN_CHROME_CONTRAST
+      ? panel
+      : contrastRatio("#000000", modified) >= contrastRatio("#ffffff", modified)
+        ? "#000000"
+        : "#ffffff";
+
   const rowTint = isLight ? 0.12 : 0.2;
   const addedBg = readableTintedBackground(
     diffColors?.added ?? fallback.added,
@@ -222,6 +243,7 @@ function buildTheme(themeId: BundledShikiThemeId): StageTheme {
     surfaceAlt,
     border,
     accent: modified,
+    onAccent,
     text,
     muted,
     added,

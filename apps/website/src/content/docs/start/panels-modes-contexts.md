@@ -10,7 +10,7 @@ right thing wherever you are. This page explains how that works.
 
 A sidebar on the left, one main pane on the right, and a footer that lists the
 keys you can press now. A window strip at the top of the sidebar names the two
-windows and their keys.
+windows. The window you are in is filled with the accent color.
 
 The sidebar starts on the left. The Sidebar side row of the
 [settings](/configure/settings/) moves it to the right, and the main pane takes
