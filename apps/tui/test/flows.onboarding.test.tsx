@@ -16,6 +16,8 @@ import path from "node:path";
 import { configPath, flushConfigWrites } from "../src/core/config";
 import { flushStateWrites, readState, saveState, statePath } from "../src/core/state";
 import { pendingLazygitImport } from "../src/importLazygit";
+import { pendingWelcome, resetOnboardingSession } from "../src/onboarding";
+import { VERSION } from "../src/version";
 import { setKeyOverrides } from "../src/ui/keys";
 import {
   claimTempConfigHome,
@@ -40,6 +42,9 @@ afterEach(async () => {
   await flushStateWrites();
   restoreConfigHome();
   setKeyOverrides({});
+  // The session flag outlives a harness teardown, and the next test's first
+  // launch would silently skip the modal it means to assert on.
+  resetOnboardingSession();
 });
 
 /** A lazygit config inside the claimed config home, returned as the path the
@@ -241,5 +246,133 @@ describe("the first-run decision", () => {
     await saveState({ onboarded: true });
     await flushStateWrites();
     expect(await pendingLazygitImport({ source })).toBeNull();
+  });
+});
+
+describe("first-run welcome", () => {
+  test("it names the panels and the keys that reach everything else", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo, { welcome: true });
+    const frame = await harness.waitForText("welcome to stage");
+
+    // Literal, NOT a loop over the same array the modal renders from: that
+    // asserts the module equals itself, and a deleted row would delete its own
+    // assertion. These are the promises the modal makes to a new user.
+    expect(frame).toContain("status · files · branches · commits · stash");
+    expect(frame).toContain("explorer — the whole tree, not just diffs");
+    expect(frame).toContain("grep the repository");
+    expect(frame).toContain("settings — themes, layout, keybindings");
+    expect(frame).toContain("every key, for wherever you are");
+  });
+
+  test("the keys shown are the LIVE ones, so an override cannot make it lie", async () => {
+    // A user who moved settings off `;` must not be told to press `;`.
+    setKeyOverrides({ "global.settings": "<c-o>" });
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo, { welcome: true });
+    const frame = await harness.waitForText("welcome to stage");
+
+    const settingsRow = frame.split("\n").find((line) => line.includes("settings — themes"));
+    expect(settingsRow).toBeDefined();
+    expect(settingsRow).toContain("ctrl+o");
+    expect(settingsRow).not.toContain(";");
+  });
+
+  test("any key dismisses it, and the next launch does not ask again", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo, { welcome: true });
+    await harness.waitForText("welcome to stage");
+
+    // Not esc, not enter: the modal says ANY key, and `j` is what a user who
+    // wants the app rather than the notice actually presses.
+    await harness.press("j");
+    await harness.waitForGone("welcome to stage");
+    await flushStateWrites();
+
+    expect((await readState()).welcomeVersion).toBe(VERSION);
+    expect(await pendingWelcome()).toBe(false);
+  });
+
+  test("a backdrop click dismisses it exactly as a key does — recorded, and handed over", async () => {
+    // The mouse path used to run the shell's bare closeModal, which recorded
+    // nothing and dropped the offer behind it: a mouse user would have been
+    // re-welcomed on every launch, forever.
+    const source = writeLazygitConfig(`keybinding:
+  universal:
+    quitWithoutChangingDirectory: X
+`);
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo, { welcome: true, lazygitConfig: source });
+    await harness.waitForText("welcome to stage");
+
+    // Top-left: outside the centered 60-wide frame, so this lands on the backdrop.
+    await harness.click(1, 1);
+    await harness.waitForText("lazygit config: ");
+    await flushStateWrites();
+
+    expect((await readState()).welcomeVersion).toBe(VERSION);
+  });
+
+  test("the welcome comes FIRST, then the lazygit offer — both on one launch", async () => {
+    const source = writeLazygitConfig(`keybinding:
+  universal:
+    quitWithoutChangingDirectory: X
+`);
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo, { welcome: true, lazygitConfig: source });
+
+    // The welcome owns the screen while the import offer waits behind it.
+    const first = await harness.waitForText("welcome to stage");
+    expect(first).not.toContain("lazygit config: ");
+
+    await harness.press("j");
+    // Dismissing hands over rather than dropping the offer on the floor.
+    await harness.waitForText("lazygit config: ");
+    await harness.type("s");
+    await harness.waitForText("skipped the lazygit import");
+    await flushStateWrites();
+
+    // Both questions answered, each by its own state key.
+    const state = await readState();
+    expect(state.welcomeVersion).toBe(VERSION);
+    expect(state.onboarded).toBe(true);
+  });
+});
+
+describe("pendingWelcome", () => {
+  test("absent asks, this version does not, and BEHIND does not either", async () => {
+    // Absent: a new user, and the only case that shows the welcome.
+    expect(await pendingWelcome()).toBe(true);
+
+    await saveState({ welcomeVersion: VERSION });
+    await flushStateWrites();
+    expect(await pendingWelcome()).toBe(false);
+
+    // Behind is the whole reason this is a version and not a flag: the user has
+    // been welcomed under an older stage, so what they are owed is a changelog
+    // — never this modal again. Guards the branch a "what's new" beat lands on.
+    await saveState({ welcomeVersion: "0.0.1" });
+    await flushStateWrites();
+    expect(await pendingWelcome()).toBe(false);
+  });
+
+  test("a malformed version reads as never-welcomed rather than crashing", async () => {
+    // Hand-edited, or written by a build that spelled it differently: readState
+    // drops anything that is not a non-empty string, and asking again is the
+    // safe direction to fail.
+    fs.mkdirSync(path.dirname(statePath()), { recursive: true });
+    for (const bad of [
+      '{"welcomeVersion":3}',
+      '{"welcomeVersion":null}',
+      '{"welcomeVersion":""}',
+    ]) {
+      fs.writeFileSync(statePath(), bad);
+      expect(await pendingWelcome()).toBe(true);
+    }
   });
 });

@@ -19,7 +19,9 @@ import {
   StalledModal,
   TagModal,
   TypeaheadModal,
+  WelcomeModal,
 } from "./Modals";
+import { welcomeRows } from "../lib/welcomeRows";
 import { SettingsModal } from "./SettingsModal";
 
 /**
@@ -121,6 +123,18 @@ export function ModalHost({
           theme={theme}
           customCommands={customCommands}
           onClose={onClose}
+        />
+      ) : null}
+
+      {modal?.kind === "welcome" ? (
+        <WelcomeModal
+          rows={welcomeRows()}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          // The modal's own dismissal, NOT onClose: a backdrop click must
+          // record and hand over exactly as a keypress does.
+          onCancel={modal.onDismiss}
         />
       ) : null}
 

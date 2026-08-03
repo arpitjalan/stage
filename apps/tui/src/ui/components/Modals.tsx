@@ -363,6 +363,51 @@ export function MenuModal({
   );
 }
 
+/**
+ * First-run orientation. Read-only: no cursor, no rows to pick, any key
+ * dismisses (App owns the keys), so nothing here can be got wrong by pressing
+ * the wrong thing.
+ *
+ * The rows come from onboarding.ts rather than living here, so the modal and
+ * the test that asserts its content cannot drift apart.
+ */
+export function WelcomeModal({
+  rows,
+  terminalHeight,
+  terminalWidth,
+  theme,
+  onCancel,
+}: ModalProps & { rows: ReadonlyArray<{ keys: string; text: string }> }) {
+  const textWidth = modalTextWidth(60, terminalWidth);
+  // The widest key column, so the descriptions line up in one gutter.
+  const keyWidth = rows.reduce((widest, row) => Math.max(widest, row.keys.length), 0);
+
+  return (
+    <ModalFrame
+      width={60}
+      contentHeight={rows.length + 4}
+      terminalHeight={terminalHeight}
+      terminalWidth={terminalWidth}
+      theme={theme}
+      onDismiss={onCancel}
+    >
+      <text fg={theme.accent}>{padText("welcome to stage", textWidth)}</text>
+      <text> </text>
+      {rows.map((row) => (
+        <text key={row.keys}>
+          <span fg={theme.muted}>{"  "}</span>
+          <span fg={theme.text}>{row.keys.padEnd(keyWidth)}</span>
+          <span
+            fg={theme.muted}
+          >{`   ${fitText(row.text, Math.max(1, textWidth - keyWidth - 5))}`}</span>
+        </text>
+      ))}
+      <text> </text>
+      <text fg={theme.muted}>{padText("  any key to start", textWidth)}</text>
+    </ModalFrame>
+  );
+}
+
 /** One-line text prompt (branch names, stash messages): enter submits, esc cancels. */
 export function InputModal({
   allowEmpty = false,

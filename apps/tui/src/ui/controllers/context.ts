@@ -10,6 +10,15 @@ import type { SettingsTab } from "./useSettings";
 export type ActiveModal =
   | { kind: "help" }
   | {
+      kind: "welcome";
+      /** First-run orientation, dismissed by ANY key or a backdrop click.
+       *  Carried on the modal rather than left to the shell's closeModal so
+       *  both paths run the same thing — recording that it was seen, and
+       *  handing over to the lazygit offer behind it. A bare closeModal on the
+       *  backdrop would silently skip both. */
+      onDismiss: () => void;
+    }
+  | {
       kind: "settings";
       tab: SettingsTab;
       /** Cursor within the ACTIVE tab's rows (theme tab: the filtered list). */

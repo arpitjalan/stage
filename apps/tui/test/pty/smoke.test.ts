@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { TerminalControl, type Session } from "@kitlangton/terminal-control";
 import { createFixtureRepo, seedBasicRepo, seedCommit, type FixtureRepo } from "../fixtures";
+import { VERSION } from "../../src/version";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../..");
 const ENTRYPOINT = path.join(REPO_ROOT, "src/main.tsx");
@@ -124,6 +125,16 @@ async function waitForProcessExit(session: Session, timeoutMs: number) {
 // state.json — the developer's own ~/.config/stage without a sandbox. It also
 // keeps their config.json (theme, key overrides) out of these assertions.
 const CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "stage-pty-xdg-"));
+// Onboarding is pre-answered: a fresh config home means a first run, and the
+// welcome modal takes the FIRST keypress ("any key to start"), which this layer
+// spends on ctrl+g. Seeded rather than dismissed per test — the ordering would
+// otherwise decide which single test pays for it, since the first launch
+// records the version for every launch after it.
+fs.mkdirSync(path.join(CONFIG_HOME, "stage"), { recursive: true });
+fs.writeFileSync(
+  path.join(CONFIG_HOME, "stage", "state.json"),
+  JSON.stringify({ welcomeVersion: VERSION, onboarded: true }),
+);
 const NO_HOST_ENV = { STAGE_NO_HOST: "1", XDG_CONFIG_HOME: CONFIG_HOME } as const;
 
 async function launchStage(

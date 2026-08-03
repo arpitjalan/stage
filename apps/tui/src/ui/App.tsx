@@ -30,6 +30,7 @@ import {
   type StalledWrite,
 } from "../core/mutations";
 import { importLazygitConfig } from "../importLazygit";
+import { markOnboardingAnswered, markWelcomeSeen, onboardingAnswered } from "../onboarding";
 import type { CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
 import { panelViewportRows } from "./lib/panelViewport";
@@ -369,6 +370,7 @@ export function App({
   initialNotice = null,
   initialKeyConflict = null,
   initialLazygitConfig = null,
+  initialWelcome = false,
   onQuit,
 }: {
   repo: RepoInfo;
@@ -450,6 +452,9 @@ export function App({
   /** A lazygit config found on first run: OFFER to import it, never do it
    *  unasked. Null once onboarding has been answered (state.json). */
   initialLazygitConfig?: string | null;
+  /** First run of a welcome this build has not shown yet (onboarding.ts).
+   *  Independent of the lazygit offer above — both can be true, welcome first. */
+  initialWelcome?: boolean;
   onQuit: () => void;
 }) {
   const terminal = useTerminalDimensions();
@@ -648,8 +653,18 @@ export function App({
     }
     // A boot-time collision is not a notice that can time out: the app is
     // running on DEFAULTS until it is resolved, so it opens the modal.
+    // Guarded on the SESSION, not the mount: Session remounts <App> per repo
+    // (key={repo.root}) while these props were computed once at launch, so
+    // without this a repo switch re-asks questions already answered.
     if (initialKeyConflict) {
       openKeyConflictModal();
+    } else if (onboardingAnswered()) {
+      // Answered earlier in this process — nothing to ask.
+    } else if (initialWelcome) {
+      // Welcome FIRST, then the import offer if there is one: a lazygit user
+      // is still new to stage, and answering "import my keymap" teaches them
+      // nothing about the app. dismissWelcome hands over to the offer.
+      openModal({ kind: "welcome", onDismiss: dismissWelcome });
     } else if (initialLazygitConfig) {
       // Only when there is no conflict to fix first: two boot modals would
       // stack, and the keymap one is the blocking problem.
@@ -660,7 +675,7 @@ export function App({
         clearTimeout(noticeTimerRef.current);
       }
     };
-  }, [initialNotice, initialKeyConflict, initialLazygitConfig]);
+  }, [initialNotice, initialKeyConflict, initialLazygitConfig, initialWelcome]);
 
   const showNotice = (text: string) => {
     setNotice(text);
@@ -3254,7 +3269,13 @@ export function App({
     if (!source) {
       return;
     }
-    const finish = () => void saveState({ onboarded: true });
+    const finish = () => {
+      // Session-scoped too: the boot prop that carried this offer stays set for
+      // the life of the process, so a repo switch would re-offer an import the
+      // user just answered — and accepting twice rewrites the config twice.
+      markOnboardingAnswered();
+      void saveState({ onboarded: true });
+    };
     const declined = "skipped the lazygit import — stage --import runs it later";
     const actions: Array<{ label: string; key: string; run: () => void }> = [
       {
@@ -3308,6 +3329,22 @@ export function App({
         showNotice(declined);
       },
     });
+  };
+
+  /**
+   * Close the welcome and hand over to the lazygit offer if one is pending.
+   *
+   * Runs for EVERY dismissal — any key, esc, or a backdrop click — because the
+   * welcome is shown once whether or not it was read, and the offer behind it
+   * must not be lost to whichever way the user got past this.
+   */
+  const dismissWelcome = () => {
+    closeModal();
+    markOnboardingAnswered();
+    void markWelcomeSeen();
+    if (initialLazygitConfig) {
+      openLazygitImportModal();
+    }
   };
 
   /** Explains a boot-time keybinding collision and offers the two fixes. */
@@ -4605,6 +4642,13 @@ export function App({
       switch (gateModal.kind) {
         case "settings": {
           settingsModal.handleKey(gateModal, key);
+          return;
+        }
+        case "welcome": {
+          // ANY key dismisses, including keys that mean something behind it:
+          // the modal says "any key to start". The modal's own onDismiss, so
+          // the keyboard and the backdrop click run the same path.
+          gateModal.onDismiss();
           return;
         }
         case "help": {
