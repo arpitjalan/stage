@@ -282,3 +282,8 @@ Diff rendering by [hunk](https://github.com/modem-dev/hunk) (`hunkdiff/opentui` 
 `@pierre/diffs`). The chrome palette derivation and several terminal-text helpers are
 ported from hunk (MIT). Interaction model inspired by
 [lazygit](https://github.com/jesseduffield/lazygit).
+
+stage is MIT licensed. The vendored and bundled components keep their own terms,
+reproduced in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). `stage --licenses`
+prints the same text from inside the binary, which is the only copy a
+`curl | sh` install ever receives.
