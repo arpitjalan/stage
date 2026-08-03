@@ -129,6 +129,11 @@ test("ctrl+g toggles too — back to the git panel the search window was opened 
   await harness.waitForGone("esc clear");
 
   await harness.press("g", { ctrl: true });
+  // The sidebar repaints a frame BEFORE the main pane drops the search window,
+  // so anchoring the wait on "[3] Branches" alone captures a frame that still
+  // carries the grep placeholder (it does, under the parallel gate's load).
+  // Wait for BOTH halves of the toggle; either order settles here.
+  await harness.waitForGone("press / and type to grep");
   const back = await harness.waitForText("[3] Branches");
   expect(back).not.toContain("press / and type to grep");
 });
