@@ -25,12 +25,19 @@ function useStubSigner(
   whileLocked = false,
 ) {
   const script = path.join(repo.root, "signer.sh");
+  // git stops reading the signature the moment it has what it needs, so a
+  // write can land on a pipe with no reader. Untrapped that is SIGPIPE — the
+  // stub dies at 141 with nothing on stderr, and git reports "gpg failed to
+  // sign the data" over a signature it ALREADY read. Trapped, the write merely
+  // fails, and the explicit exit keeps the status off the last echo.
   const sign = [
+    "trap '' PIPE",
     'echo "[GNUPG:] SIG_CREATED B" >&2',
     "echo '-----BEGIN PGP SIGNATURE-----'",
     "echo",
     "echo 'aGVsbG8K'",
     "echo '-----END PGP SIGNATURE-----'",
+    "exit 0",
   ];
   // Appended, not overwritten: an unlock spawns a SECOND signer, and cleanup
   // must be able to reach either one.

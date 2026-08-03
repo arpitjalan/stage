@@ -42,11 +42,16 @@ function useStubSigner({ answer = true, agentConnect = true } = {}) {
     record("sign"),
     ...(answer
       ? [
+          // Trap + explicit exit: git can stop reading before the last line,
+          // and an untrapped SIGPIPE would fail a signature it already has
+          // (flows.stall.test.tsx carries the full reasoning).
+          "trap '' PIPE",
           'echo "[GNUPG:] SIG_CREATED B" >&2',
           "echo '-----BEGIN PGP SIGNATURE-----'",
           "echo",
           "echo 'aGVsbG8K'",
           "echo '-----END PGP SIGNATURE-----'",
+          "exit 0",
         ]
       : ['echo "gpg: signing failed: Operation cancelled" >&2', "exit 2"]),
   ]);
