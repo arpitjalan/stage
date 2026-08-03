@@ -3,34 +3,7 @@ title: Install
 description: Get stage onto your machine, and run it in a repository.
 ---
 
-:::caution[Not released yet]
-There is no published release, so the installer has nothing to download. Build
-from source until the first release lands.
-:::
-
-## Build from source
-
-You need [Bun](https://bun.sh) and git.
-
-```bash
-git clone https://github.com/nikok6/stage
-cd stage
-bun install --cwd apps/tui
-bun start
-```
-
-`bun start` runs stage in the current directory. The directory must be a git
-repository.
-
-To build one binary instead:
-
-```bash
-bun run build
-```
-
-The binary lands in `apps/tui/dist/stage`. Copy it anywhere on your `PATH`.
-
-## The installer, when it ships
+## The installer
 
 ```bash
 curl -fsSL https://github.com/nikok6/stage/raw/main/install.sh | sh
@@ -59,6 +32,33 @@ curl -fsSL -O https://github.com/nikok6/stage/raw/main/install.sh
 less install.sh && sh install.sh
 ```
 
+:::note
+The Linux binaries are built against glibc. On a musl system such as Alpine, the
+installer stops and tells you to build from source.
+:::
+
+## Build from source
+
+You need [Bun](https://bun.sh) and git.
+
+```bash
+git clone https://github.com/nikok6/stage
+cd stage
+bun install --cwd apps/tui
+bun start
+```
+
+`bun start` runs stage in the current directory. The directory must be a git
+repository.
+
+To build one binary instead:
+
+```bash
+bun run build
+```
+
+The binary lands in `apps/tui/dist/stage`. Copy it anywhere on your `PATH`.
+
 ## Update
 
 ```bash
@@ -73,11 +73,6 @@ version. When the version on disk is the newest one, the installer says so and
 downloads nothing.
 
 `stage update` does not touch a shell profile.
-
-:::note
-The Linux binaries are built against glibc. On a musl system such as Alpine, the
-installer stops and tells you to build from source.
-:::
 
 ## First run
 
