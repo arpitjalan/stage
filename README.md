@@ -6,19 +6,11 @@ workflow — staging, committing, branching, history editing — behind
 syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
 [OpenTUI](https://github.com/anomalyco/opentui).
 
-```
-┌──────────────────┬────────────────────────────────────────────────┐
-│ [1] Status       │  src/core/patch.ts                    +34  -6  │
-│  main ↑1         │ ┌──────────────────────┬─────────────────────┐ │
-│ [2] Files   2/5  │ │ 12  const old = ...  │ 12  const new = ... │ │
-│  MM src/patch.ts │ │ 13 -  return null;   │ 13 +  return plan;  │ │
-│ [3] Branches     │ │        · · · 8 unchanged lines · · ·        │ │
-│ [4] Commits      │ └──────────────────────┴─────────────────────┘ │
-│ [5] Stash        │                                                │
-├──────────────────┴────────────────────────────────────────────────┤
-│ space stage · d discard · c commit · enter edit hunks · ? help    │
-└────────────────────────────────────────────────────────────────────┘
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/hero-light.png">
+  <img alt="stage: the files panel beside a split-view diff of src/core/patch.ts" src="assets/hero-dark.png">
+</picture>
 
 ## Features
 
