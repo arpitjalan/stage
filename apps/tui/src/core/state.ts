@@ -21,6 +21,20 @@ export interface StageState {
    */
   onboarded?: boolean;
   /**
+   * The stage version whose welcome the user has seen (see onboarding.ts).
+   *
+   * A VERSION, not a flag, because `onboarded` above cannot answer this: it is
+   * set for anyone who simply has no lazygit config, so it marks people shown
+   * nothing at all. And the app's own version rather than a counter, because
+   * the question it will be asked is "what changed since the last time they
+   * were told anything" — which is what a release version answers and a
+   * private counter does not.
+   *
+   * Absent means nothing has ever been shown, which is what every state file
+   * written before this field says by omission.
+   */
+  welcomeVersion?: string;
+  /**
    * Epoch ms of the last release check (see updateCheck.ts). State, not
    * config: writing it into the hand-edited config.json would accumulate
    * machine bookkeeping in a file the user owns.
@@ -57,6 +71,10 @@ export async function readState(): Promise<StageState> {
   }
   if (raw["onboarded"] === true) {
     state.onboarded = true;
+  }
+  const welcomeVersion = raw["welcomeVersion"];
+  if (typeof welcomeVersion === "string" && welcomeVersion !== "") {
+    state.welcomeVersion = welcomeVersion;
   }
   const lastUpdateCheck = raw["lastUpdateCheck"];
   if (typeof lastUpdateCheck === "number" && Number.isFinite(lastUpdateCheck)) {

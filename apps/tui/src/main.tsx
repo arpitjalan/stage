@@ -14,6 +14,7 @@ import {
 } from "./core/config";
 import { clearInheritedGitLocation, runGit } from "./core/gitRunner";
 import { importLazygitConfig, pendingLazygitImport } from "./importLazygit";
+import { pendingWelcome } from "./onboarding";
 import { detectRepo } from "./core/repo";
 import { saveState } from "./core/state";
 import { detectHost } from "./host";
@@ -138,6 +139,10 @@ async function main() {
   // keymap has no undo. App shows the prompt; either answer marks onboarding
   // done, so it is asked exactly once.
   const offerLazygitImport = await pendingLazygitImport();
+  // Its own state key, so pendingLazygitImport marking `onboarded` above
+  // cannot answer this one: both questions are asked on the same launch,
+  // welcome first. Answered in the App, which is where the modals live.
+  const showWelcome = await pendingWelcome();
 
   const config = await loadConfig();
 
@@ -270,6 +275,7 @@ async function main() {
       initialNotice={customNotice}
       initialKeyConflict={keyConflict}
       initialLazygitConfig={offerLazygitImport}
+      initialWelcome={showWelcome}
       onQuit={shutdown}
     />,
   );
