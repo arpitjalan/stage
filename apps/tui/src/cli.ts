@@ -6,6 +6,7 @@ export const CLI_OPTIONS = {
   version: { type: "boolean", short: "v" },
   help: { type: "boolean", short: "h" },
   import: { type: "boolean" },
+  licenses: { type: "boolean" },
 } as const;
 
 export const CLI_COMMANDS = ["update"] as const;
@@ -24,6 +25,7 @@ Options:
                        light/dark background (default: github-dark-default)
   --version, -v        Print the version and exit
   --help,    -h        Show this help
+  --licenses           Print the licences of everything this binary embeds
 
   --import [path]      Translate lazygit's config.yml into stage's
                        config (keybindings and the settings that match), then
@@ -39,6 +41,7 @@ export interface CliArgs {
   update: boolean;
   import: boolean;
   importFrom: string | undefined;
+  licenses: boolean;
 }
 
 /** A usage error, already phrased for the user. Anything else is a bug. */
@@ -86,5 +89,6 @@ export function readArgs(argv: string[]): CliArgs {
     update: command === "update",
     import: isImport,
     importFrom: isImport ? positionals[0] : undefined,
+    licenses: values["licenses"] === true,
   };
 }

@@ -24,6 +24,11 @@ import { AUTO_THEME_ID, resolveThemeSelection } from "./ui/theme";
 import { type CliArgs, CliError, HELP_TEXT, readArgs } from "./cli";
 import { runUpdate } from "./update";
 import { VERSION } from "./version";
+// Inlined by the bundler, so the licences of everything the binary embeds
+// travel INSIDE it. Nothing else reaches a `curl | sh` user — the installer
+// downloads one executable and a checksum file, and neither LICENSE nor a
+// release asset is among them.
+import THIRD_PARTY_NOTICES from "../../../THIRD-PARTY-NOTICES.md" with { type: "text" };
 
 /** One line from stdin (the pre-renderer world: no TUI, no raw mode yet).
  *  EOF (ctrl+d on an empty line emits `end`, not `data`) resolves "" so the
@@ -57,6 +62,10 @@ async function main() {
   }
   if (args.help) {
     process.stdout.write(HELP_TEXT);
+    process.exit(0);
+  }
+  if (args.licenses) {
+    process.stdout.write(`stage ${VERSION} — MIT.\n\n${THIRD_PARTY_NOTICES}`);
     process.exit(0);
   }
   // Never reaches repo detection: updating is not a repo operation, and a user

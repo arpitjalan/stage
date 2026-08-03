@@ -10,7 +10,13 @@ describe("readArgs", () => {
       update: false,
       import: false,
       importFrom: undefined,
+      licenses: false,
     });
+  });
+
+  test("--licenses is a flag with no short form", () => {
+    expect(readArgs(["--licenses"]).licenses).toBe(true);
+    expect(readArgs([]).licenses).toBe(false);
   });
 
   test("--theme takes a value in both forms", () => {
