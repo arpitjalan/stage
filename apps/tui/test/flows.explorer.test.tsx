@@ -12,6 +12,7 @@ import {
   gotoOption,
   launchApp,
   seedBasicRepo,
+  sidebarOf,
   type AppHarness,
 } from "./harness";
 
@@ -448,9 +449,12 @@ describe("search panel (UX redesign stage C)", () => {
     // frame while the panel still said "no matches".
     await harness.waitForText(".tsx:1"); // the tail — filename AND line — survived
 
-    const screen = harness.screen();
-    expect(screen).toMatch(/…\S*\.tsx:1/); // the cut marker sits before that tail
-    expect(screen).not.toContain("deeply/nested"); // the head was dropped, not the tail
+    // The PANEL, not the whole frame: the main pane's header shows this file's
+    // full path by design, so a frame-wide "not.toContain" fails whenever that
+    // header has painted — which under load it usually has.
+    const panel = sidebarOf(harness.screen());
+    expect(panel).toMatch(/…\S*\.tsx:1/); // the cut marker sits before that tail
+    expect(panel).not.toContain("deeply/nested"); // the head was dropped, not the tail
   });
 
   test("j/k re-previews each hit's line; enter focuses main; esc returns", async () => {
