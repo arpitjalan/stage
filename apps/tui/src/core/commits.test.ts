@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadCommitDetails, loadCommits, objectExists, parseSignatureStatus } from "./commits";
-import { gitSpawnCount } from "./gitRunner";
+import { GitError, gitSpawnCount } from "./gitRunner";
 import { clearSignerAvailability } from "./signer";
 import type { SignatureStatus } from "./types";
 
@@ -492,5 +492,32 @@ describe("path filter", () => {
       follow: false,
     });
     expect(under.map((commit) => commit.subject)).toEqual(["y1", "x1"]);
+  });
+});
+
+describe("exit 128 is a question, not an answer", () => {
+  test("an unborn HEAD reads as an empty history", async () => {
+    // `git init` and nothing else: git log exits 128 here, and this is the ONE
+    // case where empty is the truthful answer.
+    expect(await loadCommits(root)).toEqual([]);
+  });
+
+  test("a fatal that is NOT an unborn HEAD throws instead of reading as empty", async () => {
+    commitWithMessage("first commit");
+    // A ref that resolves to nothing: git log exits 128 exactly as it does on a
+    // fresh repo, but HEAD is perfectly readable. Taking the exit code alone
+    // rendered this as "no commits yet" — an empty panel next to a branches
+    // panel naming the very commit above, and no error anywhere.
+    const failure = await loadCommits(root, "refs/heads/does-not-exist").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    // The 128 path specifically — asserting "it threw" would also pass if the
+    // guard rethrew something else entirely.
+    expect(failure).toBeInstanceOf(GitError);
+    expect((failure as GitError).exitCode).toBe(128);
+    // …and the same repo still reads its real history, so the guard costs
+    // nothing on the happy path.
+    expect(await loadCommits(root)).toHaveLength(1);
   });
 });

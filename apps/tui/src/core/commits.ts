@@ -1,4 +1,4 @@
-import { GitError, revArgs, runGitText } from "./gitRunner";
+import { GitError, revArgs, runGit, runGitText } from "./gitRunner";
 import { parseDelimited } from "./parse";
 import { commitIsSigned, signerAvailable } from "./signer";
 import type { Commit, CommitDetails, SignatureStatus } from "./types";
@@ -110,9 +110,27 @@ export async function loadCommits(
     }
     return commits;
   } catch (error) {
-    // A freshly initialized repo has no HEAD yet; treat that as an empty history.
+    // A freshly initialized repo has no HEAD yet; treat that as an empty
+    // history. ASK, rather than assume: git spends 128 on every fatal it has —
+    // a bad object, an unreadable ref, a transient read failure — and taking
+    // the code alone renders all of them as "no commits yet", a panel that
+    // looks like a new repo and reports nothing. That is not hypothetical: it
+    // is what a CI failure showed, an empty commits panel beside a branches
+    // panel naming a commit from seconds earlier.
+    //
+    // `rev-parse -q --verify HEAD` is the discriminator as plumbing (the same
+    // question signer.ts asks): exit 1 for an unborn HEAD, 0 with a sha when
+    // there is history — so anything else rethrows and reaches the error
+    // surface, where a real failure belongs.
     if (error instanceof GitError && error.exitCode === 128) {
-      return [];
+      const head = await runGit(["rev-parse", "-q", "--verify", "HEAD"], {
+        cwd: root,
+        acceptExitCodes: [0, 1],
+        signal,
+      });
+      if (head.exitCode === 1) {
+        return [];
+      }
     }
     throw error;
   }
