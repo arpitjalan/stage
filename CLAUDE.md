@@ -229,9 +229,10 @@ Three layers; the boundary rules matter more than the file list:
 ## Conventions
 
 - **Dependencies are deliberately few** (bun + six runtime packages;
-  `@ff-labs/fff-bun` is pinned EXACT — 0.x native FFI; `vscode-jsonrpc` is the
-  LSP transport, caret-ranged `^8` since it is pure JS). Don't add one —
-  devDependencies included — without asking first.
+  `@ff-labs/fff-bun` is pinned EXACT — 0.x native FFI; `@pierre/diffs` EXACT too
+  — its minor releases reorder `hunkContent`, desyncing the staging row map;
+  `vscode-jsonrpc` is the LSP transport, caret-ranged `^8` since it is pure JS).
+  Don't add one — devDependencies included — without asking first.
 - **A new feature is a fixed shape**: a function in the owning controller, a
   `KEY_BINDINGS` row, a `bindingHandlers` entry, and a TUI test. The footer and
   help modal update themselves from the table; never hand-write hint text.
