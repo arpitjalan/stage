@@ -19,7 +19,7 @@ function hunkHeader(key: string, hunkIndex: number, anchorId?: string): PlannedR
   return {
     kind: "diff-row",
     key,
-    stableKey: key,
+    stableKeys: [key],
     fileId: "file-1",
     hunkIndex,
     anchorId,
@@ -37,7 +37,7 @@ function collapsedRow(key: string, hunkIndex: number): PlannedReviewRow {
   return {
     kind: "diff-row",
     key,
-    stableKey: key,
+    stableKeys: [key],
     fileId: "file-1",
     hunkIndex,
     row: {
@@ -57,7 +57,7 @@ function splitLine(key: string, hunkIndex: number, anchorId?: string): PlannedRe
   return {
     kind: "diff-row",
     key,
-    stableKey: key,
+    stableKeys: [key],
     fileId: "file-1",
     hunkIndex,
     anchorId,

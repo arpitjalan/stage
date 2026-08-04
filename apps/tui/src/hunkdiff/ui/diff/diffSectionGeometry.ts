@@ -39,7 +39,6 @@ export interface DiffSectionGeometry extends SectionGeometry<PlannedHunkBounds> 
   lineNumberDigits: number;
   plannedRows: PlannedReviewRow[];
   rowBounds: DiffSectionRowBounds[];
-  rowBoundsByKey: Map<string, DiffSectionRowBounds>;
   rowBoundsByStableKey: Map<string, DiffSectionRowBounds>;
 }
 
@@ -213,7 +212,6 @@ export function measureDiffSectionGeometry(
       lineNumberDigits: String(findMaxLineNumber(file)).length,
       plannedRows: [],
       rowBounds: [],
-      rowBoundsByKey: new Map(),
       rowBoundsByStableKey: new Map(),
     };
   }
@@ -257,7 +255,6 @@ export function measureDiffSectionGeometry(
   const hunkAnchorRows = new Map<number, number>();
   const hunkBounds = new Map<number, PlannedHunkBounds>();
   const rowBounds: DiffSectionRowBounds[] = [];
-  const rowBoundsByKey = new Map<string, DiffSectionRowBounds>();
   const rowBoundsByStableKey = new Map<string, DiffSectionRowBounds>();
   const lineNumberDigits = sectionRowPlan.lineNumberDigits;
   const rowHeightOptions = buildDiffSectionRowHeightOptions(sectionRowPlan, {
@@ -276,10 +273,10 @@ export function measureDiffSectionGeometry(
     }
 
     const height = measurePlannedDiffSectionRowHeight(row, rowHeightOptions);
-    const stableKeys = [row.stableKey, ...(row.stableAliasKeys ?? [])];
+    const stableKeys = row.stableKeys;
     const rowBoundsEntry = {
       key: row.key,
-      stableKey: row.stableKey,
+      stableKey: stableKeys[0]!,
       stableKeys,
       // Record both the starting top and the measured height so callers can translate between
       // scroll positions and stable review-row identities across wrap/layout changes.
@@ -287,7 +284,6 @@ export function measureDiffSectionGeometry(
       height,
     };
     rowBounds.push(rowBoundsEntry);
-    rowBoundsByKey.set(row.key, rowBoundsEntry);
     for (const stableKey of stableKeys) {
       if (!rowBoundsByStableKey.has(stableKey)) {
         rowBoundsByStableKey.set(stableKey, rowBoundsEntry);
@@ -321,41 +317,10 @@ export function measureDiffSectionGeometry(
     lineNumberDigits,
     plannedRows,
     rowBounds,
-    rowBoundsByKey,
     rowBoundsByStableKey,
   };
 
   setCachedSectionGeometry(file, cacheSlot, cacheKey, geometry);
 
   return geometry;
-}
-
-/** Estimate the number of diff-body rows for one file section in the windowed path. */
-export function estimateDiffSectionBodyRows(
-  file: DiffFile,
-  layout: Exclude<LayoutMode, "auto">,
-  showHunkHeaders: boolean,
-  theme: AppTheme,
-) {
-  return measureDiffSectionGeometry(file, layout, showHunkHeaders, theme).bodyHeight;
-}
-
-/** Estimate the body-row position for the anchor that should represent the selected hunk. */
-export function estimateHunkAnchorBodyRow(
-  file: DiffFile,
-  layout: Exclude<LayoutMode, "auto">,
-  showHunkHeaders: boolean,
-  hunkIndex: number,
-  theme: AppTheme,
-) {
-  if (file.metadata.hunks.length === 0) {
-    return 0;
-  }
-
-  const clampedHunkIndex = Math.max(0, Math.min(hunkIndex, file.metadata.hunks.length - 1));
-  return (
-    measureDiffSectionGeometry(file, layout, showHunkHeaders, theme).hunkAnchorRows.get(
-      clampedHunkIndex,
-    ) ?? 0
-  );
 }

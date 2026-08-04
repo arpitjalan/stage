@@ -7,8 +7,10 @@ import type { DiffRow } from "./pierre";
 export type PlannedReviewRow = {
   kind: "diff-row";
   key: string;
-  stableKey: string;
-  stableAliasKeys?: string[];
+  // STAGE: the full resolution order, preferred key first — geometry reads it
+  // as-is. It used to be split into stableKey + a sliced stableAliasKeys and
+  // rejoined downstream, which allocated three arrays per row to say one thing.
+  stableKeys: string[];
   fileId: string;
   hunkIndex: number;
   row: DiffRow;
@@ -150,8 +152,8 @@ export function buildReviewRenderPlan({
       rowCanAnchorHunk(row, showHunkHeaders) && !anchoredHunks.has(row.hunkIndex);
     const anchorId = shouldAnchorHunk ? diffHunkId(fileId, row.hunkIndex) : undefined;
     const diffStableKeys = diffRowStableKeys(row);
-    const diffStableKey = diffStableKeys[0] ?? `row:${row.key}`;
-    const diffStableAliasKeys = diffStableKeys.slice(1);
+    // Never empty: geometry indexes [0] as the row's preferred identity.
+    const stableKeys = diffStableKeys.length > 0 ? diffStableKeys : [`row:${row.key}`];
 
     if (shouldAnchorHunk) {
       anchoredHunks.add(row.hunkIndex);
@@ -160,8 +162,7 @@ export function buildReviewRenderPlan({
     plannedRows.push({
       kind: "diff-row",
       key: `diff-row:${row.key}`,
-      stableKey: diffStableKey,
-      stableAliasKeys: diffStableAliasKeys,
+      stableKeys,
       fileId: row.fileId,
       hunkIndex: row.hunkIndex,
       row,
