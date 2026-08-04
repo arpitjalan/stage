@@ -688,7 +688,7 @@ test("theme auto: quiet dark fallback, then live re-resolve when the terminal an
 
   // The checkmark and cursor sit on the committed SELECTION, not its resolution.
   await harness.press(";");
-  const frame = await harness.waitForText("auto (match terminal)");
+  const frame = await harness.waitForText("auto (follow terminal light/dark)");
   expect(frame).toContain("✓ auto");
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");
@@ -721,7 +721,7 @@ test("a mode flip WHILE previewing the auto row repaints the preview live", asyn
   await harness.press(";");
   await harness.waitForText("✓ github-dark-default");
   await harness.type("/auto");
-  await harness.waitForText("auto (match terminal)");
+  await harness.waitForText("auto (follow terminal light/dark)");
   await harness.press("RETURN"); // keep the filter — cursor previews the auto row
   expect(averageBgBrightness(harness)).toBeLessThan(0.35); // auto resolves dark (no answer)
 
@@ -825,10 +825,10 @@ test('committing auto persists theme "auto" and reopening lands on it', async ()
 
   await harness.press(";");
   await harness.waitForText("✓ github-dark-default");
-  // Filter by a LABEL word: the row says "match terminal", so "terminal"
+  // Filter by a LABEL word: the row says "follow terminal light/dark", so "terminal"
   // must find it (matching the bare id "auto" alone would read broken).
   await harness.type("/terminal");
-  const narrowed = await harness.waitForText("auto (match terminal)");
+  const narrowed = await harness.waitForText("auto (follow terminal light/dark)");
   expect(narrowed).toContain("1/1"); // no theme id contains "terminal"
   await harness.press("RETURN"); // keep the filter
   await harness.press("RETURN"); // commit the single match

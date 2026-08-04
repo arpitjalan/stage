@@ -14,7 +14,7 @@ import {
   type SettingsRow,
   type SettingsTab,
 } from "../controllers/useSettings";
-import type { StageTheme } from "../theme";
+import { AUTO_THEME_ID, effectiveAutoThemes, type StageTheme } from "../theme";
 import { ModalFrame, modalTextWidth } from "./Modals";
 
 // 80: the nav column and its divider, plus a content pane with room to spare
@@ -363,17 +363,35 @@ export function SettingsModal({
 
   if (tab === "theme") {
     const ids = filterThemeIds(filter);
+    const autoTargets = effectiveAutoThemes({ light: autoLight, dark: autoDark });
     cursor = Math.min(selectedIndex, Math.max(0, ids.length - 1));
+    // The ☀/☾ targets are shown while auto is in play — APPLIED, or under the
+    // cursor as the thing being considered — and whenever the user has SET one,
+    // which is both their configuration reflected back and the only persistent
+    // confirmation that L/D took (the notice is transient).
+    // Not otherwise: marking the per-mode DEFAULTS for someone on a fixed theme
+    // who never touched L/D points at two rows they did not choose, for a mode
+    // they are not using. That is the one case this hides, and it is the case
+    // that only started appearing when the marks began resolving the EFFECTIVE
+    // pair rather than the configured one.
+    const autoInPlay =
+      activeThemeId === AUTO_THEME_ID ||
+      ids[cursor] === AUTO_THEME_ID ||
+      autoLight !== undefined ||
+      autoDark !== undefined;
     counter = counterRow(ids.length, cursor, "filter themes");
     empty = ids.length === 0 ? "no matching themes" : undefined;
     lines = ids.map((id, index) => {
       const active = id === activeThemeId;
       const selected = index === cursor;
-      // The auto-target markers render UNCONDITIONALLY — for non-auto users
-      // they are the hint that auto targets exist at all. Budget by CELLS, not
-      // code units: ☀/☾ are East-Asian-ambiguous and render 2 cells wide on
-      // ambiguous-as-wide terminals.
-      const marks = `${autoLight === id ? " ☀" : ""}${autoDark === id ? " ☾" : ""}`;
+      // Budget by CELLS, not code units: ☀/☾ are East-Asian-ambiguous and
+      // render 2 cells wide on ambiguous-as-wide terminals.
+      // They mark the EFFECTIVE pair, not the configured one: a user who never
+      // pressed L/D still has a pair (the per-mode defaults), and marking
+      // nothing is what made "auto" read as a single mystery theme.
+      const marks = autoInPlay
+        ? `${autoTargets.light === id ? " ☀" : ""}${autoTargets.dark === id ? " ☾" : ""}`
+        : "";
       const marksWidth = measureTextWidth(marks);
       return rowShell(
         index,

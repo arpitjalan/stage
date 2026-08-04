@@ -37,8 +37,12 @@ export type SettingsTab = "theme" | "options" | "keys" | "about";
 export const SETTINGS_TABS: readonly SettingsTab[] = ["theme", "options", "keys", "about"];
 
 /** The auto row's display label; the filter matches it too — a label that
- *  says "match terminal" and then refuses the query "terminal" reads broken. */
-export const AUTO_THEME_LABEL = "auto (match terminal)";
+ *  says "terminal" and then refuses the query "terminal" reads broken.
+ *  It names the BEHAVIOUR (follow the terminal's light/dark mode and swap
+ *  between two chosen themes), not "match terminal", which promises matching
+ *  COLOURS — something auto has never done, and the name a palette-derived
+ *  theme would want. The ☀/☾ marks in the list say WHICH two. */
+export const AUTO_THEME_LABEL = "auto (follow terminal light/dark)";
 
 /** The theme-tab display text for a selection. */
 export function themeSelectionLabel(id: string): string {

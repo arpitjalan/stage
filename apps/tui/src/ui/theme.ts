@@ -281,6 +281,24 @@ export function resolveStageTheme(requested?: string): StageTheme {
  * id falls back to the default for ITS mode (resolveStageTheme alone would
  * send a bad themeLight to the dark default).
  */
+/**
+ * The pair `auto` will ACTUALLY render, resolved with the same validation and
+ * fallbacks as resolveThemeSelection below — so a caller can show the effective
+ * targets rather than the configured ones. Unset is the common case (a user who
+ * never pressed L/D still HAS a pair), and an invalid id silently becomes the
+ * default for its mode, so "what is configured" and "what renders" differ often.
+ */
+export function effectiveAutoThemes(auto?: AutoThemePair): { light: string; dark: string } {
+  const resolve = (preferred: string | undefined, fallback: BundledShikiThemeId) =>
+    BUNDLED_SHIKI_THEME_IDS.includes(preferred as BundledShikiThemeId)
+      ? (preferred as string)
+      : fallback;
+  return {
+    light: resolve(auto?.light, DEFAULT_LIGHT_THEME_ID),
+    dark: resolve(auto?.dark, DEFAULT_THEME_ID),
+  };
+}
+
 export function resolveThemeSelection(
   selection: string | undefined,
   mode: ThemeMode | null,
