@@ -69,11 +69,17 @@ const REWRITES: Record<string, string> = {
 };
 
 /** Settings whose name AND meaning already match, so a value copies straight
- *  over. The three that do not (splitDiff's two modes against our three,
- *  showGraph's enum against our boolean, wrapLinesInStagingView's narrower
- *  scope) and gui.theme (a colour table, not a highlighting id) are reported
- *  and left at stage's default — a guessed translation would be worse than the
- *  default the user can see and change. */
+ *  over. Two are the same axis in a different shape (showGraph's enum against
+ *  our boolean, wrapLinesInStagingView's narrower scope) and gui.theme is a
+ *  colour table rather than a highlighting id; all are reported and left at
+ *  stage's default — a guessed translation would be worse than the default the
+ *  user can see and change.
+ *
+ *  gui.splitDiff is not in that group at all. It splits lazygit's MAIN WINDOW
+ *  into unstaged and staged panes, each still a unified diff; stage renders
+ *  both sections unconditionally and spends `diffLayout` on something
+ *  perpendicular — whether one diff shows old and new side by side. Nothing to
+ *  translate, and nothing lost: `always` is what stage already does. */
 const SETTINGS: Array<{ path: readonly string[]; field: keyof StageConfig }> = [
   { path: ["gui", "scrollHeight"], field: "scrollSpeed" },
   { path: ["gui", "showFileTree"], field: "fileTree" },
@@ -92,7 +98,7 @@ const SETTINGS: Array<{ path: readonly string[]; field: keyof StageConfig }> = [
 const NOT_TRANSLATED: Array<{ path: string; why: string }> = [
   {
     path: "gui.splitDiff",
-    why: "stage's diffLayout has a third mode (stack); left at its default",
+    why: "stage always shows both; tab switches sides in the staging editor",
   },
   { path: "gui.log.showGraph", why: "an enum against stage's boolean; left at its default" },
   {

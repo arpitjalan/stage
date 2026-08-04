@@ -365,8 +365,10 @@ const AUTO_FETCH_INTERVAL_MAX = 86400;
  * `refresher.` grouping, and lazygit's own leaf names wherever the semantics
  * match. Where they do NOT match, stage keeps its own leaf and the divergence is
  * stated: renaming `wrap` to lazygit's wrapLinesInStagingView would claim a
- * staging-only scope this one does not have, and `diffLayout` has a third mode
- * its splitDiff lacks.
+ * staging-only scope this one does not have. `diffLayout` is not lazygit's
+ * splitDiff renamed — that one splits the main window into unstaged and staged
+ * panes (stage shows both sections always), while this one chooses whether a
+ * single diff renders old and new side by side.
  *
  * Only the importer reads lazygit's own YAML (Bun.YAML.parse), so a same-path
  * type difference — our boolean git.log.showGraph against its enum — is the

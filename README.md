@@ -161,13 +161,15 @@ one as you move through the list. The modal writes every change back to
 | `confirmOnQuit` | `true`, `false` (default) | Puts `q` behind a confirm. `ctrl+c` always quits immediately. |
 | `keybinding` | binding id → key notation | See [Keybindings](#keybindings). |
 
-Three fields keep stage's own name, because lazygit's name does not describe them
+Two fields keep stage's own name, because lazygit's name does not describe them
 correctly:
 
 - `gui.wrap` covers diff views, the staging editor, and commit bodies. lazygit's
   `wrapLinesInStagingView` covers the staging view only.
-- `gui.diffLayout` has a third mode (`stack`) that lazygit's `splitDiff` does not have.
 - `gui.theme` is one highlighting theme id, not lazygit's color table.
+
+`gui.diffLayout` is stage's own. It chooses whether one diff shows its old and new
+sides side by side. lazygit has no such setting — it renders every diff unified.
 
 ### Screen modes
 
