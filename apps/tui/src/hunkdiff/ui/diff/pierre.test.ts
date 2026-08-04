@@ -451,6 +451,57 @@ describe("Pierre diff rows", () => {
     );
   });
 
+  const UNKNOWN_LANGUAGE = "stage-not-a-real-language" as never;
+
+  // STAGE: this one guards the `return await` in loadHighlightedDiff. The retry
+  // only runs if the QUEUED render's rejection reaches the local catch, and a
+  // bare `return` of that promise skips it — which is how both loaders shipped
+  // with a fallback that had never once executed. `language: undefined` keeps
+  // prepareHighlighter on "text" so it RESOLVES, and the unknown metadata lang
+  // then throws inside the queued work: the only place the bug is observable.
+  // Verified to fail (escaped ShikiError) with the bare return restored.
+  test("falls back to plain text when the diff render throws", async () => {
+    const file = createDiffFile();
+    const theme = resolveTheme("github-dark-default", null);
+    const broken: DiffFile = {
+      ...file,
+      language: undefined,
+      metadata: { ...file.metadata, lang: UNKNOWN_LANGUAGE },
+    };
+
+    const highlighted = await loadHighlightedDiff(broken, theme);
+    const rows = buildStackRows(broken, highlighted, theme);
+    const text = rows
+      .flatMap((row) => (row.type === "stack-line" ? row.cell.spans : []))
+      .map((span) => span.text)
+      .join("");
+
+    // The retry produced real content; the swallowed-rejection path yields none.
+    expect(highlighted.additionLines.length).toBeGreaterThan(0);
+    expect(text).toContain("export const answer = 42;");
+  });
+
+  // STAGE: loadHighlightedSourceLines takes ONE language for both
+  // prepareHighlighter and the render, so an unknown one fails at the awaited
+  // prepare — the outer fallback, not the queued-render one. This pins that
+  // path; the `return await` inside it is NOT observable from the public
+  // signature and rides on the diff test above.
+  test("falls back to plain text when the source language is unknown", async () => {
+    const file = createDiffFile();
+    const theme = resolveTheme("github-dark-default", null);
+    const broken: DiffFile = { ...file, language: UNKNOWN_LANGUAGE };
+    const source = "export const hiddenMarker = true;\n";
+
+    const highlighted = await loadHighlightedSourceLines({ file: broken, text: source, theme });
+    const spans = spansForHighlightedSourceLine(
+      "export const hiddenMarker = true;",
+      highlighted.lines[0],
+      theme,
+    );
+
+    expect(spans.map((span) => span.text).join("")).toBe("export const hiddenMarker = true;");
+  });
+
   test("remaps Pierre markdown reds and greens away from diff-semantic hues", async () => {
     const file = createMarkdownDiffFile();
 

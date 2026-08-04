@@ -48,7 +48,9 @@ function pierreRenderOptions(theme: HighlightThemeInput) {
     useTokenTransformer: false,
     tokenizeMaxLineLength: 1_000,
     lineDiffType: "word-alt" as const,
-    maxLineDiffLength: 10_000,
+    // STAGE: diffWordsWithSpace is ~O(n²) and synchronous — 88ms for one
+    // 6k-char pair. Past the cap a line keeps highlighting, loses word emphasis.
+    maxLineDiffLength: 5_000,
   };
 }
 
@@ -57,9 +59,21 @@ type HighlightOptions = ReturnType<typeof getHighlighterOptions>;
 const highlighterOptionsByKey = new Map<string, HighlightOptions>();
 let queuedHighlightWork = Promise.resolve();
 
+// STAGE: memoized per theme OBJECT — normalizeHighlightedColor calls this once
+// per styled HAST element (293k on an 18.6k-line diff), so rebuilding the key
+// cost more than the lookup it feeds. Relies on AppTheme being immutable after
+// construction: withTransparentSurfaces returns a NEW object, App memoizes it,
+// built-ins are module consts. Mutating a theme in place would serve a stale key.
+const themeRenderCacheKeys = new WeakMap<AppTheme, string>();
+
 /** Build a cache key for theme-dependent terminal colors, not just the stable UI theme id. */
 function themeRenderCacheKey(theme: AppTheme) {
-  return [
+  const memoized = themeRenderCacheKeys.get(theme);
+  if (memoized !== undefined) {
+    return memoized;
+  }
+
+  const key = [
     theme.id,
     theme.syntaxTheme ?? "",
     theme.appearance,
@@ -84,6 +98,9 @@ function themeRenderCacheKey(theme: AppTheme) {
     theme.syntaxColors.operator ?? "",
     theme.syntaxColors.punctuation,
   ].join(":");
+
+  themeRenderCacheKeys.set(theme, key);
+  return key;
 }
 
 type HastNode = HastTextNode | HastElementNode;
@@ -769,7 +786,9 @@ export async function loadHighlightedDiff(
   const metadata = sides === "new" ? { ...file.metadata, deletionLines: [] } : file.metadata;
   try {
     const highlighter = await prepareHighlighter(file.language, theme);
-    return queueHighlightedWork(() => {
+    // STAGE: awaited, not returned bare — a returned promise's rejection skips
+    // the local catch, so the plain-text retry below never ran.
+    return await queueHighlightedWork(() => {
       const highlighted = renderDiffWithHighlighter(
         metadata,
         highlighter,
@@ -783,7 +802,7 @@ export async function loadHighlightedDiff(
   } catch {
     const fallbackTheme = highlightThemeAppearance(theme);
     const highlighter = await prepareHighlighter("text", fallbackTheme);
-    return queueHighlightedWork(() => {
+    return await queueHighlightedWork(() => {
       const highlighted = renderDiffWithHighlighter(
         { ...metadata, lang: "text" },
         highlighter,
@@ -809,7 +828,8 @@ export async function loadHighlightedSourceLines({
 }): Promise<HighlightedSourceCode> {
   try {
     const highlighter = await prepareHighlighter(file.language, theme);
-    return queueHighlightedWork(() => {
+    // STAGE: awaited for the same reason as loadHighlightedDiff.
+    return await queueHighlightedWork(() => {
       const highlighted = renderFileWithHighlighter(
         sourceFileContents(file, text, file.language),
         highlighter,
@@ -822,7 +842,7 @@ export async function loadHighlightedSourceLines({
   } catch {
     const fallbackTheme = highlightThemeAppearance(theme);
     const highlighter = await prepareHighlighter("text", fallbackTheme);
-    return queueHighlightedWork(() => {
+    return await queueHighlightedWork(() => {
       const highlighted = renderFileWithHighlighter(
         sourceFileContents(file, text, "text"),
         highlighter,
