@@ -113,7 +113,11 @@ test("deleted, binary, and staged-only files render truthfully in file view", as
   await harness.press("v", { ctrl: true }); // hints — but a DELETED file forces in-place
   // Rows sort tracked first: README.md (deleted), src/app.ts, then bin.dat.
   await harness.waitForText("README.md (file)");
-  await harness.waitForText("# fixture"); // the full deletion, rendered in place
+  const deleted = await harness.waitForText("# fixture"); // the full deletion, in place
+  // The single gutter carries the side the file HAS. A deleted file has no new
+  // side, so the file view's own new-side rule would print a blank number
+  // column down the whole screen (review-caught).
+  expect(deleted).toContain("1 -  # fixture");
 
   await harness.press("j");
   await harness.waitForText("src/app.ts (file)");

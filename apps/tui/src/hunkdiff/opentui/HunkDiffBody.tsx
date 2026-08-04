@@ -3,6 +3,8 @@ import { useMemo } from "react";
 import { findMaxLineNumber } from "../ui/diff/codeColumns";
 // STAGE: geometry + windower imported for the row-windowed render path.
 import { measureDiffSectionGeometry } from "../ui/diff/diffSectionGeometry";
+// STAGE: per-file layout (a one-sided file stacks inside a split stream).
+import { resolveFileLayout } from "../ui/diff/fileLayout";
 import { buildSplitRows, buildStackRows } from "../ui/diff/pierre";
 import type { DiffRow, RenderSpan } from "../ui/diff/pierre";
 import { diffMessage, DiffRowView, fitText } from "../ui/diff/renderRows";
@@ -120,14 +122,19 @@ export function HunkDiffBody({
     shouldLoadHighlight: highlight && fileWithinHighlightBudget(internalFile, highlightSides),
     sides: highlightSides,
   });
+  // STAGE: the layout THIS FILE renders under — a created or deleted file
+  // stacks inside a split stream (fileLayout.ts). One value for the rows, the
+  // measure and the geometry below: the three must agree or the windower
+  // slices rows the body never mounted.
+  const fileLayout = internalFile ? resolveFileLayout(internalFile, layout) : layout;
   const rows = useMemo(
     () =>
       internalFile
-        ? layout === "split"
+        ? fileLayout === "split"
           ? buildSplitRows(internalFile, resolvedHighlighted, resolvedTheme, notes)
           : buildStackRows(internalFile, resolvedHighlighted, resolvedTheme, fileViewStyle, notes)
         : [],
-    [internalFile, layout, resolvedHighlighted, resolvedTheme, fileViewStyle, notes],
+    [internalFile, fileLayout, resolvedHighlighted, resolvedTheme, fileViewStyle, notes],
   );
   const lineNumberDigits = useMemo(
     () => String(internalFile ? findMaxLineNumber(internalFile) : 1).length,
@@ -152,7 +159,7 @@ export function HunkDiffBody({
       internalFile,
       // Mirror the row builder above: anything that is not "split" renders
       // the stack rows, so it must MEASURE the stack rows too.
-      layout === "split" ? "split" : "stack",
+      fileLayout === "split" ? "split" : "stack",
       showHunkHeaders,
       resolvedTheme,
       width,
@@ -206,7 +213,7 @@ export function HunkDiffBody({
   }, [
     visibleBodyBounds,
     internalFile,
-    layout,
+    fileLayout,
     showHunkHeaders,
     resolvedTheme,
     width,

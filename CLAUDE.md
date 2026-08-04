@@ -197,6 +197,25 @@ Three layers; the boundary rules matter more than the file list:
   `src/ui/lib/splitRowMap.test.ts` (geometry ↔ `buildSplitRows` alignment, and
   `sideCell` ↔ rendered text per column, wrapping fixture included). Every new
   diff-row feature now satisfies both layouts.
+- **The layout is per FILE, not per pane** (`hunkdiff/ui/diff/fileLayout.ts`):
+  a created or deleted file has no counterpart column, so inside a SPLIT pane it
+  renders stacked — under an explicit `split` setting too, since the setting asks
+  for a comparison there is nothing to make. Separately and at every width, such
+  a file takes a SINGLE gutter carrying the side it has: `old` for a deletion,
+  which the file-view style's own new-side rule would print as a column of
+  blanks (mainContent forces that view on a whole-file deletion). Rows and
+  geometry call `resolveFileLayout` themselves — it is idempotent, so passing the
+  pane's layout stays safe — but three things must resolve PER FILE on their own:
+  column arithmetic (which pane an x lands in: `StreamFile.layout`, or the row's
+  own `textSide` in `codeNavClickTarget`; which column a drag copies; whether
+  `tab` has anywhere to go), the search→select handoff (a file with only an old
+  side must be ADDRESSED on it — its `newAnchor` names line 0 of a `+0,0` hunk
+  and resolves no row, so `v` opens wherever the viewport sits), and the
+  scroll-follow height of a composer (cards dock only in split). Covered by
+  `hunkdiff/ui/diff/fileLayout.test.ts` (rules, gutters, geometry),
+  `test/oneSidedDiff.test.tsx` (render, explicit split), `flows.mainsearch`
+  (the handoff), `codeNav` (click mapping), `selectionCopy` (a drag crossing both
+  shapes) and `review` (the composer).
 - **The renderer never drives focus** — `autoFocus: false` (main.tsx) and
   `focusable: false` in `scrollboxChrome` (ui/lib/scroll.ts). OpenTUI
   scrollboxes are focusable by default, and a focused renderable gets its own

@@ -10,6 +10,8 @@
  */
 
 import { afterEach, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import { createFixtureRepo, launchApp, seedBasicRepo, type AppHarness } from "./harness";
 
 let harness: AppHarness | null = null;
@@ -357,6 +359,43 @@ test("v after an old-side match opens select mode in the LEFT column (split)", a
   await harness.waitForText("v anchor");
   await harness.press("c");
   await harness.waitForText("comment on mod.txt:5");
+});
+
+/** A file deleted whole, with the needle well down its body: the match has an
+ *  OLD line and the file has no new side at all. */
+function seedDeletedFileRepo() {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  const lines = Array.from({ length: 30 }, (_, i) => `row ${String(i + 1).padStart(3, "0")}`);
+  lines[19] = "GONENEEDLE goes here";
+  repo.write("gone.txt", lines.join("\n") + "\n");
+  repo.git("add gone.txt");
+  repo.git('commit -qm "add gone"');
+  fs.rmSync(path.join(repo.root, "gone.txt"));
+  return repo;
+}
+
+test("v after a match in a DELETED file opens on that line, not the viewport top", async () => {
+  harness = await launchApp(seedDeletedFileRepo(), { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("gone.txt (deleted)");
+  await harness.press("0");
+  await harness.press("/");
+  await harness.waitForText("jump");
+  await harness.type("GONENEEDLE");
+  await harness.press("RETURN");
+  await harness.waitForText("1/1");
+
+  // The file renders STACKED even in a split pane (it has no second column),
+  // but the stack rule — open on the new-side neighbour — has nothing to
+  // address here: a wholly deleted file's new side does not exist, so the
+  // anchor must stay on the match's own old line. Falling back would open the
+  // cursor at whatever the viewport top happens to be.
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.press("c");
+  await harness.waitForText("comment on gone.txt:20");
 });
 
 /** One change block whose every line matches on BOTH sides: split pairs

@@ -1,11 +1,17 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AppTheme, InlineNotesByFile } from "../../hunkdiff/opentui";
+import {
+  oneSidedFileSide,
+  resolveFileLayout,
+  type AppTheme,
+  type InlineNotesByFile,
+} from "../../hunkdiff/opentui";
 import { mainSelectContentWidth } from "../lib/mainSelectView";
 import {
   buildMatches,
   firstMatchAtOrAfter,
   orderMatchesForLayout,
   searchEligible,
+  searchMatchFile,
   stepMatchIndex,
   type SearchGeometryParams,
   type SearchMatch,
@@ -224,13 +230,27 @@ export function useMainSearch(
    * carries both numbers, and the hints style drops deletion rows entirely, so
    * the new-side neighbour is the only anchor that always has a row. SPLIT has
    * a real left column, so an old-side match opens THERE, on its own old line.
+   *
+   * A wholly DELETED file is the exception to the stack rule, in either pane:
+   * it has no new side for the neighbour to live on (`newAnchor` is line 0 of a
+   * `+0,0` hunk), so the fallback resolves no row at all and the cursor opens
+   * wherever the viewport happens to sit — in a commit view, often another
+   * file. Its own rows answer either side (sideCell), so the match's line opens
+   * it directly. Review-caught, twice.
    */
   const currentAnchor = (): SelectOpenAt | undefined => {
     const match = draft === null && clampedIndex >= 0 ? committedMatches[clampedIndex] : undefined;
     if (!match) {
       return undefined;
     }
-    const inLeftColumn = layout() === "split" && match.side === "old";
+    // Per FILE: a one-sided file stacks inside a split pane (resolveFileLayout),
+    // and its rows have no left column to open in — the stack rule applies
+    // there whatever the pane setting is, EXCEPT that a file with only an old
+    // side must still be addressed on it (see above).
+    const matchFile = searchMatchFile(content, match);
+    const fileLayout = matchFile ? resolveFileLayout(matchFile, layout()) : layout();
+    const oldSideOnly = matchFile !== undefined && oneSidedFileSide(matchFile) === "old";
+    const inLeftColumn = match.side === "old" && (fileLayout === "split" || oldSideOnly);
     return {
       line: inLeftColumn ? match.line : match.newAnchor,
       side: inLeftColumn ? "old" : "new",

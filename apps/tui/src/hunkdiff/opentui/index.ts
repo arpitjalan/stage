@@ -58,6 +58,10 @@ export {
   type DiffSectionGeometry,
 } from "../ui/diff/diffSectionGeometry";
 export { findMaxLineNumber } from "../ui/diff/codeColumns";
+// STAGE: the per-FILE layout rule. Rows and geometry apply it themselves; the
+// shell needs it for the column arithmetic they cannot do for it (which pane
+// an x lands in, which column a drag copies, whether `tab` has anywhere to go).
+export { oneSidedFileSide, resolveFileLayout } from "../ui/diff/fileLayout";
 // The internal review-file model that buildStackRows/measureDiffSectionGeometry consume
 // (produced by toInternalDiffFile), aliased to avoid clashing with consumer DiffFile types.
 export type { DiffFile as InternalDiffFile } from "../core/types";

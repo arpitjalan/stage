@@ -1303,15 +1303,9 @@ function navCodeText(
 
 /** codeNavClickTarget bound to one row of one geometry — a click at a content
  *  column, the way MainPane hands it (screen x minus the pane's x). */
-function navClickAt(
-  geometry: ReturnType<typeof navFixture>,
-  layout: "split" | "stack",
-  bodyRow: number,
-  wrap = false,
-) {
+function navClickAt(geometry: ReturnType<typeof navFixture>, bodyRow: number, wrap = false) {
   return (column: number) =>
     codeNavClickTarget(geometry, {
-      layout,
       bodyRow,
       column,
       contentWidth: NAV_WIDTH,
@@ -1355,7 +1349,7 @@ test("topVisibleNewLine reads a SPLIT row's new side, not stack rows only", () =
 test("a code-nav click in the LEFT pane places nothing; the right pane maps to the new side", () => {
   const geo = navFixture("split");
   const paired = 2; // old `oldOne` on the left, new `newOne` on the right
-  const at = navClickAt(geo, "split", geo.rowBounds[paired]!.top);
+  const at = navClickAt(geo, geo.rowBounds[paired]!.top);
   const { leftWidth, rightWidth } = resolveSplitPaneWidths(NAV_WIDTH);
 
   // The identifier cursor lives in the NEW-side line space, which in split is
@@ -1396,7 +1390,7 @@ test("a code-nav click on a split row with no new-side line places nothing", () 
   // the right pane, where the cursor does live — is a silent no-op.
   const { leftWidth } = resolveSplitPaneWidths(NAV_WIDTH);
   for (const row of [0, 3]) {
-    const at = navClickAt(geo, "split", geo.rowBounds[row]!.top);
+    const at = navClickAt(geo, geo.rowBounds[row]!.top);
     expect(at(leftWidth + 8)).toBeNull();
     expect(at(NAV_WIDTH - 1)).toBeNull();
   }
@@ -1431,20 +1425,49 @@ test("a code-nav click on a WRAPPED split row resolves the sub-row against its o
   const codeStart = leftWidth + 1 + gutterWidth;
   let consumed = 0;
   for (const [index, text] of lines.entries()) {
-    const at = navClickAt(geo, "split", bounds.top + index, true);
+    const at = navClickAt(geo, bounds.top + index, true);
     expect(at(codeStart)).toEqual({ line: 2, column: consumed });
     expect(at(codeStart + 3)!.column).toBe(consumed + 3);
     consumed += text.length;
   }
   // The left column has ONE wrapped line, so a click in it on the row's third
   // visual line clamps there — and it is still refused, being the old side.
-  expect(navClickAt(geo, "split", bounds.top + 2, true)(leftWidth - 1)).toBeNull();
+  expect(navClickAt(geo, bounds.top + 2, true)(leftWidth - 1)).toBeNull();
+});
+
+test("a one-sided file in a SPLIT pane takes no pane offset", () => {
+  // The created file renders stacked inside the split pane (resolveFileLayout),
+  // so its code sits at the content's own left edge. codeNavClickTarget reads
+  // that off the ROW's text side rather than a layout the caller passes — with
+  // the caller's "split" it would subtract a whole pane width and place the
+  // cursor deep into the line (or nowhere).
+  const patch = [
+    "diff --git a/n.ts b/n.ts",
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/n.ts",
+    "@@ -0,0 +1,2 @@",
+    "+const created = 1;",
+    "+const second = 2;",
+    "",
+  ].join("\n");
+  const file = patchToDiffFiles(patch, "unit", newDiffViewBudget())[0]!;
+  const geo = selectGeometry(file, NAV_THEME, NAV_WIDTH, false, undefined, undefined, "split");
+  const row = 1; // header 0, then the two additions
+  const at = navClickAt(geo, geo.rowBounds[row]!.top);
+  const { gutterWidth } = resolveStackCellGeometry(NAV_WIDTH, geo.lineNumberDigits, true, 1, true);
+  const codeStart = 1 + gutterWidth;
+  const code = navCodeText(geo, row, undefined)[0]!;
+  const wanted = code.indexOf("created");
+  expect(at(codeStart + wanted)).toEqual({ line: 1, column: wanted });
+  // Past the split midpoint is still this row's own code, not a right pane.
+  expect(at(NAV_WIDTH - 1)!.column).toBe(code.length);
 });
 
 test("the stack click mapping is unchanged: no pane offset, the gutter clamps to column 0", () => {
   const geo = navFixture("stack");
   const addition = 4; // `+const newOne = 11111;`, new-side line 2
-  const at = navClickAt(geo, "stack", geo.rowBounds[addition]!.top);
+  const at = navClickAt(geo, geo.rowBounds[addition]!.top);
   // A stack row IS the pane: column 0 is its rail, not another column's code.
   expect(at(0)).toEqual({ line: 2, column: 0 });
   const { gutterWidth } = resolveStackCellGeometry(NAV_WIDTH, geo.lineNumberDigits, true, 1, false);
@@ -1455,5 +1478,5 @@ test("the stack click mapping is unchanged: no pane offset, the gutter clamps to
   expect(at(codeStart + wanted)!.column).toBe(wanted);
   expect(at(NAV_WIDTH - 1)!.column).toBe(code.length);
   // Deletion rows carry no new-side line in stack either.
-  expect(navClickAt(geo, "stack", geo.rowBounds[2]!.top)(codeStart)).toBeNull();
+  expect(navClickAt(geo, geo.rowBounds[2]!.top)(codeStart)).toBeNull();
 });

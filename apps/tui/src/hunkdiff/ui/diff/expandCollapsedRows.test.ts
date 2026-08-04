@@ -191,6 +191,35 @@ describe("expandCollapsedRows", () => {
     expect(first.cell.spans[0]?.text).toBe("beta");
   });
 
+  // STAGE: buildStackRows stamps a single gutter per FILE (file views, and a
+  // one-sided file whose other number column would be blank). A synthesized row
+  // that kept the two-number gutter would jog the code column mid-file.
+  test("synthesized rows inherit the file's single gutter", () => {
+    const stamped: Extract<DiffRow, { type: "stack-line" }> = {
+      type: "stack-line",
+      key: "f:stack:0",
+      fileId: "f",
+      hunkIndex: 0,
+      cell: { kind: "deletion", sign: "-", oldLineNumber: 4, spans: [], singleGutter: "old" },
+    };
+    const rows: DiffRow[] = [makeCollapsedRow("before", 0, [2, 3], [2, 3]), stamped];
+
+    const result = expandCollapsedRows(rows, {
+      layout: "stack",
+      expandedKeys: new Set([gapKey("before", 0)]),
+      sourceStatus: { kind: "loaded", text: SOURCE },
+      side: "old",
+    });
+
+    const inserted = result.filter(
+      (row) => row.type === "stack-line" && row.isExpansionRow === true,
+    );
+    expect(inserted.length).toBeGreaterThan(0);
+    expect(
+      inserted.every((row) => row.type === "stack-line" && row.cell.singleGutter === "old"),
+    ).toBe(true);
+  });
+
   test("changes the collapsed-row label to indicate expansion", () => {
     const rows: DiffRow[] = [makeCollapsedRow("before", 0, [1, 2], [1, 2]), makeHunkHeader(0)];
 

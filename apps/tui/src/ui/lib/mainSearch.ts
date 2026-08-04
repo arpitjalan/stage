@@ -204,6 +204,18 @@ function matchFileGeometry(
   );
 }
 
+/** The file a match was found in, or undefined when the content changed under
+ *  a stale match. Exported because the layout a match's file RENDERS under is
+ *  a per-file fact now (a one-sided file stacks inside a split pane), and the
+ *  controller deciding which column to open select mode in needs the file to
+ *  ask. */
+export function searchMatchFile(
+  content: SearchableContent,
+  match: Pick<SearchMatch, "sectionIndex" | "fileIndex">,
+): HunkDiffFile | undefined {
+  return searchSections(content)[match.sectionIndex]?.files[match.fileIndex];
+}
+
 /**
  * The matches in the order the CURRENT layout PAINTS them. buildMatches emits
  * buildStackRows order — per hunk segment, every deletion then every addition —

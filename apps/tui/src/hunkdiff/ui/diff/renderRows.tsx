@@ -381,7 +381,7 @@ function buildWrappedStackCell(
     lineNumberDigits,
     showLineNumbers,
     prefixWidth,
-    cell.singleGutter === true,
+    cell.singleGutter !== undefined,
   );
   const firstGutterText = stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(
     gutterWidth,
@@ -492,7 +492,7 @@ function buildPlainStackCellLines(
       lineNumberDigits,
       showLineNumbers,
       prefixWidth,
-      cell.singleGutter === true,
+      cell.singleGutter !== undefined,
     );
     const gutterText = stackGutterText(cell, lineNumberDigits, showLineNumbers).padEnd(gutterWidth);
 
@@ -855,7 +855,7 @@ export function rowCodeOffsetAt(
     options.lineNumberDigits,
     options.showLineNumbers,
     prefixWidth,
-    preparedRow.cell.singleGutter === true,
+    preparedRow.cell.singleGutter !== undefined,
   );
   const codeColumn = Math.max(0, rowColumn - prefixWidth - gutterWidth);
   if (!options.wrapLines) {
@@ -975,7 +975,7 @@ function renderStackCell(
     lineNumberDigits,
     showLineNumbers,
     prefixWidth,
-    cell.singleGutter === true,
+    cell.singleGutter !== undefined,
   );
 
   return (

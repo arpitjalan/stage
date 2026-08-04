@@ -606,11 +606,13 @@ function MainPaneComponent({
   const selectCursor =
     select && selectGeo ? Math.min(select.cursor, selectGeo.rowBounds.length - 1) : -1;
   const selectBounds = selectGeo?.rowBounds[selectCursor];
-  // ONLY in split. A defined side tells the renderer the caller has a column
-  // model, which also suppresses the range band on review cards (decision 2) —
-  // under stack that band is correct and must stay.
+  // ONLY in split, and only for a file that RENDERS split: a one-sided file
+  // stacks inside a split pane, and a side would point the cursor at a column
+  // its rows do not have. A defined side also tells the renderer the caller has
+  // a column model, which suppresses the range band on review cards
+  // (decision 2) — under stack that band is correct and must stay.
   const selectCursorSide: "left" | "right" | undefined =
-    effectiveLayout === "split" ? (select?.side === "old" ? "left" : "right") : undefined;
+    selectFile?.layout === "split" ? (select?.side === "old" ? "left" : "right") : undefined;
   const lineCursor =
     select && selectFile && selectBounds
       ? {
@@ -629,8 +631,12 @@ function MainPaneComponent({
   // A composer opens directly BELOW the cursor row and grows the body, so the
   // followed span has to cover it — otherwise a comment on the last line of the
   // last file opens the textarea just past the fold, focused but invisible.
+  // The card is a row IN the cursor's file, so it docks (or does not) with THAT
+  // file's layout — a card on a one-sided file renders full width like the
+  // stacked rows around it.
   const composerRows = reviewDraft
-    ? noteCardDraftRows(reviewDraft.body, contentWidth, effectiveLayout) + NOTE_CARD_DRAFT_CHROME
+    ? noteCardDraftRows(reviewDraft.body, contentWidth, selectFile?.layout ?? effectiveLayout) +
+      NOTE_CARD_DRAFT_CHROME
     : 0;
   useScrollRowIntoView(scrollRef, (selectFile?.bodyTop ?? 0) + (selectBounds?.top ?? 0), {
     enabled: lineCursor !== undefined || composerRows > 0,
@@ -716,7 +722,6 @@ function MainPaneComponent({
     // old-side pane's refusal in split) lives in codeNavView beside the
     // geometry it measures against.
     const placed = codeNavClickTarget(geo, {
-      layout: effectiveLayout,
       bodyRow: event.y - box.y + box.scrollTop - navTarget.offsetRows,
       column: event.x - box.x,
       contentWidth,

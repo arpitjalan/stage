@@ -246,7 +246,7 @@ test("v on a commit view enters the mode (the cursor spans every diff)", async (
   await harness.waitForGone("v anchor");
 });
 
-test("v opens the mode on a SPLIT-rendered commit view; tab refuses an absent column", async () => {
+test("v opens the mode on a SPLIT-rendered commit view; tab is inert on a stacked file", async () => {
   const repo = seedFileViewRepo();
   // Wide enough that "auto" resolves to split — the layout the mode refused.
   harness = await launchApp(repo, { width: 170 });
@@ -259,11 +259,12 @@ test("v opens the mode on a SPLIT-rendered commit view; tab refuses an absent co
   const footer = await harness.waitForText("v anchor");
   expect(footer).toContain("ctrl+o yank");
   expect(footer).not.toContain("needs stack layout");
-  // The commit ADDS zz.txt, so its split render has no left column at all:
-  // tab refuses rather than park the cursor on an `empty` filler (decision 7).
+  // The commit ADDS zz.txt, so the file has no old side to render: it stacks
+  // inside the split pane (resolveFileLayout), and a stack row IS one line —
+  // tab has nowhere to go and says nothing, exactly as under a stack pane.
   await harness.press("TAB");
-  await harness.waitForText("no old-side lines here");
-  // The cursor never moved — the mode is still live on the right column.
+  expect(harness.screen()).not.toContain("no old-side lines here");
+  // The cursor never moved — the mode is still live on the one column there is.
   await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 1 line");
 });
@@ -366,7 +367,7 @@ test("a flip off a deletion row keeps the cursor on the DELETED line", async () 
   expect(harness.screen()).toContain("DELETEME");
 });
 
-test("v on a pure-deletion file opens the LEFT column in a SPLIT render", async () => {
+test("v on a wholly deleted file opens the mode on its one column", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
   repo.write("gone.txt", ["one", "two", "three"].join("\n") + "\n");
@@ -379,10 +380,12 @@ test("v on a pure-deletion file opens the LEFT column in a SPLIT render", async 
   await harness.press("1");
   await harness.waitForText("STAGED CHANGES");
   await harness.press("0");
-  // Split has no right column here at all. Entry must fall back to the left one
-  // (decision 7) rather than report "nothing to select" over a screen full of
-  // visible deleted code — the controller wiring of entrySelectSide, not just
-  // the helper.
+  // The file has no new side, so it renders STACKED even at this width
+  // (resolveFileLayout) and its rows carry old numbers. Entry must land on them
+  // rather than report "nothing to select" over a screen full of visible
+  // deleted code — the controller wiring of entrySelectSide, not just the
+  // helper. (Before the collapse this file rendered split, and the same
+  // requirement fell on the LEFT column.)
   await harness.press("v");
   await harness.waitForText("v anchor");
   expect(harness.screen()).not.toContain("nothing to select");
@@ -390,7 +393,7 @@ test("v on a pure-deletion file opens the LEFT column in a SPLIT render", async 
   await harness.waitForText("yanked 1 line");
 });
 
-test("a whole-file deletion re-anchors into split's LEFT pane on the flip", async () => {
+test("a whole-file deletion is UNDISTURBED by a resize across the split threshold", async () => {
   const repo = createFixtureRepo();
   seedBasicRepo(repo);
   repo.write("gone.txt", ["one", "two", "three"].join("\n") + "\n");
@@ -406,11 +409,47 @@ test("a whole-file deletion re-anchors into split's LEFT pane on the flip", asyn
   await harness.press("v");
   await harness.waitForText("v anchor");
 
-  // Every row is a deletion, so the stack cursor's stored line is an OLD-side
-  // number. Split has no RIGHT column here — but it has a left one, and that is
-  // where those lines live, so the cursor follows them there instead of dying.
+  // Every row is a deletion, so the cursor's stored line is an OLD-side number.
+  // The pane crosses into split, but THIS file does not: a file with one side
+  // stacks at any width (resolveFileLayout), so its rows keep their indexes and
+  // the re-anchor is a no-op — a stronger guarantee than the flip it used to
+  // survive, and the reader never even sees the layout move under them.
   await harness.resize(170);
   expect(harness.screen()).not.toContain("select closed");
+  await harness.press("o", { ctrl: true });
+  await harness.waitForText("yanked 1 line");
+});
+
+/** A tracked file that was EMPTY and gained lines: every row is an addition and
+ *  there is no context, but the file itself still has both sides (git calls it
+ *  a change, not a creation) — so it renders SPLIT with an all-empty left
+ *  column, which is the shape `tab` has to refuse. */
+function seedFilledEmptyFileRepo() {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("grew.txt", "");
+  repo.git("add grew.txt");
+  repo.git('commit -qm "add empty grew"');
+  repo.write("grew.txt", ["first line", "second line"].join("\n") + "\n");
+  return repo;
+}
+
+test("tab refuses a column with no lines, and says why", async () => {
+  harness = await launchApp(seedFilledEmptyFileRepo(), { width: 170 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1"); // the working-tree diff honors the layout setting
+  await harness.waitForText("first line");
+  await harness.press("0");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+
+  // Two real columns, one of them empty end to end (decision 7): tab refuses
+  // and SAYS so, rather than parking the cursor on an `empty` filler. The
+  // silent refusal is for a stacked file, which has no second column to point
+  // at — see the commit-view case above.
+  await harness.press("TAB");
+  await harness.waitForText("no old-side lines here");
+  // The cursor never moved.
   await harness.press("o", { ctrl: true });
   await harness.waitForText("yanked 1 line");
 });
@@ -671,6 +710,27 @@ function unevenGeometry(layout: "split" | "stack") {
   return selectGeometry(file, THEME, WIDTH, false, undefined, undefined, layout);
 }
 
+/**
+ * A MODIFIED file whose only hunk is a run of deletions (what `git diff -U0`
+ * emits for a removed block): the right column is empty down its whole length,
+ * decision 7's case, and the file stays two-sided so the split render is real —
+ * a wholly deleted FILE stacks instead (resolveFileLayout).
+ */
+function deletionHunkGeometry(layout: "split" | "stack") {
+  const patch = [
+    "diff --git a/t.ts b/t.ts",
+    "--- a/t.ts",
+    "+++ b/t.ts",
+    "@@ -1,3 +0,0 @@",
+    "-one",
+    "-two",
+    "-three",
+    "",
+  ].join("\n");
+  const file = patchToDiffFiles(patch, "unit", newDiffViewBudget())[0]!;
+  return selectGeometry(file, THEME, WIDTH, false, undefined, undefined, layout);
+}
+
 /** A whole-file deletion — no new-side row anywhere (decision 7's case). */
 function pureDeletionGeometry(layout: "split" | "stack") {
   const patch = [
@@ -843,8 +903,8 @@ test("tab clears a live anchor, and is refused on a column with no lines", () =>
     flipSelectSide(split, { side: "old", cursor: charlieRow, anchor: null })!.clearedAnchor,
   ).toBe(false);
 
-  // A pure deletion has no right column at all: refuse, cursor unchanged.
-  const gone = pureDeletionGeometry("split");
+  // A deletion-only hunk has no right column at all: refuse, cursor unchanged.
+  const gone = deletionHunkGeometry("split");
   expect(hasSelectableRow(gone, "old")).toBe(true);
   expect(hasSelectableRow(gone, "new")).toBe(false);
   expect(
@@ -852,13 +912,29 @@ test("tab clears a live anchor, and is refused on a column with no lines", () =>
   ).toBeNull();
 });
 
-test("v on a pure-deletion file opens in the LEFT column", () => {
+test("v on a deletion-only hunk opens in the LEFT column", () => {
   // Split: no new-side row exists, so the entry side falls back rather than
   // reporting "nothing to select" over a screen full of deleted code.
-  expect(entrySelectSide(pureDeletionGeometry("split"))).toBe("old");
+  expect(entrySelectSide(deletionHunkGeometry("split"))).toBe("old");
   expect(entrySelectSide(unevenGeometry("split"))).toBe("new");
   // Stack is one column per row and every row answers to "new" — unchanged.
-  expect(entrySelectSide(pureDeletionGeometry("stack"))).toBe("new");
+  expect(entrySelectSide(deletionHunkGeometry("stack"))).toBe("new");
+});
+
+test("a wholly deleted file is STACK-rendered inside a split pane", () => {
+  // The empty column is the whole point: a created or deleted file has nothing
+  // to put in it, so it renders full width and the cursor has ONE column —
+  // both sides answer, and `tab` has nowhere to go (resolveFileLayout).
+  const gone = pureDeletionGeometry("split");
+  expect(gone.plannedRows.every((planned) => planned.row.type !== "split-line")).toBe(true);
+  expect(gone.rowBounds).toEqual(pureDeletionGeometry("stack").rowBounds);
+  expect(hasSelectableRow(gone, "old")).toBe(true);
+  expect(hasSelectableRow(gone, "new")).toBe(true);
+  expect(entrySelectSide(gone)).toBe("new");
+  // A file with both sides is unaffected — it still splits.
+  expect(
+    unevenGeometry("split").plannedRows.some((planned) => planned.row.type === "split-line"),
+  ).toBe(true);
 });
 
 test("a comment made from the left column carries a usable jumpLine", () => {

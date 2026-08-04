@@ -125,6 +125,11 @@ function buildStackContextRow(
   oldLineNumber: number,
   newLineNumber: number,
   spans: RenderSpan[],
+  // STAGE: the gutter the rows around it carry. buildStackRows stamps a single
+  // gutter per FILE (file views, one-sided files), and a synthesized row that
+  // kept the two-number one would jog the code column mid-file and shift every
+  // offset mapped on it.
+  singleGutter?: StackLineCell["singleGutter"],
 ): Extract<DiffRow, { type: "stack-line" }> {
   const cell: StackLineCell = {
     kind: "context",
@@ -132,6 +137,7 @@ function buildStackContextRow(
     oldLineNumber,
     newLineNumber,
     spans,
+    ...(singleGutter ? { singleGutter } : {}),
   };
 
   return {
@@ -162,6 +168,12 @@ export function expandCollapsedRows(
   }
 
   const sourceLines = sourceStatus?.kind === "loaded" ? sliceLines(sourceStatus.text) : [];
+  // STAGE: read the file's gutter off the rows being expanded INTO rather than
+  // re-deriving it — one source of truth per file, whatever stamped it.
+  const stackRow = rows.find(
+    (row): row is Extract<DiffRow, { type: "stack-line" }> => row.type === "stack-line",
+  );
+  const singleGutter = stackRow?.cell.singleGutter;
   const result: DiffRow[] = [];
 
   for (const row of rows) {
@@ -245,6 +257,7 @@ export function expandCollapsedRows(
               oldLineNumber,
               newLineNumber,
               spans,
+              singleGutter,
             ),
       );
     }

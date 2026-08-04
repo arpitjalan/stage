@@ -14,6 +14,8 @@ import { blendHex, hexColorDistance } from "../lib/color";
 import { sanitizeTerminalLine } from "../../lib/terminalText";
 import { TRANSPARENT_BACKGROUND, type AppTheme } from "../themes";
 import { expandDiffTabs } from "./codeColumns";
+// STAGE: a one-sided file's gutter side (see the singleGutter cell field).
+import { oneSidedFileSide, type OneSidedFileSide } from "./fileLayout";
 
 const PIERRE_THEME = {
   light: "pierre-light",
@@ -135,8 +137,10 @@ export interface StackLineCell {
   // STAGE: file-view presentation, stamped by buildStackRows so every
   // render/measure site derives the mode from the CELL instead of threading
   // a prop through each layer.
-  /** Single editor-style gutter: new-side line number only. */
-  singleGutter?: true;
+  /** Single editor-style gutter, and WHICH side's numbers it carries: file
+   *  views show the file's own (new) side; a one-sided file shows the side it
+   *  has, so a deleted file's gutter is not a column of blanks. */
+  singleGutter?: OneSidedFileSide;
   /** VS Code-style gutter decoration; hint cells render PLAIN backgrounds. */
   hint?: "added" | "modified" | "deleted-above";
 }
@@ -1236,14 +1240,20 @@ export function buildStackRows(
     });
   }
 
-  // STAGE: file-view presentation — stamp the single gutter on every cell
-  // (render/measure sites read the CELL), then apply the hints rewrite.
+  // STAGE: single-gutter presentation — stamp it on every cell (render/measure
+  // sites read the CELL), then apply the hints rewrite. Two sources: a file
+  // view, whose gutter is the file's own new side; and a one-sided file, whose
+  // other number column would be blank on every row (a property of the FILE, so
+  // it holds in a narrow pane too, not only where split collapsed it).
+  // The FILE's side wins where both apply: a deleted file is shown through the
+  // in-place file view as well (mainContent forces it — the deletion IS the
+  // content there), and the new side it does not have would print that column
+  // of blanks the single gutter exists to avoid.
+  const gutterSide = oneSidedFileSide(file) ?? (fileViewStyle ? ("new" as const) : undefined);
   let presented = rows;
-  if (fileViewStyle) {
+  if (gutterSide) {
     const stamped = rows.map((row) =>
-      row.type === "stack-line"
-        ? { ...row, cell: { ...row.cell, singleGutter: true as const } }
-        : row,
+      row.type === "stack-line" ? { ...row, cell: { ...row.cell, singleGutter: gutterSide } } : row,
     );
     presented = fileViewStyle === "hints" ? applyHintTransform(stamped) : stamped;
   }

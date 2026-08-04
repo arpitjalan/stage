@@ -10,6 +10,7 @@ import {
   measureDiffSectionGeometry,
   measureReviewStreamGeometry,
   renderCodeOnlyPlannedRowText,
+  resolveFileLayout,
   rowCodeOffsetAt,
   toInternalDiffFile,
   type AppTheme,
@@ -1014,6 +1015,13 @@ export interface StreamFile {
    *  key for the per-body cursor/mark props. */
   fileId: string;
   geometry: DiffSectionGeometry;
+  /** The layout THIS file renders under: the pane's, unless it is one-sided
+   *  (created/deleted), which stacks inside a split pane — see
+   *  hunkdiff resolveFileLayout. Every consumer doing column arithmetic (the
+   *  cursor's side, a drag's column, click-to-place) must read it from here
+   *  rather than assume the pane's, or it maps a split pane onto a body that
+   *  renders full width. */
+  layout: "split" | "stack";
   /** Which content section this file belongs to (commit content = section 0). */
   sectionIndex: number;
   /** Position WITHIN that section — the search match's own file coordinate
@@ -1159,6 +1167,7 @@ function walkContentFiles(
         path: file.path ?? file.id,
         fileId: file.id,
         geometry: selectGeometry(file, theme, contentWidth, wrap, fileViewStyle, notes, layout),
+        layout: resolveFileLayout(file, layout),
         sectionIndex,
         fileIndex: index,
         bodyTop: placement.top + placed.bodyTop,
@@ -1298,13 +1307,6 @@ export function diffSelectionText(
   if (!map) {
     return null;
   }
-  const textSide = side === undefined ? undefined : side === "old" ? "left" : "right";
-  // Patch style prefixes each row with a sign cell; a column copy does not, so
-  // every code offset below is shifted by this and nothing else.
-  const signWidth = side === undefined ? 1 : 0;
-  // The right column's code starts a whole pane in: an offset measured from
-  // the CONTENT's left edge would land leftWidth characters past the token.
-  const paneLeft = side === "new" ? resolveSplitPaneWidths(contentWidth).leftWidth : 0;
   const toContentRow = (point: SelectionEndpoint) => point.y - pane.y + pane.scrollTop;
   const clampX = (x: number) => Math.max(pane.x, Math.min(x, pane.x + pane.width));
   const yClamped = focus.y < pane.y || focus.y >= pane.y + pane.height;
@@ -1372,6 +1374,18 @@ export function diffSelectionText(
     emittedThrough = Math.min(bottom.row, bodyEnd);
 
     const geometry = mapped.geometry;
+    // Per FILE, not per pane: a one-sided file renders stacked inside a split
+    // pane, so it has no columns to pick between and copies patch-style like
+    // any stack row — with the sign cell back, and offsets measured from the
+    // content's own left edge instead of a right pane that isn't there.
+    const fileSide = mapped.layout === "split" ? side : undefined;
+    const textSide = fileSide === undefined ? undefined : fileSide === "old" ? "left" : "right";
+    // Patch style prefixes each row with a sign cell; a column copy does not, so
+    // every code offset below is shifted by this and nothing else.
+    const signWidth = fileSide === undefined ? 1 : 0;
+    // The right column's code starts a whole pane in: an offset measured from
+    // the CONTENT's left edge would land leftWidth characters past the token.
+    const paneLeft = fileSide === "new" ? resolveSplitPaneWidths(contentWidth).leftWidth : 0;
     const localTop = Math.max(0, top.row - mapped.bodyTop);
     const localBottom = Math.min(mapped.bodyHeight - 1, bottom.row - mapped.bodyTop);
     const fromAt =
@@ -1401,9 +1415,9 @@ export function diffSelectionText(
     };
     for (let index = fromAt.index; index <= toAt.index; index += 1) {
       const full =
-        side === undefined
+        fileSide === undefined
           ? patchStyleRowText(geometry, index, contentWidth, theme)
-          : rowCodeText(geometry, index, contentWidth, theme, side);
+          : rowCodeText(geometry, index, contentWidth, theme, fileSide);
       if (full === null) {
         continue;
       }

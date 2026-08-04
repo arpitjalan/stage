@@ -174,11 +174,14 @@ export function stackGutterText(
     return `${cell.sign} `;
   }
 
-  // STAGE: file views use a single editor-style gutter — the file's own
-  // (new-side) numbers; rows without one (deletions in the in-place style,
+  // STAGE: a single editor-style gutter carries ONE side's numbers — the
+  // file's own (new) side in a file view, and a one-sided file's populated
+  // side, which is `old` for a deletion (its new column holds no numbers at
+  // all). Rows without a number on that side (deletions in the in-place style,
   // no-newline markers) get a blank cell.
   if (cell.singleGutter) {
-    return `${diffLineNumberText(cell.newLineNumber, lineNumberDigits)} ${cell.sign}`;
+    const number = cell.singleGutter === "old" ? cell.oldLineNumber : cell.newLineNumber;
+    return `${diffLineNumberText(number, lineNumberDigits)} ${cell.sign}`;
   }
 
   const oldNumber = diffLineNumberText(cell.oldLineNumber, lineNumberDigits);

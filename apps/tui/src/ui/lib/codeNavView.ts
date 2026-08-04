@@ -244,11 +244,16 @@ export interface CodeNavClickTarget {
  * pane, so `column` (relative to the content's left edge) is made pane-local
  * before the offset resolution: a click in the old-side pane goes negative and
  * places nothing rather than silently jumping columns.
+ *
+ * That offset comes from the ROW, not from a layout the caller passes: a
+ * one-sided file renders stacked inside a split pane (hunkdiff resolveFileLayout),
+ * and its cells sit at the content's own left edge. The row's text side is the
+ * same fact the offset resolution below already consumes, so the two cannot
+ * disagree about which pane the click was in.
  */
 export function codeNavClickTarget(
   geometry: DiffSectionGeometry,
   options: {
-    layout: "split" | "stack";
     /** Body-local visual row: screen y − pane y + scrollTop − offsetRows. */
     bodyRow: number;
     /** Cell column relative to the CONTENT's left edge (screen x − pane x). */
@@ -272,7 +277,7 @@ export function codeNavClickTarget(
     return null;
   }
   const paneLeft =
-    options.layout === "split" ? resolveSplitPaneWidths(options.contentWidth).leftWidth : 0;
+    cell.textSide === "right" ? resolveSplitPaneWidths(options.contentWidth).leftWidth : 0;
   const column = rowCodeOffsetAt(
     planned,
     {

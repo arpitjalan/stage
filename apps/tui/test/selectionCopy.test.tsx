@@ -516,6 +516,54 @@ test("diff copy: split copies ONE column as plain text, chosen by the drag", () 
   ).toBe("alpha");
 });
 
+test("diff copy: a one-sided file in a split pane copies patch-style", () => {
+  // A created file renders STACKED inside a split pane (resolveFileLayout), so
+  // there are no columns for the drag to choose between: it copies patch-style,
+  // with the sign cell, and its offsets are measured from the content's own
+  // left edge — a right-pane offset would land leftWidth characters past the
+  // token, and a column slice would drop the signs.
+  const created = patchToDiffFiles(
+    "diff --git a/n.ts b/n.ts\nnew file mode 100644\n--- /dev/null\n+++ b/n.ts\n" +
+      "@@ -0,0 +1,2 @@\n+alpha\n+bravo\n",
+    "t1",
+    null,
+  )[0]!;
+  const modified = patchToDiffFiles(diffPatch("a.ts"), "t2", null)[0]!;
+  const content = { kind: "diff", sections: [{ files: [created, modified] }] };
+  const copy = (a: { x: number; y: number }, f: { x: number; y: number }) =>
+    mainSelectionCopyText(
+      content,
+      "split",
+      DIFF_PANE,
+      a,
+      f,
+      CLEAN_WIDTH,
+      false,
+      CLEAN_THEME,
+      undefined,
+    );
+
+  // Created file: header 0, body 1..3 (@@, +alpha, +bravo). Its gutter is the
+  // single one its one side needs, so code starts a narrower cell in.
+  const singleCodeX = 1 + 1 + 4; // rail + digits(1) + singleGutter chrome
+  expect(copy({ x: singleCodeX, y: 2 }, { x: singleCodeX + 500, y: 3 })).toBe("+alpha\n+bravo");
+
+  // The modified file in the SAME stream keeps the column model: separator 4,
+  // header 5, body 6..9 (@@, ctx, del+add paired).
+  const { leftWidth } = resolveSplitPaneWidths(CLEAN_WIDTH);
+  const leftCode = 1 + resolveSplitCellGeometry(leftWidth, 1, true, 1).gutterWidth;
+  expect(copy({ x: leftCode, y: 7 }, { x: leftWidth - 1, y: 8 })).toBe("context1\nremoved line");
+
+  // ONE drag across both shapes: the switch is per FILE inside the row loop, so
+  // the created file contributes patch-style lines and the modified file the
+  // column the drag chose — in a single clipboard payload.
+  // The stacked file keeps its `@@` (patch style); the split file's column copy
+  // drops chrome rows by design (decision 4), so only its file header survives.
+  expect(copy({ x: singleCodeX, y: 2 }, { x: leftWidth - 1, y: 8 })).toBe(
+    "+alpha\n+bravo\na.ts\ncontext1\nremoved line",
+  );
+});
+
 test("diff copy: same-row drags are [press, release) in both directions", () => {
   const file = patchToDiffFiles(diffPatch("a.ts"), "t", null)[0]!;
   const content = { kind: "diff", sections: [{ files: [file] }] };

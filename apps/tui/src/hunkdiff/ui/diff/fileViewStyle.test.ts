@@ -58,7 +58,7 @@ describe("hints transform", () => {
     ]);
     // Every cell carries the single gutter, and hint signs replace +/-.
     const stackCells = rows.flatMap((row) => (row.type === "stack-line" ? [row.cell] : []));
-    expect(stackCells.every((cell) => cell.singleGutter === true)).toBe(true);
+    expect(stackCells.every((cell) => cell.singleGutter === "new")).toBe(true);
     expect(stackCells[1]!.sign).toBe("▎");
     expect(stackCells[2]!.sign).toBe("◂");
   });
@@ -82,7 +82,7 @@ describe("hints transform", () => {
     const rows = buildStackRows(file, null, THEME, "inplace");
     expect(sketch(rows)).toEqual(sketch(buildStackRows(file, null, THEME)));
     const cells = rows.flatMap((row) => (row.type === "stack-line" ? [row.cell] : []));
-    expect(cells.every((cell) => cell.singleGutter === true)).toBe(true);
+    expect(cells.every((cell) => cell.singleGutter === "new")).toBe(true);
   });
 });
 

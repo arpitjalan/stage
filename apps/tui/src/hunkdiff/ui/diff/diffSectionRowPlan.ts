@@ -4,6 +4,8 @@ import type { DiffFile, LayoutMode } from "../../core/types";
 import type { AppTheme } from "../themes";
 import { findMaxLineNumber, findMaxLineNumberInRows } from "./codeColumns";
 import { expandCollapsedRows, type FileSourceStatus } from "./expandCollapsedRows";
+// STAGE: per-file layout (a one-sided file stacks inside a split stream).
+import { resolveFileLayout } from "./fileLayout";
 import {
   buildSplitRows,
   buildStackRows,
@@ -40,10 +42,13 @@ export interface BuildDiffSectionRowPlanOptions {
   notes?: readonly InlineNote[];
 }
 
-/** Build Pierre rows for one file using the selected terminal diff layout. */
+/** Build Pierre rows for one file using the selected terminal diff layout.
+ *  STAGE: resolveFileLayout has the last word — a one-sided file stacks
+ *  inside a split stream, and the measure resolves identically, so rows and
+ *  geometry cannot disagree about which builder ran. */
 function buildBaseRows(
   file: DiffFile,
-  layout: Exclude<LayoutMode, "auto">,
+  paneLayout: Exclude<LayoutMode, "auto">,
   highlightedDiff: HighlightedDiffCode | null | undefined,
   theme: AppTheme,
   // STAGE: stack-only — file views force the stack layout.
@@ -53,7 +58,7 @@ function buildBaseRows(
   // being the same length and windowing silently switches off.
   notes?: readonly InlineNote[],
 ) {
-  return layout === "split"
+  return resolveFileLayout(file, paneLayout) === "split"
     ? buildSplitRows(file, highlightedDiff ?? null, theme, notes)
     : buildStackRows(file, highlightedDiff ?? null, theme, fileViewStyle, notes);
 }
@@ -81,7 +86,9 @@ export function buildDiffSectionRowPlan({
   const baseRows = buildBaseRows(file, layout, highlightedDiff, theme, fileViewStyle, notes);
   const expansionSide = file.metadata.type === "deleted" ? "old" : "new";
   const rows = expandCollapsedRows(baseRows, {
-    layout,
+    // STAGE: the rows above, not the pane — expansion emits rows shaped like
+    // the ones it is expanding into.
+    layout: resolveFileLayout(file, layout),
     expandedKeys,
     sourceLineSpans,
     sourceStatus,

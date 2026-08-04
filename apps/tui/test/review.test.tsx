@@ -464,6 +464,30 @@ test("# opens the list from select mode, and closing it returns to the diff", as
   ).toBe(true);
 });
 
+test("the composer on a CREATED file opens undocked, and stays on screen", async () => {
+  // A created file renders stacked inside a split pane (resolveFileLayout), so
+  // its cards do NOT dock to a right column — they wrap at the full width and
+  // are shorter than a docked card would be. MainPane sizes the scroll-follow
+  // from the CURSOR'S FILE for that reason: sized from the pane's layout, a
+  // long draft on the last line opens below the fold, focused but invisible.
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  repo.write("fresh.ts", ["const one = 1;", "const two = 2;"].join("\n") + "\n");
+  harness = await launchApp(repo, { width: 170, height: 24 });
+  await harness.waitForText("[2] Files");
+  await harness.press("1");
+  await harness.waitForText("const two = 2;"); // the content, not the sidebar row
+  await harness.press("0");
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.press(">"); // the LAST row of the file — the case that scrolled off
+
+  await leaveComment(harness, "a draft long enough to wrap across several rows of the card body");
+  await harness.waitForText("commented fresh.ts:2 (1 total)");
+  // The card is on screen where the cursor is, full width (undocked).
+  expect(harness.screen()).toContain("a draft long enough to wrap");
+});
+
 test("j crosses into the next file and the comment names THAT file", async () => {
   const repo = seedTwoDirtyFiles();
   harness = await launchApp(repo);

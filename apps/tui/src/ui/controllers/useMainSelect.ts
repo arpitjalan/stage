@@ -276,6 +276,10 @@ export function useMainSelect(
       return;
     }
     const geometry = active.entry.geometry;
+    // The layout the CURSOR'S FILE renders under: a one-sided file stacks
+    // inside a split pane, so its rows have one column no matter what the
+    // pane is set to (StreamFile.layout).
+    const fileLayout = active.entry.layout;
     const rowFor = (at: SelectedLine | null) =>
       at === null ? -1 : selectableRowForLine(geometry, at.line, at.side);
     const cursorAt = state.cursorLine;
@@ -283,7 +287,7 @@ export function useMainSelect(
     const anchorAt = state.anchorLine;
     const anchor = state.anchor === null ? null : rowFor(anchorAt);
     const splitCrossColumn =
-      layout === "split" &&
+      fileLayout === "split" &&
       state.anchor !== null &&
       anchorAt !== null &&
       cursorAt !== null &&
@@ -295,7 +299,7 @@ export function useMainSelect(
     }
     // Stack has ONE column — a row IS both numbers there — so the side
     // normalizes back to "new"; split addresses the pane the line lives in.
-    const side: SelectSide = layout === "stack" ? "new" : cursorAt.side;
+    const side: SelectSide = fileLayout === "stack" ? "new" : cursorAt.side;
     applySelect((current) =>
       current
         ? {
@@ -642,12 +646,17 @@ export function useMainSelect(
    */
   const otherSide = () => {
     const state = selectRef.current;
-    if (!state || layout !== "split") {
+    if (!state) {
       return;
     }
     const active = activeFile(state);
     if (!active) {
       applySelect(() => null);
+      return;
+    }
+    // Per FILE: a one-sided file is stack-rendered inside a split pane, and a
+    // stack row IS one line — there is nowhere for tab to go there either.
+    if (active.entry.layout !== "split") {
       return;
     }
     const flipped = flipSelectSide(active.entry.geometry, state);

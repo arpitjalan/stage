@@ -8,6 +8,8 @@ import { reviewRowId } from "../lib/ids";
 import type { AppTheme } from "../themes";
 import { findMaxLineNumber } from "./codeColumns";
 import { buildDiffSectionRowPlan, type DiffSectionRowPlan } from "./diffSectionRowPlan";
+// STAGE: per-file layout (a one-sided file stacks inside a split stream).
+import { resolveFileLayout } from "./fileLayout";
 import type { FileViewStyle, InlineNote } from "./pierre";
 import { type FileSourceStatus } from "./expandCollapsedRows";
 import {
@@ -230,7 +232,11 @@ export function measureDiffSectionGeometry(
     theme.lineNumberBg,
     theme.lineNumberFg,
   ].join(":");
-  const cacheKey = `${file.id}:${layout}:${showHunkHeaders ? 1 : 0}:${themeCacheKey}:${width}:${showLineNumbers ? 1 : 0}:${wrapLines ? 1 : 0}:${fileViewStyle ?? "diff"}${expansionCacheKey(expandedKeys, sourceStatus)}${notesCacheKey(notes)}`;
+  // STAGE: the FILE's layout, not the pane's — a one-sided file stacks inside
+  // a split stream (fileLayout.ts), so the two pane layouts build byte-identical
+  // rows for it and must share one cache entry rather than measure twice.
+  const fileLayout = resolveFileLayout(file, layout);
+  const cacheKey = `${file.id}:${fileLayout}:${showHunkHeaders ? 1 : 0}:${themeCacheKey}:${width}:${showLineNumbers ? 1 : 0}:${wrapLines ? 1 : 0}:${fileViewStyle ?? "diff"}${expansionCacheKey(expandedKeys, sourceStatus)}${notesCacheKey(notes)}`;
   const cacheSlot = "base";
   const cached = getCachedSectionGeometry(file, cacheSlot, cacheKey);
   if (cached) {
@@ -240,7 +246,7 @@ export function measureDiffSectionGeometry(
   const sectionRowPlan = buildDiffSectionRowPlan({
     expandedKeys,
     file,
-    layout,
+    layout: fileLayout,
     showHunkHeaders,
     sourceStatus,
     theme,
@@ -255,7 +261,7 @@ export function measureDiffSectionGeometry(
   const rowBoundsByStableKey = new Map<string, DiffSectionRowBounds>();
   const lineNumberDigits = sectionRowPlan.lineNumberDigits;
   const rowHeightOptions = buildDiffSectionRowHeightOptions(sectionRowPlan, {
-    layout,
+    layout: fileLayout,
     showHunkHeaders,
     showLineNumbers,
     theme,

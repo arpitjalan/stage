@@ -3,6 +3,7 @@
 // arithmetic lives in exactly one place. Geometry calls hit the shared
 // measure cache, making repeated calls per render cheap.
 import { measureDiffSectionGeometry } from "../ui/diff/diffSectionGeometry";
+import { resolveFileLayout } from "../ui/diff/fileLayout";
 import type { FileViewStyle, InlineNotesByFile } from "../ui/diff/pierre";
 import { resolveTheme } from "../ui/themes";
 import { toInternalDiffFile } from "./model";
@@ -83,7 +84,10 @@ export function measureReviewStreamGeometry(
         ? 2 // HunkDiffBody's message box: one row + paddingBottom
         : measureDiffSectionGeometry(
             internalFile,
-            layout === "split" ? "split" : "stack",
+            // STAGE: per FILE — a created or deleted file stacks inside a
+            // split stream, and this measure must describe the body the
+            // stream actually mounts (fileLayout.ts).
+            resolveFileLayout(internalFile, layout === "split" ? "split" : "stack"),
             showHunkHeaders,
             resolvedTheme,
             width,
@@ -121,7 +125,7 @@ export function measureFocusLineTop(
   }
   const geometry = measureDiffSectionGeometry(
     internalFile,
-    (options.layout ?? "split") === "split" ? "split" : "stack",
+    resolveFileLayout(internalFile, (options.layout ?? "split") === "split" ? "split" : "stack"),
     options.showHunkHeaders ?? true,
     resolveTheme(options.theme ?? "github-dark-default", null),
     options.width,
