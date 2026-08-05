@@ -84,6 +84,63 @@ describe("GitHub PR status", () => {
     await harness.waitForText("copied pr url");
   });
 
+  const prWithRollup = (rollup: unknown) => ({
+    headRefName: "wip",
+    state: "OPEN",
+    number: 1,
+    url: "https://github.com/acme/app/pull/1",
+    isDraft: false,
+    headRepositoryOwner: { login: "acme" },
+    commits: { nodes: [{ commit: { statusCheckRollup: rollup } }] },
+  });
+
+  test("a failing check rollup paints its own badge beside the PR marker", async () => {
+    serveGraphQL([prWithRollup({ state: "FAILURE" })]);
+    const repo = seedGithubRepoWithWip();
+    harness = await launchApp(repo);
+    await harness.waitForText("wip work");
+
+    await harness.press("3");
+    // `!`, not `✗`: the row's gone-upstream marker already owns that glyph.
+    await harness.waitForText("!");
+    expect(harness.screen()).toMatch(/●\s*!\s*wip/);
+  });
+
+  test("a passing rollup ticks, and a pending one does not claim either outcome", async () => {
+    serveGraphQL([prWithRollup({ state: "SUCCESS" })]);
+    const repo = seedGithubRepoWithWip();
+    harness = await launchApp(repo);
+    await harness.waitForText("wip work");
+    await harness.press("3");
+    await harness.waitForText("✓");
+    expect(harness.screen()).toMatch(/●\s*✓\s*wip/);
+    await harness.dispose();
+
+    serveGraphQL([prWithRollup({ state: "PENDING" })]);
+    const pendingRepo = seedGithubRepoWithWip();
+    harness = await launchApp(pendingRepo);
+    await harness.waitForText("wip work");
+    await harness.press("3");
+    await harness.waitForText("●");
+    const screen = harness.screen();
+    expect(screen).not.toContain("✓");
+    expect(screen).not.toContain("!");
+  });
+
+  test("a repo with no CI renders no badge — absent is not passing", async () => {
+    // GitHub returns a null rollup when nothing ran; a tick there would claim
+    // a pipeline succeeded that never existed.
+    serveGraphQL([prWithRollup(null)]);
+    const repo = seedGithubRepoWithWip();
+    harness = await launchApp(repo);
+    await harness.waitForText("wip work");
+
+    await harness.press("3");
+    await harness.waitForText("●");
+    expect(harness.screen()).not.toContain("✓");
+    expect(harness.screen()).toMatch(/●\s*wip/);
+  });
+
   test("G on a branch with no PR reports it (degrade: empty result)", async () => {
     serveGraphQL([]); // github + token, but the API returns no PRs
     const repo = seedGithubRepoWithWip();

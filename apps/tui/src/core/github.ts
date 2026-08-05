@@ -16,6 +16,11 @@ import type { Branch, Remote } from "./types";
 
 export type PullRequestState = "OPEN" | "CLOSED" | "MERGED" | "DRAFT";
 
+/** GitHub's StatusState, collapsed to what a one-cell badge can say. ERROR and
+ *  FAILURE both read as failing; EXPECTED (a required check that has not
+ *  reported) is pending. A PR with no CI at all reports none. */
+export type CheckState = "SUCCESS" | "FAILURE" | "PENDING";
+
 export interface GithubPullRequest {
   /** The branch the PR is FROM, e.g. "feature/x". */
   headRefName: string;
@@ -26,6 +31,9 @@ export interface GithubPullRequest {
   /** The head repo owner's login (lowercased comparisons happen at map time) —
    *  distinguishes same-named branches across forks. */
   ownerLogin: string;
+  /** CI rollup for the PR's head commit; absent when the repo runs no checks,
+   *  which is NOT the same as passing and must not render as a tick. */
+  checks?: CheckState;
 }
 
 // A generous single-request cap. lazygit chunks concurrent requests for huge
@@ -251,7 +259,8 @@ export function buildPullRequestsQuery(
     varDecls.push(`$${varName}: String!`);
     subQueries.push(
       `${alias}: pullRequests(first: 5, headRefName: $${varName}, orderBy: {field: CREATED_AT, direction: DESC}) {
-      edges { node { headRefName state number url isDraft headRepositoryOwner { login } } }
+      edges { node { headRefName state number url isDraft headRepositoryOwner { login }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }
     }`,
     );
   });
@@ -270,6 +279,26 @@ interface RawNode {
   url?: string;
   isDraft?: boolean;
   headRepositoryOwner?: { login?: string };
+  commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string } | null } }> };
+}
+
+/** GitHub's StatusState → the badge's three outcomes; anything unknown (or a
+ *  null rollup, which is what a repo with no CI returns) reports none, so an
+ *  absent pipeline never renders as a pass. */
+function parseChecks(node: RawNode): CheckState | undefined {
+  const state = node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state;
+  switch (state) {
+    case "SUCCESS":
+      return "SUCCESS";
+    case "FAILURE":
+    case "ERROR":
+      return "FAILURE";
+    case "PENDING":
+    case "EXPECTED":
+      return "PENDING";
+    default:
+      return undefined;
+  }
 }
 
 /** Extract PRs from a GraphQL response, normalising draft state (isDraft +
@@ -304,6 +333,7 @@ export function parsePullRequestsResponse(json: unknown): GithubPullRequest[] {
         state,
         url: node.url,
         ownerLogin: node.headRepositoryOwner?.login ?? "",
+        checks: parseChecks(node),
       });
     }
   }

@@ -1,7 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { fitText, fitTextEnd, measureTextWidth, padText } from "../../lib/text";
-import { type GithubPullRequest, type PullRequestState, shouldShowPr } from "../../core/github";
+import {
+  type CheckState,
+  type GithubPullRequest,
+  type PullRequestState,
+  shouldShowPr,
+} from "../../core/github";
 import type { RebaseStop } from "../../core/repo";
 import type {
   Branch,
@@ -61,6 +66,7 @@ const STATUS_PREFIX_W = 3; // "XY " porcelain letters + gap
 const HEAD_MARKER_W = 2; // "* " current-branch marker
 const GAP_W = 1; // single-cell gap between row sections
 const PR_MARKER_W = 2; // "● " GitHub PR-status marker
+const CHECK_MARKER_W = 2; // "✓ " CI rollup, only on PRs that ran checks
 
 /** The GitHub-PR marker color per state (lazygit's WithPrColor mapping onto
  *  stage's chrome palette): open green, closed red, merged purple, draft gray. */
@@ -74,6 +80,24 @@ function prColor(state: PullRequestState, theme: StageTheme): string {
       return theme.prMerged;
     case "DRAFT":
       return theme.muted;
+  }
+}
+
+/** The CI rollup badge. Its own glyph rather than a recolored PR dot: the dot
+ *  already spends color on PR state, and a merged PR with failing checks is a
+ *  real and unremarkable combination.
+ *
+ *  Failure is `!`, NOT the obvious `✗` — trackGlyphs already spends that on a
+ *  GONE upstream in this very row, and the two would sit inches apart meaning
+ *  different things. */
+function checkGlyph(state: CheckState, theme: StageTheme): { text: string; color: string } {
+  switch (state) {
+    case "SUCCESS":
+      return { text: "✓ ", color: theme.added };
+    case "FAILURE":
+      return { text: "! ", color: theme.removed };
+    case "PENDING":
+      return { text: "· ", color: theme.modified };
   }
 }
 
@@ -705,11 +729,15 @@ function BranchesPanelComponent({
       const pr = prMap.get(branch.name);
       const showPr = pr !== undefined && shouldShowPr(pr, branch.name);
       const prSection = showPr ? PR_MARKER_W : 0;
+      // Only alongside a shown PR: a rollup with no PR beside it has nothing to
+      // identify what it ran against.
+      const checks = showPr ? pr.checks : undefined;
+      const checkSection = checks ? CHECK_MARKER_W : 0;
       // The branch name always wins space; the relative date only renders in the
       // leftover columns so short names keep their dates and long names stay legible.
       const available = Math.max(
         1,
-        textWidth - ROW_MARGIN_W - HEAD_MARKER_W - prSection - trackSection,
+        textWidth - ROW_MARGIN_W - HEAD_MARKER_W - prSection - checkSection - trackSection,
       );
       // The detached label refuses to reserve those 8 columns for a date: it is
       // long, and "(HEAD detached a" truncated mid-word hides the one thing the
@@ -738,6 +766,9 @@ function BranchesPanelComponent({
         <text>
           <span fg={theme.accent}>{branch.isHead ? "* " : "  "}</span>
           {showPr ? <span fg={prColor(pr.state, theme)}>{"● "}</span> : null}
+          {checks ? (
+            <span fg={checkGlyph(checks, theme).color}>{checkGlyph(checks, theme).text}</span>
+          ) : null}
           <span fg={branch.isHead ? theme.accent : theme.text}>
             {padText(fitText(label, nameWidth), nameWidth)}
           </span>
