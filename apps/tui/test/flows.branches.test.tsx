@@ -933,6 +933,61 @@ describe("branches panel", () => {
     );
   });
 
+  test("disableForcePushing suppresses the up-front lease offer", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "stage-nofp-"));
+    try {
+      execSync(`git clone -q ${JSON.stringify(origin)} ${JSON.stringify(work)}`);
+      execSync("git -c user.email=o@o -c user.name=o commit -q --allow-empty -m theirs", {
+        cwd: work,
+      });
+      execSync("git push -q", { cwd: work });
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+    repo.git("fetch -q origin");
+    repo.git("commit -q --allow-empty -m ours");
+    harness = await launchApp(repo, { disableForcePushing: true });
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("force pushing is disabled");
+    expect(harness.screen()).not.toContain("Force push with lease?");
+    // Refused outright, so the remote still holds only their commit.
+    expect(execSync("git log --format=%s -1 main", { cwd: origin, encoding: "utf8" })).toContain(
+      "theirs",
+    );
+  });
+
+  test("disableForcePushing suppresses the overwrite offer after a rejection", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const fork = seedBareRemote(repo, "fork");
+    // fork already holds a main this branch is behind, so publishing is rejected.
+    repo.git("checkout -q -b other");
+    repo.write("x.txt", "x\n");
+    repo.git("add -A");
+    repo.git('commit -qm "fork work"');
+    repo.git("push -q fork other:main");
+    repo.git("checkout -q main");
+    harness = await launchApp(repo, { disableForcePushing: true });
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("Publish main to which remote?");
+    await harness.press("RETURN"); // fork, the only remote
+    await harness.waitForText("force pushing is disabled");
+    expect(harness.screen()).not.toContain("Overwrite the remote branch?");
+    expect(execSync("git log --format=%s -1 main", { cwd: fork, encoding: "utf8" })).toContain(
+      "fork work",
+    );
+  });
+
   test("publish as… refuses input that is not '<remote> <branch>'", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);

@@ -605,7 +605,7 @@ test("options tab: / narrows the list, and h/l cycles the row the FILTER put und
   await harness.press("ESCAPE");
   const cleared = await harness.waitForGone("/pull");
   expect(cleared).toContain("/filter options");
-  expect(cleared).toContain("14/19");
+  expect(cleared).toContain("15/20");
   expect(cleared).toContain("▌ Pull mode");
   await harness.press("ESCAPE");
   await harness.waitForGone("Settings");

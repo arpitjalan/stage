@@ -91,6 +91,7 @@ const SETTINGS: Array<{ path: readonly string[]; field: keyof StageConfig }> = [
   { path: ["git", "localBranchSortOrder"], field: "branchSort" },
   { path: ["git", "remoteBranchSortOrder"], field: "remoteBranchSort" },
   { path: ["git", "autoFetch"], field: "autoFetch" },
+  { path: ["git", "disableForcePushing"], field: "disableForcePushing" },
   { path: ["refresher", "fetchInterval"], field: "autoFetchInterval" },
   { path: ["confirmOnQuit"], field: "confirmOnQuit" },
 ];

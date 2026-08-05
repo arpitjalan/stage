@@ -351,6 +351,7 @@ export function App({
   initialCommandLog = false,
   initialCommitGraph = true,
   initialAutoFetch = true,
+  initialDisableForcePushing = false,
   initialAutoFetchInterval = DEFAULT_AUTO_FETCH_INTERVAL,
   initialUpdateCheck = true,
   checkUpdate,
@@ -406,6 +407,7 @@ export function App({
   initialCommitGraph?: boolean;
   /** Background fetch on (the settings row toggles it live). */
   initialAutoFetch?: boolean;
+  initialDisableForcePushing?: boolean;
   /** Seconds between background fetches (config-file only; the config-editor
    *  reload applies changes live — it seeds useSettings state). */
   initialAutoFetchInterval?: number;
@@ -765,6 +767,7 @@ export function App({
       commandLog: initialCommandLog,
       commitGraph: initialCommitGraph,
       autoFetch: initialAutoFetch,
+      disableForcePushing: initialDisableForcePushing,
       autoFetchInterval: initialAutoFetchInterval,
       updateCheck: initialUpdateCheck,
       pullMode: initialPullMode,
@@ -2424,6 +2427,7 @@ export function App({
     tags: () => tags,
     services: () => settings.services.ref.current,
     pullMode: () => settings.pullMode.ref.current,
+    disableForcePushing: () => settings.disableForcePushing.ref.current,
     runExternal,
     prMap: () => prMap,
     // Cross-domain: the rebase menu's interactive item hands its range to the

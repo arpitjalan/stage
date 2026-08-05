@@ -93,6 +93,8 @@ export function useBranchActions(
     services?: () => Record<string, string> | undefined;
     /** Live pull mode (settings ref) — read at keypress time. */
     pullMode?: () => PullMode;
+    /** Live force-push setting (lazygit's git.disableForcePushing). */
+    disableForcePushing?: () => boolean;
     /** Fire-and-forget OS command runner (opening a URL in the browser). */
     runExternal?: (command: string, options: { suspend: boolean }) => Promise<void>;
     /** branch name → its GitHub PR (feature 2): powers G-open and lets copy
@@ -593,6 +595,11 @@ export function useBranchActions(
             ctx.bumpRefresh();
             return;
           }
+          if (deps.disableForcePushing?.()) {
+            ctx.showNotice("✗ rejected — force pushing is disabled in settings");
+            ctx.bumpRefresh();
+            return;
+          }
           // Nothing to lease against, so --force-with-lease could only fail
           // ("stale info") however the remote looks.
           ctx.confirm(
@@ -658,6 +665,12 @@ export function useBranchActions(
         // round trip to be told (lazygit's requestToForcePush). Only meaningful
         // with a tracking ref, which is also what makes the lease enforceable.
         if (target.behind > 0 && target.trackingRefExists) {
+          if (deps.disableForcePushing?.()) {
+            // lazygit refuses the push outright here rather than sending a
+            // doomed one; the rejection would say nothing this does not.
+            ctx.showNotice(`✗ ${head} is behind — force pushing is disabled in settings`);
+            return;
+          }
           ctx.confirm(
             "Force push with lease?",
             `${head} is behind ${target.remote}/${target.remoteBranch}.`,

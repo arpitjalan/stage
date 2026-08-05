@@ -127,6 +127,10 @@ export interface StageConfig {
   autoFetch?: boolean;
   /** Seconds between background fetches (lazygit's refresher.fetchInterval). */
   autoFetchInterval?: number;
+  /** Never offer a force push (lazygit's git.disableForcePushing; default off).
+   *  A rejected push then reports what happened and stops, so nothing stage
+   *  offers can discard commits on a remote. */
+  disableForcePushing?: boolean;
   // A boolean where lazygit has an enum (update.method: prompt / background /
   // never). Its "background" mode installs with no prompt, which stage never
   // does, so two of the three values have no meaning here. This note sits
@@ -396,6 +400,7 @@ export const CONFIG_PATHS = {
   commitGraph: ["git", "log", "showGraph"],
   pullMode: ["git", "pull", "mode"],
   autoFetch: ["git", "autoFetch"],
+  disableForcePushing: ["git", "disableForcePushing"],
   worktreeDefaultPath: ["git", "worktreeDefaultPath"],
   autoFetchInterval: ["refresher", "fetchInterval"],
   // lazygit nests this under `update` too (update.method); the leaf differs
@@ -528,6 +533,7 @@ export async function loadConfig(): Promise<StageConfig> {
     worktreeDefaultPath: str("worktreeDefaultPath"),
     explorerIgnored: bool("explorerIgnored"),
     autoFetch: bool("autoFetch"),
+    disableForcePushing: bool("disableForcePushing"),
     autoFetchInterval: integerInRange(
       at("autoFetchInterval"),
       AUTO_FETCH_INTERVAL_MIN,

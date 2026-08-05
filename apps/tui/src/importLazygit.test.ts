@@ -160,6 +160,7 @@ test("matching settings copy over; mismatched ones keep stage's default", async 
     showGraph: never
 git:
   diffContextSize: 6
+  disableForcePushing: true
 refresher:
   fetchInterval: 120
 confirmOnQuit: true
@@ -173,6 +174,7 @@ confirmOnQuit: true
   expect(config.sidebarWidth).toBe(0.4);
   expect(config.diffContext).toBe(6);
   expect(config.autoFetchInterval).toBe(120);
+  expect(config.disableForcePushing).toBe(true);
   expect(config.confirmOnQuit).toBe(true);
   // The four that cannot translate faithfully are absent from the file, so
   // stage's own defaults stand — and each says why.

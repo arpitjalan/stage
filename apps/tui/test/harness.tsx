@@ -275,6 +275,7 @@ export async function launchApp(
      *  harness defaults it OFF — a hermetic test must not fire wall-clock
      *  network-ish spawns unless it is the thing under test). */
     autoFetch?: boolean;
+    disableForcePushing?: boolean;
     /** Seconds between background fetches (config autoFetchInterval). */
     autoFetchInterval?: number;
     /** Launch-time release check. Like autoFetch this ships default-on and the
@@ -324,6 +325,7 @@ export async function launchApp(
           initialWelcome={options.welcome ?? false}
           initialCommitGraph={options.commitGraph}
           initialAutoFetch={options.autoFetch ?? false}
+          initialDisableForcePushing={options.disableForcePushing ?? false}
           initialAutoFetchInterval={options.autoFetchInterval}
           initialUpdateCheck={options.updateCheck ?? false}
           checkUpdate={options.checkUpdate}

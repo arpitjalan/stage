@@ -74,6 +74,7 @@ export type SettingsRowId =
   | "commitGraph"
   | "explorerIgnored"
   | "autoFetch"
+  | "disableForcePushing"
   | "updateCheck"
   | "pullMode"
   | "codeNav"
@@ -212,6 +213,7 @@ export interface InitialSettings {
   explorerIgnored: boolean;
   autoFetch: boolean;
   autoFetchInterval: number;
+  disableForcePushing: boolean;
   /** Launch-time check for a newer release (a notice only, never installs). */
   updateCheck: boolean;
   pullMode: PullMode;
@@ -277,6 +279,7 @@ export function useSettings(
   // config-editor reload applies it live like every other numeric pref.
   const autoFetch = useSettingState(initial.autoFetch);
   const autoFetchInterval = useSettingState(initial.autoFetchInterval);
+  const disableForcePushing = useSettingState(initial.disableForcePushing);
   // Latched at mount by useUpdateCheck, so a mid-session toggle takes effect at
   // the NEXT launch (see the comment there — a live re-arm would pop a notice
   // over the settings modal the user is standing in). It lives here for the
@@ -386,6 +389,7 @@ export function useSettings(
     explorerIgnored.set(config.explorerIgnored ?? true);
     autoFetch.set(config.autoFetch ?? true);
     autoFetchInterval.set(config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL);
+    disableForcePushing.set(config.disableForcePushing ?? false);
     updateCheck.set(config.updateCheck ?? true);
     pullMode.set(config.pullMode ?? "auto");
     branchSort.set(config.branchSort ?? "date");
@@ -468,6 +472,12 @@ export function useSettings(
       value: `${scrollSpeed.value} row${scrollSpeed.value === 1 ? "" : "s"}`,
     },
     { id: "autoFetch", group: "Git", label: "Auto fetch", value: autoFetch.value ? "on" : "off" },
+    {
+      id: "disableForcePushing",
+      group: "Git",
+      label: "Force push",
+      value: disableForcePushing.value ? "disabled" : "allowed",
+    },
     { id: "pullMode", group: "Git", label: "Pull mode", value: pullMode.value },
     { id: "branchSort", group: "Git", label: "Branch sort", value: branchSort.value },
     {
@@ -605,6 +615,10 @@ export function useSettings(
       const next = !autoFetch.ref.current;
       autoFetch.set(next);
       void saveConfig({ autoFetch: next }).catch(onSaveError);
+    } else if (row.id === "disableForcePushing") {
+      const next = !disableForcePushing.ref.current;
+      disableForcePushing.set(next);
+      void saveConfig({ disableForcePushing: next }).catch(onSaveError);
     } else if (row.id === "updateCheck") {
       const next = !updateCheck.ref.current;
       updateCheck.set(next);
@@ -662,6 +676,7 @@ export function useSettings(
     explorerIgnored,
     autoFetch,
     autoFetchInterval,
+    disableForcePushing,
     updateCheck,
     pullMode,
     branchSort,

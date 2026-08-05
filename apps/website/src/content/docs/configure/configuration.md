@@ -128,6 +128,7 @@ where the code exports one. The rest state theirs in the description.
 | `remoteBranchSort` | `RemoteBranchSort` | — | Remote-branch order in the remotes tab (lazygit's remoteBranchSortOrder); no "recency" — the reflog only records local checkouts. Values: `"alphabetical"` · `"date"`. |
 | `autoFetch` | `boolean` | — | Background `git fetch` on an interval (lazygit's git.autoFetch; default on). Quiet on failure and constructionally unable to prompt for credentials. |
 | `autoFetchInterval` | `number` | `60` | Seconds between background fetches (lazygit's refresher.fetchInterval). |
+| `disableForcePushing` | `boolean` | — | Never offer a force push (lazygit's git.disableForcePushing; default off). A rejected push then reports what happened and stops, so nothing stage offers can discard commits on a remote. |
 | `updateCheck` | `boolean` | — | At launch, stage asks GitHub for the newest release, one time each day (default on). stage shows a notice and does not install the release. The `stage update` command installs it. |
 | `keys` | `Record<string, unknown>` | — | Keybinding overrides: binding id → lazygit-style key notation, e.g. {"files.stage": "x", "global.quit": "<c-q>", "files.stash": "<disabled>"}. Values stay unvalidated here — setKeyOverrides owns ALL validation (including value types), so a bad entry fails loudly at startup instead of being silently dropped. |
 | `customCommands` | `CustomCommand[]` | — | User-defined commands. Structurally-invalid entries are dropped at load; entries whose key/context/template fail validation are reported (and skipped) when compiled, so one bad command never disables the rest. |
@@ -135,6 +136,6 @@ where the code exports one. The rest state theirs in the description.
 | `lsp` | `false \| Record<string, false \| { command?: string[] }>` | — | Language servers for code navigation (go-to-definition in file views). `false` disables the whole feature; a per-server `false` disables one (keyed by the server id — e.g. "typescript", "rust", "go", "python"); a `{ command }` overrides that server's spawn argv (also the test hook). Where two servers claim the same files, the faster one is preferred when it is on PATH ("tsgo" over "typescript", "ty" over "python") — neither is ever installed by accident, so having it is the request to use it. The other answers when the first is absent, disabled, or failed this session, so {"tsgo": false} is how you keep tsserver. Absent = the built-in table, discovered on PATH. Read lazily by src/lsp at spawn-resolution time, NOT threaded through Session props. |
 | `codeNav` | `boolean` | — | The code-navigation feature master switch (the options-tab "Code nav" toggle). Default true. Kept SEPARATE from `lsp` so toggling it off/on can't clobber a user's per-server map: `lsp: false` is the hard config-only off, this owns the live toggle. Read lazily by src/lsp at spawn-resolution time. |
 
-_29 keys, all optional._
+_30 keys, all optional._
 
 <!-- generated:configuration end -->

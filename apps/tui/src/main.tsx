@@ -261,6 +261,7 @@ async function main() {
       initialCommandLog={config.commandLog ?? false}
       initialCommitGraph={config.commitGraph ?? true}
       initialAutoFetch={config.autoFetch ?? true}
+      initialDisableForcePushing={config.disableForcePushing ?? false}
       initialAutoFetchInterval={config.autoFetchInterval ?? DEFAULT_AUTO_FETCH_INTERVAL}
       initialUpdateCheck={config.updateCheck ?? true}
       initialPullMode={config.pullMode ?? "auto"}
