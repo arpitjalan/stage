@@ -35,10 +35,12 @@ import {
   rebaseBranch,
   renameBranch,
   renameStash,
+  setUpstream,
   stashApply,
   stashDrop,
   stashDropMany,
   stashPop,
+  unsetUpstream,
 } from "../../core/mutations";
 import type { PullMode } from "../../core/config";
 import type {
@@ -583,6 +585,86 @@ export function useBranchActions(
     })();
   };
 
+  // Prompt semantics, not picker: a remote added this session is fetched before
+  // its branches reach the corpus, and free text is the only way to name one.
+  const openSetUpstreamPrompt = (branch: Branch) => {
+    ctx.openModal({
+      kind: "typeahead",
+      title: `Set upstream of ${branch.name}`,
+      placeholder: "remote/branch",
+      suggestions: (deps.remotes?.() ?? []).flatMap((remote) =>
+        remote.branches.map((remoteBranch) => `${remote.name}/${remoteBranch.name}`),
+      ),
+      onSubmit: (value) => {
+        ctx.closeModal();
+        const upstream = value.trim();
+        if (upstream === "") {
+          return;
+        }
+        // git ACCEPTS this and does nothing: exit 0, a stderr warning, and the
+        // old upstream left in place — so without the refusal the success
+        // notice would claim a tracking change that never happened.
+        if (upstream === branch.name) {
+          ctx.showNotice("a branch can't track itself");
+          return;
+        }
+        void ctx.runAction(
+          `setting upstream of ${branch.name}`,
+          `${branch.name} tracks ${upstream}`,
+          () => setUpstream(ctx.repo.root, branch.name, upstream),
+        );
+      },
+    });
+  };
+
+  // lazygit's u, on the SELECTED branch. `unset` is omitted rather than
+  // offered-and-failing when there is no upstream (openPrOptionsMenu's
+  // precedent for state-dependent items).
+  const openUpstreamMenu = (branch: Branch) => {
+    if (branch.detached) {
+      ctx.showNotice("not a branch — no upstream to set");
+      return;
+    }
+    if (branch.unborn) {
+      ctx.showNotice("no commit yet — nothing to track");
+      return;
+    }
+    const items: MenuItem[] = [];
+    const actions: Array<() => void> = [];
+    const add = (label: string, description: string, run: () => void) => {
+      items.push({ label, description });
+      actions.push(run);
+    };
+    add(
+      "set upstream",
+      branch.upstream
+        ? branch.track?.gone
+          ? `gone — ${branch.upstream}`
+          : `currently ${branch.upstream}`
+        : "currently untracked",
+      () => openSetUpstreamPrompt(branch),
+    );
+    if (branch.upstream) {
+      add("unset upstream", `stop tracking ${branch.upstream}`, () => {
+        void ctx.runAction(
+          `unsetting upstream of ${branch.name}`,
+          `${branch.name} tracks nothing`,
+          () => unsetUpstream(ctx.repo.root, branch.name),
+        );
+      });
+    }
+    ctx.openModal({
+      kind: "menu",
+      title: `Upstream of ${branch.name}`,
+      selectedIndex: 0,
+      items,
+      onPick: (index) => {
+        ctx.closeModal();
+        actions[index]?.();
+      },
+    });
+  };
+
   // ── Forge browser/PR verbs (feature 1: URL derivation, no network) ──────
   // The forge is resolved from `origin` and the created PR targets origin's
   // repo with the head being the branch's upstream name — exactly lazygit's
@@ -861,6 +943,12 @@ export function useBranchActions(
       }
     },
     "branches.checkoutByName": () => openCheckoutByName(),
+    "branches.setUpstream": () => {
+      const branch = deps.selectedBranch();
+      if (branch) {
+        openUpstreamMenu(branch);
+      }
+    },
     "branches.forceCheckout": () => {
       const branch = deps.selectedBranch();
       if (branch) {

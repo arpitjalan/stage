@@ -14,7 +14,14 @@ import {
   newDiffViewBudget,
 } from "./diffs";
 import { checkedRev, GitRefError, revArgs } from "./gitRunner";
-import { commitMessage, deleteBranch, deleteTag, rebaseBranch } from "./mutations";
+import {
+  commitMessage,
+  deleteBranch,
+  deleteTag,
+  rebaseBranch,
+  setUpstream,
+  unsetUpstream,
+} from "./mutations";
 import { planBranchRebase } from "./rebase";
 import { countCommitsAbove } from "./branches";
 import { loadCommitDetails } from "./commits";
@@ -184,5 +191,38 @@ describe("a hostile ref stays removable", () => {
     git(["update-ref", `refs/heads/${hostile}`, "HEAD"]);
     await deleteBranch(root, hostile, { force: true });
     expect(git(["branch", "--format=%(refname:short)"])).not.toContain(hostile);
+  });
+
+  /**
+   * Same rule, upstream side: the branch NAME is a name, not a rev, so `--` is
+   * what keeps a hostile branch settable. Without it git 2.50 answers "unknown
+   * option `output=…'" — measured, which is why this is a stays-manageable test
+   * and not a refusal one.
+   */
+  test("setUpstream/unsetUpstream work on a leading-dash branch", async () => {
+    const remote = fs.mkdtempSync(path.join(os.tmpdir(), "stage-hostile-remote-"));
+    git(["init", "-q", "--bare", remote]);
+    git(["remote", "add", "origin", remote]);
+    git(["push", "-q", "origin", "main"]);
+    git(["update-ref", `refs/heads/${hostile}`, "HEAD"]);
+
+    // Asserted through config rather than `@{u}`: every rev-parse form that
+    // survives a leading-dash ref echoes its own separator as a first line, so
+    // the config keys set-upstream-to writes are the unambiguous reading.
+    const tracking = () => ({
+      remote: git(["config", "--get", `branch.${hostile}.remote`]).trim(),
+      merge: git(["config", "--get", `branch.${hostile}.merge`]).trim(),
+    });
+
+    await setUpstream(root, hostile, "origin/main");
+    expect(tracking()).toEqual({ remote: "origin", merge: "refs/heads/main" });
+    expect(wrotePayload()).toBe(false);
+
+    await unsetUpstream(root, hostile);
+    // `config --get` exits 1 on a missing key, so this throwing IS the assertion.
+    expect(() => tracking()).toThrow();
+    expect(wrotePayload()).toBe(false);
+
+    fs.rmSync(remote, { recursive: true, force: true });
   });
 });

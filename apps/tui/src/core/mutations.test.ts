@@ -30,8 +30,10 @@ import {
   renameStash,
   revertCommit,
   setIdentity,
+  setUpstream,
   skipOperation,
   stashPushMode,
+  unsetUpstream,
   unstageAll,
   unstageFile,
 } from "./mutations";
@@ -101,6 +103,73 @@ describe("push against a real remote", () => {
     git("fetch -q origin");
     await push(root, "main", { hasUpstream: true, forceWithLease: true });
     expect(git("log --format=%s -1", remote)).toContain("local work");
+  });
+});
+
+describe("upstream", () => {
+  /** The upstream as git itself resolves it; throws when there is none. */
+  const upstreamOf = (branch: string) => git(`rev-parse --abbrev-ref ${branch}@{u}`).trim();
+
+  beforeEach(() => {
+    commit("base");
+    git("push -q -u origin main");
+  });
+
+  test("set points an untracked branch at a remote branch", async () => {
+    git("branch feature");
+    expect(() => upstreamOf("feature")).toThrow();
+
+    await setUpstream(root, "feature", "origin/main");
+    expect(upstreamOf("feature")).toBe("origin/main");
+  });
+
+  test("set re-points a branch that already tracks something", async () => {
+    git("branch feature");
+    git("push -q -u origin feature");
+    expect(upstreamOf("feature")).toBe("origin/feature");
+
+    await setUpstream(root, "feature", "origin/main");
+    expect(upstreamOf("feature")).toBe("origin/main");
+  });
+
+  test("unset leaves the branch tracking nothing", async () => {
+    expect(upstreamOf("main")).toBe("origin/main");
+
+    await unsetUpstream(root, "main");
+    expect(() => upstreamOf("main")).toThrow();
+    expect(git('branch --format="%(refname:short)"')).toContain("main");
+  });
+
+  test("a branch cannot be set as its own upstream", async () => {
+    // git accepts this: exit 0, a stderr warning, and the old upstream kept.
+    // The UI refuses it up front; this pins the behavior that forced that.
+    git("branch feature");
+    await setUpstream(root, "feature", "origin/main");
+    await setUpstream(root, "feature", "feature");
+    expect(upstreamOf("feature")).toBe("origin/main");
+  });
+
+  test("setting a nonexistent upstream fails instead of writing a dangling one", async () => {
+    git("branch feature");
+    let rejection: unknown = null;
+    try {
+      await setUpstream(root, "feature", "origin/nope");
+    } catch (error) {
+      rejection = error;
+    }
+    expect(rejection).toBeInstanceOf(GitError);
+    expect(() => upstreamOf("feature")).toThrow();
+  });
+
+  test("unset on a branch with no upstream is an error, not a silent no-op", async () => {
+    git("branch feature");
+    let rejection: unknown = null;
+    try {
+      await unsetUpstream(root, "feature");
+    } catch (error) {
+      rejection = error;
+    }
+    expect(rejection).toBeInstanceOf(GitError);
   });
 });
 

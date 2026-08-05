@@ -275,6 +275,111 @@ describe("branches panel", () => {
     expect(repo.git("rev-parse HEAD").trim()).toBe(repo.git("rev-parse origin/incoming").trim());
   });
 
+  // The SELECTED branch, not the checked-out one — the cursor moves to `side`
+  // while main stays checked out, and only side may end up tracking.
+  test("u sets an upstream on the selected branch through the typeahead", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("branch side");
+    repo.git("push -q origin main:incoming");
+    repo.git("fetch -q origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("j"); // → side
+    await harness.press("u");
+    await harness.waitForText("Upstream of side");
+    expect(harness.screen()).toContain("currently untracked");
+    // Nothing to unset, so the menu must not offer it.
+    expect(harness.screen()).not.toContain("unset upstream");
+
+    await harness.press("RETURN");
+    await harness.waitForText("Set upstream of side");
+    await harness.type("origin/inc");
+    await harness.waitForText("origin/incoming");
+    await harness.press("RETURN");
+    await harness.waitForText("side tracks origin/incoming");
+
+    expect(repo.git("rev-parse --abbrev-ref side@{u}").trim()).toBe("origin/incoming");
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+    expect(() => repo.git("rev-parse --abbrev-ref main@{u}")).toThrow();
+  });
+
+  test("u refuses to make a branch its own upstream", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("branch side");
+    repo.git("push -q -u origin main");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("j"); // → side
+    await harness.press("u");
+    await harness.waitForText("Upstream of side");
+    await harness.press("RETURN");
+    await harness.waitForText("Set upstream of side");
+    // "side" fuzzy-matches no remote row, so Enter submits the literal text —
+    // which is the only way the self case is reachable at all.
+    await harness.type("side");
+    await harness.press("RETURN");
+    await harness.waitForText("a branch can't track itself");
+
+    // git would have exited 0 here and kept the old upstream, so a success
+    // notice would have claimed a change that never happened.
+    expect(() => repo.git("rev-parse --abbrev-ref side@{u}")).toThrow();
+  });
+
+  test("u names a gone upstream as gone, and can still unset it", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q origin main:incoming");
+    repo.git("fetch -q origin");
+    repo.git("branch --set-upstream-to=origin/incoming main");
+    repo.git("push -q origin --delete incoming");
+    repo.git("fetch -q --prune origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("u");
+    await harness.waitForText("Upstream of main");
+    // Front-loaded: the description is truncated to the menu width, and a long
+    // upstream name would push a trailing marker off the end.
+    expect(harness.screen()).toContain("gone — origin/incoming");
+
+    await harness.press("j"); // → unset upstream
+    await harness.press("RETURN");
+    await harness.waitForText("main tracks nothing");
+    expect(() => repo.git("rev-parse --abbrev-ref main@{u}")).toThrow();
+  });
+
+  test("u unsets an existing upstream", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.press("u");
+    await harness.waitForText("Upstream of main");
+    expect(harness.screen()).toContain("currently origin/main");
+    expect(harness.screen()).not.toContain("gone"); // a healthy upstream is unmarked
+
+    await harness.press("j"); // → unset upstream
+    await harness.press("RETURN");
+    await harness.waitForText("main tracks nothing");
+
+    expect(() => repo.git("rev-parse --abbrev-ref main@{u}")).toThrow();
+    expect(repo.git("branch --show-current").trim()).toBe("main");
+  });
+
   test("c checks out a tag name from the corpus (detached HEAD)", async () => {
     const repo = createFixtureRepo();
     seedBasicRepo(repo);
@@ -818,6 +923,10 @@ describe("tags panel", () => {
     await harness.press("d");
     await harness.waitForText("not a branch — nothing to delete");
     expect(harness.screen()).not.toContain("Delete branch?");
+
+    await harness.press("u");
+    await harness.waitForText("not a branch — no upstream to set");
+    expect(harness.screen()).not.toContain("Upstream of ");
   });
 
   test("P with two remotes opens the picker and pushes the tag where it says", async () => {

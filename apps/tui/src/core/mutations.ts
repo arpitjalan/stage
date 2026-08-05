@@ -465,6 +465,20 @@ export function checkoutPreviousBranch(root: string): Promise<string> {
   });
 }
 
+// `--`: same as deleteBranch. The upstream itself rides inside the `=`, where
+// no spelling of it can parse as an option.
+export function setUpstream(root: string, branch: string, upstream: string) {
+  return enqueue(() =>
+    runGit(["branch", `--set-upstream-to=${upstream}`, "--", branch], { cwd: root }),
+  );
+}
+
+/** Errors when the branch has none — the caller only offers this when one
+ *  exists, so a failure here is a real race, not a no-op. */
+export function unsetUpstream(root: string, branch: string) {
+  return enqueue(() => runGit(["branch", "--unset-upstream", "--", branch], { cwd: root }));
+}
+
 // `--`: same as deleteTag, or a leading-dash branch name is undeletable.
 export function deleteBranch(root: string, name: string, options: { force?: boolean } = {}) {
   return enqueue(() => runGit(["branch", options.force ? "-D" : "-d", "--", name], { cwd: root }));

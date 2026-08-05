@@ -312,6 +312,7 @@ the footer and the `?` modal. Section titles are the app's too.
 | `r` | rebase | `branches.rebase` |
 | `p/P` | pull/push | `branches.pull` |
 | `P` | push | `branches.push` |
+| `u` | upstream | `branches.setUpstream` |
 | `N` | move to new branch | `branches.moveToNewBranch` |
 | `f` | fast-forward | `branches.fastForward` |
 | `s` | sort order | `branches.sortOrder` |
@@ -589,6 +590,6 @@ the footer and the `?` modal. Section titles are the app's too.
 | `?` | help | `global.help` |
 | `q` | quit | `global.quit` |
 
-_362 bindings across 29 contexts._
+_363 bindings across 29 contexts._
 
 <!-- generated:keybindings end -->

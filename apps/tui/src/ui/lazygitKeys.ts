@@ -607,7 +607,7 @@ export const LAZYGIT_MAP: Record<string, LazygitMapping> = {
   "branches.fastForward": { ids: [{ id: "branches.fastForward", spec: "f" }] },
   "branches.createTag": { unmapped: "no tag-from-branch in the branches panel" },
   "branches.pushTag": { ids: [{ id: "tags.push", spec: "P" }] },
-  "branches.setUpstream": { unmapped: "no upstream-options menu" },
+  "branches.setUpstream": { ids: [{ id: "branches.setUpstream", spec: "u" }] },
   "branches.fetchRemote": { ids: [{ id: "remotes.fetch", spec: "f" }] },
   "branches.addForkRemote": { unmapped: "no fork-remote helper" },
   "branches.sortOrder": {

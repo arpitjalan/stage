@@ -958,6 +958,10 @@ function buildKeyBindings(): Record<KeyContext, KeyBinding[]> {
       { id: "branches.rebase", keys: [ch("r")], label: "rebase" },
       { id: "branches.pull", keys: [ch("p")], label: "pull/push", display: "p/P" },
       { id: "branches.push", keys: [sh("p")], label: "push", footer: false, help: false },
+      // lazygit's u: the upstream-options menu for the SELECTED branch. Its
+      // other items (view divergence, upstream reset/rebase) are keys stage
+      // already binds, so the menu carries set/unset only.
+      { id: "branches.setUpstream", keys: [ch("u")], label: "upstream", footer: false },
       // lazygit's N: rescue unpushed commits onto a new branch (the current
       // branch rewinds to its upstream). Operates on the CHECKED-OUT branch.
       {
