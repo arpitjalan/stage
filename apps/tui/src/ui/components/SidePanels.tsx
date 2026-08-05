@@ -83,12 +83,8 @@ function prColor(state: PullRequestState, theme: StageTheme): string {
   }
 }
 
-/** The CI rollup badge. Its own glyph rather than a recolored PR dot: the dot
- *  already spends color on PR state, and a merged PR with failing checks is a
- *  real and unremarkable combination.
- *
- *  Failure is `!`, NOT the obvious `✗` — trackGlyphs already spends that on a
- *  GONE upstream in this very row, and the two would sit inches apart meaning
+/** Failure is `!`, NOT the obvious `✗`: trackGlyphs spends that on a GONE
+ *  upstream in this very row, and the two would sit inches apart meaning
  *  different things. */
 function checkGlyph(state: CheckState, theme: StageTheme): { text: string; color: string } {
   switch (state) {
@@ -731,8 +727,8 @@ function BranchesPanelComponent({
       const prSection = showPr ? PR_MARKER_W : 0;
       // Only alongside a shown PR: a rollup with no PR beside it has nothing to
       // identify what it ran against.
-      const checks = showPr ? pr.checks : undefined;
-      const checkSection = checks ? CHECK_MARKER_W : 0;
+      const badge = showPr && pr.checks ? checkGlyph(pr.checks, theme) : null;
+      const checkSection = badge ? CHECK_MARKER_W : 0;
       // The branch name always wins space; the relative date only renders in the
       // leftover columns so short names keep their dates and long names stay legible.
       const available = Math.max(
@@ -756,8 +752,22 @@ function BranchesPanelComponent({
             ? full
             : "(worktree)";
       }
-      const markerSection = marker ? measureTextWidth(marker) + GAP_W : 0;
-      const nameWidth = Math.min(measureTextWidth(label), Math.max(4, nameBudget - markerSection));
+      let markerSection = marker ? measureTextWidth(marker) + GAP_W : 0;
+      // nameBudget and the nameWidth floor below are independent MINIMUMS, so
+      // their sum plus the marker can exceed the row. What overflows is the
+      // right edge, where the divergence counts live — and a row showing "↑345"
+      // with the "↓123" clipped away says the branch is not behind, which is a
+      // lie. The worktree marker is the least load-bearing part, so it goes
+      // first, and nameWidth is then capped by what is genuinely left.
+      if (markerSection + Math.min(measureTextWidth(label), 4) > available) {
+        marker = "";
+        markerSection = 0;
+      }
+      const nameWidth = Math.min(
+        measureTextWidth(label),
+        Math.max(4, nameBudget - markerSection),
+        Math.max(0, available - markerSection),
+      );
       const dateWidth = Math.min(
         measureTextWidth(branch.date),
         Math.max(0, available - nameWidth - markerSection - GAP_W),
@@ -766,9 +776,7 @@ function BranchesPanelComponent({
         <text>
           <span fg={theme.accent}>{branch.isHead ? "* " : "  "}</span>
           {showPr ? <span fg={prColor(pr.state, theme)}>{"● "}</span> : null}
-          {checks ? (
-            <span fg={checkGlyph(checks, theme).color}>{checkGlyph(checks, theme).text}</span>
-          ) : null}
+          {badge ? <span fg={badge.color}>{badge.text}</span> : null}
           <span fg={branch.isHead ? theme.accent : theme.text}>
             {padText(fitText(label, nameWidth), nameWidth)}
           </span>

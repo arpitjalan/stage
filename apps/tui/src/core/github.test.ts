@@ -149,6 +149,77 @@ describe("buildPullRequestsQuery", () => {
     expect(query).toContain("a2: pullRequests(first: 5, headRefName: $branch2");
     expect(query).toContain("repository(owner: $owner, name: $repo)");
   });
+
+  // The badge dies silently without this selection — the API simply stops
+  // sending the rollup — and every fixture in the suite answers a canned body
+  // without reading the query, so nothing else would notice.
+  test("asks for the CI rollup of the PR head commit", () => {
+    const { query } = buildPullRequestsQuery(["main"], "acme", "app");
+    expect(query).toContain("commits(last: 1)");
+    expect(query).toContain("statusCheckRollup { state }");
+  });
+});
+
+describe("check rollup parsing", () => {
+  const withRollup = (rollup: unknown) => ({
+    data: {
+      repository: {
+        a1: {
+          edges: [
+            {
+              node: {
+                headRefName: "feat",
+                state: "OPEN",
+                number: 1,
+                url: "https://github.com/acme/app/pull/1",
+                headRepositoryOwner: { login: "acme" },
+                commits: { nodes: [{ commit: { statusCheckRollup: rollup } }] },
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const checksOf = (rollup: unknown) => parsePullRequestsResponse(withRollup(rollup))[0]?.checks;
+
+  test("maps every StatusState the API can send", () => {
+    expect(checksOf({ state: "SUCCESS" })).toBe("SUCCESS");
+    expect(checksOf({ state: "FAILURE" })).toBe("FAILURE");
+    // ERROR is what an external status context (Buildkite, Jenkins) reports on
+    // a failed build, so folding it into FAILURE is what makes those repos work.
+    expect(checksOf({ state: "ERROR" })).toBe("FAILURE");
+    expect(checksOf({ state: "PENDING" })).toBe("PENDING");
+    // A required check that has not reported yet.
+    expect(checksOf({ state: "EXPECTED" })).toBe("PENDING");
+  });
+
+  test("absent is never passing", () => {
+    expect(checksOf(null)).toBeUndefined(); // a repo with no CI
+    expect(checksOf({ state: "WHAT" })).toBeUndefined();
+    expect(checksOf({})).toBeUndefined();
+    expect(
+      parsePullRequestsResponse({
+        data: {
+          repository: {
+            a1: {
+              edges: [
+                {
+                  node: {
+                    headRefName: "feat",
+                    state: "OPEN",
+                    number: 1,
+                    url: "u",
+                    headRepositoryOwner: { login: "acme" },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      })[0]?.checks,
+    ).toBeUndefined(); // no `commits` key at all
+  });
 });
 
 describe("parsePullRequestsResponse", () => {

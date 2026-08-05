@@ -16,9 +16,6 @@ import type { Branch, Remote } from "./types";
 
 export type PullRequestState = "OPEN" | "CLOSED" | "MERGED" | "DRAFT";
 
-/** GitHub's StatusState, collapsed to what a one-cell badge can say. ERROR and
- *  FAILURE both read as failing; EXPECTED (a required check that has not
- *  reported) is pending. A PR with no CI at all reports none. */
 export type CheckState = "SUCCESS" | "FAILURE" | "PENDING";
 
 export interface GithubPullRequest {
@@ -282,9 +279,8 @@ interface RawNode {
   commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string } | null } }> };
 }
 
-/** GitHub's StatusState → the badge's three outcomes; anything unknown (or a
- *  null rollup, which is what a repo with no CI returns) reports none, so an
- *  absent pipeline never renders as a pass. */
+/** A NULL rollup is what a repo with no CI returns, and it must not read as a
+ *  pass — that and any unknown state report none. */
 function parseChecks(node: RawNode): CheckState | undefined {
   const state = node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state;
   switch (state) {

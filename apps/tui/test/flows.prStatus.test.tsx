@@ -6,7 +6,26 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { createFixtureRepo, launchApp, seedCommit, type AppHarness } from "./harness";
+import {
+  createFixtureRepo,
+  launchApp,
+  seedBasicRepo,
+  seedCommit,
+  type AppHarness,
+} from "./harness";
+import { resolveStageTheme } from "../src/ui/theme";
+
+const THEME = resolveStageTheme("github-dark-default");
+
+function sameColor(color: { toInts(): number[] }, hex: string): boolean {
+  const [r = 0, g = 0, b = 0] = color.toInts();
+  const parsed = hex.replace("#", "");
+  return (
+    Math.abs(r - parseInt(parsed.slice(0, 2), 16)) <= 2 &&
+    Math.abs(g - parseInt(parsed.slice(2, 4), 16)) <= 2 &&
+    Math.abs(b - parseInt(parsed.slice(4, 6), 16)) <= 2
+  );
+}
 
 let harness: AppHarness | null = null;
 let server: ReturnType<typeof Bun.serve> | null = null;
@@ -33,6 +52,9 @@ afterEach(async () => {
 /** Start a local GraphQL endpoint returning `nodes` as the PRs for alias a1,
  *  then point the app + a dummy token at it. */
 function serveGraphQL(nodes: unknown[]) {
+  // A test that re-seeds mid-run would otherwise strand the first server bound
+  // for the rest of the shard: afterEach only ever stops the last one.
+  void server?.stop(true);
   server = Bun.serve({
     port: 0,
     fetch: () =>
@@ -104,6 +126,14 @@ describe("GitHub PR status", () => {
     // `!`, not `✗`: the row's gone-upstream marker already owns that glyph.
     await harness.waitForText("!");
     expect(harness.screen()).toMatch(/●\s*!\s*wip/);
+    // Read off the SPANS: a red glyph is half of what "failing" means here, and
+    // a character frame is blind to it — this passes just as happily green.
+    const bang = harness.setup
+      .captureSpans()
+      .lines.flatMap((line) => line.spans)
+      .find((span) => span.text.includes("!"));
+    expect(bang).toBeDefined();
+    expect(sameColor(bang!.fg, THEME.removed)).toBe(true);
   });
 
   test("a passing rollup ticks, and a pending one does not claim either outcome", async () => {
@@ -122,14 +152,12 @@ describe("GitHub PR status", () => {
     await harness.waitForText("wip work");
     await harness.press("3");
     await harness.waitForText("●");
-    const screen = harness.screen();
-    expect(screen).not.toContain("✓");
-    expect(screen).not.toContain("!");
+    // Positive, not just "neither ✓ nor !": that also holds when PENDING is
+    // unrecognised and no badge renders at all.
+    expect(harness.screen()).toMatch(/●\s*·\s*wip/);
   });
 
   test("a repo with no CI renders no badge — absent is not passing", async () => {
-    // GitHub returns a null rollup when nothing ran; a tick there would claim
-    // a pipeline succeeded that never existed.
     serveGraphQL([prWithRollup(null)]);
     const repo = seedGithubRepoWithWip();
     harness = await launchApp(repo);
@@ -139,6 +167,25 @@ describe("GitHub PR status", () => {
     await harness.waitForText("●");
     expect(harness.screen()).not.toContain("✓");
     expect(harness.screen()).toMatch(/●\s*wip/);
+  });
+
+  test("a hidden PR hides its badge too — no orphan check mark", async () => {
+    // shouldShowPr hides a MERGED pr on main; the badge is gated on the same
+    // decision, or the row would carry a rollup with nothing to attribute it to.
+    serveGraphQL([{ ...prWithRollup({ state: "FAILURE" }), headRefName: "main", state: "MERGED" }]);
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    repo.git("remote add origin https://github.com/acme/app.git");
+    repo.git("config branch.main.remote origin");
+    repo.git("config branch.main.merge refs/heads/main");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.waitForText("[3] Branches");
+    const screen = harness.screen();
+    expect(screen).not.toContain("●");
+    expect(screen).not.toContain("!");
   });
 
   test("G on a branch with no PR reports it (degrade: empty result)", async () => {
