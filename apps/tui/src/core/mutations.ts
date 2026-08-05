@@ -1716,24 +1716,63 @@ export function fastForwardBranch(
 }
 
 /**
- * Push the current branch; publishes with `-u origin <branch>` when it has no
- * upstream yet. `forceWithLease` is only sent after the UI re-confirmed a reject.
+ * A branch with no upstream has no default destination — `publish` names it,
+ * `publishByConfig` hands that job to git's own `push.default`.
+ *
+ * Only `upstream` carries a lease: on a first publish there is no tracking ref
+ * to lease against and git refuses with "stale info" whatever the remote holds
+ * (lazygit's split, sync_controller.go).
  */
-export function push(
-  root: string,
-  branch: string,
-  options: { hasUpstream: boolean; forceWithLease?: boolean },
-) {
+export type PushOptions =
+  | {
+      mode: "upstream";
+      remote: string;
+      remoteBranch: string;
+      force?: boolean;
+      forceWithLease?: boolean;
+    }
+  | { mode: "publish"; remote: string; remoteBranch?: string; force?: boolean }
+  | { mode: "publishByConfig"; force?: boolean };
+
+export function push(root: string, branch: string, options: PushOptions) {
   // --porcelain: machine-readable per-ref status on stdout; rejections are
   // detectable without pattern-matching localized stderr prose.
   const args = ["push", "--porcelain"];
-  if (options.forceWithLease) {
+  if (options.force) {
+    args.push("--force");
+  }
+  if (options.mode === "upstream" && options.forceWithLease) {
     args.push("--force-with-lease");
   }
-  if (!options.hasUpstream) {
-    args.push("-u", "origin", branch);
+  if (options.mode !== "upstream") {
+    args.push("--set-upstream");
+  }
+  if (options.mode !== "publishByConfig") {
+    // `--`: the remote is a NAME, and git accepts one with a leading dash
+    // (`remote add -- -x`), which would otherwise parse as an option here.
+    // The source side is fully qualified for the same reason pushTag is: a bare
+    // name that is BOTH a branch and a tag is "src refspec matches more than
+    // one" and the branch cannot be published at all.
+    //
+    // `upstream` names its destination too rather than leaving it to
+    // push.default: a branch tracking a DIFFERENTLY named remote branch is
+    // refused outright under `simple`, and under `current` a bare push creates
+    // a second remote branch named after the local one while the tracked branch
+    // silently stops receiving anything.
+    args.push("--", options.remote, `refs/heads/${branch}:${options.remoteBranch ?? branch}`);
   }
   return enqueue(() => runGit(args, { cwd: root }));
+}
+
+/** git's `push.default=current` publishes an upstream-less branch to a
+ *  same-named remote branch with no destination named (lazygit's
+ *  GetPushToCurrent). */
+export async function pushesToCurrentByDefault(root: string) {
+  const result = await runGit(["config", "--get", "push.default"], {
+    cwd: root,
+    acceptExitCodes: [0, 1], // 1 = unset everywhere
+  });
+  return result.exitCode === 0 && result.stdout.trim() === "current";
 }
 
 /**
@@ -1742,6 +1781,25 @@ export function push(
  */
 export function isPushRejection(error: unknown) {
   return error instanceof GitError && error.stdout.split("\n").some((line) => line.startsWith("!"));
+}
+
+/**
+ * Whether a rejection is one FORCE can actually resolve. porcelain spells the
+ * reason in parentheses on the `!` line: "fetch first" and "non-fast-forward"
+ * mean our history is behind, which force overwrites — while "pre-receive hook
+ * declined", "remote rejected" and the like are refusals no force changes.
+ * Measured: a hook decline emits a `!` line and NEVER the "Updates were
+ * rejected" prose lazygit matches on, so it would otherwise reach the same
+ * offer.
+ */
+export function isForceableRejection(error: unknown) {
+  if (!(error instanceof GitError)) {
+    return false;
+  }
+  return error.stdout
+    .split("\n")
+    .filter((line) => line.startsWith("!"))
+    .some((line) => line.includes("(fetch first)") || line.includes("(non-fast-forward)"));
 }
 
 /**

@@ -749,11 +749,278 @@ describe("branches panel", () => {
 
     await harness.press("3");
     await harness.type("P");
-    await harness.waitForText("pushed main");
+    await harness.waitForText("Publish main to which remote?");
+    await harness.press("RETURN"); // origin
+    await harness.waitForText("published main to origin/main");
     expect(execSync(`git log --format=%s -1`, { cwd: remote, encoding: "utf8" })).toContain(
       "initial commit",
     );
     fs.rmSync(remote, { recursive: true, force: true });
+  });
+
+  test("P on an unpublished branch with two remotes publishes where the picker says", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    const fork = seedBareRemote(repo, "fork");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("Publish main to which remote?");
+    await harness.press("j"); // origin sorts first; pick fork
+    await harness.press("RETURN");
+    await harness.waitForText("published main to fork/main");
+
+    expect(execSync("git log --format=%s -1 main", { cwd: fork, encoding: "utf8" })).toContain(
+      "initial commit",
+    );
+    expect(() =>
+      execSync("git rev-parse --verify main", { cwd: origin, stdio: "ignore" }),
+    ).toThrow();
+    expect(repo.git("rev-parse --abbrev-ref main@{u}").trim()).toBe("fork/main");
+  });
+
+  test("P on a branch that already has an upstream never asks", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    seedBareRemote(repo, "fork");
+    repo.git("push -q -u origin main");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    // Two remotes, but the branch already tracks one — asking here would let a
+    // plain push silently re-point the upstream.
+    await harness.waitForText("pushed main");
+    expect(harness.screen()).not.toContain("which remote?");
+    expect(repo.git("rev-parse --abbrev-ref main@{u}").trim()).toBe("origin/main");
+  });
+
+  test("P publishes under a different branch name via publish as…", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("Publish main to which remote?");
+    // One remote, but the menu still shows: the escape hatch has to be
+    // reachable in the repo shape that has a single remote.
+    await harness.press("j"); // → publish as…
+    await harness.press("RETURN");
+    await harness.waitForText("Publish main as");
+    // Prefilled "origin main" — replace the branch half.
+    for (let i = 0; i < "main".length; i++) {
+      await harness.press("BACKSPACE");
+    }
+    await harness.type("feature/thing");
+    await harness.press("RETURN");
+    await harness.waitForText("published main to origin/feature/thing");
+
+    expect(repo.git("rev-parse --abbrev-ref main@{u}").trim()).toBe("origin/feature/thing");
+    expect(
+      execSync('git branch --format="%(refname:short)"', { cwd: origin, encoding: "utf8" }).trim(),
+    ).toBe("feature/thing");
+  });
+
+  test("P honours push.default=current instead of asking", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    seedBareRemote(repo, "fork");
+    repo.git("config push.default current");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    // Two remotes would normally open the picker; the config already answers it.
+    await harness.waitForText("published main");
+    expect(harness.screen()).not.toContain("which remote?");
+    expect(repo.git("rev-parse --abbrev-ref main@{u}").trim()).toBe("origin/main");
+  });
+
+  test("a rejected push with a live tracking ref sends the user to fetch, not to force", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    // Someone else advances the remote; our tracking ref stays where it was, so
+    // the rejection is a surprise and OUR ref is the stale one.
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "stage-theirs-"));
+    try {
+      execSync(`git clone -q ${JSON.stringify(origin)} ${JSON.stringify(work)}`);
+      execSync("git -c user.email=o@o -c user.name=o commit -q --allow-empty -m theirs", {
+        cwd: work,
+      });
+      execSync("git push -q", { cwd: work });
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+    repo.git("commit -q --allow-empty -m ours");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("the remote has moved");
+    // No force offer at all — forcing on a stale ref clobbers unseen commits.
+    expect(harness.screen()).not.toContain("Overwrite the remote branch?");
+  });
+
+  test("a later P keeps going to the renamed upstream, not a same-named branch", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    // The state publish-as creates, plus the config that used to silently
+    // redirect the next push to a second remote branch called "main".
+    repo.git("push -q --set-upstream origin refs/heads/main:feature/thing");
+    repo.git("config push.default current");
+    repo.git("commit -q --allow-empty -m second");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("pushed main to origin/feature/thing");
+    expect(harness.screen()).not.toContain("which remote?");
+
+    expect(
+      execSync('git branch --format="%(refname:short)"', { cwd: origin, encoding: "utf8" }).trim(),
+    ).toBe("feature/thing");
+    expect(
+      execSync("git log --format=%s -1 feature/thing", { cwd: origin, encoding: "utf8" }),
+    ).toContain("second");
+  });
+
+  test("P offers a lease up front when the branch is already known to be behind", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    repo.git("push -q -u origin main");
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "stage-ahead-"));
+    try {
+      execSync(`git clone -q ${JSON.stringify(origin)} ${JSON.stringify(work)}`);
+      execSync("git -c user.email=o@o -c user.name=o commit -q --allow-empty -m theirs", {
+        cwd: work,
+      });
+      execSync("git push -q", { cwd: work });
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+    // Fetched, so the tracking ref KNOWS we are behind — the state where a lease
+    // is both meaningful and enforceable.
+    repo.git("fetch -q origin");
+    repo.git("commit -q --allow-empty -m ours");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    // Titled for what it is: nothing has been pushed or rejected yet.
+    await harness.waitForText("Force push with lease?");
+    expect(harness.screen()).toContain("main is behind origin/main");
+    await harness.press("y");
+    await harness.waitForText("pushed main to origin/main");
+    expect(execSync("git log --format=%s -1 main", { cwd: origin, encoding: "utf8" })).toContain(
+      "ours",
+    );
+  });
+
+  test("publish as… refuses input that is not '<remote> <branch>'", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    seedBareRemote(repo, "origin");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("Publish main to which remote?");
+    await harness.press("j");
+    await harness.press("RETURN");
+    await harness.waitForText("Publish main as");
+    for (let i = 0; i < "origin main".length; i++) {
+      await harness.press("BACKSPACE");
+    }
+    await harness.type("origin");
+    await harness.press("RETURN");
+    await harness.waitForText("expected '<remote> <branch>'");
+    expect(() => repo.git("rev-parse --abbrev-ref main@{u}")).toThrow();
+  });
+
+  test("the force retry lands on the picked remote, not a re-picked one", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const origin = seedBareRemote(repo, "origin");
+    const fork = seedBareRemote(repo, "fork");
+    // Give fork a main the local branch is behind, so the publish is rejected.
+    repo.git("checkout -q -b other");
+    repo.write("x.txt", "x\n");
+    repo.git("add -A");
+    repo.git('commit -qm "fork work"');
+    repo.git("push -q fork other:main");
+    repo.git("checkout -q main");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("Publish main to which remote?");
+    await harness.press("j"); // → fork
+    await harness.press("RETURN");
+    await harness.waitForText("Overwrite the remote branch?");
+
+    await harness.press("y");
+    await harness.waitForText("published main to fork/main");
+    // The retry must land where the FIRST attempt was aimed; a re-picked remote
+    // could force-push somewhere never confirmed.
+    expect(repo.git("rev-parse --abbrev-ref main@{u}").trim()).toBe("fork/main");
+    expect(execSync("git log --format=%s -1 main", { cwd: fork, encoding: "utf8" })).toContain(
+      "initial commit",
+    );
+    expect(
+      execSync('git branch --format="%(refname:short)"', {
+        cwd: origin,
+        encoding: "utf8",
+      }).trim(),
+    ).toBe("");
+  });
+
+  test("P with no remotes refuses instead of inventing one", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    await harness.waitForText("no remotes configured");
+  });
+
+  test("P with a single remote still opens the menu, so publish as… stays reachable", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const only = seedBareRemote(repo, "upstream");
+    harness = await launchApp(repo);
+    await harness.waitForText("initial commit");
+
+    await harness.press("3");
+    await harness.type("P");
+    // Auto-pick would hide the rename escape hatch in the commonest repo shape.
+    await harness.waitForText("Publish main to which remote?");
+    expect(harness.screen()).toContain("publish as…");
+    await harness.press("RETURN"); // upstream — the sole remote, and NOT named origin
+    await harness.waitForText("published main to upstream/main");
+    expect(execSync("git log --format=%s -1 main", { cwd: only, encoding: "utf8" })).toContain(
+      "initial commit",
+    );
   });
 });
 

@@ -20,12 +20,14 @@ import {
   discardUnstagedChanges,
   gitignorePattern,
   isBranchMerged,
+  isForceableRejection,
   isPushRejection,
   mergeBranch,
   previewClean,
   pull,
   push,
   pushTag,
+  pushesToCurrentByDefault,
   rebaseBranch,
   renameStash,
   revertCommit,
@@ -73,13 +75,170 @@ afterEach(() => {
 describe("push against a real remote", () => {
   test("first push publishes with upstream; remote receives the commit", async () => {
     commit("first");
-    await push(root, "main", { hasUpstream: false });
+    await push(root, "main", { mode: "publish", remote: "origin" });
     expect(git("log --format=%s -1", remote)).toContain("first");
+  });
+
+  test("publishing targets the NAMED remote, not a hardcoded origin", async () => {
+    const other = path.join(dir, "other.git");
+    execSync(`git init -q -b main --bare ${JSON.stringify(other)}`);
+    git(`remote add fork ${JSON.stringify(other)}`);
+    commit("first");
+
+    await push(root, "main", { mode: "publish", remote: "fork" });
+
+    expect(git("log --format=%s -1", other)).toContain("first");
+    expect(git("rev-parse --abbrev-ref main@{u}").trim()).toBe("fork/main");
+    // origin received nothing at all.
+    expect(git('branch --format="%(refname:short)"', remote).trim()).toBe("");
+  });
+
+  test("publishing a branch that shares a name with a tag is unambiguous", async () => {
+    commit("first");
+    git("branch v2");
+    git("tag v2");
+
+    // A bare `v2` refspec is "src refspec v2 matches more than one" and the
+    // branch cannot be published at all.
+    await push(root, "v2", { mode: "publish", remote: "origin" });
+
+    expect(git("rev-parse --abbrev-ref v2@{u}").trim()).toBe("origin/v2");
+    expect(git("rev-parse --verify refs/heads/v2", remote).trim()).toBe(
+      git("rev-parse --verify refs/heads/v2").trim(),
+    );
+  });
+
+  test("a leading-dash remote name stays pushable", async () => {
+    // git accepts `remote add -- -x`, so the name can reach argv as an option.
+    const weird = path.join(dir, "weird.git");
+    execSync(`git init -q -b main --bare ${JSON.stringify(weird)}`);
+    execSync(`git remote add -- -x ${JSON.stringify(weird)}`, { cwd: root });
+    commit("first");
+
+    await push(root, "main", { mode: "publish", remote: "-x" });
+
+    expect(git("log --format=%s -1", weird)).toContain("first");
+    expect(git("rev-parse --abbrev-ref main@{u}").trim()).toBe("-x/main");
+  });
+
+  test("publishing can name a different branch on the remote", async () => {
+    commit("first");
+
+    await push(root, "main", { mode: "publish", remote: "origin", remoteBranch: "feature/thing" });
+
+    expect(git("rev-parse --abbrev-ref main@{u}").trim()).toBe("origin/feature/thing");
+    expect(git('branch --format="%(refname:short)"', remote).trim()).toBe("feature/thing");
+  });
+
+  test("publishByConfig names no destination — push.default resolves it", async () => {
+    commit("first");
+    git("config push.default current");
+
+    await push(root, "main", { mode: "publishByConfig" });
+
+    expect(git("rev-parse --abbrev-ref main@{u}").trim()).toBe("origin/main");
+  });
+
+  test("pushesToCurrentByDefault reads git's own effective config", async () => {
+    expect(await pushesToCurrentByDefault(root)).toBe(false);
+    git("config push.default simple");
+    expect(await pushesToCurrentByDefault(root)).toBe(false);
+    git("config push.default current");
+    expect(await pushesToCurrentByDefault(root)).toBe(true);
+  });
+
+  test("a first publish cannot use --force-with-lease, but plain force lands", async () => {
+    // The remote already has an unrelated main and we have never fetched it, so
+    // there is no refs/remotes/origin/main for a lease to compare against.
+    const other = path.join(dir, "other");
+    execSync(`git clone -q ${JSON.stringify(remote)} ${JSON.stringify(other)}`);
+    git("config user.email o@o", other);
+    git("config user.name o", other);
+    commit("theirs", other);
+    git("push -q -u origin main", other);
+    commit("ours");
+
+    let rejection: unknown = null;
+    try {
+      await push(root, "main", { mode: "publish", remote: "origin" });
+    } catch (error) {
+      rejection = error;
+    }
+    expect(isPushRejection(rejection)).toBe(true);
+
+    // Measured rather than asserted through our API, which makes the
+    // combination unexpressible: no tracking ref means the lease cannot work.
+    let leased = "";
+    try {
+      execSync(
+        "git push --porcelain --force-with-lease --set-upstream -- origin refs/heads/main:main",
+        {
+          cwd: root,
+          encoding: "utf8",
+        },
+      );
+    } catch (error) {
+      leased = String((error as { stdout?: string }).stdout ?? "");
+    }
+    expect(leased).toContain("stale info");
+
+    await push(root, "main", { mode: "publish", remote: "origin", force: true });
+    expect(git("log --format=%s -1", remote)).toContain("ours");
+  });
+
+  test("an upstream push targets the TRACKED branch, not the local name", async () => {
+    // The shape publish-as creates. Under push.default=current a destination-less
+    // push would quietly create a second remote branch called "main" and leave
+    // the tracked one behind; under `simple` it refuses outright.
+    commit("first");
+    git("push -q --set-upstream origin refs/heads/main:feature/thing");
+    git("config push.default current");
+    commit("second");
+
+    await push(root, "main", { mode: "upstream", remote: "origin", remoteBranch: "feature/thing" });
+
+    expect(git("log --format=%s -1 feature/thing", remote)).toContain("second");
+    expect(git('branch --format="%(refname:short)"', remote).trim()).toBe("feature/thing");
+  });
+
+  test("isForceableRejection separates what force fixes from what it cannot", async () => {
+    commit("first");
+    await push(root, "main", { mode: "publish", remote: "origin" });
+
+    // A hook decline also prints a `!` line, but no force resolves it.
+    const hook = path.join(remote, "hooks", "pre-receive");
+    fs.writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+    fs.chmodSync(hook, 0o755);
+    commit("second");
+    let declined: unknown = null;
+    try {
+      await push(root, "main", { mode: "upstream", remote: "origin", remoteBranch: "main" });
+    } catch (error) {
+      declined = error;
+    }
+    expect(isPushRejection(declined)).toBe(true);
+    expect(isForceableRejection(declined)).toBe(false);
+
+    // A genuine non-fast-forward does qualify.
+    fs.rmSync(hook);
+    const other = path.join(dir, "other");
+    execSync(`git clone -q ${JSON.stringify(remote)} ${JSON.stringify(other)}`);
+    git("config user.email o@o", other);
+    git("config user.name o", other);
+    commit("theirs", other);
+    git("push -q", other);
+    let stale: unknown = null;
+    try {
+      await push(root, "main", { mode: "upstream", remote: "origin", remoteBranch: "main" });
+    } catch (error) {
+      stale = error;
+    }
+    expect(isForceableRejection(stale)).toBe(true);
   });
 
   test("a non-fast-forward rejection is detected from porcelain output, not prose", async () => {
     commit("first");
-    await push(root, "main", { hasUpstream: false });
+    await push(root, "main", { mode: "publish", remote: "origin" });
 
     // Diverge the remote via a second clone.
     const other = path.join(dir, "other");
@@ -92,7 +251,7 @@ describe("push against a real remote", () => {
     commit("local work");
     let rejection: unknown = null;
     try {
-      await push(root, "main", { hasUpstream: true });
+      await push(root, "main", { mode: "upstream", remote: "origin", remoteBranch: "main" });
     } catch (error) {
       rejection = error;
     }
@@ -101,7 +260,12 @@ describe("push against a real remote", () => {
 
     // force-with-lease resolves it (the confirm flow's action).
     git("fetch -q origin");
-    await push(root, "main", { hasUpstream: true, forceWithLease: true });
+    await push(root, "main", {
+      mode: "upstream",
+      remote: "origin",
+      remoteBranch: "main",
+      forceWithLease: true,
+    });
     expect(git("log --format=%s -1", remote)).toContain("local work");
   });
 });
@@ -650,7 +814,7 @@ describe("pull modes", () => {
   /** Push main with upstream, then advance the remote from a second clone. */
   async function publishAndDiverge() {
     commit("first");
-    await push(root, "main", { hasUpstream: false });
+    await push(root, "main", { mode: "publish", remote: "origin" });
     const other = path.join(dir, "other");
     execSync(`git clone -q ${JSON.stringify(remote)} ${JSON.stringify(other)}`);
     git("config user.email o@o", other);

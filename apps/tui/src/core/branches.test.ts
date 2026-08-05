@@ -3,7 +3,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { branchCommitHashes, detectBaseBranch, loadBranches } from "./branches";
+import { branchCommitHashes, detectBaseBranch, loadBranches, readPushTarget } from "./branches";
 import { forceCheckoutBranch, renameBranch } from "./mutations";
 
 let root: string;
@@ -265,5 +265,91 @@ describe("sort order (lazygit's `s` menu)", () => {
     expect((await loadBranches(root)).map((branch) => branch.name)).toEqual(
       (await loadBranches(root, "date")).map((branch) => branch.name),
     );
+  });
+});
+
+describe("readPushTarget", () => {
+  let bare: string;
+
+  const seedRemote = (name: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `stage-pt-${name}-`));
+    execSync(`git init -q -b main --bare ${JSON.stringify(dir)}`);
+    git(`remote add ${name} ${JSON.stringify(dir)}`);
+    return dir;
+  };
+
+  beforeEach(() => {
+    commit("base");
+    bare = seedRemote("origin");
+    git("push -q -u origin main");
+  });
+
+  afterEach(() => {
+    fs.rmSync(bare, { recursive: true, force: true });
+  });
+
+  test("resolves the plain upstream, ref present", async () => {
+    const target = await readPushTarget(root, "main");
+    expect(target).toEqual({
+      remote: "origin",
+      remoteBranch: "main",
+      trackingRefExists: true,
+      behind: 0,
+    });
+  });
+
+  test("keeps naming the tracked branch when it differs from the local name", async () => {
+    // push.default=simple REFUSES this shape, so %(push) is empty and the
+    // upstream fallback is the only thing that names a destination at all.
+    git("push -q --set-upstream origin refs/heads/main:feature/thing");
+    const target = await readPushTarget(root, "main");
+    expect(target?.remote).toBe("origin");
+    expect(target?.remoteBranch).toBe("feature/thing");
+  });
+
+  test("follows pushRemote over the upstream (triangular)", async () => {
+    const fork = seedRemote("fork");
+    git("push -q fork main");
+    git("config branch.main.pushRemote fork");
+    git("config push.default current");
+
+    const target = await readPushTarget(root, "main");
+    expect(target?.remote).toBe("fork");
+    expect(target?.remoteBranch).toBe("main");
+    fs.rmSync(fork, { recursive: true, force: true });
+  });
+
+  test("reports a deleted tracking ref as absent, so no lease is attempted", async () => {
+    git("update-ref -d refs/remotes/origin/main");
+    const target = await readPushTarget(root, "main");
+    expect(target?.trackingRefExists).toBe(false);
+  });
+
+  test("finds the branch even when a tag shares its name", async () => {
+    // %(refname:short) disambiguates to "heads/main" here; matching on the full
+    // refname is what keeps the row findable.
+    git("tag main");
+    const target = await readPushTarget(root, "main");
+    expect(target?.remote).toBe("origin");
+    expect(target?.trackingRefExists).toBe(true);
+  });
+
+  test("counts behind against the ref it will push to", async () => {
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "stage-pt-work-"));
+    execSync(`git clone -q ${JSON.stringify(bare)} ${JSON.stringify(work)}`);
+    execSync("git -c user.email=o@o -c user.name=o commit -q --allow-empty -m theirs", {
+      cwd: work,
+    });
+    execSync("git push -q", { cwd: work });
+    fs.rmSync(work, { recursive: true, force: true });
+
+    expect((await readPushTarget(root, "main"))?.behind).toBe(0); // not fetched yet
+    git("fetch -q origin");
+    expect((await readPushTarget(root, "main"))?.behind).toBe(1);
+  });
+
+  test("a branch with no upstream resolves nothing", async () => {
+    git("checkout -qb solo");
+    expect(await readPushTarget(root, "solo")).toBeNull();
   });
 });

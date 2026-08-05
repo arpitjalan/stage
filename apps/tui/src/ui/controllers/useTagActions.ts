@@ -8,6 +8,7 @@ import {
 } from "../../core/mutations";
 import type { Remote, RepoActivity, Tag } from "../../core/types";
 import type { BindingHandlers, ControllerContext } from "./context";
+import { pickRemote } from "./remotePicker";
 
 /** Tags-panel actions (the branches slot's third tab). */
 export function useTagActions(
@@ -50,33 +51,6 @@ export function useTagActions(
           // modal never asks which kind the user wants.
           createTag(ctx.repo.root, name, ref, message || undefined),
         );
-      },
-    });
-  };
-
-  /**
-   * The remote picker every tag↔remote action shares: no remotes refuses, a
-   * single remote goes straight through (lazygit always prompts — for the
-   * common one-remote repo that prompt is pure friction), several open a menu.
-   */
-  const pickRemote = (title: string, then: (remote: string) => void) => {
-    const remotes = deps.remotes();
-    if (remotes.length === 0) {
-      ctx.showNotice("no remotes configured");
-      return;
-    }
-    if (remotes.length === 1) {
-      then(remotes[0]!.name);
-      return;
-    }
-    ctx.openModal({
-      kind: "menu",
-      title,
-      selectedIndex: 0,
-      items: remotes.map((remote) => ({ label: remote.name, description: remote.urls[0] })),
-      onPick: (index) => {
-        ctx.closeModal();
-        then(remotes[index]!.name);
       },
     });
   };
@@ -186,7 +160,7 @@ export function useTagActions(
           if (index === 0) {
             confirmLocalDelete(tag, true);
           } else {
-            pickRemote(`Delete ${tag.name} from which remote?`, (remote) =>
+            pickRemote(ctx, deps.remotes(), `Delete ${tag.name} from which remote?`, (remote) =>
               confirmRemoteDelete(tag, remote, index === 2),
             );
           }
@@ -196,7 +170,9 @@ export function useTagActions(
     "tags.push": () => {
       const tag = deps.selectedTag();
       if (tag) {
-        pickRemote(`Push ${tag.name} to which remote?`, (remote) => pushSelected(tag, remote));
+        pickRemote(ctx, deps.remotes(), `Push ${tag.name} to which remote?`, (remote) =>
+          pushSelected(tag, remote),
+        );
       }
     },
   };

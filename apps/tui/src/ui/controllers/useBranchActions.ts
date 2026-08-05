@@ -15,6 +15,8 @@ import {
   detectBaseBranch,
   findBaseBranch,
   isAncestorOfHead,
+  type PushTarget,
+  readPushTarget,
 } from "../../core/branches";
 import { planBranchRebase, type PlanCommit } from "../../core/rebase";
 import {
@@ -25,13 +27,15 @@ import {
   fastForwardBranch,
   forceCheckoutBranch,
   isBranchMerged,
-  isPushRejection,
+  isForceableRejection,
   mergeBranch,
   type MergeVariant,
   moveCommitsToNewBranchOffBase,
   moveCommitsToNewBranchStacked,
   pull,
   push,
+  type PushOptions,
+  pushesToCurrentByDefault,
   rebaseBranch,
   renameBranch,
   renameStash,
@@ -55,6 +59,7 @@ import type {
 import type { MenuItem } from "../components/Modals";
 import { copyToClipboard } from "../lib/clipboard";
 import type { BindingHandlers, ControllerContext } from "./context";
+import { pickRemote, suggestedRemote } from "./remotePicker";
 
 /** Branches-panel actions plus remotes (pull/push/fetch). */
 export function useBranchActions(
@@ -555,33 +560,132 @@ export function useBranchActions(
     });
   };
 
-  const pushCurrent = (forceWithLease = false) => {
-    const branch = deps.status()?.branch;
-    if (!branch || branch.detached) {
-      ctx.showNotice("no branch to push (detached HEAD)");
-      return;
-    }
+  /**
+   * `target` is the push destination resolved ONCE, at the keypress, and carried
+   * through the retry — lazygit captures remoteBranchStoredLocally the same way,
+   * and re-reading it mid-flow would let a retry answer a different question
+   * than the offer the user accepted.
+   */
+  const runPush = (head: string, options: PushOptions, done: string, target: PushTarget | null) => {
+    const forcing =
+      options.force === true || (options.mode === "upstream" && options.forceWithLease === true);
+    const destination =
+      options.mode === "publishByConfig"
+        ? "the remote"
+        : `${options.remote}/${options.remoteBranch ?? head}`;
     void (async () => {
-      ctx.showNotice(forceWithLease ? "force pushing…" : "pushing…");
+      ctx.showNotice(forcing ? `force pushing to ${destination}…` : `pushing to ${destination}…`);
       // Push bypasses runAction (it owns the rejection re-prompt flow), so
       // the command log's action line is written here.
-      logAction(forceWithLease ? "force pushing" : "pushing");
+      logAction(forcing ? "force pushing" : "pushing");
       try {
-        await push(ctx.repo.root, branch.head, {
-          hasUpstream: Boolean(branch.upstream),
-          forceWithLease,
-        });
-        ctx.showNotice(`pushed ${branch.head}`);
+        await push(ctx.repo.root, head, options);
+        ctx.showNotice(done);
       } catch (error) {
-        if (!forceWithLease && isPushRejection(error)) {
-          ctx.confirm("Push rejected", "Remote has diverged. Push with --force-with-lease?", () => {
-            pushCurrent(true);
-          });
+        // A hook decline or "stale info" also prints a `!` line, and no force
+        // resolves either — offering one would promise a fix that cannot work.
+        if (!forcing && isForceableRejection(error)) {
+          // The tracking ref exists, so OUR copy is what is stale: forcing here
+          // discards commits we have never seen. lazygit sends the user to
+          // fetch instead of offering one.
+          if (target?.trackingRefExists) {
+            ctx.showNotice("✗ rejected — the remote has moved; fetch before pushing again");
+            ctx.bumpRefresh();
+            return;
+          }
+          // Nothing to lease against, so --force-with-lease could only fail
+          // ("stale info") however the remote looks.
+          ctx.confirm(
+            "Overwrite the remote branch?",
+            `${destination} has commits this branch does not.`,
+            () => runPush(head, { ...options, force: true }, done, target),
+          );
           return;
         }
         ctx.reportError(error);
       }
       ctx.bumpRefresh();
+    })();
+  };
+
+  const publish = (head: string, remote: string, remoteBranch?: string) =>
+    runPush(
+      head,
+      { mode: "publish", remote, remoteBranch },
+      `published ${head} to ${remote}/${remoteBranch ?? head}`,
+      null, // nothing published yet, so no tracking ref can exist
+    );
+
+  /** lazygit's prompt shape for naming both halves: "<remote> <branchname>". */
+  const openPublishAsPrompt = (head: string, remotes: Remote[]) => {
+    ctx.openModal({
+      kind: "input",
+      title: `Publish ${head} as`,
+      placeholder: "<remote> <branch>",
+      initial: `${suggestedRemote(remotes)} ${head}`,
+      onSubmit: (value) => {
+        ctx.closeModal();
+        const parts = value.trim().split(/\s+/).filter(Boolean);
+        if (parts.length !== 2) {
+          ctx.showNotice("✗ expected '<remote> <branch>'");
+          return;
+        }
+        publish(head, parts[0]!, parts[1]!);
+      },
+    });
+  };
+
+  const pushCurrent = () => {
+    const branch = deps.status()?.branch;
+    if (!branch || branch.detached) {
+      ctx.showNotice("no branch to push (detached HEAD)");
+      return;
+    }
+    const head = branch.head;
+    void (async () => {
+      // Asked of git rather than inferred from the branches list: it accounts
+      // for pushRemote/push.default (a triangular setup pushes somewhere the
+      // upstream never names) and reports whether a lease has a ref to read.
+      const target = branch.upstream ? await readPushTarget(ctx.repo.root, head) : null;
+      if (target) {
+        const options: PushOptions = {
+          mode: "upstream",
+          remote: target.remote,
+          remoteBranch: target.remoteBranch,
+        };
+        const done = `pushed ${head} to ${target.remote}/${target.remoteBranch}`;
+        // Known behind before we even try: ask up front rather than spend a
+        // round trip to be told (lazygit's requestToForcePush). Only meaningful
+        // with a tracking ref, which is also what makes the lease enforceable.
+        if (target.behind > 0 && target.trackingRefExists) {
+          ctx.confirm(
+            "Force push with lease?",
+            `${head} is behind ${target.remote}/${target.remoteBranch}.`,
+            () => runPush(head, { ...options, forceWithLease: true }, done, target),
+          );
+          return;
+        }
+        runPush(head, options, done, target);
+        return;
+      }
+      // push.default=current already answers "where?", so asking would override
+      // a preference the user set deliberately.
+      if (await pushesToCurrentByDefault(ctx.repo.root)) {
+        runPush(head, { mode: "publishByConfig" }, `published ${head}`, null);
+        return;
+      }
+      const remotes = deps.remotes?.() ?? [];
+      pickRemote(
+        ctx,
+        remotes,
+        `Publish ${head} to which remote?`,
+        (remote) => publish(head, remote),
+        {
+          label: "publish as…",
+          description: "different branch name",
+          run: () => openPublishAsPrompt(head, remotes),
+        },
+      );
     })();
   };
 

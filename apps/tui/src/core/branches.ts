@@ -319,6 +319,84 @@ export async function countCommitsAbove(root: string, rev: string): Promise<numb
   return Number(raw) || 0;
 }
 
+/** Where `git push` on this branch actually lands, and whether a lease can work. */
+export interface PushTarget {
+  remote: string;
+  /** The branch name ON the remote — not necessarily the local name. */
+  remoteBranch: string;
+  /**
+   * `refs/remotes/<remote>/<remoteBranch>` exists locally. `--force-with-lease`
+   * compares against exactly that ref, so without it a lease can only ever fail
+   * with "stale info" — which is what decides whether a rejected push may offer
+   * a lease, a plain force, or neither.
+   */
+  trackingRefExists: boolean;
+  /** Commits the push target has that we do not. */
+  behind: number;
+}
+
+/**
+ * Resolve where pushing this branch should land.
+ *
+ * The REMOTE follows git (`%(push:remotename)` accounts for
+ * `branch.<n>.pushRemote` and `remote.pushDefault`, so a triangular setup
+ * pushes to its push remote). The BRANCH NAME comes from the upstream, NOT from
+ * git's `push.default` resolution: a branch tracking a differently-named remote
+ * branch is refused outright under `simple`, and under `current` a bare push
+ * silently creates a second remote branch named after the local one while the
+ * tracked branch stops receiving anything. Following the upstream is
+ * `push.default=upstream` semantics, and it is what the branch row's ahead/behind
+ * is measured against — so the number the user sees is the number they act on.
+ *
+ * Matched on the FULL refname: `%(refname:short)` disambiguates to "heads/main"
+ * when a tag shares the branch's name, which no caller's short name would match.
+ */
+export async function readPushTarget(root: string, branch: string): Promise<PushTarget | null> {
+  const format = [
+    "%(refname)",
+    "%(push:remotename)",
+    "%(upstream:remotename)",
+    "%(upstream:remoteref)",
+  ].join("%00");
+  const raw = await runGitText(["for-each-ref", "refs/heads", `--format=${format}`], { cwd: root });
+
+  const row = parseDelimited(raw, "\n", FIELD_SEP).find(
+    (fields) => fields[0] === `refs/heads/${branch}`,
+  );
+  if (!row) {
+    return null;
+  }
+  const [, pushRemote, upstreamRemote, upstreamRef] = row;
+  const remote = pushRemote || upstreamRemote;
+  const remoteBranch = (upstreamRef ?? "").slice("refs/heads/".length);
+  if (!remote || !remoteBranch) {
+    return null;
+  }
+
+  const trackingRef = `refs/remotes/${remote}/${remoteBranch}`;
+  const exists = await runGit(["show-ref", "--verify", "--quiet", trackingRef], {
+    cwd: root,
+    acceptExitCodes: [0, 1],
+  });
+  if (exists.exitCode !== 0) {
+    // No ref, so nothing to count against and nothing for a lease to read.
+    return { remote, remoteBranch, trackingRefExists: false, behind: 0 };
+  }
+  // Counted against the ref we will actually push to, rather than read off
+  // `%(upstream:track)`, which measures the upstream even when a push remote
+  // sends the commits somewhere else.
+  const behind = await runGitText(
+    ["rev-list", "--count", ...revArgs(`HEAD..${checkedRev(trackingRef)}`)],
+    { cwd: root },
+  );
+  return {
+    remote,
+    remoteBranch,
+    trackingRefExists: true,
+    behind: Number(behind.trim()) || 0,
+  };
+}
+
 /** Parse `%(upstream:track)` text like "[ahead 1, behind 2]" or "[gone]". */
 function parseTrack(raw: string | undefined): Branch["track"] {
   if (!raw) {
