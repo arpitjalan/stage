@@ -148,6 +148,17 @@ function SectionLabel({
     ? `+${shown.bound}${shown.additions}  -${shown.bound}${shown.deletions}`
     : "";
   const labelWidth = Math.max(1, width - 2 - (statsText ? statsText.length + 2 : 0));
+  // The status panel's own vocabulary, reused rather than reinvented: staged is
+  // added, changed is modified, new is muted (SidePanels' count line) and a
+  // paused/conflicted operation is removed (its activityTone). Both views
+  // describe the same working tree, and this one used to say it all in grey.
+  const accent = label.startsWith("Staged")
+    ? theme.added
+    : label.startsWith("Untracked")
+      ? theme.muted
+      : label.startsWith("Conflicts")
+        ? theme.removed
+        : theme.modified;
   return (
     <box
       style={{
@@ -158,7 +169,7 @@ function SectionLabel({
         backgroundColor: theme.panelAlt,
       }}
     >
-      <text fg={theme.muted}>{padText(label.toUpperCase(), labelWidth)}</text>
+      <text fg={accent}>{padText(label.toUpperCase(), labelWidth)}</text>
       {shown ? (
         <text>
           <span fg={theme.added}>{` +${shown.bound}${shown.additions}`}</span>

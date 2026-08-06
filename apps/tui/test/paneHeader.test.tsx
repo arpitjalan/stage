@@ -21,6 +21,30 @@ import {
   type AppHarness,
   type FixtureRepo,
 } from "./harness";
+import { resolveStageTheme } from "../src/ui/theme";
+
+const THEME = resolveStageTheme("github-dark-default");
+
+function sameColor(color: { toInts(): number[] }, hex: string): boolean {
+  const [r = 0, g = 0, b = 0] = color.toInts();
+  const parsed = hex.replace("#", "");
+  return (
+    Math.abs(r - parseInt(parsed.slice(0, 2), 16)) <= 2 &&
+    Math.abs(g - parseInt(parsed.slice(2, 4), 16)) <= 2 &&
+    Math.abs(b - parseInt(parsed.slice(4, 6), 16)) <= 2
+  );
+}
+
+/** The span whose text STARTS with `label`, read off the captured frame. Not a
+ *  substring match: "STAGED CHANGES" occurs inside "UNSTAGED CHANGES", so a
+ *  contains-check silently returns the same span for both (rowBelow above
+ *  carries the same warning). */
+function spanFor(harness: AppHarness, label: string) {
+  return harness.setup
+    .captureSpans()
+    .lines.flatMap((line) => line.spans)
+    .find((span) => span.text.trimStart().startsWith(label));
+}
 
 let harness: AppHarness | null = null;
 
@@ -183,4 +207,26 @@ test("the header's state suffix survives in the title: deleted, untracked", asyn
       harness!.screen().includes("src/app.ts (untracked)"),
     "the untracked file's titled state suffix",
   );
+});
+
+test("the two section labels are coloured like the status panel's own counts", async () => {
+  const repo = seedEditedRepo();
+  repo.git("add -A");
+  repo.write("src/app.ts", `${EDITED_APP}\nconst later = 2;\n`);
+  harness = await launchApp(repo, { width: 170 });
+  await harness.waitForText("UNSTAGED CHANGES");
+  await harness.waitForText("STAGED CHANGES");
+
+  // Read off the SPANS: the whole point of this is colour, and a character
+  // frame is blind to it — the labels were identical grey before, and a
+  // frame assertion passes just as happily when they still are.
+  const unstaged = spanFor(harness, "UNSTAGED CHANGES");
+  const staged = spanFor(harness, "STAGED CHANGES");
+  expect(unstaged).toBeDefined();
+  expect(staged).toBeDefined();
+  // The same vocabulary SidePanels spends on "N staged" / "N changed".
+  expect(sameColor(staged!.fg, THEME.added)).toBe(true);
+  expect(sameColor(unstaged!.fg, THEME.modified)).toBe(true);
+  // …and specifically NOT each other's, which is the state this replaced.
+  expect(sameColor(unstaged!.fg, THEME.added)).toBe(false);
 });
