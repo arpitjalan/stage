@@ -632,11 +632,18 @@ export function useMainSelect(
       origin: deps.origin(range.entry.fileId),
       ...anchored,
     });
-    // Unlike yank, the mode STAYS OPEN with the anchor cleared: a reviewer
-    // leaves several comments in one pass, and re-entering the mode per
-    // comment would lose the reading position.
-    applySelect((current) => (current ? { ...current, anchor: null, anchorLine: null } : current));
+    // Unlike yank, the mode STAYS OPEN — a reviewer leaves several comments in
+    // one pass, and re-entering per comment would lose the reading position.
+    // The anchor is NOT dropped here: it is what paints the range band, and
+    // clearing it at open collapsed the band to the cursor row while the
+    // composer was still on screen, so a comment on 2-4 highlighted only 4.
+    // The shell clears it once the comment is SAVED (clearAnchor).
   };
+
+  /** Drop the range, keeping the mode and the cursor. Called when a comment is
+   *  recorded — a cancelled one keeps its range so it can be retried. */
+  const clearAnchor = () =>
+    applySelect((current) => (current ? { ...current, anchor: null, anchorLine: null } : current));
 
   /**
    * tab: address the other split column. A stack row IS one line, so there is
@@ -708,5 +715,5 @@ export function useMainSelect(
     "mainSelect.last": () => jumpEdge("last"),
   };
 
-  return { select, enter, exit, handlers };
+  return { select, enter, exit, clearAnchor, handlers };
 }

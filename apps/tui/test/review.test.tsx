@@ -43,6 +43,23 @@ function sameColor(bg: { toInts(): number[] }, hex: string): boolean {
   );
 }
 
+/** Every line carrying the cursor band, top to bottom — the range band is the
+ *  only thing that says WHICH lines a comment is about while it is composed. */
+function bandedLines(app: AppHarness): string[] {
+  const out: string[] = [];
+  for (const line of app.setup.captureSpans().lines) {
+    const painted = line.spans
+      .filter((span) => sameColor(span.bg, CURSOR_BG))
+      .map((span) => span.text)
+      .join("")
+      .trim();
+    if (painted !== "") {
+      out.push(painted);
+    }
+  }
+  return out;
+}
+
 /** The text of the select-mode cursor band — the cursorBg run MainPane paints
  *  from ITS geometry, which is the only witness to where the reader is
  *  actually looking (the codeNav.test.tsx idiom). */
@@ -1885,4 +1902,29 @@ test("walkContentFiles, MainPane's streamOffsets and mainSearch's walk agree", (
       notes: undefined,
     })!,
   ).toBeLessThan(row);
+});
+
+test("a multi-line range stays banded while its comment is composed", async () => {
+  harness = await launchApp(seedTwoDirtyFiles(), { width: 170 });
+  await openCombinedSelect(harness, "# fixture changed");
+
+  // Anchor a three-line range.
+  await harness.press("v");
+  await harness.press("j");
+  await harness.press("j");
+  const anchored = bandedLines(harness);
+  expect(anchored.length).toBe(3);
+
+  await harness.press("c");
+  await harness.waitForText("esc cancel");
+  // The bug: the anchor was dropped when the composer OPENED, so the band
+  // collapsed to the cursor row and a comment on 2-4 highlighted only 4 — while
+  // the card's own label still said 2-4.
+  expect(bandedLines(harness)).toEqual(anchored);
+
+  // Saving is what drops the range, so the next comment starts clean.
+  await harness.type("looks wrong");
+  await harness.press("s", { ctrl: true });
+  await harness.waitForText("1-3 · looks wrong"); // the saved card
+  expect(bandedLines(harness).length).toBeLessThan(3);
 });

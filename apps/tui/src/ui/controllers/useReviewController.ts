@@ -53,6 +53,8 @@ export function useReviewController(
      *  — the agent list is a round trip, and whatever the reviewer opened in the
      *  meantime must not be evicted by a picker they have moved on from. */
     activeModal: () => ActiveModal | null;
+    /** A comment was RECORDED (not cancelled) — select mode drops its range. */
+    onCommentSaved?: () => void;
   },
 ) {
   const [comments, setComments] = useState<ReviewComment[]>([]);
@@ -172,6 +174,7 @@ export function useReviewController(
       applyComments(
         commentsRef.current.map((entry) => (entry.id === id ? { ...entry, body } : entry)),
       );
+      deps.onCommentSaved?.();
       ctx.showNotice("updated comment");
       return;
     }
@@ -180,6 +183,7 @@ export function useReviewController(
 
   /** Record a finished comment and put the list cursor on it. */
   const recordComment = (draft: ReviewDraft, body: string) => {
+    deps.onCommentSaved?.();
     const comment: ReviewComment = { id: (nextIdRef.current += 1), body, ...draft };
     const next = [...commentsRef.current, comment];
     applyComments(next);

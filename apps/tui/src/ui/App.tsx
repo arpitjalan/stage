@@ -1960,6 +1960,10 @@ export function App({
   const reviewCtl = useReviewController(ctx, {
     onOpen: () => setFocus("main"),
     activeModal: () => activeModalRef.current,
+    // Declared below; read lazily, and a comment can only be saved after a
+    // render. The range band lives on select mode's anchor, so it has to
+    // outlive the composer or a multi-line comment paints only its last row.
+    onCommentSaved: () => mainSelectCtl.clearAnchor(),
     // review.pick reuses the code-nav jump mask (an inplace worktree file view
     // scrolled to the line) but does NOT push the jump stack: a list view has
     // no meaningful "from" to walk back to.
