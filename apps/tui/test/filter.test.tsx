@@ -104,7 +104,9 @@ test("d (discard) under a filter can only destroy the visible file", async () =>
   // The destructive key targets the narrowed selection — this is the
   // data-loss-shaped invariant, so it gets its own test.
   await app.press("d");
-  await app.waitForText("Discard unstaged changes?");
+  // Unstaged-only, so no menu: straight to the confirm, which now names what
+  // it takes.
+  await app.waitForText("Discard all changes in this file?");
   await app.press("y");
   await app.waitForText("discarded src/app.ts");
   expect(app.repo.git("status --porcelain")).not.toContain("src/app.ts");

@@ -215,18 +215,78 @@ export function unstageAll(root: string) {
 }
 
 /**
- * Discard one file's *unstaged* changes: restore tracked files from the index,
- * delete untracked files outright. Destructive — the UI must confirm first.
+ * Discard the UNSTAGED half only — lazygit's DiscardUnstagedFileChanges. The
+ * index is the source, so on a fully-staged file this is a NO-OP by
+ * construction; the caller only offers it where a worktree/index difference
+ * actually exists.
  */
-export function discardFile(root: string, entry: StatusEntry) {
+export function discardUnstagedFile(root: string, entry: StatusEntry) {
   return enqueue(async () => {
     if (entry.isUntracked) {
-      // recursive: git reports an embedded repo (or ignored-content dir) as one
-      // untracked directory entry even with --untracked-files=all.
       await fs.rm(path.join(root, entry.path), { force: true, recursive: true });
       return;
     }
     await runGit(["restore", "--", entry.path], { cwd: root });
+  });
+}
+
+/**
+ * Discard EVERYTHING for one file, staged included — lazygit's
+ * DiscardAllFileChanges, step for step.
+ *
+ * The unstage FIRST is the whole point: `checkout -- <path>` takes the INDEX as
+ * its source, so on a file whose worktree already matches it — which is what
+ * "fully staged" means — it exits 0 having done nothing.
+ *
+ * lazygit's rename branch has no counterpart: loadStatus passes `--no-renames`,
+ * so a rename arrives as an independent `D` and `A` pair, each handled below.
+ */
+export function discardFile(root: string, entry: StatusEntry) {
+  return enqueue(async () => {
+    const remove = () => fs.rm(path.join(root, entry.path), { force: true, recursive: true });
+    if (entry.isUntracked) {
+      // recursive: git reports an embedded repo (or ignored-content dir) as one
+      // untracked directory entry even with --untracked-files=all.
+      await remove();
+      return;
+    }
+    const both = `${entry.index}${entry.worktree}`;
+    // Added by BOTH sides of a merge: there is no common version to restore, so
+    // keep ours and re-stage it, which is what leaves the tree resolved.
+    if (both === "AA") {
+      await runGit(["checkout", "--ours", "--", entry.path], { cwd: root });
+      await runGit(["add", "--", entry.path], { cwd: root });
+      return;
+    }
+    // Deleted by us, modified by them: the resolution is the delete.
+    if (both === "DU") {
+      await runGit(["rm", "-q", "--", entry.path], { cwd: root });
+      return;
+    }
+    // lazygit needs `|| HasMergeConflicts` here because its HasStagedChanges
+    // excludes "U"; stage does not, since every unmerged shape carries a
+    // non-"." index letter — so the conflict cases reset through this test.
+    if (entry.index !== ".") {
+      await runGit(["reset", "-q", "--", entry.path], { cwd: root });
+    }
+    // Deleted by both, or added by US while they deleted: the reset above is the
+    // whole resolution — nothing is left to restore or remove.
+    if (both === "DD" || both === "AU") {
+      return;
+    }
+    // Added with no HEAD version to restore, so discarding means deleting. The
+    // WORKTREE letter decides, as lazygit's file.Added does (models/file.go:159
+    // — `unstagedChange == "A" || !tracked`): `UA`, added by THEM, is an A on
+    // that side only, and reading the index letter alone left it to fall
+    // through to a checkout of a path the reset had just de-registered.
+    if (entry.index === "A" || entry.worktree === "A") {
+      // NOT recursive, unlike the untracked branch: an index entry is always a
+      // file, and this path can be a DIRECTORY that replaced it since — whose
+      // untracked contents are their own rows, which this confirm never named.
+      await fs.rm(path.join(root, entry.path), { force: true });
+      return;
+    }
+    await runGit(["checkout", "--", entry.path], { cwd: root });
   });
 }
 

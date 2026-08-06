@@ -9,6 +9,7 @@ import {
   cleanUntracked,
   discardAllChanges,
   discardFile,
+  discardUnstagedFile,
   discardUnstagedChanges,
   fetchAll,
   previewClean,
@@ -167,7 +168,7 @@ export function useFileActions(
       `Permanently ${
         untracked > 0
           ? `discard changes in ${targets.length} files (deleting ${untracked} untracked)`
-          : `revert unstaged changes in ${targets.length} files`
+          : `revert ${targets.length} files, staged changes included`
       }.`,
       () => {
         deps.clearRange?.();
@@ -180,17 +181,93 @@ export function useFileActions(
     );
   };
 
-  const confirmDiscardFile = (entry: StatusEntry) => {
-    ctx.confirm(
-      entry.isUntracked ? "Delete untracked file?" : "Discard unstaged changes?",
-      entry.isUntracked
+  // "U" is NOT a staged change: lazygit excludes it explicitly (models/file.go
+  // :150, `!contains([" ", "U", "?"], stagedChange)`), and git refuses restore
+  // and checkout on every unmerged shape — so a conflicted file has no
+  // separable unstaged half to offer.
+  const hasStaged = (entry: StatusEntry) =>
+    !entry.isUntracked && entry.index !== "." && entry.index !== "U";
+  const hasUnstaged = (entry: StatusEntry) => entry.worktree !== "." && entry.worktree !== "U";
+
+  /** `viaMenu` sets requireYes: the menu is picked with Enter, so a repeat or
+   *  double Enter must not carry straight into losing staged work
+   *  (confirmDiscardOption's rule, and the reason it has one). */
+  const confirmDiscardAll = (entry: StatusEntry, viaMenu = false) =>
+    ctx.openModal({
+      kind: "confirm",
+      // NOT "Discard all changes?" — that headline belongs to the `D` menu's
+      // whole-tree nuke, and this is one file.
+      title: entry.isUntracked ? "Delete untracked file?" : "Discard all changes in this file?",
+      message: entry.isUntracked
         ? `Permanently delete ${entry.path}.`
-        : `Permanently revert unstaged changes in ${entry.path}.`,
-      () =>
+        : `Permanently revert ${entry.path}, staged changes included.`,
+      requireYes: viaMenu || undefined,
+      action: () =>
         ctx.runAction("discarding", `discarded ${entry.path}`, () =>
           discardFile(ctx.repo.root, entry),
         ),
-    );
+    });
+
+  /**
+   * lazygit's discard menu (files_controller.go): discard-all on the same key
+   * that opened it, unstaged-only behind `u` and INERT unless the file has both
+   * halves — the state where the distinction means anything. Offering it
+   * unconditionally is what let a guaranteed no-op sit on the primary key.
+   *
+   * An untracked file skips the menu: both items would mean "delete it", so the
+   * question is not worth asking.
+   */
+  const confirmDiscardFile = (entry: StatusEntry) => {
+    if (!hasStaged(entry)) {
+      confirmDiscardAll(entry);
+      return;
+    }
+    const unstagedReason = hasUnstaged(entry)
+      ? undefined
+      : "nothing unstaged in this file — discard all instead";
+    ctx.openModal({
+      kind: "menu",
+      title: `Discard changes in ${entry.path}`,
+      selectedIndex: 0,
+      items: [
+        {
+          label: "discard all changes",
+          description: "staged and unstaged",
+          key: "d",
+          danger: true,
+        },
+        {
+          label: "discard unstaged changes",
+          description: "keeps staged",
+          key: "u",
+          disabled: unstagedReason,
+        },
+      ],
+      onPick: (index) => {
+        // The disabled gate lives here so a mouse pick is refused exactly like
+        // enter — both fire this closure; `disabled` on the item only colours
+        // it. Keep the menu open on a disabled row (openRebaseMenu precedent).
+        if (index === 1 && unstagedReason) {
+          ctx.showNotice(unstagedReason);
+          return;
+        }
+        ctx.closeModal();
+        if (index === 0) {
+          confirmDiscardAll(entry, true);
+          return;
+        }
+        ctx.openModal({
+          kind: "confirm",
+          title: "Discard unstaged changes?",
+          message: `Permanently revert unstaged changes in ${entry.path}.`,
+          requireYes: true,
+          action: () =>
+            ctx.runAction("discarding", `discarded unstaged ${entry.path}`, () =>
+              discardUnstagedFile(ctx.repo.root, entry),
+            ),
+        });
+      },
+    });
   };
 
   const openStashModal = () => {

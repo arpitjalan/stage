@@ -266,10 +266,46 @@ describe("modals and help", () => {
     const app = await launchDirtyRepo();
     await app.waitForText("src/app.ts");
     await app.press("d");
-    await app.waitForText("Discard unstaged changes?");
+    // No staged half, so there is nothing to choose between — straight to the
+    // confirm, which now says it takes everything.
+    await app.waitForText("Discard all changes in this file?");
     await app.press("y");
     await app.waitForText("discarded src/app.ts");
     expect(app.repo.git("diff --numstat")).not.toContain("src/app.ts");
+  });
+
+  test("d on a STAGED file discards it — the reported no-op", async () => {
+    const repo = createFixtureRepo();
+    seedBasicRepo(repo);
+    const committed = repo.git("show HEAD:src/app.ts");
+    repo.write("src/app.ts", `${committed}const extra = 2;\n`);
+    repo.git("add src/app.ts"); // staged BEFORE launch, so the app sees "M ."
+    harness = await launchApp(repo);
+    await harness.waitForText("M. src/app.ts");
+
+    await harness.press("d");
+    // Staged with nothing unstaged: lazygit's menu, with its unstaged-only item
+    // inert because the distinction means nothing in this state.
+    await harness.waitForText("Discard changes in src/app.ts");
+    await harness.press("j");
+    await harness.press("RETURN");
+    await harness.waitForText("nothing unstaged in this file");
+
+    await harness.press("k");
+    await harness.press("RETURN");
+    await harness.waitForText("Discard all changes in this file?");
+    // requireYes: the menu was picked with Enter, so a repeat Enter must NOT
+    // carry through into losing staged work.
+    await harness.press("RETURN");
+    expect(harness.screen()).toContain("Discard all changes in this file?");
+    expect(repo.git("status --porcelain=v1")).toContain("src/app.ts");
+
+    await harness.press("y");
+    await harness.waitForText("discarded src/app.ts");
+
+    // The whole point: the staged change is GONE, not merely unstaged.
+    expect(repo.git("status --porcelain=v1")).not.toContain("src/app.ts");
+    expect(fs.readFileSync(path.join(repo.root, "src/app.ts"), "utf8")).toBe(committed);
   });
 });
 

@@ -17,6 +17,8 @@ import {
   createTag,
   deleteTag,
   discardAllChanges,
+  discardFile,
+  discardUnstagedFile,
   discardUnstagedChanges,
   gitignorePattern,
   isBranchMerged,
@@ -40,6 +42,7 @@ import {
   unstageFile,
 } from "./mutations";
 import { readRepoActivity } from "./repo";
+import { loadStatus } from "./status";
 import type { StatusEntry } from "./types";
 
 let dir: string;
@@ -1382,5 +1385,199 @@ describe("discard / clean whole-tree mutations", () => {
       expect(fs.existsSync(path.join(root, rel))).toBe(false);
     }
     expect(fs.existsSync(path.join(root, "nested", "n.txt"))).toBe(true);
+  });
+});
+
+/**
+ * Discarding one file, per state. `restore`/`checkout -- <path>` takes the
+ * INDEX as its source, so every fully-staged shape used to exit 0 having done
+ * nothing while the UI reported success — there was no coverage here at all.
+ */
+describe("discardFile", () => {
+  const entryFor = async (target: string) => {
+    const status = await loadStatus(root);
+    const found = status.entries.find((entry) => entry.path === target);
+    if (!found) {
+      throw new Error(`no status entry for ${target}: ${JSON.stringify(status.entries)}`);
+    }
+    return found;
+  };
+  const clean = () => git("status --porcelain=v1").trim();
+
+  beforeEach(() => {
+    fs.writeFileSync(path.join(root, "mod.txt"), "one\ntwo\n");
+    fs.writeFileSync(path.join(root, "del.txt"), "x\n");
+    fs.writeFileSync(path.join(root, "ren.txt"), "r\n");
+    git("add -A");
+    git('commit -qm "base"');
+  });
+
+  test("a fully STAGED edit is discarded, not silently kept", async () => {
+    fs.writeFileSync(path.join(root, "mod.txt"), "one\nCHANGED\n");
+    git("add mod.txt");
+
+    await discardFile(root, await entryFor("mod.txt"));
+
+    expect(clean()).toBe("");
+    expect(fs.readFileSync(path.join(root, "mod.txt"), "utf8")).toBe("one\ntwo\n");
+  });
+
+  test("a file staged AND edited again loses both halves", async () => {
+    fs.writeFileSync(path.join(root, "mod.txt"), "one\nA\n");
+    git("add mod.txt");
+    fs.writeFileSync(path.join(root, "mod.txt"), "one\nA\nB\n");
+
+    await discardFile(root, await entryFor("mod.txt"));
+
+    expect(clean()).toBe("");
+    expect(fs.readFileSync(path.join(root, "mod.txt"), "utf8")).toBe("one\ntwo\n");
+  });
+
+  test("a file staged as NEW is deleted — there is no HEAD version to restore", async () => {
+    fs.writeFileSync(path.join(root, "new.txt"), "n\n");
+    git("add new.txt");
+
+    await discardFile(root, await entryFor("new.txt"));
+
+    expect(clean()).toBe("");
+    expect(fs.existsSync(path.join(root, "new.txt"))).toBe(false);
+  });
+
+  test("a staged DELETE brings the file back", async () => {
+    git("rm -q del.txt");
+
+    await discardFile(root, await entryFor("del.txt"));
+
+    expect(clean()).toBe("");
+    expect(fs.readFileSync(path.join(root, "del.txt"), "utf8")).toBe("x\n");
+  });
+
+  // loadStatus passes --no-renames, so a rename is never one entry: it arrives
+  // as an independent staged delete plus a staged add, and discarding each
+  // reverts the whole move. This pins that, so the missing rename branch stays
+  // a measured consequence rather than an oversight.
+  test("a rename arrives as a D/A pair, and discarding both undoes the move", async () => {
+    git("mv ren.txt ren2.txt");
+    const entries = (await loadStatus(root)).entries.map((entry) => `${entry.index} ${entry.path}`);
+    expect(entries).toContain("D ren.txt");
+    expect(entries).toContain("A ren2.txt");
+
+    await discardFile(root, await entryFor("ren2.txt"));
+    await discardFile(root, await entryFor("ren.txt"));
+
+    expect(clean()).toBe("");
+    expect(fs.readFileSync(path.join(root, "ren.txt"), "utf8")).toBe("r\n");
+    expect(fs.existsSync(path.join(root, "ren2.txt"))).toBe(false);
+  });
+
+  test("an untracked file is deleted, and an unstaged edit still reverts", async () => {
+    fs.writeFileSync(path.join(root, "untracked.txt"), "u\n");
+    fs.writeFileSync(path.join(root, "mod.txt"), "one\nEDITED\n");
+
+    await discardFile(root, await entryFor("untracked.txt"));
+    await discardFile(root, await entryFor("mod.txt"));
+
+    expect(clean()).toBe("");
+    expect(fs.existsSync(path.join(root, "untracked.txt"))).toBe(false);
+  });
+
+  test("discardUnstagedFile leaves the staged half alone", async () => {
+    fs.writeFileSync(path.join(root, "mod.txt"), "one\nA\n");
+    git("add mod.txt");
+    fs.writeFileSync(path.join(root, "mod.txt"), "one\nA\nB\n");
+
+    await discardUnstagedFile(root, await entryFor("mod.txt"));
+
+    expect(clean()).toBe("M  mod.txt");
+    expect(fs.readFileSync(path.join(root, "mod.txt"), "utf8")).toBe("one\nA\n");
+  });
+});
+
+/**
+ * The conflict shapes, from two real merges. Every branch below was previously
+ * unguarded: neutering the AA, DU, DD/AU and unmerged-reset arms together left
+ * the whole suite green.
+ */
+describe("discardFile on a conflicted file", () => {
+  const entryFor = async (target: string) => {
+    const found = (await loadStatus(root)).entries.find((entry) => entry.path === target);
+    if (!found) {
+      throw new Error(`no status entry for ${target}`);
+    }
+    return found;
+  };
+  const shapes = async () =>
+    (await loadStatus(root)).entries.map(
+      (entry) => `${entry.index}${entry.worktree} ${entry.path}`,
+    );
+
+  test("AA / UU / DU each resolve, and the resolution is git's own", async () => {
+    fs.writeFileSync(path.join(root, "both.txt"), "base\n");
+    fs.writeFileSync(path.join(root, "delme.txt"), "base\n");
+    git("add -A");
+    git('commit -qm "base"');
+    git("checkout -qb side");
+    fs.writeFileSync(path.join(root, "both.txt"), "theirs\n");
+    fs.writeFileSync(path.join(root, "delme.txt"), "theirs\n");
+    fs.writeFileSync(path.join(root, "add.txt"), "theirs-only\n");
+    git("add -A");
+    git('commit -qm "theirs"');
+    git("checkout -q main");
+    fs.writeFileSync(path.join(root, "both.txt"), "ours\n");
+    git("rm -q delme.txt");
+    fs.writeFileSync(path.join(root, "add.txt"), "ours-only\n");
+    git("add -A");
+    git('commit -qm "ours"');
+    try {
+      git("merge side");
+    } catch {
+      // Expected: the merge conflicts.
+    }
+    expect(await shapes()).toEqual(
+      expect.arrayContaining(["AA add.txt", "UU both.txt", "DU delme.txt"]),
+    );
+
+    // Added by both: ours is kept and re-staged, which is what leaves it resolved.
+    await discardFile(root, await entryFor("add.txt"));
+    expect(fs.readFileSync(path.join(root, "add.txt"), "utf8")).toBe("ours-only\n");
+    // Deleted by us, modified by them: the delete IS the resolution.
+    await discardFile(root, await entryFor("delme.txt"));
+    expect(fs.existsSync(path.join(root, "delme.txt"))).toBe(false);
+    // Plain content conflict: back to the pre-merge side.
+    await discardFile(root, await entryFor("both.txt"));
+    expect(fs.readFileSync(path.join(root, "both.txt"), "utf8")).toBe("ours\n");
+
+    expect(git("diff --name-only --diff-filter=U").trim()).toBe("");
+  });
+
+  test("UA — added by THEM — is removed, not left half-registered", async () => {
+    fs.writeFileSync(path.join(root, "ren.txt"), "r\n");
+    git("add -A");
+    git('commit -qm "base"');
+    git("checkout -qb side");
+    git("mv ren.txt theirs.txt");
+    git('commit -qm "theirs"');
+    git("checkout -q main");
+    git("mv ren.txt ours.txt");
+    git('commit -qm "ours"');
+    try {
+      git("merge side");
+    } catch {
+      // Expected.
+    }
+    expect(await shapes()).toEqual(
+      expect.arrayContaining(["AU ours.txt", "DD ren.txt", "UA theirs.txt"]),
+    );
+
+    // The index letter is U here, so keying "added" off it alone let this fall
+    // through to a checkout of a path the reset had just de-registered.
+    await discardFile(root, await entryFor("theirs.txt"));
+    expect(fs.existsSync(path.join(root, "theirs.txt"))).toBe(false);
+    // AU and DD need nothing beyond the reset.
+    await discardFile(root, await entryFor("ours.txt"));
+    await discardFile(root, await entryFor("ren.txt"));
+    expect(fs.readFileSync(path.join(root, "ours.txt"), "utf8")).toBe("r\n");
+
+    expect(git("diff --name-only --diff-filter=U").trim()).toBe("");
   });
 });
