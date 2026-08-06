@@ -214,9 +214,10 @@ test("a slot showing a non-focused tab still renders — no empty sidebar", asyn
   // The focused SLOT renders — showing Reflog, the tab it is actually on.
   await harness.waitUntil(() => !harness!.screen().includes(BRANCHES), "sidebar grown");
   expect(harness.screen()).toContain("Commits Reflog");
-  // 60s, not 30: this drives a menu, a rebase-plan open and two reloads, and it
-  // timed out at exactly 30,008ms under the 5-shard gate while passing alone.
-}, 60000);
+  // No per-test timeout: the runner's ceiling is now DERIVED from the harness
+  // wait budget (test-parallel.sh), and a hand-set one here would cap this
+  // below it — which is what the 60s override was compensating for.
+});
 
 /** Split renders the two sides side by side, so ONE frame row holds both texts;
  *  stack puts them on separate rows. The only layout probe the char frame
@@ -263,7 +264,7 @@ test("a cross-side range pins the layout — + cannot flip it away", async () =>
   // its own, because the width already justified it.
   await harness.press("v");
   await harness.waitUntil(() => sidesShareARow(harness!.screen()), "layout re-resolves");
-}, 30000);
+});
 
 test("a same-side range is NOT pinned — it survives the flip, so let it flip", async () => {
   harness = await launchForLayoutFlip();
@@ -273,7 +274,7 @@ test("a same-side range is NOT pinned — it survives the flip, so let it flip",
   await harness.press("+");
   await harness.waitUntil(() => sidesShareARow(harness!.screen()), "flipped to split");
   expect(harness.screen()).not.toContain("select closed");
-}, 30000);
+});
 
 test("a full-screen round trip keeps the main pane's scroll position", async () => {
   const repo = createFixtureRepo();
@@ -303,4 +304,4 @@ test("a full-screen round trip keeps the main pane's scroll position", async () 
   await harness.waitUntil(() => harness!.screen().includes(BRANCHES), "back to normal");
   await harness.waitForText("const line119", 400);
   expect(harness.screen()).not.toContain("const line0 = 0;");
-}, 30000);
+});

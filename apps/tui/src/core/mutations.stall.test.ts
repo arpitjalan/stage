@@ -24,6 +24,10 @@ import { logAction } from "./cmdlog";
 import { isGitAbortError } from "./gitRunner";
 import { readRepoActivity } from "./repo";
 
+/** The gate scales harness waits by this under contention (test-parallel.sh);
+ *  an app-level real-time budget an assertion depends on must scale with it. */
+const WAIT_SCALE = Math.max(1, Number(process.env["STAGE_TEST_WAIT_SCALE"] ?? "1") || 1);
+
 let root: string;
 const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: "utf8" });
 
@@ -294,16 +298,26 @@ describe("the stalled-write watchdog", () => {
     expect(git("ls-files").trim()).toContain("f.txt");
   }, 30_000);
 
-  test("a write that settles inside the budget reports no stall at all", async () => {
-    // Waiting PAST the budget is the assertion: a healthy write must disarm its
-    // own watchdog, or every completed stage pops a modal a second later.
-    process.env["STAGE_STALL_MS"] = "1000";
-    fs.appendFileSync(path.join(root, "f.txt"), "two\n");
-    logAction("staging");
-    await stageAll(root);
-    await Bun.sleep(1500);
-    expect(stalls.seen).toEqual([]);
-  }, 30_000);
+  test(
+    "a write that settles inside the budget reports no stall at all",
+    async () => {
+      // Waiting PAST the budget is the assertion: a healthy write must disarm its
+      // own watchdog, or every completed stage pops a modal a second later.
+      //
+      // The budget is SCALED like the harness's waits: this is the one stall test
+      // whose assertion needs the write to finish INSIDE it, so a loaded box makes
+      // a plain `git add` outrun a fixed 1s and the watchdog fires legitimately —
+      // measured failing at 1,698ms under a 16-shard run, green alone.
+      const budget = 1000 * WAIT_SCALE;
+      process.env["STAGE_STALL_MS"] = String(budget);
+      fs.appendFileSync(path.join(root, "f.txt"), "two\n");
+      logAction("staging");
+      await stageAll(root);
+      await Bun.sleep(budget * 1.5);
+      expect(stalls.seen).toEqual([]);
+    },
+    30_000 * WAIT_SCALE,
+  );
 
   test("a write that unblocks by itself retracts its own stall", async () => {
     // The modal's auto-dismiss rests on this: the user unlocks the agent

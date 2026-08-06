@@ -50,7 +50,7 @@ test("a 12k-row diff renders WHOLE: no banner, and the very bottom is reachable"
   await harness.press("b");
   await harness.waitForGone(`v${lines - 1} = 1 + ${lines - 1}`, 200);
   expect(harness.screen()).toContain("= 1 +");
-}, 60000);
+});
 
 test("many untracked files render whole in one status view (shared budget uncapped)", async () => {
   const repo = createFixtureRepo();
@@ -68,7 +68,7 @@ test("many untracked files render whole in one status view (shared budget uncapp
   expect(frame).not.toContain("diff truncated");
   await harness.press("2"); // still alive
   await harness.waitForText("[2] Files");
-}, 30000);
+});
 
 test("the staging editor now OPENS a file it used to refuse, windowed", async () => {
   const lines = 2200; // ~4.4k rows: past the old 4k refusal threshold
@@ -85,7 +85,7 @@ test("the staging editor now OPENS a file it used to refuse, windowed", async ()
 
   await harness.press("ESCAPE");
   await harness.waitForGone("Staging: big.ts");
-}, 60000);
+});
 
 test("the full-diff escape hatch: banner names the key, M expands, reset re-budgets", async () => {
   const lines = 9000; // ~18k body rows — past the 15k display budget, under 100k

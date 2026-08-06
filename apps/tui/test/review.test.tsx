@@ -1221,6 +1221,14 @@ test("a stack range bands the card it crosses; a split range never does", async 
     // (No footer wait between them: the "commented …" notice hides the hints.)
     await harness.press("v");
     await harness.press("j");
+    // WAIT for the band, never sample straight after a press: `press` settles
+    // with two synchronous renders, which is enough only while nothing async
+    // intervenes — under contention the frame can be read mid-update, and this
+    // read is spans, so there is no waitForText to hide behind.
+    await harness.waitUntil(
+      () => bandedRows(harness!).some((row) => row.includes("bandone")),
+      "the range band is painted",
+    );
     const painted = bandedRows(harness);
     const result = {
       code: painted.some((row) => row.includes("bandone")),

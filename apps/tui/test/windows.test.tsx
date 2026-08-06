@@ -113,8 +113,13 @@ test("E from the search window opens the explorer (a toggle, not a swap-back)", 
   // commit the (empty) query first, or E types itself into it.
   await harness.press("RETURN");
   await harness.press("E");
-  const explorer = await harness.waitForText("▸  src/");
-  expect(explorer).not.toContain("press / and type to grep");
+  // BOTH conditions, waited for separately: waitForText returns the first frame
+  // carrying the explorer, and the search strip is torn down by a different
+  // async path — so asserting its absence on that frame is a race that only
+  // shows under load.
+  await harness.waitForText("▸  src/");
+  const explorer = await harness.waitForGone("press / and type to grep");
+  expect(explorer).toContain("▸  src/");
 });
 
 test("ctrl+g toggles too — back to the git panel the search window was opened from", async () => {

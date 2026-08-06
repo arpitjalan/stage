@@ -58,7 +58,17 @@ export STAGE_NO_HOST=1
 # The send path waits for the agent to commit its paste before pressing Enter
 # (src/host/herdr.ts). Ordering is awaited, not timed, so tests need no wait.
 export STAGE_HOST_SUBMIT_SETTLE_MS=0
-TEST_TIMEOUT=30000
+# The two budgets must not disagree. A single harness wait costs
+# attempts x STAGE_TEST_WAIT_SCALE x ~30ms, and the suite's largest attempts
+# value is 400 (grep waitFor.*, [0-9]) => ~48s at scale 4 — ABOVE the 30s this
+# used to be. A test that ran into one of those was killed by bun mid-wait
+# instead of being allowed to recover, which is a flake that looks like a hang:
+# measured at exactly 30,036ms under the 5-shard gate, passing alone in 1.6s.
+# Attempts are polls, not wall-clock, so a loaded box spends MORE than the
+# nominal 30ms each — hence the doubling rather than a tight fit. The whole-run
+# DEADLINE_SECS below is what still catches a genuine wedge.
+MAX_WAIT_ATTEMPTS=400
+TEST_TIMEOUT=$(( MAX_WAIT_ATTEMPTS * STAGE_TEST_WAIT_SCALE * 30 * 2 ))
 
 # A whole-run deadline, because an overrun is never just slowness here: the
 # suite lands in ~170s, and the way it blows past that is a WEDGE — one test
