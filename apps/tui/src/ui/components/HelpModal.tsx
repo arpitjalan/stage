@@ -112,7 +112,10 @@ export function HelpModal({
   const queryRows = filterEditing || filter !== "" ? 1 : 0;
   // The title row, plus the blank + hint row the scroll advertisement adds.
   const wanted = contentRows + 1 + queryRows;
-  const maxHeight = Math.max(4, terminalHeight - 4);
+  // A tenth short of the room available: the reference is scrollable anyway, so
+  // the last rows cost nothing, and leaving the panes visible top and bottom
+  // keeps it reading as an overlay rather than a screen of its own.
+  const maxHeight = Math.max(4, Math.floor((terminalHeight - 4) * 0.9));
   const contentHeight = Math.min(wanted, maxHeight);
   // Advertise scrolling only when there IS something below the fold — a
   // hint on a fully-visible reference would lie.
