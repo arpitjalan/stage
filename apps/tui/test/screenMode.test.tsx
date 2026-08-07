@@ -200,9 +200,24 @@ test("a slot showing a non-focused tab still renders — no empty sidebar", asyn
   await harness.press("]"); // → Reflog, so the slot's tab is no longer "commits"
   await harness.waitForText("Commits Reflog", 300);
 
-  await harness.press("3"); // branches, cursor on feature
+  await harness.press("3");
   await harness.waitForText("1/2", 300);
-  await harness.press("r");
+  // The cursor must be on FEATURE, and which row that is is not fixed: both
+  // fixture commits usually land in the same second, so -committerdate ties and
+  // breaks alphabetically (feature, main). On a slow box they land in different
+  // seconds, main sorts first, and `r` on the checked-out branch returns a
+  // notice with NO menu — a wait that then burns its whole budget on something
+  // that was never coming. Step until the menu appears (flows.cherryPick's
+  // idiom for the same tie).
+  for (let row = 0; row < 2; row += 1) {
+    try {
+      await harness.press("r");
+      await harness.waitForText("Rebase main onto feature", 40);
+      break;
+    } catch {
+      await harness.press("j");
+    }
+  }
   await harness.waitForText("Rebase main onto feature", 400);
   await harness.press("j"); // interactive rebase
   await harness.press("RETURN");
