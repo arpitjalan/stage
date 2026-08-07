@@ -4626,7 +4626,7 @@ export function App({
         filterEditing: false,
         recording: false,
       }),
-    "global.help": () => openModal({ kind: "help" }),
+    "global.help": () => openModal({ kind: "help", filter: "", filterEditing: false }),
     "global.quit": (key) => {
       // ctrl+c is the force path and always quits immediately, like lazygit.
       if (confirmOnQuit && !key.ctrl) {
@@ -4660,9 +4660,51 @@ export function App({
           return;
         }
         case "help": {
+          const helpScroll = helpScrollRef.current;
+          // `/` narrows the reference. Printable keys belong to the query while
+          // it is open, which is what keeps j/k out of the scroll handler below
+          // — the settings modal's rule, and the reason this branch comes first.
+          if (gateModal.filterEditing) {
+            const setFilter = (next: string, editing: boolean) => {
+              applyModal((current) =>
+                current?.kind === "help"
+                  ? { ...current, filter: next, filterEditing: editing }
+                  : current,
+              );
+              // Narrowing shortens the body: a scroll position from the wider
+              // list would sit past the end, showing blank space.
+              helpScroll?.scrollTo(0);
+            };
+            if (isEnterKey(key)) {
+              setFilter(gateModal.filter, false);
+            } else if (isEscapeKey(key)) {
+              setFilter("", false);
+            } else if (isQuitKey(key) && key.ctrl) {
+              // ctrl+c stays the escape hatch while typing (plain q is text).
+              closeModal();
+            } else if (key.name === "backspace") {
+              // Backspace past an empty query dismisses it, like the panel bars.
+              setFilter(gateModal.filter.slice(0, -1), gateModal.filter !== "");
+            } else if (
+              key.sequence &&
+              key.sequence.length === 1 &&
+              key.sequence >= " " &&
+              !key.ctrl &&
+              !key.meta &&
+              !key.option
+            ) {
+              setFilter(gateModal.filter + key.sequence, true);
+            }
+            return;
+          }
+          if (key.sequence === "/") {
+            applyModal((current) =>
+              current?.kind === "help" ? { ...current, filterEditing: true } : current,
+            );
+            return;
+          }
           // The reference outgrows short terminals; j/k (live bindings, so
           // overrides apply) scroll it.
-          const helpScroll = helpScrollRef.current;
           if (helpScroll && matchesBindingId("list.down", key)) {
             helpScroll.scrollTo(helpScroll.scrollTop + 1);
             return;
@@ -4673,6 +4715,16 @@ export function App({
           }
           // Fixed close keys plus the live help/quit bindings, so a remapped
           // help key toggles the modal closed too.
+          // A kept query is cleared by the FIRST esc; only the next one closes
+          // (the settings modal's two-step, so a narrowed reference is not lost
+          // by the reflex that dismisses it).
+          if (isEscapeKey(key) && gateModal.filter !== "") {
+            applyModal((current) =>
+              current?.kind === "help" ? { ...current, filter: "" } : current,
+            );
+            helpScroll?.scrollTo(0);
+            return;
+          }
           if (
             isEscapeKey(key) ||
             isQuitKey(key) ||

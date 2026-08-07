@@ -45,6 +45,32 @@ function helpGroups(
   return groups;
 }
 
+/**
+ * Narrow to rows matching `query`, dropping groups left empty. The KEY is
+ * matched as well as the label — "what does d do" is the question this table
+ * exists to answer — and the binding id too, which is what a config override
+ * names. Headings survive because the same key means different things per
+ * context, which a flat list would throw away.
+ */
+export function filterHelpGroups(
+  groups: Array<{ title: string; hints: Array<KeyHint & { id: string }> }>,
+  query: string,
+): Array<{ title: string; hints: Array<KeyHint & { id: string }> }> {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") {
+    return groups;
+  }
+  return groups.flatMap((group) => {
+    const hints = group.hints.filter(
+      (hint) =>
+        hint.label.toLowerCase().includes(needle) ||
+        hint.keys.toLowerCase().includes(needle) ||
+        hint.id.toLowerCase().includes(needle),
+    );
+    return hints.length > 0 ? [{ ...group, hints }] : [];
+  });
+}
+
 /** Centered keybinding reference, framed like hunk's dialogs. */
 export function HelpModal({
   scrollRef,
@@ -52,6 +78,8 @@ export function HelpModal({
   terminalWidth,
   theme,
   customCommands,
+  filter,
+  filterEditing,
   onClose,
 }: {
   /** Driven by the shell's keymap (j/k) — content can outgrow short terminals. */
@@ -60,9 +88,14 @@ export function HelpModal({
   terminalWidth: number;
   theme: StageTheme;
   customCommands: CompiledCommand[];
+  filter: string;
+  filterEditing: boolean;
   onClose: () => void;
 }) {
-  const groups = helpGroups(customCommands);
+  const all = helpGroups(customCommands);
+  const groups = filterHelpGroups(all, filter);
+  const shown = groups.reduce((sum, group) => sum + group.hints.length, 0);
+  const total = all.reduce((sum, group) => sum + group.hints.length, 0);
   // Per-GROUP key column: grows to the section's longest live display
   // ("ctrl+k / alt+↑" — config overrides can lengthen any of them), capped so
   // a pathological override cannot squeeze the labels out of the fixed-width
@@ -74,8 +107,11 @@ export function HelpModal({
       hints.reduce((max, hint) => Math.max(max, measureTextWidth(hint.keys)), 10),
     );
   const contentRows = groups.reduce((sum, group) => sum + group.hints.length + 2, 0);
+  // The query row only exists once `/` has been pressed; an unfiltered
+  // reference is exactly as tall as before.
+  const queryRows = filterEditing || filter !== "" ? 1 : 0;
   // The title row, plus the blank + hint row the scroll advertisement adds.
-  const wanted = contentRows + 1;
+  const wanted = contentRows + 1 + queryRows;
   const maxHeight = Math.max(4, terminalHeight - 4);
   const contentHeight = Math.min(wanted, maxHeight);
   // Advertise scrolling only when there IS something below the fold — a
@@ -100,8 +136,15 @@ export function HelpModal({
         <text fg={theme.text}>
           {padText("stage — keyboard reference", Math.max(1, textWidth - 6))}
         </text>
-        <text fg={theme.muted}>[Esc]</text>
+        <text fg={theme.muted}>{queryRows > 0 ? `${shown}/${total}` : "[Esc]"}</text>
       </box>
+      {queryRows > 0 ? (
+        <text>
+          <span fg={theme.accent}>{"/"}</span>
+          <span fg={theme.text}>{fitText(filter, Math.max(1, textWidth - 8))}</span>
+          <span fg={theme.muted}>{filterEditing ? "\u2588" : ""}</span>
+        </text>
+      ) : null}
       <scrollbox
         ref={scrollRef}
         width="100%"
@@ -131,14 +174,21 @@ export function HelpModal({
           })}
         </box>
       </scrollbox>
-      {clipped ? (
+      {clipped || queryRows > 0 ? (
         <>
           <text> </text>
           <text>
-            <span fg={theme.accent}>{scrollKeys}</span>
-            <span fg={theme.muted}> scroll </span>
-            <span fg={theme.accent}>esc</span>
-            <span fg={theme.muted}> close</span>
+            {clipped ? (
+              <>
+                <span fg={theme.accent}>{scrollKeys}</span>
+                <span fg={theme.muted}>{" scroll \u00b7 "}</span>
+              </>
+            ) : null}
+            {/* `esc close` is gone: the frame already carries [Esc] top right.
+                While a query is up that corner shows the COUNT instead, and esc
+                means clear-then-close, so the hint earns its place only there. */}
+            <span fg={theme.accent}>{queryRows > 0 ? "esc" : "/"}</span>
+            <span fg={theme.muted}>{queryRows > 0 ? " clear" : " filter"}</span>
           </text>
         </>
       ) : null}

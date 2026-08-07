@@ -122,6 +122,8 @@ export function ModalHost({
           terminalWidth={terminalWidth}
           theme={theme}
           customCommands={customCommands}
+          filter={modal.filter}
+          filterEditing={modal.filterEditing}
           onClose={onClose}
         />
       ) : null}

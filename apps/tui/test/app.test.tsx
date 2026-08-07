@@ -247,6 +247,10 @@ describe("modals and help", () => {
     // The reference outgrows the default test terminal, so the scroll hint
     // must advertise it (it only renders when content is clipped).
     expect(frame).toContain("j/k scroll");
+    // The reference is searchable and nothing else says so; [Esc] top right is
+    // the close affordance, so the footer does not repeat it.
+    expect(frame).toContain("/ filter");
+    expect(frame).not.toContain("esc close");
     // The reference outgrows the default test terminal; j scrolls the rest
     // in. Adaptive (new sections keep shifting the fold): press until seen.
     const scrollTo = async (needle: string) => {
@@ -258,6 +262,52 @@ describe("modals and help", () => {
     await scrollTo("Filter input");
     await scrollTo("Files panel");
     await scrollTo("Staging editor");
+    await app.press("");
+    await app.waitForGone("keyboard reference");
+  });
+
+  test("/ narrows the reference by key as well as label, and keeps the headings", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("[2] Files");
+    await app.press("?");
+    await app.waitForText("keyboard reference");
+
+    await app.type("/stash");
+    // The count replaces [Esc] once a query exists, and says how much is hidden.
+    const narrowed = await app.waitForText("/stash");
+    expect(narrowed).toMatch(/\d+\/\d+/);
+    expect(narrowed).not.toContain("[Esc]");
+    // With the corner showing the count, esc is the one hint worth carrying —
+    // and here it CLEARS rather than closes, which is not guessable.
+    expect(narrowed).toContain("esc clear");
+    // Headings survive: the same key means different things per context, which
+    // is most of what this table is for.
+    expect(narrowed).toContain("Files panel");
+    // Rows that do not match are gone.
+    expect(narrowed).not.toContain("cycle file view");
+
+    // The KEY is searchable, not just the label.
+    for (let i = 0; i < "stash".length; i += 1) {
+      await app.press("BACKSPACE");
+    }
+    await app.type("ctrl+v");
+    const byKey = await app.waitForText("/ctrl+v");
+    expect(byKey).toContain("cycle file view");
+    expect(byKey).not.toContain("stash options");
+    // A group left with no matching rows goes entirely, heading included.
+    // "Global" is HELP_SECTIONS' FIRST entry and carries no ctrl+v, so a kept
+    // empty group would put its heading at the top of the list — visible.
+    expect(byKey).not.toContain("Global");
+
+    // enter commits the query: printable keys stop being text, so j scrolls.
+    await app.press("RETURN");
+    await app.press("j");
+    expect(app.screen()).toContain("/ctrl+v");
+
+    // Two-step esc: the first clears the kept query, only the second closes.
+    await app.press("");
+    await app.waitForGone("/ctrl+v");
+    expect(app.screen()).toContain("keyboard reference");
     await app.press("");
     await app.waitForGone("keyboard reference");
   });

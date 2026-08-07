@@ -8,7 +8,14 @@ import type { SettingsTab } from "./useSettings";
  * the keyboard dispatcher exactly one gate.
  */
 export type ActiveModal =
-  | { kind: "help" }
+  | {
+      kind: "help";
+      /** `/` narrowing over key, label and binding id; survives enter (kept)
+       *  until esc clears it. */
+      filter: string;
+      /** True while `/` routes printable keys into the query. */
+      filterEditing: boolean;
+    }
   | {
       kind: "welcome";
       /** First-run orientation, dismissed by ANY key or a backdrop click.
