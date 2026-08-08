@@ -17,6 +17,61 @@ export interface FixtureRepo {
   dispose: () => void;
 }
 
+const runGit = (cwd: string, args: string, env?: Record<string, string>) =>
+  execSync(`git ${args}`, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: env ? { ...process.env, ...env } : process.env,
+  });
+
+/**
+ * Seeded repos are built ONCE per process and copied per test: `git init` plus
+ * config costs ~133ms of subprocess spawning and the basic seed another ~81ms,
+ * against ~0.6ms to copy the result. Still real git — the template is built by
+ * the real binary, and nothing git writes under .git records an absolute path,
+ * so a copy is a working repo rather than a reconstruction of one.
+ */
+const templates = new Map<string, string>();
+
+function templateFor(kind: "bare" | "basic"): string {
+  const hit = templates.get(kind);
+  if (hit !== undefined) return hit;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `stage-tpl-${kind}-`));
+  runGit(dir, "init -q -b main");
+  runGit(dir, "config user.email test@example.com");
+  runGit(dir, "config user.name Test");
+  runGit(dir, "config commit.gpgsign false");
+  if (kind === "basic") {
+    writeInto(dir, "src/app.ts", BASIC_APP_TS);
+    writeInto(dir, "README.md", "# fixture\n");
+    runGit(dir, "add -A");
+    runGit(dir, 'commit -qm "initial commit"');
+  }
+  templates.set(kind, dir);
+  return dir;
+}
+
+process.on("exit", () => {
+  for (const dir of templates.values()) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function writeInto(root: string, relative: string, content: string) {
+  const absolute = path.join(root, relative);
+  fs.mkdirSync(path.dirname(absolute), { recursive: true });
+  fs.writeFileSync(absolute, content);
+}
+
+/** Timestamps come along so the copied index still matches its worktree — git
+ *  would otherwise re-hash every entry to decide the tree is clean. */
+function copyTemplate(kind: "bare" | "basic", root: string) {
+  fs.cpSync(templateFor(kind), root, { recursive: true, preserveTimestamps: true });
+}
+
+/** Repos that have not been touched since creation, so a seed may still be
+ *  served by swapping in a template instead of running git. */
+const untouched = new WeakMap<FixtureRepo, { pristine: boolean }>();
+
 /**
  * A throwaway repo with deterministic identity/config for fixtures. `name`
  * fixes the repo directory's BASENAME (inside a fresh temp parent) — for the
@@ -29,28 +84,24 @@ export function createFixtureRepo(name?: string): FixtureRepo {
   if (name !== undefined) {
     fs.mkdirSync(root);
   }
-  const git = (args: string, env?: Record<string, string>) =>
-    execSync(`git ${args}`, {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: env ? { ...process.env, ...env } : process.env,
-    });
-  git("init -q -b main");
-  git("config user.email test@example.com");
-  git("config user.name Test");
-  git("config commit.gpgsign false");
-  const write = (relative: string, content: string) => {
-    const absolute = path.join(root, relative);
-    fs.mkdirSync(path.dirname(absolute), { recursive: true });
-    fs.writeFileSync(absolute, content);
+  const state = { pristine: true };
+  copyTemplate("bare", root);
+  const git = (args: string, env?: Record<string, string>) => {
+    state.pristine = false;
+    return runGit(root, args, env);
   };
-  return {
+  const write = (relative: string, content: string) => {
+    state.pristine = false;
+    writeInto(root, relative, content);
+  };
+  const repo: FixtureRepo = {
     root,
     git,
     write,
     dispose: () => fs.rmSync(parent, { recursive: true, force: true }),
   };
+  untouched.set(repo, state);
+  return repo;
 }
 
 /** One commit writing a file — replaces the copy-pasted write/add/commit blocks. */
@@ -160,14 +211,25 @@ export function claimTempCacheHome(prefix = "stage-cache-") {
   };
 }
 
+const BASIC_APP_TS =
+  ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]
+    .map((word) => `const ${word} = 1;`)
+    .join("\n") + "\n";
+
 /** Base history: one committed file, ready for staged/unstaged mutations. */
 export function seedBasicRepo(repo: FixtureRepo) {
-  repo.write(
-    "src/app.ts",
-    ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]
-      .map((word) => `const ${word} = 1;`)
-      .join("\n") + "\n",
-  );
+  // An untouched repo holds nothing but the bare template, so the seeded
+  // template can replace it wholesale. Anything already written or committed
+  // takes the real path — the swap would discard it.
+  const state = untouched.get(repo);
+  if (state?.pristine === true) {
+    fs.rmSync(repo.root, { recursive: true, force: true });
+    fs.mkdirSync(repo.root, { recursive: true });
+    copyTemplate("basic", repo.root);
+    state.pristine = false;
+    return;
+  }
+  repo.write("src/app.ts", BASIC_APP_TS);
   repo.write("README.md", "# fixture\n");
   repo.git("add -A");
   repo.git('commit -qm "initial commit"');
