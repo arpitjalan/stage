@@ -1,9 +1,17 @@
-import { Fragment, memo, useMemo } from "react";
+import { Fragment, memo, useEffect, useMemo, useState } from "react";
 import { groupReviewComments, type ReviewComment } from "../lib/reviewText";
 import { fitText, measureTextWidth, padText } from "../../lib/text";
 import { bindingHints, type KeyHint } from "../keys";
 import { ModalFrame, modalTextWidth } from "./Modals";
-import type { StageTheme } from "../theme";
+import { resolveDiffTheme, type StageTheme } from "../theme";
+import {
+  flattenHighlightedLine,
+  loadHighlightedSourceLines,
+  type RenderSpan,
+} from "../../hunkdiff/ui/diff/pierre";
+import { languageForPath } from "../../core/diffs";
+import { diffRailMarker, stackRailColor } from "../../hunkdiff/ui/diff/rowStyle";
+import type { DiffFile } from "../../hunkdiff/core/types";
 
 /** The strip along the bottom, in display order. Derived from the live table
  *  rather than written out: `contextChain` has no `review` branch (the modal
@@ -19,13 +27,32 @@ const HINT_IDS = [
   "review.back",
 ];
 
-/** Anchor lines shown per comment. The list is an INDEX, not the handoff text:
- *  enough code to recognise the site, never enough for one comment to push the
- *  next off the window. The full anchor still goes to the clipboard. */
-const LIST_ANCHOR_LINES = 2;
+/** Wrap prose to `width`, breaking on spaces where one fits. A comment is the
+ *  payload of this list, so it wraps rather than truncating — losing the end of
+ *  a review note is the one thing the index must not do. */
+function wrapComment(text: string, width: number): string[] {
+  if (width <= 0) return [text];
+  const out: string[] = [];
+  for (const paragraph of text.split("\n")) {
+    let rest = paragraph;
+    if (rest === "") {
+      out.push("");
+      continue;
+    }
+    while (measureTextWidth(rest) > width) {
+      let cut = rest.lastIndexOf(" ", width);
+      if (cut <= 0) cut = width;
+      out.push(rest.slice(0, cut));
+      rest = rest.slice(cut).replace(/^ +/, "");
+    }
+    out.push(rest);
+  }
+  return out;
+}
 
-/** Selection marker + gutter gap + margin around a row's text. */
-const ROW_CHROME_W = 4;
+/** A blank row after each comment's block, so neighbouring comments read as
+ *  separate things rather than one run of text. */
+const GROUP_PAD_ROWS = 1;
 
 /** CONTENT rows the frame spends on fixed chrome: the title and the two blanks
  *  around the hint strip. The strip's own rows are added per render — it wraps
@@ -60,9 +87,17 @@ function wrapHints(hints: readonly KeyHint[], width: number): KeyHint[][] {
 
 type ReviewRow =
   | { kind: "header"; key: string; path: string; count: number }
-  | { kind: "comment"; key: string; comment: ReviewComment; index: number }
-  | { kind: "anchor"; key: string; line: number; sign: string; code: string }
-  | { kind: "more"; key: string; hidden: number };
+  | { kind: "comment"; key: string; text: string; index: number }
+  | {
+      kind: "anchor";
+      key: string;
+      line: number;
+      sign: string;
+      code: string;
+      commentId: number;
+      at: number;
+    }
+  | { kind: "pad"; key: string };
 
 /** Keep the cursor's row centred, the SettingsModal windowing rule. */
 function windowStart(cursor: number, listHeight: number, rowCount: number) {
@@ -95,6 +130,43 @@ function ReviewModalComponent({
   onCancel: () => void;
 }) {
   const textWidth = modalTextWidth(76, terminalWidth);
+  // Highlighted anchor lines, per comment. Async and best-effort: until it
+  // lands (or if the language is unknown) the rows paint plain, exactly as
+  // they did before — the list must never wait on a highlighter to be usable.
+  const [spansByComment, setSpansByComment] = useState<Map<number, RenderSpan[][]>>(new Map());
+  const diffTheme = useMemo(() => resolveDiffTheme(theme.id, false), [theme.id]);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const next = new Map<number, RenderSpan[][]>();
+      for (const comment of comments) {
+        if (comment.anchor.length === 0) continue;
+        try {
+          const highlighted = await loadHighlightedSourceLines({
+            file: {
+              id: comment.fileId,
+              path: comment.path,
+              language: languageForPath(comment.path),
+            } as DiffFile,
+            text: comment.anchor.map((entry) => entry.code).join("\n"),
+            theme: diffTheme,
+          });
+          next.set(
+            comment.id,
+            highlighted.lines.map((line) =>
+              flattenHighlightedLine(line, diffTheme, diffTheme.contextContentBg),
+            ),
+          );
+        } catch {
+          // Unknown language or a highlighter failure: plain text is the fallback.
+        }
+      }
+      if (!cancelled) setSpansByComment(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [comments, diffTheme]);
   const hintRows = wrapHints(bindingHints(HINT_IDS), textWidth);
   const { rows, rowForComment, gutterWidth } = useMemo(() => {
     const built: ReviewRow[] = [];
@@ -109,36 +181,44 @@ function ReviewModalComponent({
         count: group.comments.length,
       });
       for (const comment of group.comments) {
-        const range =
-          comment.start === comment.end ? String(comment.start) : `${comment.start}-${comment.end}`;
-        gutter = Math.max(gutter, measureTextWidth(range));
-        rowForComment[index] = built.length;
-        built.push({ kind: "comment", key: `c:${comment.id}`, comment, index });
-        for (const entry of comment.anchor.slice(0, LIST_ANCHOR_LINES)) {
+        for (const entry of comment.anchor) {
+          gutter = Math.max(gutter, measureTextWidth(String(entry.line)));
+        }
+        // The code it is about, THEN the note — the order the inline card in the
+        // diff already reads in, and the order a reviewer thinks in.
+        comment.anchor.forEach((entry, at) => {
           built.push({
             kind: "anchor",
             key: `a:${comment.id}:${entry.line}`,
             line: entry.line,
             sign: entry.sign,
             code: entry.code,
+            commentId: comment.id,
+            at,
           });
-        }
-        const hidden = comment.anchor.length - LIST_ANCHOR_LINES;
-        if (hidden > 0) {
-          built.push({ kind: "more", key: `m:${comment.id}`, hidden });
+        });
+        rowForComment[index] = built.length;
+        wrapComment(comment.body, textWidth).forEach((text, at) => {
+          built.push({ kind: "comment", key: `c:${comment.id}:${at}`, text, index });
+        });
+        for (let pad = 0; pad < GROUP_PAD_ROWS; pad += 1) {
+          built.push({ kind: "pad", key: `p:${comment.id}:${pad}` });
         }
         index += 1;
       }
     }
     return { rows: built, rowForComment, gutterWidth: gutter };
-  }, [comments]);
+  }, [comments, textWidth]);
 
   // The frame grows to the content and modalGeometry clamps it; the window
   // below then fits whatever survived that clamp, so a long review scrolls
   // instead of silently losing its tail off the bottom.
   const chromeRows = FRAME_CHROME_ROWS + hintRows.length;
   const wanted = rows.length + chromeRows;
-  const contentHeight = Math.min(wanted, Math.max(6, terminalHeight - 4));
+  // Grow to the content, capped by the terminal — showing every anchor line
+  // makes a long review tall on its own, and forcing full height on a short
+  // one only strands the hint strip in a field of empty rows.
+  const contentHeight = Math.min(wanted, Math.max(6, terminalHeight - 6));
   const listHeight = Math.max(1, contentHeight - chromeRows);
   const start = windowStart(rowForComment[cursor] ?? 0, listHeight, rows.length);
   const visible = rows.slice(start, start + listHeight);
@@ -170,39 +250,74 @@ function ReviewModalComponent({
               </text>
             );
           }
-          if (row.kind === "more") {
-            return (
-              <text key={row.key} fg={theme.muted}>
-                {fitText(
-                  `${" ".repeat(gutterWidth + ROW_CHROME_W)}… ${row.hidden} more line${
-                    row.hidden === 1 ? "" : "s"
-                  }`,
-                  textWidth,
-                )}
-              </text>
-            );
+          if (row.kind === "pad") {
+            return <text key={row.key}> </text>;
           }
           if (row.kind === "anchor") {
             // The code the comment was anchored to, so the list says what it is
             // ABOUT without a jump. Dim: it is context, not the comment.
             return (
-              <text key={row.key} fg={theme.muted}>
-                {fitText(
-                  `${" ".repeat(gutterWidth + ROW_CHROME_W)}${String(row.line).padStart(
-                    gutterWidth,
-                  )} ${row.sign} ${row.code}`,
-                  textWidth,
-                )}
-              </text>
+              <box
+                key={row.key}
+                style={{
+                  width: "100%",
+                  height: 1,
+                  flexDirection: "row",
+                  // The same tints the diff paints, so a quoted line reads as
+                  // added/removed here exactly as it does in the pane.
+                  backgroundColor:
+                    row.sign === "+"
+                      ? diffTheme.addedContentBg
+                      : row.sign === "-"
+                        ? diffTheme.removedContentBg
+                        : undefined,
+                }}
+              >
+                <text>
+                  {/* The diff's own rail and colours, so a quoted line carries
+                      the same added/removed signal it does in the pane. */}
+                  <span
+                    fg={stackRailColor(
+                      row.sign === "+" ? "addition" : row.sign === "-" ? "deletion" : "context",
+                      diffTheme,
+                      true,
+                    )}
+                  >
+                    {diffRailMarker()}
+                  </span>
+                  <span fg={theme.muted}>{` ${String(row.line).padStart(gutterWidth)} `}</span>
+                  <span
+                    fg={
+                      row.sign === "+"
+                        ? theme.added
+                        : row.sign === "-"
+                          ? theme.removed
+                          : theme.muted
+                    }
+                  >
+                    {`${row.sign} `}
+                  </span>
+                  {(() => {
+                    const spans = spansByComment.get(row.commentId)?.[row.at];
+                    const prefix = 2 + gutterWidth + 3;
+                    if (spans === undefined || spans.length === 0) {
+                      return (
+                        <span fg={theme.muted}>
+                          {padText(row.code, Math.max(0, textWidth - prefix))}
+                        </span>
+                      );
+                    }
+                    return spans.map((span, i) => (
+                      <span key={`s${i}`} fg={span.fg}>
+                        {span.text}
+                      </span>
+                    ));
+                  })()}
+                </text>
+              </box>
             );
           }
           const selected = row.index === cursor;
-          const bodyLines = row.comment.body.split("\n");
-          const summary = `${bodyLines[0] ?? ""}${bodyLines.length > 1 ? " …" : ""}`;
-          const range =
-            row.comment.start === row.comment.end
-              ? String(row.comment.start)
-              : `${row.comment.start}-${row.comment.end}`;
           return (
             <box
               key={row.key}
@@ -214,11 +329,11 @@ function ReviewModalComponent({
               }}
             >
               <text>
-                <span fg={selected ? theme.accent : theme.muted}>{selected ? "▌ " : "  "}</span>
-                <span fg={theme.muted}>{padText(range, gutterWidth)}</span>
-                <span fg={theme.text}>
-                  {`  ${fitText(summary, Math.max(1, textWidth - gutterWidth - ROW_CHROME_W))}`}
-                </span>
+                {/* No marker glyph and no indent: the selected row's background
+                    stripe is the cursor, and the comment starting at the edge is
+                    what separates it from the indented code above. Full width
+                    also buys back the columns a marker would cost. */}
+                <span fg={theme.text}>{padText(row.text, textWidth)}</span>
               </text>
             </box>
           );

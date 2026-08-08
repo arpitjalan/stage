@@ -466,7 +466,14 @@ function mergeSpan(target: RenderSpan[], next: RenderSpan) {
 }
 
 /** Flatten one highlighted HAST line into terminal-friendly styled text spans. */
-function flattenHighlightedLine(node: HastNode | undefined, theme: AppTheme, emphasisBg: string) {
+// STAGE: exported so the review list can paint its quoted anchor lines with
+// the same spans the diff uses — highlighting there is what separates the
+// code from the comment under it.
+export function flattenHighlightedLine(
+  node: HastNode | undefined,
+  theme: AppTheme,
+  emphasisBg: string,
+) {
   if (!node) {
     return [];
   }

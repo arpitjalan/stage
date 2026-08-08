@@ -450,6 +450,67 @@ test("c on a file view records a comment against that file's line", async () => 
   expect(list).toContain("rename this");
 });
 
+test("the list quotes every anchored line above the comment, and wraps the comment", async () => {
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${String(i + 1).padStart(2, "0")}`);
+  repo.write("zz.txt", lines.join("\n") + "\n");
+  repo.git("add zz.txt");
+  repo.git('commit -qm "add zz"');
+  harness = await launchApp(repo, { width: 120 });
+  await harness.waitForText("[2] Files");
+  await harness.press("E");
+  await harness.waitForText("▸  src/");
+  await harness.press(">");
+  await harness.waitForText("zz.txt (file)");
+  await harness.waitForText("line 01");
+  await harness.press("RETURN");
+
+  // Anchor a THREE-line range: the list used to quote two and hide the rest
+  // behind a "… 1 more line" row.
+  await harness.press("v");
+  await harness.waitForText("v anchor");
+  await harness.press("v");
+  await harness.press("j");
+  await harness.press("j");
+  // Long enough that one row cannot hold it — the list wraps rather than
+  // clipping, because losing the tail of a review note is the one thing an
+  // index of review notes must not do.
+  const body =
+    "this identifier is reused three lines further down and the two uses mean " +
+    "different things, which is the whole reason this reads wrong";
+  await leaveComment(harness, body);
+  await harness.waitForText("(1 total)");
+
+  await harness.type("#");
+  await harness.waitForText("review comments (1)");
+  // Scope every assertion to the MODAL. The same comment renders as an inline
+  // card in the diff behind it, and the quoted lines are the file's own — a
+  // whole-frame toContain here passes on the background and proves nothing.
+  const rows = harness.screen().split("\n");
+  const top = rows.findIndex((row) => row.includes("review comments (1)"));
+  const bottom = rows.findIndex((row, i) => i > top && row.includes("enter go to line"));
+  expect(top).toBeGreaterThan(-1);
+  expect(bottom).toBeGreaterThan(top);
+  const modal = rows.slice(top, bottom);
+
+  // Every anchored line is quoted, and nothing is elided.
+  expect(modal.some((row) => row.includes("line 01"))).toBe(true);
+  expect(modal.some((row) => row.includes("line 02"))).toBe(true);
+  expect(modal.some((row) => row.includes("line 03"))).toBe(true);
+  expect(modal.some((row) => row.includes("more line"))).toBe(false);
+
+  // The comment survives whole, across however many rows it needs.
+  expect(modal.join(" ").replace(/\s+/g, " ")).toContain(
+    "different things, which is the whole reason this reads wrong",
+  );
+
+  // Code first, comment under it — the order the inline card reads in.
+  const lastQuoted = modal.findLastIndex((row) => row.includes("line 03"));
+  const commentStart = modal.findIndex((row) => row.includes("this identifier is reused"));
+  expect(commentStart).toBeGreaterThan(lastQuoted);
+});
+
 test("# opens the list from select mode, and closing it returns to the diff", async () => {
   const repo = seedTwoDirtyFiles();
   harness = await launchApp(repo);
@@ -531,11 +592,22 @@ test("an anchored range records start-end and the list shows it", async () => {
   await harness.waitForText("v clear anchor");
   await harness.press("j");
   await leaveComment(harness, "spans two lines");
+  // The RANGE is recorded — the notice names both ends.
   await harness.waitForText("(1 total)");
+  expect(harness.screen()).toMatch(/commented src\/app\.ts:\d+-\d+/);
   await harness.type("#");
   await harness.waitForText("review comments (1)");
-  // A range renders as start-end in the gutter, never a bare line.
-  expect(harness.screen()).toMatch(/\d+-\d+ {2}spans two lines/);
+  // The list shows the range by QUOTING every line in it, one per row, rather
+  // than repeating "3-4" beside the comment — the line numbers on those rows
+  // are the same fact, so the badge was saying it twice.
+  const rows = harness.screen().split("\n");
+  const top = rows.findIndex((row) => row.includes("review comments (1)"));
+  const bottom = rows.findIndex((row, i) => i > top && row.includes("enter go to line"));
+  const modal = rows.slice(top, bottom);
+  // Both ends of the range are quoted, each on its own row.
+  expect(modal.some((row) => row.includes("const charlie"))).toBe(true);
+  expect(modal.some((row) => row.includes("const delta"))).toBe(true);
+  expect(modal.some((row) => row.includes("spans two lines"))).toBe(true);
 });
 
 test("y copies the whole review and names the counts", async () => {
