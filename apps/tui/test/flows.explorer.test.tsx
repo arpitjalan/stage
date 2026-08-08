@@ -116,7 +116,7 @@ describe("explorer ignored files (stage 1 of the explorer/watcher arc)", () => {
     await harness.waitForText("inner.txt");
 
     repo.write("dist/fresh.txt", "fresh\n");
-    await harness.waitForText("fresh.txt", 200); // watcher-driven, debounced
+    await harness.waitForText("fresh.txt", 150); // watcher-driven, debounced
   });
 
   test("the settings row hides the ignored layer live", async () => {

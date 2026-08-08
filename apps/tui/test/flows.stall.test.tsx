@@ -382,7 +382,7 @@ describe("a write the queue is stuck on", () => {
     await harness.type("still going");
     await harness.press("s", { ctrl: true });
     // No stall modal and no notice — just a write in progress.
-    await harness.waitForGone("is taking a while", 400);
+    await harness.waitForGone("is taking a while", 150);
 
     await harness.press("g", { ctrl: true });
     const refused = await harness.waitForText("unlock once it settles");
@@ -411,7 +411,7 @@ describe("a write the queue is stuck on", () => {
     await harness.press("y");
 
     await harness.waitForText("is taking a while");
-    await harness.waitForGone("is taking a while", 400);
+    await harness.waitForGone("is taking a while", 150);
     await harness.waitForText("reverted");
     expect(repo.git("log -1 --format=%s")).toContain("Revert");
     expect(repo.git("cat-file -p HEAD")).toContain("gpgsig");

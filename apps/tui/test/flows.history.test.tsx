@@ -86,7 +86,7 @@ describe("custom patch building", () => {
     await harness.press(" "); // whole file into the patch
     // ensureLoaded still does a real git spawn before the glyph flips; keep
     // a generous poll so a starved runner can finish the load.
-    await harness.waitForText("●", 300); // the async toggle landed (glyph = whole)
+    await harness.waitForText("●", 150); // the async toggle landed (glyph = whole)
     await harness.press("ESCAPE");
     // Await the EXIT observable (the picker footer leaving) before the next
     // key — and the patch SURVIVED: the commits panel indicator stays.

@@ -171,7 +171,7 @@ describe("recent repositories (ctrl+r)", () => {
     await harness.waitForText("toggle file");
     await harness.waitForText("a.txt");
     await harness.press(" ");
-    await harness.waitForText("●", 300);
+    await harness.waitForText("●", 150);
     await harness.press("ESCAPE");
     await harness.waitForGone("toggle file");
     await harness.waitForText("patch @");

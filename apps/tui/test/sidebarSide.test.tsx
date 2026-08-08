@@ -31,7 +31,7 @@ async function launch(side?: "left" | "right") {
   repo.write("src/app.ts", `${DIFF_BODY}\n`);
   const app = await launchApp(repo, { width: WIDTH, height: 40, sidebarSide: side });
   await app.waitForText("src/app.ts");
-  await app.waitForText(DIFF_BODY, 300);
+  await app.waitForText(DIFF_BODY, 150);
   return app;
 }
 

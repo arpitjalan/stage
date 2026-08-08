@@ -57,7 +57,7 @@ async function selectBranch(app: AppHarness, branch: string) {
       await app.press("j");
     }
   }
-  await app.waitForText(title, 200);
+  await app.waitForText(title, 150);
 }
 
 describe("rebase-base mark (B)", () => {

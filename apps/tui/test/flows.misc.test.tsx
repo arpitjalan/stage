@@ -458,7 +458,7 @@ describe("range select", () => {
     // Generous budget: this wait races the fs watcher, which lags under
     // full-suite load (the openLog budget story).
     repo.write("aa.txt", "a\n");
-    await harness.waitForText("aa.txt", 200);
+    await harness.waitForText("aa.txt", 150);
     await harness.waitForText("2 selected"); // span survived, same size
 
     await harness.press(" ");

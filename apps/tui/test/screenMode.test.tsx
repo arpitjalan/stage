@@ -66,7 +66,7 @@ test("+ solos the focused slot and widens the sidebar, then hides the main pane"
   // marker rides the sidebar's right edge, so its column is the width.
   await harness.press("+");
   await harness.waitUntil(() => !harness!.screen().includes(BRANCHES), "branches panel hidden");
-  await harness.waitForText(DIFF_BODY, 300);
+  await harness.waitForText(DIFF_BODY, 150);
   const half = harness.screen();
   expect(half).toContain(FILES);
   expect(half).not.toContain(COMMITS);
@@ -75,13 +75,13 @@ test("+ solos the focused slot and widens the sidebar, then hides the main pane"
 
   // full: the main pane goes too.
   await harness.press("+");
-  await harness.waitForGone(DIFF_BODY, 300);
+  await harness.waitForGone(DIFF_BODY, 150);
   expect(harness.screen()).toContain(FILES);
 
   // Wrapping (probed against lazygit 0.58.1): the third + is back to normal.
   await harness.press("+");
   await harness.waitUntil(() => harness!.screen().includes(BRANCHES), "stack restored");
-  await harness.waitForText(DIFF_BODY, 300);
+  await harness.waitForText(DIFF_BODY, 150);
   expect(harness.screen()).toContain(STASH);
   expect(harness.locateText(SIDEBAR_MARKER).x).toBe(normalMarker);
 });
@@ -91,13 +91,13 @@ test("_ cycles the other way: full first, then half, then normal", async () => {
 
   // Backwards from normal is FULL, not half — the main pane goes in one press.
   await harness.press("_");
-  await harness.waitForGone(DIFF_BODY, 300);
+  await harness.waitForGone(DIFF_BODY, 150);
   expect(harness.screen()).toContain(FILES);
   expect(harness.screen()).not.toContain(BRANCHES);
 
   // Then half: the main pane is back, the slot is still alone.
   await harness.press("_");
-  await harness.waitForText(DIFF_BODY, 300);
+  await harness.waitForText(DIFF_BODY, 150);
   expect(harness.screen()).not.toContain(BRANCHES);
 
   await harness.press("_");
@@ -106,13 +106,13 @@ test("_ cycles the other way: full first, then half, then normal", async () => {
 
 test("with the main pane focused, a grown mode hides the sidebar and hands it the columns", async () => {
   harness = await launchWithDiff();
-  await harness.waitForText(DIFF_BODY, 300);
+  await harness.waitForText(DIFF_BODY, 150);
   const stats = harness.locateText(MAIN_STATS).x;
 
   await harness.press("0"); // focus the diff pane
   await harness.press("+");
   await harness.waitUntil(() => !harness!.screen().includes(FILES), "sidebar hidden");
-  await harness.waitForText(DIFF_BODY, 300);
+  await harness.waitForText(DIFF_BODY, 150);
   expect(harness.screen()).not.toContain(BRANCHES);
   // The pane must RECLAIM the sidebar's columns, not merely slide left: its
   // right edge stays pinned to the terminal. A pane still sized for a visible
@@ -122,7 +122,7 @@ test("with the main pane focused, a grown mode hides the sidebar and hands it th
   // A SECOND press must not blank the body: half and full are the same state
   // once main holds focus, so the pane has to survive both.
   await harness.press("+");
-  await harness.waitForText(DIFF_BODY, 300);
+  await harness.waitForText(DIFF_BODY, 150);
   expect(harness.screen()).not.toContain(FILES);
 
   // Focus is what the mode follows: back on a panel, the same mode re-grows the
@@ -177,7 +177,7 @@ test("the staging editor keeps its own +, and it maximizes the editor", async ()
   // spread into `staging` rather than inherited from global.
   await harness.press("+");
   await harness.waitUntil(() => !harness!.screen().includes(FILES), "sidebar hidden in staging");
-  await harness.waitForText(DIFF_BODY, 300);
+  await harness.waitForText(DIFF_BODY, 150);
   expect(harness.screen()).toContain("Staging: src/app.ts"); // still the editor, just wider
 });
 
@@ -196,12 +196,12 @@ test("a slot showing a non-focused tab still renders — no empty sidebar", asyn
   await harness.waitForText("commit beta");
 
   await harness.press("4"); // commits slot — 3 commits, so its marker is 1/3
-  await harness.waitForText("1/3", 300);
+  await harness.waitForText("1/3", 150);
   await harness.press("]"); // → Reflog, so the slot's tab is no longer "commits"
-  await harness.waitForText("Commits Reflog", 300);
+  await harness.waitForText("Commits Reflog", 150);
 
   await harness.press("3");
-  await harness.waitForText("1/2", 300);
+  await harness.waitForText("1/2", 150);
   // The cursor must be on FEATURE, and which row that is is not fixed: both
   // fixture commits usually land in the same second, so -committerdate ties and
   // breaks alphabetically (feature, main). On a slow box they land in different
@@ -218,12 +218,12 @@ test("a slot showing a non-focused tab still renders — no empty sidebar", asyn
       await harness.press("j");
     }
   }
-  await harness.waitForText("Rebase main onto feature", 400);
+  await harness.waitForText("Rebase main onto feature", 150);
   await harness.press("j"); // interactive rebase
   await harness.press("RETURN");
-  await harness.waitForText("Rebase plan:", 400);
+  await harness.waitForText("Rebase plan:", 150);
   await harness.press("ESCAPE"); // exits with focus forced to "commits"
-  await harness.waitForGone("Rebase plan:", 300);
+  await harness.waitForGone("Rebase plan:", 150);
 
   await harness.press("+");
   // The focused SLOT renders — showing Reflog, the tab it is actually on.
@@ -252,7 +252,7 @@ async function launchForLayoutFlip() {
   const app = await launchApp(repo, { width: 130, height: 26 });
   await app.waitForText("src/app.ts");
   await app.press("0"); // focus the pane
-  await app.waitForText("const alpha = 1;", 300);
+  await app.waitForText("const alpha = 1;", 150);
   await app.press("v"); // select mode
   await app.press("v"); // anchor
   return app;
@@ -265,7 +265,7 @@ test("a cross-side range pins the layout — + cannot flip it away", async () =>
   for (let index = 0; index < 10; index += 1) {
     await harness.press("j");
   }
-  await harness.waitForText("const alpha = 99;", 300);
+  await harness.waitForText("const alpha = 99;", 150);
   expect(sidesShareARow(harness.screen())).toBe(false); // stack, as launched
 
   await harness.press("+");
@@ -314,9 +314,9 @@ test("a full-screen round trip keeps the main pane's scroll position", async () 
   await harness.press("+"); // half
   await harness.waitUntil(() => !harness!.screen().includes(BRANCHES), "sidebar grown");
   await harness.press("+"); // full — the pane unmounts here
-  await harness.waitForGone("const line119", 300);
+  await harness.waitForGone("const line119", 150);
   await harness.press("+"); // normal — and it remounts
   await harness.waitUntil(() => harness!.screen().includes(BRANCHES), "back to normal");
-  await harness.waitForText("const line119", 400);
+  await harness.waitForText("const line119", 150);
   expect(harness.screen()).not.toContain("const line0 = 0;");
 });

@@ -36,19 +36,19 @@ test("a 12k-row diff renders WHOLE: no banner, and the very bottom is reachable"
   harness = await launchApp(repo, { width: 170, height: 40 });
   await harness.waitForText("big.ts");
 
-  const frame = await harness.waitForText("@@", 200);
+  const frame = await harness.waitForText("@@", 150);
   expect(frame).not.toContain("diff truncated");
   expect(frame).not.toContain("+≥"); // stats are exact again
 
   await harness.press("0"); // focus the pane
   await harness.press(">"); // main.last — through ~12k rows of spacer math
-  await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 300);
+  await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 150);
 
   // Scrolling back up still resolves real rows, not spacer: the final line
   // must leave the screen and real content must replace it. ("= 1 + 5" alone
   // would be tautological — it is a substring of the bottom rows.)
   await harness.press("b");
-  await harness.waitForGone(`v${lines - 1} = 1 + ${lines - 1}`, 200);
+  await harness.waitForGone(`v${lines - 1} = 1 + ${lines - 1}`, 150);
   expect(harness.screen()).toContain("= 1 +");
 });
 
@@ -64,7 +64,7 @@ test("many untracked files render whole in one status view (shared budget uncapp
   await harness.waitForText("gen-0.txt");
 
   await harness.press("1"); // whole-tree status view aggregates all of them
-  const frame = await harness.waitForText("@@", 200);
+  const frame = await harness.waitForText("@@", 150);
   expect(frame).not.toContain("diff truncated");
   await harness.press("2"); // still alive
   await harness.waitForText("[2] Files");
@@ -81,7 +81,7 @@ test("the staging editor now OPENS a file it used to refuse, windowed", async ()
   expect(harness.screen()).not.toContain("file too large");
 
   await harness.press(">"); // staging.last — cursor to the final row
-  await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 300);
+  await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 150);
 
   await harness.press("ESCAPE");
   await harness.waitForGone("Staging: big.ts");
@@ -96,33 +96,33 @@ test("the full-diff escape hatch: banner names the key, M expands, reset re-budg
   // The banner shows panel-side, but the key hint is FOCUS-GATED: main.fullDiff
   // lives in the `main` context, and a hint naming a dead key is worse than
   // none — it appears exactly when the key works.
-  const banner = await harness.waitForText("diff truncated", 300);
+  const banner = await harness.waitForText("diff truncated", 150);
   expect(banner).toContain(`showing ~${MAX_DIFF_VIEW_LINES} of`);
   expect(banner).not.toContain("for the full diff");
 
   // The tail addition is dropped past the budget cut — even scrolled to the
   // truncated end it is absent (row windowing can only mount rows that exist).
   await harness.press("0"); // focus the pane — the hint (binding-table-derived) appears
-  await harness.waitForText("M for the full diff", 300);
+  await harness.waitForText("M for the full diff", 150);
   await harness.press(">"); // jump to the truncated end
   expect(harness.screen()).not.toContain(`v${lines - 1} = 1 + ${lines - 1}`);
 
   // M rebuilds THIS view at the circuit-breaker ceiling: 18k < 100k, nothing
   // truncates, and the previously-hidden tail becomes reachable.
   await harness.press("m", { shift: true });
-  await harness.waitForGone("diff truncated", 300);
+  await harness.waitForGone("diff truncated", 150);
   await harness.press(">"); // the real bottom is reachable now
-  await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 400);
+  await harness.waitForText(`v${lines - 1} = 1 + ${lines - 1}`, 150);
 
   // Move selection away (status) and back (files): the hatch is view-scoped, so
   // the rebuilt big.ts view is budgeted again and the banner returns.
   await harness.press("1"); // status panel
-  await harness.waitForText("Working tree", 300);
+  await harness.waitForText("Working tree", 150);
   await harness.press("2"); // back to files → big.ts
-  const rebudgeted = await harness.waitForText("diff truncated", 300);
+  const rebudgeted = await harness.waitForText("diff truncated", 150);
   expect(rebudgeted).not.toContain("for the full diff"); // panel focus — gated
   await harness.press("0"); // focusing the pane re-offers the hatch
-  await harness.waitForText("M for the full diff", 300);
+  await harness.waitForText("M for the full diff", 150);
 }, 120000);
 
 test("the circuit breaker still exists for pathological sizes", async () => {
@@ -132,7 +132,7 @@ test("the circuit breaker still exists for pathological sizes", async () => {
   harness = await launchApp(repo, { width: 120, height: 30 });
   await harness.waitForText("big.ts");
 
-  const frame = await harness.waitForText("diff truncated", 400);
+  const frame = await harness.waitForText("diff truncated", 150);
   expect(frame).toContain(`showing ~${MAX_DIFF_VIEW_LINES} of`);
 
   await harness.press("RETURN");

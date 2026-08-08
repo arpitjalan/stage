@@ -99,8 +99,8 @@ describe("submodules panel (files slot tab)", () => {
 
     await harness.press("u");
     // Assert real git state, not the (racy) notice: the working tree repopulates.
-    await harness.waitForText("submodule: vendor", 200);
-    await harness.waitForText("subwork", 200); // its log lands in the main pane
+    await harness.waitForText("submodule: vendor", 150);
+    await harness.waitForText("subwork", 150); // its log lands in the main pane
     expect(fs.existsSync(path.join(repo.root, "vendor/readme.txt"))).toBe(true);
     expect(repo.git("submodule status").trimStart().startsWith("-")).toBe(false);
   });
@@ -154,7 +154,7 @@ describe("submodules panel (files slot tab)", () => {
     await harness.press("RETURN");
     await harness.waitForText("Submodule path");
     await harness.press("RETURN");
-    await harness.waitForText("added submodule", 200);
+    await harness.waitForText("added submodule", 150);
     expect(repo.git("submodule status")).toContain(path.basename(source));
   });
 
@@ -207,7 +207,7 @@ describe("submodules panel (files slot tab)", () => {
     await harness.press("j");
     await harness.press("RETURN");
     // Assert real git state, not the racy notice: the working tree repopulates.
-    await harness.waitForText("updated submodules", 200);
+    await harness.waitForText("updated submodules", 150);
     expect(fs.existsSync(path.join(repo.root, "vendor/readme.txt"))).toBe(true);
     expect(repo.git("submodule status").trimStart().startsWith("-")).toBe(false);
   });
@@ -236,7 +236,7 @@ describe("submodules panel (files slot tab)", () => {
     // The destructive verb never fires on the menu pick alone — a confirm gates it.
     await harness.waitForText("Deinit all submodules?");
     await harness.press("y");
-    await harness.waitForText("deinitialized submodules", 200);
+    await harness.waitForText("deinitialized submodules", 150);
     // The working tree is cleared (git dir kept) — the − prefix returns.
     expect(repo.git("submodule status").trimStart().startsWith("-")).toBe(true);
   });
@@ -278,7 +278,7 @@ describe("submodules panel (files slot tab)", () => {
     await app.press("RETURN");
     await app.waitForText("Custom patch @");
     await app.press(" ");
-    await app.waitForText("●", 300);
+    await app.waitForText("●", 150);
     await app.press("ESCAPE");
     await app.waitForGone("Custom patch @");
     await app.waitForText("patch @"); // the commits-panel indicator: still building

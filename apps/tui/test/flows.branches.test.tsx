@@ -106,7 +106,7 @@ describe("branches panel", () => {
         await app.press("j");
       }
     }
-    await app.waitForText(title, 200);
+    await app.waitForText(title, 150);
   };
 
   test("c checks out a branch matched by a fuzzy subsequence needle", async () => {
@@ -1510,7 +1510,7 @@ describe("remotes panel", () => {
     harness = await launchApp(repo, { autoFetch: true, autoFetchInterval: 1 });
     // The behind marker can only come from the fetch the app ran itself —
     // no key was ever pressed. Status panel and branch row both render ↓1.
-    await harness.waitForText("↓1", 200);
+    await harness.waitForText("↓1", 150);
     expect(repo.git("rev-parse origin/main").trim()).not.toBe(repo.git("rev-parse main").trim());
   });
 

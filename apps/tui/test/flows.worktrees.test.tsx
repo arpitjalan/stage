@@ -89,7 +89,7 @@ describe("worktree awareness", () => {
       disposeRepo();
     };
     repo.git(`worktree add -q ${JSON.stringify(path.join(dir, "wt"))} held`);
-    await harness.waitForText("(worktree wt)", 200); // watcher-driven, debounced
+    await harness.waitForText("(worktree wt)", 150); // watcher-driven, debounced
   });
 
   test("non-held branches keep working normally while worktrees exist", async () => {

@@ -502,7 +502,7 @@ describe("update notice", () => {
     await app.waitForText("stage v0.2.0 available");
 
     // NOTICE_TIMEOUT_MS is 3s; the harness polls, so this is a real wait.
-    expect(await app.waitForGone("stage v0.2.0 available", 400)).toContain("toggle all");
+    expect(await app.waitForGone("stage v0.2.0 available", 150)).toContain("toggle all");
   });
 
   test("the notice names the owning package manager instead of stage update", async () => {
