@@ -5,43 +5,82 @@
 # client (getSearchClient comes up null), so every TUI/fff file fails
 # deterministically there. Plain child processes load modules normally.
 #
-# Sharding: files are listed in descending directory cost (flows > other
-# TUI tests > core > rest — measured 2026-07-18) and dealt round-robin, an
-# LPT-ish balance without a maintained timing table. The PTY smoke test is
-# PINNED to shard 0: its beforeAll builds dist/stage, and two shards
-# building at once would race the same output path.
+# Sharding: LPT — cost every file, then place the most expensive first onto
+# whichever shard is lightest so far. Round-robin over a directory-cost order
+# came before this and cost ~80s: it assumes every file in a group is equal,
+# and per-test cost inside the TUI layer alone spans 38x (75ms..2875ms), so
+# shards landed at 249s next to 114s against a 178s ideal.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
 WORKERS="${1:-5}"
 
-# Descending-cost order; `sort -u` inside each group keeps runs stable.
-# git-ls'd groups list BOTH tracked and untracked-but-not-ignored files
-# (`--others --exclude-standard`): a freshly added *.test.ts must be in the
-# gate before it is committed, and plain `git ls-files` silently drops it.
-# --exclude-standard still keeps node_modules (gitignored) out.
+# ONE flat list — the balancer sorts by cost, so nothing here needs to encode a
+# cost order. It used to, in per-directory groups, and the groups silently lost
+# files: every pattern matched test/ at its top level only, so test/pty/*
+# reached the gate solely because the PTY pin re-added it by name. A file this
+# enumeration misses does not fail, it just never runs.
+# BOTH tracked and untracked-but-not-ignored (`--others --exclude-standard`): a
+# freshly added *.test.ts must be in the gate before it is committed, and plain
+# `git ls-files` silently drops it. --exclude-standard still keeps node_modules
+# (gitignored) out. scripts/time-tests.sh enumerates identically — the timing
+# table and the gate must cover the same set.
 files=$(
   {
-    ls test/flows.*.test.tsx | sort
-    ls test/*.test.tsx | grep -v '^test/flows\.' | sort
-    { git ls-files 'src/core/*.test.ts'
-      git ls-files --others --exclude-standard 'src/core/*.test.ts'; } | sort -u
-    { git ls-files '*.test.ts' '*.test.tsx'
-      git ls-files --others --exclude-standard '*.test.ts' '*.test.tsx'; } \
-      | grep -vE '^(test/|src/core/)' | sort -u
-  }
+    git ls-files '*.test.ts' '*.test.tsx'
+    git ls-files --others --exclude-standard '*.test.ts' '*.test.tsx'
+  } | sort -u
 )
 
-# Deal round-robin into per-shard lists; PTY pinned to shard 0.
 shard_dir=$(mktemp -d)
 trap 'rm -rf "$shard_dir"' EXIT
-echo "test/pty/smoke.test.ts" > "$shard_dir/0"
-i=1
-while IFS= read -r f; do
-  [ "$f" = "test/pty/smoke.test.ts" ] && continue
-  echo "$f" >> "$shard_dir/$((i % WORKERS))"
-  i=$((i + 1))
-done <<< "$files"
+
+# Cost per file: the MEASURED time from test-timings.tsv when the file is in
+# it, else test-count x a per-layer weight (ms/test). The estimate alone is not
+# good enough — it is wrong per file by -76%..+48%, and worse, it is wrong
+# CONFIDENTLY: LPT equalises it to a 0.4s spread while the real times behind
+# those shards span 134s..201s. Measured 200.8s vs 178.4s makespan, so the
+# table is worth ~22s. The estimate stays as the FALLBACK because every feature
+# here ships with a test: a file added since the last regeneration gets priced
+# by its own test count rather than parked at some default, so a stale table
+# degrades toward estimate quality instead of falling off a cliff.
+# Regenerate with scripts/time-tests.sh (~4 min) after adding or substantially
+# changing tests.
+# The PTY file needs no special case — it builds to its own mkdtemp path, so
+# the "two shards race dist/stage" pin it used to carry guarded a race that
+# cannot happen.
+# Prefix-strip rather than `case`: bash 3.2 (what macOS ships) cannot parse a
+# case statement inside $( ), where the pattern's ")" closes the substitution.
+# The table lookup lives in awk for the same reason — no associative arrays.
+TIMINGS="scripts/test-timings.tsv"
+costed=$(
+  while IFS= read -r f; do
+    w=200
+    if [ "${f#test/pty/}" != "$f" ]; then
+      w=1950
+    elif [ "${f#test/}" != "$f" ]; then
+      w=700
+    fi
+    printf '%s\t%s\n' "$f" "$(( $(grep -cE '^[[:space:]]*(test|it)(\.[a-z]+)?\(' "$f") * w ))"
+  done <<< "$files" \
+    | awk -F"$(printf '\t')" -v tf="$TIMINGS" '
+        BEGIN { while ((getline line < tf) > 0) { split(line, a, "\t"); m[a[1]] = a[2] } }
+        { print ($1 in m ? m[$1] : $2) "\t" $1 }' \
+    | sort -t"$(printf '\t')" -k1,1rn -k2,2
+)
+
+# Greedy LPT. Herestring (not a pipe) so the loop runs in THIS shell and the
+# running totals survive it. Indexed arrays only — macOS ships bash 3.2.
+totals=()
+for s in $(seq 0 $((WORKERS - 1))); do totals[$s]=0; done
+while IFS="$(printf '\t')" read -r cost f; do
+  min=0
+  for s in $(seq 1 $((WORKERS - 1))); do
+    [ "${totals[$s]}" -lt "${totals[$min]}" ] && min=$s
+  done
+  echo "$f" >> "$shard_dir/$min"
+  totals[$min]=$(( totals[$min] + cost ))
+done <<< "$costed"
 
 # Contention slows every poll AND the git work being polled for — scale the
 # harness's attempt budgets so timing waits don't starve (see harness.tsx),
