@@ -25,6 +25,8 @@ import os from "node:os";
 import path from "node:path";
 
 import { loadConfig, toConfigFile } from "../../../tui/src/core/config";
+import { pendingWelcome } from "../../../tui/src/onboarding";
+import { VERSION } from "../../../tui/src/version";
 import { seedFixture } from "../mockups/fixture";
 import { Session, exportVideo, recordingMarkers, recordingScreenAt } from "../mockups/termctrl";
 import { FLOWS, SLOW, type Beat, type Flow } from "./flows";
@@ -147,13 +149,30 @@ async function prepareEnv(flow: Flow, fixture: string) {
     // the schema must fail here rather than silently record stage's defaults.
     `${JSON.stringify(toConfigFile(wanted), null, 2)}\n`,
   );
+  // A fresh config home is a FIRST RUN: the welcome opens over the app and
+  // swallows the first keypress, so a flow that begins with one records the
+  // welcome instead of what it asked for. Stamped the way markWelcomeSeen
+  // stamps it — the same one-time-prompt problem the trust pre-grant above
+  // solves, and the same fix the mockup capture carries.
+  await writeFile(
+    path.join(configHome, "stage", "state.json"),
+    `${JSON.stringify({ welcomeVersion: VERSION, onboarded: true }, null, 2)}\n`,
+  );
   const previous = process.env["XDG_CONFIG_HOME"];
   process.env["XDG_CONFIG_HOME"] = configHome;
   const seen = await loadConfig();
+  // Asked of the app's own gate, so this fails HERE rather than as a wait
+  // timing out on text the app never painted.
+  const welcomePending = await pendingWelcome();
   if (previous === undefined) {
     delete process.env["XDG_CONFIG_HOME"];
   } else {
     process.env["XDG_CONFIG_HOME"] = previous;
+  }
+  if (welcomePending) {
+    throw new Error(
+      "the first-run welcome is still pending — every flow would record it, and any flow driving keys would swallow the first one",
+    );
   }
   for (const [field, value] of Object.entries(wanted)) {
     if (JSON.stringify((seen as Record<string, unknown>)[field]) !== JSON.stringify(value)) {
