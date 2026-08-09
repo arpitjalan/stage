@@ -56,21 +56,27 @@ async function serveMedia(pathname: string, request: Request, env: Env): Promise
     return new Response(null, { status: 304, headers });
   }
 
+  // Partial ONLY when the client asked. R2 reports a range covering the whole
+  // object even for an unranged GET, and answering 206 to a request that sent
+  // no Range header is both wrong and worse handled by clients than 200.
+  const wantsRange = request.headers.has("range");
   const range = object.range;
-  if (range !== undefined) {
-    // R2Range is a union — offset+length, offset alone, or a suffix — so the
-    // ends are derived rather than read off two fields that may not be there.
-    const offset = "offset" in range && range.offset !== undefined ? range.offset : 0;
+  if (wantsRange && range !== undefined) {
+    // Read through optional fields rather than `in`: R2Range carries the keys
+    // it does not use with an undefined value, so `"suffix" in range` is true
+    // on an offset/length range and `size - undefined` printed NaN-NaN.
+    const parts = range as { offset?: number; length?: number; suffix?: number };
+    const start =
+      parts.suffix !== undefined ? object.size - parts.suffix : (parts.offset ?? 0);
     const length =
-      "length" in range && range.length !== undefined
-        ? range.length
-        : "suffix" in range
-          ? range.suffix
-          : object.size - offset;
-    const start = "suffix" in range ? object.size - range.suffix : offset;
-    headers.set("content-range", `bytes ${start}-${start + length - 1}/${object.size}`);
-    headers.set("content-length", String(length));
-    return new Response(object.body, { status: 206, headers });
+      parts.suffix ?? parts.length ?? object.size - start;
+    // A header built from arithmetic gets checked before it ships — a bad one
+    // breaks seeking in a way that looks like a broken file.
+    if (Number.isFinite(start) && Number.isFinite(length) && length > 0) {
+      headers.set("content-range", `bytes ${start}-${start + length - 1}/${object.size}`);
+      headers.set("content-length", String(length));
+      return new Response(object.body, { status: 206, headers });
+    }
   }
 
   return new Response(object.body, { headers });
