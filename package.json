@@ -19,7 +19,7 @@
     "website:stills": "bun run --cwd apps/website stills",
     "website:mockups": "bun run --cwd apps/website mockups",
     "worker:dev": "bun run --cwd apps/worker dev",
-    "worker:deploy": "bun run --cwd apps/worker deploy",
+    "worker:deploy": "bun run website:build && bun run --cwd apps/worker deploy",
     "flows:upload": "bun run --cwd apps/worker flows:upload",
     "prepare": "husky"
   },

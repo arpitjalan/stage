@@ -6,8 +6,10 @@ name = "stagetui"
 main = "src/index.ts"
 compatibility_date = "2026-08-09"
 
-# Astro's output. Built before deploy — `wrangler deploy` fails if it is
-# missing, which is the failure you want rather than publishing an empty site.
+# Astro's output. `wrangler deploy` publishes whatever is here WITHOUT building
+# it, so the root's worker:deploy builds first — a stale dist deploys silently
+# and looks like a deploy that did not take (measured: an installer edit went
+# out missing, because dist predated it).
 [assets]
 directory = "../website/dist"
 binding = "ASSETS"
