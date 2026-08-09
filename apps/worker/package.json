@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",
+    "flows:upload": "bun scripts/upload-flows.ts",
     "dev": "wrangler dev"
   },
   "devDependencies": {

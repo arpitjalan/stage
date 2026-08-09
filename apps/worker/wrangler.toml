@@ -18,3 +18,14 @@ binding = "ASSETS"
 [[routes]]
 pattern = "stagetui.com"
 custom_domain = true
+
+# Flow recordings and their posters. NOT in git: mp4 does not delta-compress,
+# so every re-record would add a whole copy to history forever (.gitignore says
+# so). That trade was made when a checkout meant a laptop — now a checkout is
+# also the deploy, so the docs referenced media the build could not contain.
+# Bound to the Worker rather than served from a public bucket so the pages keep
+# their existing /flows/... paths and nothing in src/ has to know where the
+# bytes live.
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "stage-assets"
