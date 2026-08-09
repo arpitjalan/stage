@@ -86,6 +86,28 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
+    // The release manifest: which version exists and where its binaries are.
+    // Written to R2 by release.yml, so it appears with the release rather than
+    // with the next manual site deploy. install.sh and the TUI's update check
+    // both read it, which is what stops them disagreeing about "latest".
+    if (url.pathname === "/latest.json") {
+      const object = await env.MEDIA.get("latest.json");
+      if (object !== null) {
+        return new Response(object.body, {
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            // Short: a release must become visible without a purge, and the
+            // edge still absorbs the burst that follows one.
+            "cache-control": "public, max-age=300",
+            etag: object.httpEtag,
+          },
+        });
+      }
+      // Before the first release publishes one. 404 rather than an empty
+      // object, so a client can tell "no manifest" from "no releases".
+      return Response.json({ error: "no manifest published" }, { status: 404, headers: JSON_HEADERS });
+    }
+
     if (url.pathname === "/api/health") {
       return Response.json({ ok: true }, { headers: JSON_HEADERS });
     }

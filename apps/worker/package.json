@@ -6,6 +6,7 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "flows:upload": "bun scripts/upload-flows.ts",
+    "publish-manifest": "bun scripts/publish-manifest.ts",
     "dev": "wrangler dev"
   },
   "devDependencies": {
