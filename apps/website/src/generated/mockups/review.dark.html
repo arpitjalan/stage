@@ -5,17 +5,17 @@
 <div class="tm-row"><span class="tm-review-dark-3 tm-g-lhalf"> </span><span class="tm-review-dark-4">11 11 </span><span class="tm-review-dark-5">   </span><span class="tm-review-dark-a">) </span><span class="tm-review-dark-7">{</span><span class="tm-review-dark-9">                         </span><span class="tm-review-dark-2">  </span></div>
 <div class="tm-row"><span class="tm-review-dark-3 tm-g-lhalf"> </span><span class="tm-review-dark-4">12 12 </span><span class="tm-review-dark-5">   </span><span class="tm-review-dark-b">  const </span><span class="tm-review-dark-8">hunks</span><span class="tm-review-dark-7"> =</span><span class="tm-review-dark-6"> parseHunks</span><span class="tm-review-dark-7">(</span><span class="tm-review-dark-8">p</span><span class="tm-review-dark-2">  </span></div>
 <div class="tm-row"><span class="tm-review-dark-c tm-g-lhalf"> </span><span class="tm-review-dark-d">13    -  </span><span class="tm-review-dark-e">  if</span><span class="tm-review-dark-f"> (</span><span class="tm-review-dark-d">!</span><span class="tm-review-dark-g">hunks</span><span class="tm-review-dark-f">.</span><span class="tm-review-dark-h">length</span><span class="tm-review-dark-f">)</span><span class="tm-review-dark-e"> </span><span class="tm-review-dark-i">return</span><span class="tm-review-dark-j"> </span><span class="tm-review-dark-2">  </span></div>
-<div class="tm-row"><span class="tm-review-dark-k tm-g-lhalf"> </span><span class="tm-review-dark-l">   13 +    if</span><span class="tm-review-dark-m"> (</span><span class="tm-review-dark-n">!</span><span class="tm-review-dark-o">hunks</span><span class="tm-review-dark-m">.</span><span class="tm-review-dark-p">length</span><span class="tm-review-dark-m">) </span><span class="tm-review-dark-q">{</span><span class="tm-review-dark-r">      </span><span class="tm-review-dark-2">  </span></div>
-<div class="tm-row"><span class="tm-review-dark-k tm-g-lhalf"> </span><span class="tm-review-dark-l">   14 +      return</span><span class="tm-review-dark-s"> emptyPlan</span><span class="tm-review-dark-m">(</span><span class="tm-review-dark-o">file</span><span class="tm-review-dark-m">);</span><span class="tm-review-dark-r"> </span><span class="tm-review-dark-2">  </span></div>
-<div class="tm-row"><span class="tm-review-dark-k tm-g-lhalf"> </span><span class="tm-review-dark-l">   15 +  </span><span class="tm-review-dark-m">  }</span><span class="tm-review-dark-r">                         </span><span class="tm-review-dark-2">  </span></div>
-<div class="tm-row"><span class="tm-review-dark-t tm-g-lhalf"> </span><span class="tm-review-dark-u">   16 +  </span><span class="tm-review-dark-v">  const </span><span class="tm-review-dark-w">keep</span><span class="tm-review-dark-x"> =</span><span class="tm-review-dark-y"> keepSide</span><span class="tm-review-dark-x">(</span><span class="tm-review-dark-w">mode</span><span class="tm-review-dark-2">  </span></div>
-<div class="tm-row"><span class="tm-review-dark-z tm-g-lquarter"> </span><span class="tm-review-dark-z"> </span><span class="tm-review-dark-10">guard the empty-hunks case — </span><span class="tm-review-dark-2">         </span></div>
-<div class="tm-row"><span class="tm-review-dark-2">  </span><span class="tm-review-dark-10">emptyPlan still writes a header</span><span class="tm-review-dark-2">       </span></div>
-<div class="tm-row"><span class="tm-review-dark-2">  </span><span class="tm-review-dark-11">13-16 · </span><span class="tm-review-dark-z">ctrl+s</span><span class="tm-review-dark-11"> save · </span><span class="tm-review-dark-z">esc</span><span class="tm-review-dark-11"> cancel</span><span class="tm-review-dark-2">      </span></div>
+<div class="tm-row"><span class="tm-review-dark-k tm-g-lhalf"> </span><span class="tm-review-dark-l">   13 +    if</span><span class="tm-review-dark-m"> (</span><span class="tm-review-dark-n">!</span><span class="tm-review-dark-o">hunks</span><span class="tm-review-dark-m">.</span><span class="tm-review-dark-p">length</span><span class="tm-review-dark-m">) {</span><span class="tm-review-dark-q">      </span><span class="tm-review-dark-2">  </span></div>
+<div class="tm-row"><span class="tm-review-dark-k tm-g-lhalf"> </span><span class="tm-review-dark-l">   14 +      return</span><span class="tm-review-dark-r"> emptyPlan</span><span class="tm-review-dark-m">(</span><span class="tm-review-dark-o">file</span><span class="tm-review-dark-m">);</span><span class="tm-review-dark-q"> </span><span class="tm-review-dark-2">  </span></div>
+<div class="tm-row"><span class="tm-review-dark-k tm-g-lhalf"> </span><span class="tm-review-dark-l">   15 +  </span><span class="tm-review-dark-m">  }</span><span class="tm-review-dark-q">                         </span><span class="tm-review-dark-2">  </span></div>
+<div class="tm-row"><span class="tm-review-dark-k tm-g-lhalf"> </span><span class="tm-review-dark-l">   16 +  </span><span class="tm-review-dark-n">  const </span><span class="tm-review-dark-o">keep</span><span class="tm-review-dark-m"> =</span><span class="tm-review-dark-r"> keepSide</span><span class="tm-review-dark-m">(</span><span class="tm-review-dark-o">mode</span><span class="tm-review-dark-2">  </span></div>
+<div class="tm-row"><span class="tm-review-dark-s tm-g-lquarter"> </span><span class="tm-review-dark-s"> </span><span class="tm-review-dark-t">guard the empty-hunks case — </span><span class="tm-review-dark-2">         </span></div>
+<div class="tm-row"><span class="tm-review-dark-2">  </span><span class="tm-review-dark-t">emptyPlan still writes a header</span><span class="tm-review-dark-2">       </span></div>
+<div class="tm-row"><span class="tm-review-dark-2">  </span><span class="tm-review-dark-u">13-16 · </span><span class="tm-review-dark-s">ctrl+s</span><span class="tm-review-dark-u"> save · </span><span class="tm-review-dark-s">esc</span><span class="tm-review-dark-u"> cancel</span><span class="tm-review-dark-2">      </span></div>
 <div class="tm-row"><span class="tm-review-dark-3 tm-g-lhalf"> </span><span class="tm-review-dark-4">14 17 </span><span class="tm-review-dark-5">   </span><span class="tm-review-dark-9">                            </span><span class="tm-review-dark-2">  </span></div>
 <div class="tm-row"><span class="tm-review-dark-3 tm-g-lhalf"> </span><span class="tm-review-dark-4">15 18 </span><span class="tm-review-dark-5">   </span><span class="tm-review-dark-b">  const </span><span class="tm-review-dark-8">picked</span><span class="tm-review-dark-7"> =</span><span class="tm-review-dark-8"> hunks</span><span class="tm-review-dark-7">.</span><span class="tm-review-dark-6">filte</span><span class="tm-review-dark-2">  </span></div>
 <div class="tm-row"><span class="tm-review-dark-3 tm-g-lhalf"> </span><span class="tm-review-dark-4">16 19 </span><span class="tm-review-dark-5">   </span><span class="tm-review-dark-7">    (</span><span class="tm-review-dark-8">hunk</span><span class="tm-review-dark-7">) =&gt;</span><span class="tm-review-dark-8"> hunk</span><span class="tm-review-dark-7">.</span><span class="tm-review-dark-8">selected</span><span class="tm-review-dark-7">,</span><span class="tm-review-dark-2">  </span></div>
-<div class="tm-row"><span class="tm-review-dark-12 tm-g-lhalf"> </span><span class="tm-review-dark-1">··· 4 unchanged lines ···</span><span class="tm-review-dark-13">            </span><span class="tm-review-dark-2">  </span></div>
+<div class="tm-row"><span class="tm-review-dark-v tm-g-lhalf"> </span><span class="tm-review-dark-1">··· 4 unchanged lines ···</span><span class="tm-review-dark-w">            </span><span class="tm-review-dark-2">  </span></div>
 </div>
 <style>
 .tm-review-dark-0{color:#838079;background:#2a2a28}
@@ -38,24 +38,17 @@
 .tm-review-dark-h{color:#b8a965;background:#372626}
 .tm-review-dark-i{color:#4d9375;background:#462e2e}
 .tm-review-dark-j{color:#cb7676;background:#462e2e}
-.tm-review-dark-k{color:#4d9375}
-.tm-review-dark-l{color:#4d9375;background:#1e2c26}
-.tm-review-dark-m{color:#666666;background:#1e2c26}
-.tm-review-dark-n{color:#cb7676;background:#1e2c26}
-.tm-review-dark-o{color:#bd976a;background:#1e2c26}
-.tm-review-dark-p{color:#b8a965;background:#1e2c26}
-.tm-review-dark-q{color:#666666;background:#243930}
-.tm-review-dark-r{color:#dbd7ca;background:#1e2c26}
-.tm-review-dark-s{color:#80a665;background:#1e2c26}
-.tm-review-dark-t{color:#6394bf;background:#293642}
-.tm-review-dark-u{color:#4d9375;background:#293642}
-.tm-review-dark-v{color:#cb7676;background:#293642}
-.tm-review-dark-w{color:#bd976a;background:#293642}
-.tm-review-dark-x{color:#666666;background:#293642}
-.tm-review-dark-y{color:#80a665;background:#293642}
-.tm-review-dark-z{color:#6394bf}
-.tm-review-dark-10{color:#dbd7ca}
-.tm-review-dark-11{color:#aeaead}
-.tm-review-dark-12{color:#444340;background:#2a2a28}
-.tm-review-dark-13{color:#ffffff;background:#2a2a28}
+.tm-review-dark-k{color:#6394bf;background:#293642}
+.tm-review-dark-l{color:#4d9375;background:#293642}
+.tm-review-dark-m{color:#666666;background:#293642}
+.tm-review-dark-n{color:#cb7676;background:#293642}
+.tm-review-dark-o{color:#bd976a;background:#293642}
+.tm-review-dark-p{color:#b8a965;background:#293642}
+.tm-review-dark-q{color:#dbd7ca;background:#293642}
+.tm-review-dark-r{color:#80a665;background:#293642}
+.tm-review-dark-s{color:#6394bf}
+.tm-review-dark-t{color:#dbd7ca}
+.tm-review-dark-u{color:#aeaead}
+.tm-review-dark-v{color:#444340;background:#2a2a28}
+.tm-review-dark-w{color:#ffffff;background:#2a2a28}
 </style>

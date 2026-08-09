@@ -102,7 +102,7 @@ export const SHOTS: Shot[] = [
     // panel remounts its rows, and a swallowed `down` silently expands the wrong
     // directory (the capture would still succeed, just showing the wrong tree).
     setup: [
-      { keys: ["text:E"], waitFor: "git panels", label: "jump to the explorer" },
+      { keys: ["text:E"], waitFor: "Explorer Search", label: "jump to the explorer" },
       { keys: ["down"], label: "cursor to src/" },
       { keys: ["enter"], waitFor: "core/", label: "expand src/" },
       { keys: ["down"], label: "cursor to src/core/" },
@@ -118,7 +118,7 @@ export const SHOTS: Shot[] = [
     rows: 34,
     config: LANDING_CONFIG,
     setup: [
-      { keys: ["text:E"], waitFor: "git panels", label: "jump to the explorer" },
+      { keys: ["text:E"], waitFor: "Explorer Search", label: "jump to the explorer" },
       // The input must be focused before the query is typed, or the letters
       // dispatch as global keys (a stray "c" opens the commit modal).
       { keys: ["text:/"], waitFor: "esc clear", label: "focus the filter input" },
@@ -132,6 +132,9 @@ export const SHOTS: Shot[] = [
     // Narrow for the same reason codenav is — a one-third bento cell — and by
     // the same arithmetic: the sidebar floors at 30 columns and the divider
     // takes 1, which leaves the main pane at exactly NARROW_COLS.
+    // The wait below is the PANEL HEADER, not a footer hint: at this width the
+    // footer truncates before "git panels" (which it used to wait on), and a
+    // notice would replace the hints entirely at any width.
     cols: 71,
     // Tall enough for the WHOLE diff plus the card to render without the pane
     // scrolling — only then can the crop sit wherever it likes, with code both
@@ -193,7 +196,7 @@ export const SHOTS: Shot[] = [
     config: { ...LANDING_CONFIG, wrap: false },
     trustServers: ["typescript"],
     setup: [
-      { keys: ["text:E"], waitFor: "git panels", label: "jump to the explorer" },
+      { keys: ["text:E"], waitFor: "Explorer Search", label: "jump to the explorer" },
       { keys: ["text:/"], waitFor: "esc clear", label: "focus the filter" },
       { keys: ["text:patchts"], waitFor: "patch.ts", label: "find patch.ts" },
       { keys: ["enter"], label: "open it" },

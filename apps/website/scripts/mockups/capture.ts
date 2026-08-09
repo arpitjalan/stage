@@ -16,6 +16,8 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadConfig, toConfigFile } from "../../../tui/src/core/config";
+import { pendingWelcome } from "../../../tui/src/onboarding";
+import { VERSION } from "../../../tui/src/version";
 import { seedFixture } from "./fixture";
 import { renderShot, unmappedGeometry, type FrameSpec } from "./render";
 import { SHOTS, THEMES, type Shot, type Step } from "./shots";
@@ -43,6 +45,16 @@ async function prepareEnv(shot: Shot, theme: { id: string; theme: string }, fixt
     // Through the app's OWN nesting (toConfigFile), never hand-spelled.
     `${JSON.stringify(toConfigFile(wanted), null, 2)}\n`,
   );
+  // Every shot boots into a FRESH config home, which is a first run: the
+  // welcome opens over the app and swallows the first keypress, so a shot whose
+  // setup begins with a key captured the welcome instead of what it asked for.
+  // Stamped the way markWelcomeSeen stamps it — the same one-time-prompt
+  // problem the trust pre-grant below solves.
+  await writeFile(
+    path.join(configHome, "stage", "state.json"),
+    `${JSON.stringify({ welcomeVersion: VERSION, onboarded: true }, null, 2)}\n`,
+  );
+
   // Then READ it back with the app's own loader and check every field arrived.
   // A config the app cannot understand is not an error — it is ignored, so the
   // capture keeps succeeding while showing stage's defaults. That is exactly
@@ -52,10 +64,18 @@ async function prepareEnv(shot: Shot, theme: { id: string; theme: string }, fixt
   const previousHome = process.env["XDG_CONFIG_HOME"];
   process.env["XDG_CONFIG_HOME"] = configHome;
   const seen = await loadConfig();
+  // The welcome is a MODAL, so a shot that hit it would fail late and puzzling
+  // (a wait timing out on text the app never painted). Ask the app's own gate.
+  const welcomePending = await pendingWelcome();
   if (previousHome === undefined) {
     delete process.env["XDG_CONFIG_HOME"];
   } else {
     process.env["XDG_CONFIG_HOME"] = previousHome;
+  }
+  if (welcomePending) {
+    throw new Error(
+      `${shot.id}/${theme.id}: the first-run welcome is still pending — every shot would capture it, and any shot driving keys would swallow the first one`,
+    );
   }
   for (const [field, value] of Object.entries(wanted)) {
     const got = (seen as Record<string, unknown>)[field];
