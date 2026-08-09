@@ -178,6 +178,8 @@ export function notesByFile(
       // the code the comment is about before reaching it.
       line: comment.end,
       label: reviewRange(comment),
+      start: comment.start,
+      end: comment.end,
       body: comment.body,
     });
     byFileId.set(fileId, notes);
@@ -194,6 +196,8 @@ export function notesByFile(
           id: -1, // the composer has no comment id yet; -1 cannot collide
           line: draft.end,
           label: draft.start === draft.end ? `${draft.start}` : `${draft.start}-${draft.end}`,
+          start: draft.start,
+          end: draft.end,
           body: draft.body,
           draft: true,
         },

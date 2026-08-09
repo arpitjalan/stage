@@ -1,8 +1,6 @@
 // STAGE: stage-authored tests for the inline review card's line builder.
 import { describe, expect, test } from "bun:test";
-import { resolveSplitPaneWidths } from "./codeColumns";
 import {
-  NOTE_CARD_DOCK_MIN_WIDTH,
   NOTE_CARD_NARROW_WIDTH,
   NOTE_CARD_PREFIX,
   NOTE_CARD_PREFIX_NARROW,
@@ -92,49 +90,34 @@ describe("noteCardLines", () => {
   });
 });
 
-describe("noteCardLayout — split docking", () => {
+describe("noteCardLayout — a card spans the width in BOTH layouts", () => {
   // ODD, deliberately: at an even width resolveSplitPaneWidths returns equal
-  // panes, so "docks to the new side" would be indistinguishable from "docks to
-  // the old one". 125 gives left 62 / right 63.
-  const WIDE = NOTE_CARD_DOCK_MIN_WIDTH + 41;
+  // panes, so a card that still docked would be indistinguishable from one that
+  // spanned. 125 gives left 62 / right 63.
+  const WIDE = 125;
 
-  test("a split card docks to the NEW-side pane, offset by the left one", () => {
-    const placed = noteCardLayout(WIDE, "split");
-    const { rightWidth } = resolveSplitPaneWidths(WIDE);
-    // Exactly the column split the side-by-side code uses, so the card sits
-    // under the pane it is about and never straddles the other one's gutter.
-    const { leftWidth } = resolveSplitPaneWidths(WIDE);
-    expect(leftWidth).not.toBe(rightWidth); // the test can tell them apart
-    expect(placed.cardWidth).toBe(rightWidth);
-    expect(placed.cardWidth).not.toBe(leftWidth);
-    expect(placed.left).toBe(WIDE - rightWidth);
-    expect(placed.left + placed.cardWidth).toBe(WIDE);
+  test("split places a card exactly as stack does", () => {
+    // Docking cost a card half the terminal: its rows are new-side, so the old
+    // column has nothing to draw beside it, and one sentence stacked six rows
+    // deep next to an empty pane. Which side a comment is about is carried by
+    // the note colour on the commented rows' rails instead.
+    expect(noteCardLayout(WIDE, "split")).toEqual(noteCardLayout(WIDE, "stack"));
   });
 
-  test("stack spans the full width and never offsets", () => {
-    const placed = noteCardLayout(WIDE, "stack");
-    expect(placed.left).toBe(0);
-    expect(placed.cardWidth).toBe(WIDE);
+  test("neither layout offsets the card", () => {
+    expect(noteCardLayout(WIDE, "split").left).toBe(0);
+    expect(noteCardLayout(WIDE, "stack").left).toBe(0);
+    expect(noteCardLayout(WIDE, "split").cardWidth).toBe(WIDE);
   });
 
-  test("below the dock threshold, split falls back to full width", () => {
-    // Half of a narrow pane is too little to read a comment in — hunk gates its
-    // own docking on the same number.
-    const narrow = NOTE_CARD_DOCK_MIN_WIDTH - 1;
-    expect(noteCardLayout(narrow, "split")).toEqual(noteCardLayout(narrow, "stack"));
-    expect(noteCardLayout(NOTE_CARD_DOCK_MIN_WIDTH, "split").left).toBeGreaterThan(0);
-  });
-
-  test("a docked card wraps against its PANE, not the terminal", () => {
+  test("both layouts wrap a body identically, against the terminal", () => {
     const body = "the boundary case is inverted here and needs a guard before it ships";
-    const docked = noteCardLines("42", body, WIDE, "split");
-    const spanning = noteCardLines("42", body, WIDE, "stack");
-    // Narrower box, so more rows — this is why the height measurement needs the
-    // layout and not just the width.
-    expect(docked.length).toBeGreaterThan(spanning.length);
-    for (const line of docked) {
+    const split = noteCardLines("42", body, WIDE, "split");
+    const stack = noteCardLines("42", body, WIDE, "stack");
+    expect(split).toEqual(stack);
+    for (const line of split) {
       expect(line.length).toBeLessThanOrEqual(TEXT_WIDTH(WIDE, "split"));
     }
-    expect(docked.join(" ").replace(/\s+/g, " ")).toContain("before it ships");
+    expect(split.join(" ").replace(/\s+/g, " ")).toContain("before it ships");
   });
 });

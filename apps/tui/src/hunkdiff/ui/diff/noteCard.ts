@@ -9,7 +9,6 @@
 // the dependency direction is src/lib → src/hunkdiff, never the reverse.
 import { sanitizeTerminalLine } from "../../lib/terminalText";
 import { measureTextWidth, sliceTextByWidth } from "../lib/text";
-import { resolveSplitPaneWidths } from "./codeColumns";
 
 /**
  * The card's gutter rail, prepended to every rendered line. A FIXED indent,
@@ -23,13 +22,6 @@ export const NOTE_CARD_PREFIX_NARROW = "▎ ";
 
 /** Below this pane width the full indent costs more than it communicates. */
 export const NOTE_CARD_NARROW_WIDTH = 40;
-
-/**
- * Below this TOTAL width a split card does not dock — half a narrow pane is
- * too little to read a comment in, so it spans the full width instead. hunk
- * gates its own docking on the same number (agentNoteGeometry.ts).
- */
-export const NOTE_CARD_DOCK_MIN_WIDTH = 84;
 
 /** Where a card sits and how much room its text gets. */
 export interface NoteCardLayout {
@@ -59,12 +51,22 @@ export interface NoteCardLayout {
  * clipping a review comment loses the reviewer's words. Narrowing the rail
  * buys the same readability with nothing lost.
  */
-export function noteCardLayout(width: number, layout: "split" | "stack"): NoteCardLayout {
-  const docked = layout === "split" && width >= NOTE_CARD_DOCK_MIN_WIDTH;
-  const cardWidth = docked ? resolveSplitPaneWidths(width).rightWidth : Math.max(0, width);
+// `layout` is unused now that a card always spans the width, but stays in the
+// signature: it is on the ROW, every caller threads it, and a future card that
+// docks again would need it back at both the measure and the render site.
+export function noteCardLayout(width: number, _layout: "split" | "stack"): NoteCardLayout {
+  // STAGE: a card spans the FULL width in both layouts. It used to dock under
+  // the new-side pane in split, which cost it half the terminal: one sentence
+  // stacked six rows deep while the old-side column beside it sat empty — a
+  // card's rows are new-side, so the old column has nothing to draw at exactly
+  // the rows the card occupies. Docking bought a tidier left edge and paid for
+  // it in height on the widest screens. The commented rows now carry the note
+  // colour on their rail (see insertNoteRows), which is what actually says
+  // which side the comment is about.
+  const cardWidth = Math.max(0, width);
   const prefix = cardWidth < NOTE_CARD_NARROW_WIDTH ? NOTE_CARD_PREFIX_NARROW : NOTE_CARD_PREFIX;
   return {
-    left: docked ? Math.max(0, width - cardWidth) : 0,
+    left: 0,
     cardWidth,
     prefix,
     textWidth: cardWidth - measureTextWidth(prefix),

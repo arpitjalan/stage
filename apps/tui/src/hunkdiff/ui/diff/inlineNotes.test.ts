@@ -336,18 +336,20 @@ describe("measure and render cannot disagree", () => {
     }
   }
 
-  test("the layouts genuinely disagree, so the parameterization cannot go vacuous", () => {
-    // The guard on the guard. A docked card wraps against ONE PANE, so at a
-    // docking width it must be TALLER than the same card spanning the terminal.
-    // If this ever equalizes, the loop above silently became a duplicate suite.
+  test("the layouts agree at every width — so the loop above is deliberately a duplicate", () => {
+    // This used to assert the opposite: a docked card wrapped against ONE PANE
+    // and was taller than the same card spanning the terminal. Docking is gone
+    // (noteCardLayout), so the parameterization above now runs each assertion
+    // twice on purpose. `layout` is still on the row, so a card that docks again
+    // breaks THIS test first — which is the signal that the loop has teeth
+    // again rather than a suite that quietly went vacuous.
     const stack = { ...CARD, layout: "stack" } satisfies DiffRow;
     const split = { ...CARD, layout: "split" } satisfies DiffRow;
     const measure = (row: DiffRow, width: number) =>
       measureRenderedRowHeight(row, width, 3, true, true, true, THEME);
-    expect(measure(split, 100)).toBeGreaterThan(measure(stack, 100));
-    expect(measure(split, 84)).toBeGreaterThan(measure(stack, 84));
-    // …and below the threshold they must agree, because split does not dock.
-    expect(measure(split, 80)).toBe(measure(stack, 80));
+    for (const width of [80, 84, 100, 140]) {
+      expect(measure(split, width)).toBe(measure(stack, width));
+    }
   });
 
   test("a card wraps even with wrapping off — a comment is prose, not code", () => {

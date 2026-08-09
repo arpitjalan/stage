@@ -1398,12 +1398,24 @@ function renderRow(
     const rightRangeBg = cursorSide === "right" ? lineRangeBg : undefined;
     const leftPrefix = {
       text: marker(),
-      fg: leftCursorColor ?? splitLeftRailColor(row.left.kind, theme, selected),
+      // STAGE: the old side wears the note colour too, so a commented span
+      // reads as one band across the pane rather than a mark on one column.
+      fg:
+        leftCursorColor ??
+        (row.commented === true
+          ? theme.noteBorder
+          : splitLeftRailColor(row.left.kind, theme, selected)),
       bg: leftRangeBg ?? theme.panel,
     };
     const rightPrefix = {
       text: SPLIT_RIGHT_RAIL,
-      fg: rightCursorColor ?? splitRightRailColor(row.right.kind, theme, selected),
+      // STAGE: a commented row wears the note colour on its rail, so a card's
+      // range is visible on the code instead of only stated in its header.
+      fg:
+        rightCursorColor ??
+        (row.commented === true
+          ? theme.noteBorder
+          : splitRightRailColor(row.right.kind, theme, selected)),
       bg: rightRangeBg ?? theme.panel,
     };
 
@@ -1521,7 +1533,12 @@ function renderRow(
     // staging cursor rail overrides the kind rail color; range bg repaints the rail cell too
     const prefix = {
       text: marker(),
-      fg: lineCursorColor ?? stackRailColor(row.cell.kind, theme, selected),
+      // STAGE: see the split branch — the note colour marks a commented row.
+      fg:
+        lineCursorColor ??
+        (row.commented === true
+          ? theme.noteBorder
+          : stackRailColor(row.cell.kind, theme, selected)),
       bg: lineRangeBg ?? theme.panel,
     };
 

@@ -176,6 +176,41 @@ describe("Pierre diff rows", () => {
     expect(addedWordSpan?.bg).toBe(TRANSPARENT_BACKGROUND);
   });
 
+  test("a note marks every new-side row in its span, and none outside it", () => {
+    const file = createDiffFile();
+    const theme = resolveTheme("github-light-default", null);
+    // The card hangs off line 3, but the comment is ABOUT 2-3. Without the span
+    // the reader gets a header naming a range that no row shows, and has to
+    // count rows to find its subject.
+    const rows = buildStackRows(file, null, theme, undefined, [
+      { id: 1, line: 3, label: "2-3", body: "note", start: 2, end: 3 },
+    ]);
+
+    const marked = rows
+      .filter((row) => row.type === "stack-line" && row.commented === true)
+      .map((row) => (row.type === "stack-line" ? row.cell.newLineNumber : undefined));
+    expect(marked).toEqual([2, 3]);
+
+    // Rows outside the span keep their own rail — a marker on every row would
+    // say the whole file is commented.
+    const unmarked = rows.filter(
+      (row) => row.type === "stack-line" && row.cell.newLineNumber === 1,
+    );
+    expect(unmarked.every((row) => row.type === "stack-line" && row.commented !== true)).toBe(true);
+  });
+
+  test("a note without a span marks only the row it is anchored to", () => {
+    const file = createDiffFile();
+    const theme = resolveTheme("github-light-default", null);
+    const rows = buildStackRows(file, null, theme, undefined, [
+      { id: 1, line: 3, label: "3", body: "note" },
+    ]);
+    const marked = rows
+      .filter((row) => row.type === "stack-line" && row.commented === true)
+      .map((row) => (row.type === "stack-line" ? row.cell.newLineNumber : undefined));
+    expect(marked).toEqual([3]);
+  });
+
   test("builds stacked rows with separate deletion and addition lines", () => {
     const file = createDiffFile();
     const theme = resolveTheme("github-light-default", null);

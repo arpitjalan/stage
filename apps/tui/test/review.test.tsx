@@ -1781,7 +1781,9 @@ test("notesByFile routes by file id, falls back to a UNIQUE path", () => {
   const zed = comment("src/z.ts", 42, 43, "note", [], {
     fileId: "worktree:unstaged:0:src/z.ts",
   });
-  const card = { id: zed.id, line: 43, label: "42-43", body: "note" };
+  // start/end carry the comment's SPAN: the rows in it wear the note colour
+  // on their rail, so a card's range is visible on the code (see insertNoteRows).
+  const card = { id: zed.id, line: 43, label: "42-43", body: "note", start: 42, end: 43 };
 
   // The exact id: the card reaches that body and no other.
   expect(
@@ -1836,9 +1838,10 @@ test("notesByFile anchors a card on the range's LAST line and hands arrays out b
   const span = comment("a.ts", 10, 14, "ranged", [], { fileId: "f:0:a.ts" });
   const byFile = notesByFile([first, span], files);
   expect(byFile.get("f:0:a.ts")).toEqual([
-    { id: first.id, line: 4, label: "4", body: "single" },
-    // Under the LAST line, and the header carries the whole range.
-    { id: span.id, line: 14, label: "10-14", body: "ranged" },
+    { id: first.id, line: 4, label: "4", body: "single", start: 4, end: 4 },
+    // Under the LAST line, and the header carries the whole range — while
+    // start/end carry the span the rail marks.
+    { id: span.id, line: 14, label: "10-14", body: "ranged", start: 10, end: 14 },
   ]);
   // One array per file, handed out unwrapped: HunkReviewStream forwards this
   // reference straight to the body, and DiffRowView memoizes on it.

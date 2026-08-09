@@ -172,6 +172,12 @@ export interface InlineNote {
   id: number;
   /** The NEW-side line the card is placed under. */
   line: number;
+  /** STAGE: the new-side lines the comment is ABOUT, so the rows in that span
+   *  can carry a marker. Without it a saved card names a range no row shows,
+   *  and the reader has to count. Optional: a note that omits them marks only
+   *  the row it is anchored to. */
+  start?: number;
+  end?: number;
   /** Card header, e.g. "42-45". */
   label: string;
   /** Raw body; wrapped at measure/render time. */
@@ -218,6 +224,8 @@ export type DiffRow =
       hunkIndex: number;
       left: SplitLineCell;
       right: SplitLineCell;
+      /** STAGE: inside some comment's line span — the rail marks it. */
+      commented?: true;
       // True when this row was synthesized to fill an expanded collapsed gap.
       // Expanded rows carry the neighbor hunk's index for ordering but must not
       // count toward that hunk's bounds or anchor position.
@@ -230,6 +238,8 @@ export type DiffRow =
       hunkIndex: number;
       cell: StackLineCell;
       isExpansionRow?: true;
+      /** STAGE: inside some comment's line span — the rail marks it. */
+      commented?: true;
     }
   // STAGE: an inline review note. Emitted by BOTH row builders, only when
   // notes are supplied, and only as their final step — in the stack builder
@@ -1107,9 +1117,31 @@ function insertNoteRows(
     }
   }
 
+  // STAGE: every new-side line any comment covers, so the rows in between the
+  // anchor and the card are marked too — a card claiming "4-6" with nothing on
+  // 4 or 5 makes the reader count rows to find its subject.
+  const commentedLines = new Set<number>();
+  for (const note of notes) {
+    const from = note.start ?? note.line;
+    const to = note.end ?? note.line;
+    for (let line = from; line <= to; line += 1) {
+      commentedLines.add(line);
+    }
+  }
+
   const out: DiffRow[] = [];
   for (const row of rows) {
-    out.push(row);
+    const rowLine =
+      row.type === "stack-line"
+        ? row.cell.newLineNumber
+        : row.type === "split-line"
+          ? row.right.lineNumber
+          : undefined;
+    out.push(
+      rowLine !== undefined && commentedLines.has(rowLine)
+        ? ({ ...row, commented: true } as DiffRow)
+        : row,
+    );
     // The new side, whichever shape the row is: stack keeps both numbers on
     // one cell, split puts the new side in `right` — the same rule hunk uses
     // to match an anchor against a split row.
