@@ -3,7 +3,9 @@ import starlight from "@astrojs/starlight";
 import lucode from "lucode-starlight";
 
 export default defineConfig({
-  site: "https://nikok6.github.io",
+  // Canonical URLs and the sitemap derive from this, so it names where the
+  // site is actually served — the Worker on stagetui.com, not the old Pages host.
+  site: "https://stagetui.com",
   output: "static",
   integrations: [
     // Marketing: src/pages/index.astro at "/". Docs: src/content/docs/* at root paths.

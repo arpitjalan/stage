@@ -1,0 +1,42 @@
+# Manual only. The site is not time-critical, and a dispatch means a human has
+# already seen ci.yml go green for the commit being deployed — which is the
+# gate a `push` trigger could not give without racing CI.
+name: deploy
+
+on:
+  workflow_dispatch:
+
+# One deploy at a time. Unlike ci.yml, a queued run WAITS rather than cancelling
+# the one in flight: cancelling a deploy someone asked for mid-upload is not
+# what they asked for.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Scopes the Cloudflare secrets to this job and records what was deployed
+    # when — with manual deploys that history is the only answer to "is the
+    # site current?".
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - run: bun install --frozen-lockfile --cwd apps/website
+      # The reference tables are committed, so a stale generator publishes docs
+      # that disagree with the binary. Seconds, next to the build.
+      - run: bun run website:docs -- --check
+      - run: bun run website:build
+      - run: bun install --frozen-lockfile --cwd apps/worker
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/worker

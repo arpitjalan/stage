@@ -1,0 +1,20 @@
+# The Worker serves BOTH the built site and the API, rather than a Pages
+# project plus a separate Worker: the release manifest has to sit on the same
+# origin the binaries are told about, and one deploy is one thing to keep
+# working.
+name = "stagetui"
+main = "src/index.ts"
+compatibility_date = "2026-08-09"
+
+# Astro's output. Built before deploy — `wrangler deploy` fails if it is
+# missing, which is the failure you want rather than publishing an empty site.
+[assets]
+directory = "../website/dist"
+binding = "ASSETS"
+
+# Declared here, not clicked in the dashboard: `wrangler deploy` creates the
+# custom domain and its DNS record, so a rebuild from scratch needs no memory
+# of which toggles were set. The zone is already on Cloudflare (registrar).
+[[routes]]
+pattern = "stagetui.com"
+custom_domain = true
