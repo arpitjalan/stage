@@ -1,7 +1,9 @@
 #!/bin/sh
 # stage installer — https://github.com/nikok6/stage
 #
-#   URL=https://github.com/nikok6/stage/raw/main/install.sh
+#   URL=https://stagetui.com/install.sh
+#   (github.com/nikok6/stage/raw/main/install.sh serves the same file, for
+#    anyone who would rather trust GitHub's domain than this project's)
 #   curl -fsSL $URL | sh
 #   curl -fsSL $URL | sh -s -- --version v0.2.0
 #   curl -fsSL $URL | sh -s -- --dir ~/bin --no-modify-path

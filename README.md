@@ -43,7 +43,7 @@ syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
 ## Install
 
 ```bash
-curl -fsSL https://github.com/nikok6/stage/raw/main/install.sh | sh
+curl -fsSL https://stagetui.com/install.sh | sh
 ```
 
 The script does four things. It reads your platform and downloads the matching

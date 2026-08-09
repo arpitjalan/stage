@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "bun scripts/sync-install.ts && astro build",
     "preview": "astro preview",
     "docs": "bun scripts/docs/generate.ts",
     "flows": "bun scripts/flows/record.ts",

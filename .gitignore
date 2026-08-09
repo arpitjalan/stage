@@ -2,6 +2,10 @@ node_modules/
 dist/
 .astro/
 .wrangler/
+
+# Copied from the repo root by apps/website/scripts/sync-install.ts at build
+# time. Committing it would create a second installer that can go stale.
+apps/website/public/install.sh
 .DS_Store
 
 # Flow recordings (apps/website/scripts/flows). Regenerate with `bun run

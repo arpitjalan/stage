@@ -1,0 +1,7 @@
+# Cloudflare serves these alongside the built assets. `.sh` would otherwise be
+# guessed at, and a download prompt or an octet-stream is not what
+# `curl … | sh` — or a human reading the script first — should get.
+/install.sh
+  Content-Type: text/plain; charset=utf-8
+  Content-Disposition: inline
+  Cache-Control: public, max-age=300
