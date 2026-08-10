@@ -21,7 +21,9 @@ import { Session } from "../mockups/termctrl";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 const ENTRY = path.join(REPO_ROOT, "apps/tui/src/main.tsx");
-const OUT_DIR = path.join(REPO_ROOT, "apps/website/public/stills");
+// Alongside the recordings: one generated-media directory, so one gitignore
+// rule, one upload, and one prefix the Worker serves from R2.
+const OUT_DIR = path.join(REPO_ROOT, "apps/website/public/flows");
 const TERMCTRL = path.join(REPO_ROOT, "apps/tui/node_modules/.bin/termctrl");
 
 /** Matches the flow videos, so a still and a clip on one page agree. */

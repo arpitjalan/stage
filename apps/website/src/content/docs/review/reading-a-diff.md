@@ -24,12 +24,12 @@ under you when you start staging.
 | `stack` | Always one column |
 
 <figure class="flow-still">
-  <img src="/stills/diff-split.png" alt="The same hunk shown side by side, with the old lines on the left and the new lines on the right." />
+  <img src="/flows/diff-split.png" alt="The same hunk shown side by side, with the old lines on the left and the new lines on the right." />
   <figcaption><code>split</code> — the two versions sit at the same height.</figcaption>
 </figure>
 
 <figure class="flow-still">
-  <img src="/stills/diff-stack.png" alt="The same hunk shown in one column, with removed lines above added lines." />
+  <img src="/flows/diff-stack.png" alt="The same hunk shown in one column, with removed lines above added lines." />
   <figcaption><code>stack</code> — one column, which needs less width.</figcaption>
 </figure>
 

@@ -15,6 +15,3 @@ apps/website/public/install.sh
 # the pages with a missing video, which is the accepted trade.
 apps/website/public/flows/
 
-# Docs stills, same reasoning as the flow recordings above. Regenerate with
-# `bun run website:stills`.
-apps/website/public/stills/
