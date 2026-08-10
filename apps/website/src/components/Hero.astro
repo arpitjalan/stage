@@ -13,7 +13,7 @@ const installCmd = `curl -fsSL ${installUrl} | sh`;
   <nav class="top-nav">
     <a href="#features">Features</a>
     <a href="#install">Install</a>
-    <a href="/start/what-is-stage/">Docs</a>
+    <a href="/docs/start/what-is-stage/">Docs</a>
     <a class="gh" href={repo}>GitHub ↗</a>
     <button id="theme-toggle" type="button" aria-label="Switch theme" title="Switch theme">
       <svg class="i-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -243,8 +243,14 @@ const installCmd = `curl -fsSL ${installUrl} | sh`;
   }
 
   @media (max-width: 560px) {
-    .top-nav a:not(.gh) {
+    /* Drop the in-page anchors only. They jump to sections the reader reaches
+       by scrolling anyway, whereas Docs is the one link that leaves this page —
+       hiding it left a phone with no route into the documentation at all. */
+    .top-nav a[href^="#"] {
       display: none;
+    }
+    .top-nav {
+      gap: 18px;
     }
   }
 </style>

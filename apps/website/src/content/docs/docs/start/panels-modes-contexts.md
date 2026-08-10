@@ -13,7 +13,7 @@ keys you can press now. A window strip at the top of the sidebar names the two
 windows. The window you are in is filled with the accent color.
 
 The sidebar starts on the left. The Sidebar side row of the
-[settings](/configure/settings/) moves it to the right, and the main pane takes
+[settings](/docs/configure/settings/) moves it to the right, and the main pane takes
 the columns it leaves.
 
 ## The two windows
@@ -56,7 +56,7 @@ the window strip changes the window.
 `tab`, `h` and `l` move between the panels of the window on screen. They do not
 leave that window. The Explorer window has one slot, so `tab` does nothing in
 it. In the Explorer, `h` and `l` collapse and expand the tree instead. Read
-[Finding code](/review/finding-code/).
+[Finding code](/docs/review/finding-code/).
 
 :::note
 The keyboard does not change with the window. `c` commits, `z` undoes and `m`
@@ -134,4 +134,4 @@ thing and be advertised as another.
 
 This holds after you rebind. stage drops the written hint for a binding you
 override, so the footer shows your key instead of the default it no longer uses.
-Read [Keybindings](/configure/keybindings/).
+Read [Keybindings](/docs/configure/keybindings/).

@@ -85,7 +85,7 @@ is lost. stage stops instead.
 ## When it stops
 
 A rebase replays commits, and a replay can conflict. Read
-[Conflicts](/git/conflicts/) for the keys that continue, skip, or abort.
+[Conflicts](/docs/git/conflicts/) for the keys that continue, skip, or abort.
 
 An `edit` step also stops the rebase, on purpose. stage says so, and `m` shows
 the options.

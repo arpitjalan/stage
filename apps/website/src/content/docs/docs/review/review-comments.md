@@ -64,7 +64,7 @@ in front of your review, because stage never deletes text it did not write.
 :::
 
 `s` needs a terminal that stage recognizes. Read
-[Terminal integrations](/review/terminal-integrations/) for the list, and for
+[Terminal integrations](/docs/review/terminal-integrations/) for the list, and for
 the answer when the key is not there.
 
 ## Without an agent

@@ -4,7 +4,12 @@
 # working.
 name = "stagetui"
 main = "src/index.ts"
-compatibility_date = "2026-08-09"
+# One day behind the calendar on purpose. The runtime wrangler bundles for
+# `wrangler dev` trails the date by a day or two, and a date it does not know
+# is a hard startup failure ("newest date supported by this server binary"),
+# so a date set from today's makes the Worker undevelopable locally while
+# deploying fine. Move it forward only to reach a flag that needs it.
+compatibility_date = "2026-08-08"
 
 # Workers Logs. Without this the dashboard has nothing to show and asks for it
 # by name. invocation_logs is already the default; written out so the config

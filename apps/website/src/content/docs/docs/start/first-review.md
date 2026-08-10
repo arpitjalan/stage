@@ -25,7 +25,7 @@ Press `w` to put the cursor on a name, and `g` to open the file that defines it.
 Press `shift+tab` to come back.
 
 This needs a language server for the language. Read
-[Navigating with LSP](/review/navigating-with-lsp/).
+[Navigating with LSP](/docs/review/navigating-with-lsp/).
 
 ## 3. Say what is wrong
 
@@ -34,7 +34,7 @@ This needs a language server for the language. Read
 3. Press `c`, type the comment, and press `ctrl+s`.
 
 The comment stays in the diff, at the line. Read
-[Review comments](/review/review-comments/).
+[Review comments](/docs/review/review-comments/).
 
 ## 4. Accept the good part
 
@@ -47,14 +47,14 @@ staging editor.
 | `v`, `j`, then `space` | Stage the lines you select |
 | `esc` | Leave the editor |
 
-Read [Staging](/git/staging/).
+Read [Staging](/docs/git/staging/).
 
 ## 5. Commit it
 
 Press `c`, type a message, and press `ctrl+s`. The title of the editor counts
 the files you are committing.
 
-Read [Commit and amend](/git/commit-and-amend/).
+Read [Commit and amend](/docs/git/commit-and-amend/).
 
 ## 6. Send the rest back
 
@@ -62,10 +62,10 @@ Press `#` to open the review list, then `s` to send the comments to the agent
 beside you.
 
 With no agent terminal, press `y` to copy the review and paste it wherever the
-agent runs. Read [Terminal integrations](/review/terminal-integrations/).
+agent runs. Read [Terminal integrations](/docs/review/terminal-integrations/).
 
 ## What to read next
 
-- [Panels, modes and contexts](/start/panels-modes-contexts/) explains why a key
+- [Panels, modes and contexts](/docs/start/panels-modes-contexts/) explains why a key
   does one thing here and another thing there.
 - Press `?` in the app for every key of wherever you are standing.

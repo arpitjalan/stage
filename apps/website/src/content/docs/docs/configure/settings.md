@@ -109,4 +109,4 @@ not have it" from "you turned it off".
 ## The file
 
 Press `e` to open the configuration file in `$EDITOR`. Read
-[Configuration](/configure/configuration/) for what it holds.
+[Configuration](/docs/configure/configuration/) for what it holds.

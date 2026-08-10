@@ -51,7 +51,7 @@ branch that is not merged needs a second confirmation.
 | `f` | Fast-forward the branch under the cursor, without checking it out |
 
 A merge and a rebase can both stop on a conflict. Read
-[Conflicts](/git/conflicts/) for the keys that finish them.
+[Conflicts](/docs/git/conflicts/) for the keys that finish them.
 
 ## Push and pull
 
@@ -115,7 +115,7 @@ The branches panel marks a branch that has an open pull request.
 
 github.com and gitlab.com need no configuration. For a self-hosted forge, add
 the host to `services` in the configuration. Read
-[Configuration](/configure/configuration/).
+[Configuration](/docs/configure/configuration/).
 
 ## Compare
 

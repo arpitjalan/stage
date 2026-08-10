@@ -28,15 +28,15 @@ The file mirrors lazygit's, down to the names of the leaves:
 ```
 
 A lazygit configuration is therefore readable here, and `stage --import`
-translates one for you. Read [Coming from lazygit](/start/coming-from-lazygit/).
+translates one for you. Read [Coming from lazygit](/docs/start/coming-from-lazygit/).
 
 ## The sections with pages of their own
 
 | Section | Page |
 | --- | --- |
-| `keys` | [Keybindings](/configure/keybindings/) |
-| `customCommands` | [Custom commands](/configure/custom-commands/) |
-| `theme`, `themeLight`, `themeDark` | [Theme](/configure/theme/) |
+| `keys` | [Keybindings](/docs/configure/keybindings/) |
+| `customCommands` | [Custom commands](/docs/configure/custom-commands/) |
+| `theme`, `themeLight`, `themeDark` | [Theme](/docs/configure/theme/) |
 
 ## Language servers
 

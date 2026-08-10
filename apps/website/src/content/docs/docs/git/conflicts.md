@@ -83,6 +83,6 @@ always English.
 
 | Page | Operation |
 | --- | --- |
-| [Rewriting history](/git/rewriting-history/) | Squash, fixup, reorder, drop |
-| [Patch building](/git/patch-building/) | Move lines to another commit |
-| [Branches and remotes](/git/branches-and-remotes/) | Merge, rebase, pull |
+| [Rewriting history](/docs/git/rewriting-history/) | Squash, fixup, reorder, drop |
+| [Patch building](/docs/git/patch-building/) | Move lines to another commit |
+| [Branches and remotes](/docs/git/branches-and-remotes/) | Merge, rebase, pull |

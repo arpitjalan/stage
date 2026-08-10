@@ -103,7 +103,7 @@ stage names the field. It never passes the text through to your shell.
 ## Bring them from lazygit
 
 `stage --import` copies your custom commands over, and the command strings stay
-exactly as they are. Read [Coming from lazygit](/start/coming-from-lazygit/).
+exactly as they are. Read [Coming from lazygit](/docs/start/coming-from-lazygit/).
 
 A command that uses a field stage does not have is reported by the import
 instead of being guessed at.

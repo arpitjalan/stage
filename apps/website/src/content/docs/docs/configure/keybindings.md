@@ -14,7 +14,7 @@ configuration, and it is the last column of the table below.
 Press `;`, then `3` for the Keys section. Find the binding with `/`, press
 `enter` on it, press `enter` again, then press the key you want.
 
-Read [Settings](/configure/settings/) for what stage does with a key that is
+Read [Settings](/docs/configure/settings/) for what stage does with a key that is
 already bound, and with a key it cannot spell.
 
 ## Rebind from the file
@@ -69,7 +69,7 @@ about the keys you have.
 ## Contexts
 
 Which table applies depends on where you are. Read
-[Panels, modes and contexts](/start/panels-modes-contexts/).
+[Panels, modes and contexts](/docs/start/panels-modes-contexts/).
 
 Press `?` in the app for the same information as the table below, narrowed to
 where you are standing.

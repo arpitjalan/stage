@@ -4,7 +4,7 @@ description: The diff renderer, and the keys that make a change readable.
 ---
 
 The main pane shows the diff of whatever the panel has under its cursor. This
-page is about reading it. [Staging](/git/staging/) is about acting on it.
+page is about reading it. [Staging](/docs/git/staging/) is about acting on it.
 
 ## What the renderer does
 
@@ -87,4 +87,4 @@ Press `W` again to clear the mark.
 ## Read the code, not only the change
 
 Press `w` to put the cursor on a name and `g` to open its definition. Read
-[Navigating with LSP](/review/navigating-with-lsp/).
+[Navigating with LSP](/docs/review/navigating-with-lsp/).

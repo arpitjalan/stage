@@ -85,7 +85,7 @@ stage
 
 On the first run, stage looks for a lazygit configuration. If it finds one, it
 offers to translate it, and it asks one time. Read
-[Coming from lazygit](/start/coming-from-lazygit/).
+[Coming from lazygit](/docs/start/coming-from-lazygit/).
 
 | Flag | Effect |
 | --- | --- |
@@ -99,4 +99,4 @@ know stops it with an error that names what you typed.
 
 ## Next
 
-Do [Your first review](/start/first-review/).
+Do [Your first review](/docs/start/first-review/).

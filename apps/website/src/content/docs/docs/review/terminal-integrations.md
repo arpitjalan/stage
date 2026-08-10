@@ -64,4 +64,4 @@ you turned off.
 
 The hand-off is one key on one page. Everything else about reviewing works with
 no multiplexer, and `y` copies the review as text for an agent that runs
-somewhere else. Read [Review comments](/review/review-comments/).
+somewhere else. Read [Review comments](/docs/review/review-comments/).

@@ -131,4 +131,4 @@ prompt.
 | `STAGE_NO_LSP=1` | Turns the feature off for one run |
 
 You can also turn off one server, or give a server a different command. Read
-[Configuration](/configure/configuration/) for the `lsp` section.
+[Configuration](/docs/configure/configuration/) for the `lsp` section.

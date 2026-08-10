@@ -81,7 +81,7 @@ instead of offering a command that refuses.
 ## When it stops
 
 The options that rewrite history run as a rebase. A rebase can stop on a
-conflict, like any other rebase. Read [Conflicts](/git/conflicts/) for the keys
+conflict, like any other rebase. Read [Conflicts](/docs/git/conflicts/) for the keys
 that continue it.
 
 ## Coming from lazygit

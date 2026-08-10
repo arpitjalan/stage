@@ -22,10 +22,10 @@ Each step has a page:
 
 | Step | Page |
 | --- | --- |
-| Read | [Reading a diff](/review/reading-a-diff/) |
-| Understand | [Navigating with LSP](/review/navigating-with-lsp/) |
-| Accept | [Staging](/git/staging/) |
-| Send back | [Review comments](/review/review-comments/) |
+| Read | [Reading a diff](/docs/review/reading-a-diff/) |
+| Understand | [Navigating with LSP](/docs/review/navigating-with-lsp/) |
+| Accept | [Staging](/docs/git/staging/) |
+| Send back | [Review comments](/docs/review/review-comments/) |
 
 ## Reading comes first
 
@@ -45,7 +45,7 @@ Staging, committing, branches, history editing, stashes, worktrees: the workflow
 and the keys are lazygit's. Where both tools have an action, lazygit's key wins.
 
 If lazygit is in your hands already, most of stage is too. Read
-[Coming from lazygit](/start/coming-from-lazygit/) for the differences.
+[Coming from lazygit](/docs/start/coming-from-lazygit/) for the differences.
 
 ## What stage is not
 
@@ -56,7 +56,7 @@ and `@` shows you the commands it ran.
 
 ## Start here
 
-1. [Install](/start/install/) it.
-2. Do [Your first review](/start/first-review/).
-3. Read [Panels, modes and contexts](/start/panels-modes-contexts/) to
+1. [Install](/docs/start/install/) it.
+2. Do [Your first review](/docs/start/first-review/).
+3. Read [Panels, modes and contexts](/docs/start/panels-modes-contexts/) to
    understand the keyboard.

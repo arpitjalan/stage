@@ -35,7 +35,7 @@ Press `5` for the stash panel.
 CAUTION: `d` deletes the stash. Apply it first if you want to read it.
 
 Applying a stash can conflict, like a merge. Read
-[Conflicts](/git/conflicts/) for the keys that finish it.
+[Conflicts](/docs/git/conflicts/) for the keys that finish it.
 
 ## Worktrees
 

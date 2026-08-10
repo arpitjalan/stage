@@ -26,10 +26,10 @@ These have no lazygit counterpart:
 
 | Feature | Page |
 | --- | --- |
-| Comment on lines, and send the review to an agent | [Review comments](/review/review-comments/) |
-| Go to a definition from the diff | [Navigating with LSP](/review/navigating-with-lsp/) |
-| Search the repository and the whole working tree | [Finding code](/review/finding-code/) |
-| Line-level staging with a cursor and a range | [Staging](/git/staging/) |
+| Comment on lines, and send the review to an agent | [Review comments](/docs/review/review-comments/) |
+| Go to a definition from the diff | [Navigating with LSP](/docs/review/navigating-with-lsp/) |
+| Search the repository and the whole working tree | [Finding code](/docs/review/finding-code/) |
+| Line-level staging with a cursor and a range | [Staging](/docs/git/staging/) |
 
 ## Bring your configuration
 
@@ -55,7 +55,7 @@ Three rules govern the translation:
 
 Custom commands come over as they are. stage uses lazygit's template syntax, so
 the command strings work without a change. Read
-[Custom commands](/configure/custom-commands/).
+[Custom commands](/docs/configure/custom-commands/).
 
 ## The first run offers it
 
@@ -71,7 +71,7 @@ defaults to `auto`, which adds no flag and lets your own `pull.rebase` and
 **Custom patches on a dirty tree.** lazygit shows the options that rewrite
 history, and it stashes around the move-to-index command. stage hides them until
 the tree is clean, instead of offering a command that refuses. Read
-[Patch building](/git/patch-building/).
+[Patch building](/docs/git/patch-building/).
 
 **Finding a fixup base.** lazygit falls back to your unstaged changes and offers
 to stage everything. stage reads the staged change only, because `F` and `A`
