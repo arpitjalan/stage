@@ -450,15 +450,26 @@ export const FLOWS: Flow[] = [
     cols: 100,
     rows: 28,
     config: FLOW_CONFIG,
+    // FOUR j, to Sidebar width — the options are ordered Diff layout, Wrap
+    // lines, Diff context, Rename similarity, Sidebar width, and the cursor
+    // starts on the first. Rename similarity was the old landing spot and
+    // demonstrated nothing: `enter` moved a percentage no pixel reflected.
     beats: [
       step("text:;", "open the settings", { settleMs: 1100 }),
       step("tab", "move to the options", { settleMs: 900 }),
       step("text:j", "pick a setting", { settleMs: 350 }),
       step("text:j", undefined, { settleMs: 350 }),
+      step("text:j", undefined, { settleMs: 350 }),
       step("text:j", undefined, { settleMs: 500 }),
-      step("enter", "change it, and see it apply", { settleMs: 1200, holdMs: 2400 }),
+      // Twice: the presets step 0.05, and 30% to 40% moves the panels ten
+      // columns rather than five.
+      step("enter", "widen the sidebar", { settleMs: 700 }),
+      step("enter", undefined, { settleMs: 900 }),
+      // The modal covers the sidebar's right edge, so the width it just changed
+      // is only legible once the modal is gone.
+      step("escape", "the panels keep it", { settleMs: 1200, holdMs: 2600 }),
     ],
-    note: "The options tab: every toggle applies to the running app.",
+    note: "The options tab: every setting applies to the running app.",
   },
   {
     id: "settings-keys",
