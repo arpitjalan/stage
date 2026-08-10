@@ -22,12 +22,12 @@ interface Target {
 
 const TARGETS: Target[] = [
   {
-    page: "src/content/docs/configure/keybindings.md",
+    page: "src/content/docs/docs/configure/keybindings.md",
     marker: "keybindings",
     build: keysMarkdown,
   },
   {
-    page: "src/content/docs/configure/configuration.md",
+    page: "src/content/docs/docs/configure/configuration.md",
     marker: "configuration",
     build: configMarkdown,
   },
