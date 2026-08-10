@@ -16,7 +16,6 @@ STAGE_REPO="${STAGE_REPO:-nikok6/stage}"
 STAGE_CMD="stage"
 STAGE_DL_BASE="${STAGE_DL_BASE:-https://github.com/${STAGE_REPO}/releases/download}"
 STAGE_MANIFEST_URL="${STAGE_MANIFEST_URL:-https://stagetui.com/latest.json}"
-STAGE_LATEST_URL="${STAGE_LATEST_URL:-https://github.com/${STAGE_REPO}/releases/latest}"
 STAGE_API_LATEST="${STAGE_API_LATEST:-https://api.github.com/repos/${STAGE_REPO}/releases/latest}"
 STAGE_CHECKSUMS="checksums.txt"
 
@@ -334,20 +333,15 @@ resolve_version() {
     *) VERSION="" ;;
   esac
 
-  # Both GitHub paths stay as the fallback: a manifest that is unreachable —
-  # the Worker down, DNS blocked, an air-gapped mirror — must cost nothing more
-  # than the extra round trip it already cost.
+  # ONE fallback, and it is api.github.com rather than the /releases/latest
+  # redirect: the redirect trick existed to dodge the API's 60-per-hour
+  # anonymous limit on every install, and the manifest now serves every normal
+  # install, so the API is only reached when the manifest is already down. It
+  # also works under wget, which the redirect probe never did (-I is curl's) —
+  # so this is one path for both downloaders instead of one each.
   #
-  # /releases/latest 302s to /releases/tag/<tag>; the redirect costs no API
-  # quota, unlike api.github.com's 60-per-hour anonymous limit.
-  if [ -z "$VERSION" ] && [ "$DL" = curl ]; then
-    effective=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
-      -- "$STAGE_LATEST_URL" 2>/dev/null || true)
-    case "$effective" in
-      */tag/*) VERSION="${effective##*/tag/}" ;;
-    esac
-  fi
-
+  # Kept at all because install.sh can be fetched from github.com/raw while
+  # stagetui.com is down, which is exactly who the README's second URL is for.
   if [ -z "$VERSION" ]; then
     VERSION=$(http_body "$STAGE_API_LATEST" 2>/dev/null |
       tr '{,' '\n\n' |
@@ -739,7 +733,7 @@ Environment:
   STAGE_REPO         install from another repo's releases
   NO_COLOR           disable colour
 
-  STAGE_DL_BASE, STAGE_LATEST_URL, STAGE_API_LATEST retarget the download.
+  STAGE_DL_BASE, STAGE_MANIFEST_URL, STAGE_API_LATEST retarget the download.
   checksums.txt is fetched from the same base, so pointing these at a host you
   do not trust makes verification meaningless.
 EOF

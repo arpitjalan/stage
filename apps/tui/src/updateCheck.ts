@@ -2,12 +2,10 @@ import { readState, saveState } from "./core/state";
 import { installOwner, ownerGuidance } from "./update";
 import { VERSION } from "./version";
 
-/** The HTML release page, NOT api.github.com: /releases/latest 302s to
- *  /releases/tag/<tag>, so the redirect target alone carries the version and
- *  costs no API quota — the anonymous api.github.com limit is 60/hour and a
- *  per-launch check would spend it. install.sh resolves the version the same
- *  way (resolve_version) for the same reason. */
-const DEFAULT_LATEST_URL = "https://github.com/nikok6/stage/releases/latest";
+const DEFAULT_MANIFEST_URL = "https://stagetui.com/latest.json";
+/** A release manifest is small. Anything larger is not one, and a body of
+ *  unbounded size is not something to hand to JSON.parse. */
+const MANIFEST_MAX_BYTES = 64 * 1024;
 
 /** A floor, not a schedule: the check runs on the first launch after the
  *  interval lapses, never on a timer of its own. One day where lazygit's
@@ -50,18 +48,37 @@ export function isPackagedBuild(dir: string = import.meta.dir): boolean {
   return dir.includes("$bunfs") || dir.includes("~BUN");
 }
 
-/** The newest published tag, or null when there is none / the network failed.
- *  A HEAD request: only the redirect target is read, never the page body. */
+/**
+ * The newest published tag, from the release manifest — the same document
+ * install.sh reads, so an install and an update cannot disagree about which
+ * version is current.
+ *
+ * NO FALLBACK, deliberately. A missed check is a non-event here: no notice, no
+ * error, and no timestamp written, so the next launch simply tries again. The
+ * installer keeps a fallback because a failed install is fatal; this one would
+ * buy a day's earlier notice in a rare failure and cost a second path forever.
+ */
 export async function fetchLatestTag(): Promise<string | null> {
-  const url = process.env["STAGE_LATEST_URL"] || DEFAULT_LATEST_URL;
+  const url = process.env["STAGE_MANIFEST_URL"] || DEFAULT_MANIFEST_URL;
   try {
-    const response = await fetch(url, { method: "HEAD", redirect: "follow" });
-    const marker = "/tag/";
-    const at = response.url.lastIndexOf(marker);
-    // A repo with no releases redirects to /releases (no /tag/ segment), which
-    // is also what a PRIVATE repo's 404 looks like from here.
-    return at === -1 ? null : decodeURIComponent(response.url.slice(at + marker.length)) || null;
+    const response = await fetch(url);
+    if (!response.ok) {
+      return null;
+    }
+    const body = await response.text();
+    if (body.length > MANIFEST_MAX_BYTES) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(body);
+    const tag =
+      typeof parsed === "object" && parsed !== null && "tag" in parsed
+        ? (parsed as { tag: unknown }).tag
+        : null;
+    // Shape-checked before it reaches compareVersions or any message: the
+    // manifest is remote input from a host that could be wrong or hostile.
+    return typeof tag === "string" && /^v[0-9]/.test(tag) ? tag : null;
   } catch {
+    // Offline, DNS, a truncated body, malformed JSON — all the same non-event.
     return null;
   }
 }

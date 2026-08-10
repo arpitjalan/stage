@@ -429,40 +429,35 @@ describe("refresh", () => {
 });
 
 describe("update notice", () => {
-  // No mock checker: a real Bun server stands in for github.com's
-  // /releases/latest, so the redirect parse, the version compare, the state
-  // file and the throttle all run for REAL. Only the packaged-build gate is
-  // forced — a test run is by definition not a compiled binary.
+  // No mock checker: a real Bun server stands in for the release manifest, so
+  // the parse, the version compare, the state file and the throttle all run
+  // for REAL. Only the packaged-build gate is forced — a test run is by
+  // definition not a compiled binary.
   let server: ReturnType<typeof Bun.serve> | null = null;
-  const savedLatestUrl = process.env["STAGE_LATEST_URL"];
+  const savedLatestUrl = process.env["STAGE_MANIFEST_URL"];
 
   afterEach(() => {
     void server?.stop(true);
     server = null;
     if (savedLatestUrl === undefined) {
-      delete process.env["STAGE_LATEST_URL"];
+      delete process.env["STAGE_MANIFEST_URL"];
     } else {
-      process.env["STAGE_LATEST_URL"] = savedLatestUrl;
+      process.env["STAGE_MANIFEST_URL"] = savedLatestUrl;
     }
   });
 
-  /** Serve GitHub's shape: /releases/latest 302s to /releases/tag/<tag>.
-   *  A `tag` of null serves the no-releases redirect (straight to /releases). */
+  /** Serve the manifest the Worker publishes. A `tag` of null serves the
+   *  no-release answer: the 404 body the Worker sends before a release has
+   *  published one. */
   function serveRelease(tag: string | null) {
     server = Bun.serve({
       port: 0,
-      fetch(request) {
-        const { pathname } = new URL(request.url);
-        if (pathname.endsWith("/releases/latest")) {
-          return new Response(null, {
-            status: 302,
-            headers: { Location: tag === null ? "/releases" : `/releases/tag/${tag}` },
-          });
-        }
-        return new Response("ok");
-      },
+      fetch: () =>
+        tag === null
+          ? new Response(JSON.stringify({ error: "no manifest published" }), { status: 404 })
+          : new Response(JSON.stringify({ version: tag.replace(/^v/, ""), tag, assets: {} })),
     });
-    process.env["STAGE_LATEST_URL"] = `http://localhost:${server.port}/releases/latest`;
+    process.env["STAGE_MANIFEST_URL"] = `http://localhost:${server.port}/latest.json`;
   }
 
   async function launchAgainstRelease(

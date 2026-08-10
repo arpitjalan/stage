@@ -56,60 +56,73 @@ describe("isPackagedBuild", () => {
 });
 
 describe("fetchLatestTag", () => {
-  // A real server, real fetch, real redirect — the parse is the only thing
-  // between github.com and a user-visible string, so it is tested for real.
+  // A real server, real fetch, real JSON — the parse is the only thing between
+  // a remote document and a user-visible string, so it is tested for real.
   let server: ReturnType<typeof Bun.serve> | null = null;
-  const saved = process.env["STAGE_LATEST_URL"];
+  const saved = process.env["STAGE_MANIFEST_URL"];
 
   afterEach(() => {
     void server?.stop(true);
     server = null;
     if (saved === undefined) {
-      delete process.env["STAGE_LATEST_URL"];
+      delete process.env["STAGE_MANIFEST_URL"];
     } else {
-      process.env["STAGE_LATEST_URL"] = saved;
+      process.env["STAGE_MANIFEST_URL"] = saved;
     }
   });
 
-  /** Serve one 302 to `location`, GitHub's shape for /releases/latest. */
-  function serveRedirect(location: string) {
-    server = Bun.serve({
-      port: 0,
-      fetch: (request) =>
-        new URL(request.url).pathname.endsWith("/releases/latest")
-          ? new Response(null, { status: 302, headers: { Location: location } })
-          : new Response("ok"),
-    });
-    process.env["STAGE_LATEST_URL"] = `http://localhost:${server.port}/releases/latest`;
+  /** Serve one manifest body, with the status the Worker would send. */
+  function serveManifest(body: string, status = 200) {
+    server = Bun.serve({ port: 0, fetch: () => new Response(body, { status }) });
+    process.env["STAGE_MANIFEST_URL"] = `http://localhost:${server.port}/latest.json`;
   }
 
-  test("reads the tag out of the redirect target", async () => {
-    serveRedirect("/nikok6/stage/releases/tag/v0.2.0");
+  test("reads the tag out of the manifest", async () => {
+    serveManifest(JSON.stringify({ version: "0.2.0", tag: "v0.2.0", assets: {} }));
     expect(await fetchLatestTag()).toBe("v0.2.0");
   });
 
-  // A repo with no releases redirects to /releases with no /tag/ segment —
-  // which is also what a PRIVATE repo looks like from an anonymous client.
-  test("a redirect without a tag segment is no release", async () => {
-    serveRedirect("/nikok6/stage/releases");
+  // Before the first release publishes one, the Worker answers 404 with a JSON
+  // body — which must read as "no release", not as a tag.
+  test("a 404 manifest is no release", async () => {
+    serveManifest(JSON.stringify({ error: "no manifest published" }), 404);
     expect(await fetchLatestTag()).toBeNull();
   });
 
-  test("percent-encoding in the tag is decoded", async () => {
-    serveRedirect("/nikok6/stage/releases/tag/v0.2.0%2Bbuild.1");
-    expect(await fetchLatestTag()).toBe("v0.2.0+build.1");
+  test("a manifest without a tag field is no release", async () => {
+    serveManifest(JSON.stringify({ version: "0.2.0", assets: {} }));
+    expect(await fetchLatestTag()).toBeNull();
   });
 
-  // decodeURIComponent throws on a lone %; the catch must swallow it rather
-  // than take down the launch-time check.
-  test("malformed percent-encoding is no release, not a throw", async () => {
-    serveRedirect("/nikok6/stage/releases/tag/v0.2.0%zz");
+  test("a body that is not JSON is no release, not a throw", async () => {
+    serveManifest("<!doctype html><title>404</title>");
+    expect(await fetchLatestTag()).toBeNull();
+  });
+
+  // The tag reaches compareVersions and a user-visible notice. A host that is
+  // wrong or hostile must not get a free string into either.
+  test("a tag that is not version-shaped is rejected", async () => {
+    serveManifest(JSON.stringify({ tag: "latest" }));
+    expect(await fetchLatestTag()).toBeNull();
+    void server?.stop(true);
+    serveManifest(JSON.stringify({ tag: "../../etc/passwd" }));
+    expect(await fetchLatestTag()).toBeNull();
+  });
+
+  test("a tag that is not a string is rejected", async () => {
+    serveManifest(JSON.stringify({ tag: { nested: "v1.0.0" } }));
+    expect(await fetchLatestTag()).toBeNull();
+  });
+
+  // An endpoint that answered with a huge body would otherwise be parsed.
+  test("an oversized body is no release", async () => {
+    serveManifest(`{"tag":"v0.2.0","pad":"${"x".repeat(70_000)}"}`);
     expect(await fetchLatestTag()).toBeNull();
   });
 
   test("an unreachable host is no release, not a throw", async () => {
-    // Port 0 is never listening, and the fetch rejects rather than resolving.
-    process.env["STAGE_LATEST_URL"] = "http://localhost:1/releases/latest";
+    // Port 1 is never listening, and the fetch rejects rather than resolving.
+    process.env["STAGE_MANIFEST_URL"] = "http://localhost:1/latest.json";
     expect(await fetchLatestTag()).toBeNull();
   });
 });
