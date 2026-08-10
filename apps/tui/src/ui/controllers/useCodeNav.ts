@@ -654,6 +654,10 @@ export function useCodeNav(
       ctx.showNotice("no hover info");
       return;
     }
+    // The signature is the answer, and it lands in the info strip. Leaving
+    // "resolving hover…" under it claims the work is still running for the rest
+    // of the notice timeout — measured at 3s with the answer already on screen.
+    ctx.clearNotice();
     applyHover(lines);
   };
 

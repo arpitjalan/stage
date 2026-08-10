@@ -874,6 +874,24 @@ test("K shows the hover strip; back peels it before the cursor; w clears it", as
   expect(cursorToken(harness)).toBe("util");
 });
 
+// The progress notice outlives its own answer otherwise: the signature lands in
+// the info strip while "resolving hover…" sits below it claiming the work is
+// still running, for the whole notice timeout. Every FAILING path replaces the
+// notice already; only success left it standing.
+test("a resolved hover takes its own progress notice down", async () => {
+  writeLspConfig(["bun", SERVER]);
+  const repo = seedCodeRepo();
+  harness = await launchApp(repo, { width: 170 });
+  await openMainFileView(harness);
+
+  await harness.press("w");
+  await harness.press("K", { shift: true });
+  await harness.waitForText("function greet(name: string): string");
+  // Asserted with the answer ON SCREEN, which is the whole point: the two
+  // cannot be true together.
+  expect(harness.screen()).not.toContain("resolving hover");
+});
+
 test("a pushed diagnostic underlines its range and reads out in the info strip", async () => {
   writeLspConfig(["bun", SERVER]);
   process.env["STAGE_TEST_DIAGNOSTICS"] = "1"; // one unsolicited push after didOpen

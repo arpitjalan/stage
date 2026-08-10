@@ -719,6 +719,14 @@ export function App({
     noticeTimerRef.current = setTimeout(() => setNotice(null), NOTICE_TIMEOUT_MS);
   };
 
+  const clearNotice = () => {
+    setNotice(null);
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+  };
+
   const reportError = (error: unknown) => {
     // A cancellation is not a failure: the aborted read's caller already stays
     // quiet, and an aborted WRITE's notice is the one the abort itself showed.
@@ -1849,6 +1857,7 @@ export function App({
   const ctx: ControllerContext = {
     repo,
     showNotice,
+    clearNotice,
     reportError,
     bumpRefresh,
     runAction,

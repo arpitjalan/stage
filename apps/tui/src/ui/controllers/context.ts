@@ -201,6 +201,16 @@ export type ActiveModal =
 export interface ControllerContext {
   repo: RepoInfo;
   showNotice: (text: string) => void;
+  /**
+   * Take a notice down before its timer would.
+   *
+   * For a progress notice whose ANSWER lands somewhere else on screen: a hover
+   * prints its signature in the info strip, so "resolving hover…" below it goes
+   * on claiming the work is unfinished for the rest of the timeout. Every
+   * failure path already replaces the notice with what went wrong; this is what
+   * the success path needs.
+   */
+  clearNotice: () => void;
   reportError: (error: unknown) => void;
   bumpRefresh: () => void;
   /**
