@@ -91,6 +91,27 @@ test("a user behind by two releases sees both, newest first, and the anchor move
   expect(await anchorReaches(VERSION)).toBe(VERSION);
 });
 
+// CHANGELOG.md is hard-wrapped, so a bullet arrives as several source lines.
+// Rendering those as rows clipped the long ones and stranded the rest.
+test("a hard-wrapped bullet is rejoined and wrapped to the frame", async () => {
+  serveNotes([
+    {
+      tag: `v${VERSION}`,
+      version: VERSION,
+      notes: "- the first half of a long bullet and\n  the second half of it",
+    },
+  ]);
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { notesSince: "0.0.1", width: 120 });
+
+  await harness.waitForText("what changed");
+  // Rejoined, the whole bullet fits ONE row. Unjoined, the halves land on
+  // separate rows and this string never appears — which is the difference the
+  // earlier version of this test could not see.
+  expect(harness.screen()).toContain("the first half of a long bullet and the second half of it");
+});
+
 test("nothing published means no modal, and the anchor still moves", async () => {
   // The Worker's answer before a release publishes notes. Without moving the
   // anchor, every launch would refetch for a version that has none.

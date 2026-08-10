@@ -2,24 +2,75 @@ import type { RefObject } from "react";
 import { memo } from "react";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import type { ReleaseNote } from "../../changelog";
-import { fitText } from "../../lib/text";
+import { fitText, measureTextWidth } from "../../lib/text";
 import { bindingDisplayById } from "../keys";
 import { scrollboxChrome } from "../lib/scroll";
 import { ModalFrame, modalTextWidth } from "./Modals";
 import type { StageTheme } from "../theme";
 
-/** Bare `-` bullets and `###` group headings are what CHANGELOG.md writes, and
- *  a terminal is not a markdown renderer: the marker is restyled, the text is
- *  printed. Anything else is passed through as its own line. */
-function classify(line: string): { kind: "heading" | "bullet" | "text"; text: string } {
-  const trimmed = line.trim();
-  if (trimmed.startsWith("### ")) {
-    return { kind: "heading", text: trimmed.slice(4) };
+/**
+ * CHANGELOG.md is hard-wrapped for reading as a file, so a bullet arrives as
+ * several source lines. Join each back into one block, then wrap it to the
+ * frame — rendering the source lines as rows clipped every long bullet and
+ * stranded its continuation as a paragraph of its own.
+ */
+interface NoteBlock {
+  kind: "heading" | "bullet" | "text" | "blank";
+  text: string;
+}
+
+/** `"  · "` and its continuation indent. */
+const MARKER_WIDTH = 4;
+
+function toBlocks(notes: string): NoteBlock[] {
+  const blocks: NoteBlock[] = [];
+  for (const line of notes.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "") {
+      blocks.push({ kind: "blank", text: "" });
+      continue;
+    }
+    if (trimmed.startsWith("### ")) {
+      blocks.push({ kind: "heading", text: trimmed.slice(4) });
+      continue;
+    }
+    if (trimmed.startsWith("- ")) {
+      blocks.push({ kind: "bullet", text: trimmed.slice(2) });
+      continue;
+    }
+    // A continuation of whatever is open: an indented line under a bullet is
+    // the rest of that bullet, not a new one.
+    const open = blocks[blocks.length - 1];
+    if (open !== undefined && (open.kind === "bullet" || open.kind === "text")) {
+      open.text = `${open.text} ${trimmed}`;
+      continue;
+    }
+    blocks.push({ kind: "text", text: trimmed });
   }
-  if (trimmed.startsWith("- ")) {
-    return { kind: "bullet", text: trimmed.slice(2) };
+  // A trailing blank would render as an empty row against the hint strip.
+  while (blocks.length > 0 && blocks[blocks.length - 1]!.kind === "blank") {
+    blocks.pop();
   }
-  return { kind: "text", text: trimmed };
+  return blocks;
+}
+
+/** Break one block across `width` cells, on spaces where one fits. */
+function wrap(text: string, width: number): string[] {
+  if (width <= 0) {
+    return [text];
+  }
+  const lines: string[] = [];
+  let rest = text;
+  while (measureTextWidth(rest) > width) {
+    let cut = rest.lastIndexOf(" ", width);
+    if (cut <= 0) {
+      cut = width;
+    }
+    lines.push(rest.slice(0, cut));
+    rest = rest.slice(cut).replace(/^ +/, "");
+  }
+  lines.push(rest);
+  return lines;
 }
 
 /**
@@ -81,24 +132,36 @@ function ChangelogModalComponent({
             <box key={release.tag} style={{ width: "100%", flexDirection: "column" }}>
               <text> </text>
               <text fg={theme.accent}>{fitText(release.tag, textWidth)}</text>
-              {release.notes.split("\n").map((line, index) => {
-                const row = classify(line);
-                if (row.text === "") {
-                  return <text key={`${release.tag}:${index}`}> </text>;
+              {toBlocks(release.notes).flatMap((block, index) => {
+                const key = `${release.tag}:${index}`;
+                if (block.kind === "blank") {
+                  return [<text key={key}> </text>];
                 }
-                if (row.kind === "heading") {
-                  return (
-                    <text key={`${release.tag}:${index}`} fg={theme.muted}>
-                      {fitText(`  ${row.text}`, textWidth)}
-                    </text>
-                  );
+                if (block.kind === "heading") {
+                  return [
+                    <text key={key} fg={theme.muted}>
+                      {fitText(`  ${block.text}`, textWidth)}
+                    </text>,
+                  ];
                 }
-                return (
-                  <text key={`${release.tag}:${index}`}>
-                    <span fg={theme.muted}>{row.kind === "bullet" ? "  · " : "    "}</span>
-                    <span fg={theme.text}>{fitText(row.text, Math.max(1, textWidth - 4))}</span>
+                // Hanging indent: continuation lines sit under the text, not
+                // under the marker, so a wrapped bullet still reads as one.
+                //
+                // One cell SHORT of the room the prefix leaves. A line that
+                // filled it exactly overflowed the frame by one, and the
+                // terminal soft-wrapped the remainder — which looks like the
+                // clipping this reflow exists to remove. fitText guards the
+                // pathological case wrap cannot break (a word longer than the
+                // line).
+                const body = Math.max(1, textWidth - MARKER_WIDTH - 1);
+                return wrap(block.text, body).map((line, at) => (
+                  <text key={`${key}:${at}`}>
+                    <span fg={theme.muted}>
+                      {block.kind === "bullet" && at === 0 ? "  · " : "    "}
+                    </span>
+                    <span fg={theme.text}>{fitText(line, body)}</span>
                   </text>
-                );
+                ));
               })}
             </box>
           ))}
