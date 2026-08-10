@@ -30,7 +30,14 @@ import {
   type StalledWrite,
 } from "../core/mutations";
 import { importLazygitConfig } from "../importLazygit";
-import { markOnboardingAnswered, markWelcomeSeen, onboardingAnswered } from "../onboarding";
+import {
+  markNotesSeen,
+  markOnboardingAnswered,
+  markWelcomeSeen,
+  onboardingAnswered,
+} from "../onboarding";
+import { fetchReleaseNotes, notesBetween } from "../changelog";
+import { VERSION } from "../version";
 import type { CompiledCommand } from "./customCommands";
 import { runShellCommandInTerminal } from "./lib/shellCommand";
 import { panelViewportRows } from "./lib/panelViewport";
@@ -371,6 +378,7 @@ export function App({
   initialNotice = null,
   initialKeyConflict = null,
   initialLazygitConfig = null,
+  initialNotesSince,
   initialWelcome = false,
   onQuit,
 }: {
@@ -456,6 +464,9 @@ export function App({
   initialLazygitConfig?: string | null;
   /** First run of a welcome this build has not shown yet (onboarding.ts).
    *  Independent of the lazygit offer above — both can be true, welcome first. */
+  /** The version this user was last told about, when this build is newer
+   *  (onboarding.ts). Undefined for a new user and for an up-to-date one. */
+  initialNotesSince?: string;
   initialWelcome?: boolean;
   onQuit: () => void;
 }) {
@@ -466,6 +477,7 @@ export function App({
   const resolveScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const planScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const helpScrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const changelogScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const cmdlogScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const patchScrollRef = useRef<ScrollBoxRenderable | null>(null);
 
@@ -662,6 +674,26 @@ export function App({
       openKeyConflictModal();
     } else if (onboardingAnswered()) {
       // Answered earlier in this process — nothing to ask.
+    } else if (initialNotesSince !== undefined) {
+      // BEHIND, not new: the welcome's branch is for someone who has never
+      // been shown anything (onboarding.ts). Fetched rather than blocking the
+      // launch on it — the modal opens when the notes land, or never, which is
+      // the same non-event a failed update check is.
+      void (async () => {
+        const all = await fetchReleaseNotes();
+        if (all === null) {
+          // No notes to show, but the anchor still moves: otherwise every
+          // launch re-fetches for a version whose notes are not published.
+          void markNotesSeen();
+          return;
+        }
+        const crossed = notesBetween(all, initialNotesSince, VERSION);
+        if (crossed.length === 0) {
+          void markNotesSeen();
+          return;
+        }
+        openModal({ kind: "changelog", notes: crossed, onDismiss: dismissChangelog });
+      })();
     } else if (initialWelcome) {
       // Welcome FIRST, then the import offer if there is one: a lazygit user
       // is still new to stage, and answering "import my keymap" teaches them
@@ -677,7 +709,7 @@ export function App({
         clearTimeout(noticeTimerRef.current);
       }
     };
-  }, [initialNotice, initialKeyConflict, initialLazygitConfig, initialWelcome]);
+  }, [initialNotice, initialKeyConflict, initialLazygitConfig, initialWelcome, initialNotesSince]);
 
   const showNotice = (text: string) => {
     setNotice(text);
@@ -3346,6 +3378,13 @@ export function App({
    * welcome is shown once whether or not it was read, and the offer behind it
    * must not be lost to whichever way the user got past this.
    */
+  /** Close the notes and move the anchor, so this build's notes are shown
+   *  once. Runs for every dismissal, key or backdrop, like the welcome's. */
+  const dismissChangelog = () => {
+    closeModal();
+    void markNotesSeen();
+  };
+
   const dismissWelcome = () => {
     closeModal();
     markOnboardingAnswered();
@@ -4652,6 +4691,25 @@ export function App({
           settingsModal.handleKey(gateModal, key);
           return;
         }
+        case "changelog": {
+          // Scrollable, so the list keys reach the scrollbox and everything
+          // else dismisses — the welcome's "any key" rule, minus the keys that
+          // are how you read a body taller than the frame.
+          // The list keys reach the scrollbox; everything else dismisses. The
+          // welcome's "any key" rule, minus the keys that are how you read a
+          // body taller than the frame — several releases at once always is.
+          const notesScroll = changelogScrollRef.current;
+          if (notesScroll && matchesBindingId("list.down", key)) {
+            notesScroll.scrollTo(notesScroll.scrollTop + 1);
+            return;
+          }
+          if (notesScroll && matchesBindingId("list.up", key)) {
+            notesScroll.scrollTo(Math.max(0, notesScroll.scrollTop - 1));
+            return;
+          }
+          gateModal.onDismiss();
+          return;
+        }
         case "welcome": {
           // ANY key dismisses, including keys that mean something behind it:
           // the modal says "any key to start". The modal's own onDismiss, so
@@ -5455,6 +5513,7 @@ export function App({
         customCommands={customCommands}
         settings={settings}
         aboutRows={aboutRows}
+        changelogScrollRef={changelogScrollRef}
         helpScrollRef={helpScrollRef}
         onClose={closeModal}
         onSettingsSelectTab={settingsModal.selectTab}

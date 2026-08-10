@@ -1,4 +1,5 @@
 import { readState, saveState } from "./core/state";
+import { compareVersions } from "./updateCheck";
 import { VERSION } from "./version";
 
 /**
@@ -49,6 +50,29 @@ export function resetOnboardingSession(): void {
  */
 export async function pendingWelcome(): Promise<boolean> {
   return (await readState()).welcomeVersion === undefined;
+}
+
+/**
+ * The version this user was last told about, when this build is NEWER than it
+ * — the "behind" branch pendingWelcome's comment reserves. Null when they are
+ * new (they get the welcome instead), or already current.
+ *
+ * Returns the anchor rather than a boolean because the caller needs both ends
+ * of the range: what they last saw, and what they run now.
+ */
+export async function pendingNotesSince(): Promise<string | null> {
+  const seen = (await readState()).welcomeVersion;
+  if (seen === undefined) {
+    return null;
+  }
+  return compareVersions(VERSION, seen) > 0 ? seen : null;
+}
+
+/** Record that the notes for THIS build have been shown, so they are not shown
+ *  again. The same stamp markWelcomeSeen writes — one anchor, whichever beat
+ *  moved it, because both answer "when were they last told anything". */
+export async function markNotesSeen(): Promise<void> {
+  await markWelcomeSeen();
 }
 
 /** Record that it has been seen, stamped with the version that showed it —

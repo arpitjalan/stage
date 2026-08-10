@@ -14,7 +14,7 @@ import {
 } from "./core/config";
 import { clearInheritedGitLocation, runGit } from "./core/gitRunner";
 import { importLazygitConfig, pendingLazygitImport } from "./importLazygit";
-import { pendingWelcome } from "./onboarding";
+import { pendingNotesSince, pendingWelcome } from "./onboarding";
 import { detectRepo } from "./core/repo";
 import { saveState } from "./core/state";
 import { detectHost } from "./host";
@@ -143,6 +143,10 @@ async function main() {
   // cannot answer this one: both questions are asked on the same launch,
   // welcome first. Answered in the App, which is where the modals live.
   const showWelcome = await pendingWelcome();
+  // The other branch of the same anchor: nothing shown yet -> welcome; shown
+  // under an older build -> what changed since. Never both, and a state read,
+  // so this costs no network before the first paint.
+  const notesSince = await pendingNotesSince();
 
   const config = await loadConfig();
 
@@ -276,6 +280,7 @@ async function main() {
       initialNotice={customNotice}
       initialKeyConflict={keyConflict}
       initialLazygitConfig={offerLazygitImport}
+      initialNotesSince={notesSince ?? undefined}
       initialWelcome={showWelcome}
       onQuit={shutdown}
     />,

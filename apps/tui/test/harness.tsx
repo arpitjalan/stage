@@ -269,6 +269,9 @@ export async function launchApp(
     /** Show the first-run welcome, as main.tsx would on a fresh state file.
      *  Defaults OFF so every other test still boots straight into the app. */
     welcome?: boolean;
+    /** The version this user was last told about, as main.tsx hands it over
+     *  when this build is newer — the "what changed" branch. */
+    notesSince?: string;
     /** Graph lanes in the commits panel (config commitGraph; default on). */
     commitGraph?: boolean;
     /** Background auto-fetch (config autoFetch; ships default-on, but the
@@ -322,6 +325,7 @@ export async function launchApp(
           initialCommandLog={options.commandLog}
           initialKeyConflict={options.keyConflict ?? null}
           initialLazygitConfig={options.lazygitConfig ?? null}
+          initialNotesSince={options.notesSince}
           initialWelcome={options.welcome ?? false}
           initialCommitGraph={options.commitGraph}
           initialAutoFetch={options.autoFetch ?? false}

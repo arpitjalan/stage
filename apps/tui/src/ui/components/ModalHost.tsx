@@ -21,6 +21,7 @@ import {
   TypeaheadModal,
   WelcomeModal,
 } from "./Modals";
+import { ChangelogModal } from "./ChangelogModal";
 import { welcomeRows } from "../lib/welcomeRows";
 import { SettingsModal } from "./SettingsModal";
 
@@ -44,6 +45,7 @@ export function ModalHost({
   customCommands,
   settings,
   aboutRows,
+  changelogScrollRef,
   helpScrollRef,
   onClose,
   onSettingsSelectTab,
@@ -70,6 +72,7 @@ export function ModalHost({
   settings: ReturnType<typeof useSettings>;
   /** The about tab's derived diagnostics (owned by the shell's useAbout). */
   aboutRows: AboutRow[];
+  changelogScrollRef: RefObject<ScrollBoxRenderable | null>;
   helpScrollRef: RefObject<ScrollBoxRenderable | null>;
   onClose: () => void;
   onSettingsSelectTab: (tab: SettingsTab) => void;
@@ -125,6 +128,18 @@ export function ModalHost({
           filter={modal.filter}
           filterEditing={modal.filterEditing}
           onClose={onClose}
+        />
+      ) : null}
+
+      {modal?.kind === "changelog" ? (
+        <ChangelogModal
+          notes={modal.notes}
+          scrollRef={changelogScrollRef}
+          terminalHeight={terminalHeight}
+          terminalWidth={terminalWidth}
+          theme={theme}
+          // As the welcome does: a backdrop click records exactly as a key does.
+          onCancel={modal.onDismiss}
         />
       ) : null}
 

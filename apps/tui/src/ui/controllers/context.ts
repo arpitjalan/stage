@@ -1,3 +1,4 @@
+import type { ReleaseNote } from "../../changelog";
 import type { MenuItem, TypeaheadRow } from "../components/Modals";
 import type { RepoInfo } from "../../core/types";
 import type { SettingsTab } from "./useSettings";
@@ -15,6 +16,15 @@ export type ActiveModal =
       filter: string;
       /** True while `/` routes printable keys into the query. */
       filterEditing: boolean;
+    }
+  | {
+      kind: "changelog";
+      /** Newest first, already narrowed to the range this launch crossed. */
+      notes: readonly ReleaseNote[];
+      /** Dismissal stamps the anchor, so these notes are shown once. Carried
+       *  on the modal for the same reason the welcome's is: a backdrop click
+       *  must record exactly as a keypress does. */
+      onDismiss: () => void;
     }
   | {
       kind: "welcome";
