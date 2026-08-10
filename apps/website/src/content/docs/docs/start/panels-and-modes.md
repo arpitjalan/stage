@@ -1,5 +1,5 @@
 ---
-title: Panels, modes and contexts
+title: Panels and modes
 description: The mental model behind every key stage binds.
 ---
 

@@ -66,6 +66,6 @@ agent runs. Read [Terminal integrations](/docs/review/terminal-integrations/).
 
 ## What to read next
 
-- [Panels, modes and contexts](/docs/start/panels-modes-contexts/) explains why a key
+- [Panels and modes](/docs/start/panels-and-modes/) explains why a key
   does one thing here and another thing there.
 - Press `?` in the app for every key of wherever you are standing.

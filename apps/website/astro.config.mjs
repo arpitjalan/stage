@@ -36,7 +36,7 @@ export default defineConfig({
             { label: "Install", link: "/docs/start/install/" },
             { label: "Coming from lazygit", link: "/docs/start/coming-from-lazygit/" },
             { label: "Your first review", link: "/docs/start/first-review/" },
-            { label: "Panels, modes and contexts", link: "/docs/start/panels-modes-contexts/" },
+            { label: "Panels and modes", link: "/docs/start/panels-and-modes/" },
           ],
         },
         {

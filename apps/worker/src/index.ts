@@ -21,6 +21,25 @@ const JSON_HEADERS = {
 } as const;
 
 /**
+ * Entry points with no page behind them: Starlight builds leaf pages only, so
+ * /docs and every section root 404s while every page under them resolves.
+ *
+ * Each goes to the first entry of its sidebar group. That pairing is not
+ * enforced anywhere — reorder the sidebar and a target here is merely the wrong
+ * page, never a broken one, which is why this stays a hand-written map.
+ *
+ * FOUND, not moved-permanently. A real /docs landing page is a plausible thing
+ * to build later, and a 301 browsers had already cached would hide it.
+ */
+const DOCS_ENTRY_POINTS: Record<string, string> = {
+  "/docs": "/docs/start/what-is-stage/",
+  "/docs/start": "/docs/start/what-is-stage/",
+  "/docs/review": "/docs/review/reading-a-diff/",
+  "/docs/git": "/docs/git/staging/",
+  "/docs/configure": "/docs/configure/settings/",
+};
+
+/**
  * A recording, from R2. Re-recording REPLACES the object under the same key
  * (the docs hard-code these paths), so this cannot be immutable — a day is
  * long enough that the edge serves almost every hit, and short enough that a
@@ -85,6 +104,14 @@ async function serveMedia(pathname: string, request: Request, env: Env): Promise
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    // Only reachable because an asset match short-circuits this Worker: a
+    // request that names a real page never arrives here at all.
+    const entry = DOCS_ENTRY_POINTS[url.pathname.replace(/\/$/, "")];
+    if (entry !== undefined) {
+      url.pathname = entry;
+      return Response.redirect(url.toString(), 302);
+    }
 
     // The release manifest: which version exists and where its binaries are.
     // Written to R2 by release.yml, so it appears with the release rather than

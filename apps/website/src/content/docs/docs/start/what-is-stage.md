@@ -58,5 +58,5 @@ and `@` shows you the commands it ran.
 
 1. [Install](/docs/start/install/) it.
 2. Do [Your first review](/docs/start/first-review/).
-3. Read [Panels, modes and contexts](/docs/start/panels-modes-contexts/) to
+3. Read [Panels and modes](/docs/start/panels-and-modes/) to
    understand the keyboard.

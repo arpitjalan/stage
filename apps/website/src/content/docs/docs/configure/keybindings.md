@@ -69,7 +69,7 @@ about the keys you have.
 ## Contexts
 
 Which table applies depends on where you are. Read
-[Panels, modes and contexts](/docs/start/panels-modes-contexts/).
+[Panels and modes](/docs/start/panels-and-modes/).
 
 Press `?` in the app for the same information as the table below, narrowed to
 where you are standing.
