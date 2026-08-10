@@ -74,6 +74,11 @@ Which table applies depends on where you are. Read
 Press `?` in the app for the same information as the table below, narrowed to
 where you are standing.
 
+Press `/` in that reference to narrow it further. The filter matches the label,
+the binding id, and the keys, so `stash`, `files.stash` and `s` all find the
+same row. The first `esc` clears the filter, and the next one closes the
+reference.
+
 ## Every binding
 
 Generated from the app's own keymap table — the same one that drives dispatch,

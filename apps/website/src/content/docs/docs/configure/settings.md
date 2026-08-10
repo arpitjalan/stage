@@ -51,6 +51,7 @@ The rows come in four groups.
 | Interface | Transparency | stage stops painting its own background |
 | Interface | Scroll speed | The rows one `j` scrolls in the diff |
 | Git | Auto fetch | A fetch runs on a timer |
+| Git | Force push | `allowed`, or `disabled` to remove every force-push offer |
 | Git | Pull mode | How `pull` brings work in |
 | Git | Branch sort | The order of the local branches |
 | Git | Remote branch sort | The order of the remote branches |
