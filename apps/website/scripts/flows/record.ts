@@ -19,7 +19,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -214,6 +214,53 @@ async function prepareEnv(flow: Flow, fixture: string) {
  *   landed inside a clip's span and was then played back at half speed.
  */
 const LEAK_SAMPLE_MS = 400;
+
+/** The capture's pty read size. A read of exactly this many bytes means the
+ *  buffer filled, so bytes were still pending when it returned. */
+const READ_BUFFER_BYTES = 1024;
+
+/**
+ * Give every write of one repaint the timestamp of its first byte.
+ *
+ * The capture reads the pty 1024 bytes at a time and stamps each read with the
+ * time it happened, roughly 17ms apart. A repaint larger than that buffer is
+ * therefore RECORDED as a sequence of paints the app never performed: opening
+ * the settings modal writes ~17 KiB, which arrived over 17 reads and replayed
+ * as a modal growing for 235ms — 470ms once SLOW halves the rate — with the
+ * diff behind it visible through the rows that had not been written yet.
+ *
+ * A full buffer is the signal, not a time window: it says the writer had more
+ * ready, so the read that follows continues the same burst and belongs at the
+ * same instant. A short read ends the burst. Anything the app genuinely paused
+ * between (a spinner, a settle) ends with a short read and keeps its timing.
+ */
+function coalesceBufferedReads(recording: string) {
+  const lines = readFileSync(recording, "utf8").split("\n").filter(Boolean);
+  let burstStart: number | null = null;
+  let moved = 0;
+  const out = lines.map((line) => {
+    const record = JSON.parse(line) as { type?: string; at_ms?: number; bytes?: number[] };
+    if (record.type !== "output" || record.bytes === undefined || record.at_ms === undefined) {
+      return line;
+    }
+    const full = record.bytes.length === READ_BUFFER_BYTES;
+    if (burstStart === null) {
+      // The burst is only worth rewriting if this read did not end it.
+      burstStart = full ? record.at_ms : null;
+      return line;
+    }
+    const stamped = { ...record, at_ms: burstStart };
+    moved += 1;
+    if (!full) {
+      burstStart = null;
+    }
+    return JSON.stringify(stamped);
+  });
+  if (moved > 0) {
+    writeFileSync(recording, `${out.join("\n")}\n`);
+  }
+  return moved;
+}
 
 async function assertNoLeaks(recording: string, fixture: string, flowId: string) {
   const markers = await recordingMarkers(recording);
@@ -470,6 +517,7 @@ async function record(flow: Flow) {
   }
 
   await assertNoLeaks(recording, fixture, flow.id);
+  coalesceBufferedReads(recording);
 
   const clips = clipsOf(flow);
   const segments: string[] = [];
