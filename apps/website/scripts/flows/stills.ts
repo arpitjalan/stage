@@ -27,7 +27,7 @@ const OUT_DIR = path.join(REPO_ROOT, "apps/website/public/flows");
 const TERMCTRL = path.join(REPO_ROOT, "apps/tui/node_modules/.bin/termctrl");
 
 /** Matches the flow videos, so a still and a clip on one page agree. */
-const THEME = "vitesse-dark";
+const THEME = "github-dark-high-contrast";
 
 interface Still {
   id: string;

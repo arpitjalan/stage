@@ -48,7 +48,7 @@ const only = argv.filter((arg) => !arg.startsWith("-"));
  * the stills' dark theme (mockups/shots.ts) — a video in a different palette
  * from the still above it reads as a different application.
  */
-const THEME = "vitesse-dark";
+const THEME = "github-dark-high-contrast";
 
 /**
  * Still time at the very start, in PLAYED milliseconds.

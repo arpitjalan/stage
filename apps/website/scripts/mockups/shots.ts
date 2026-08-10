@@ -216,13 +216,14 @@ export const SHOTS: Shot[] = [
 
 /**
  * The captures' themes — a designed light/dark PAIR, so the two never look like
- * different products. Vitesse's backgrounds are neutral (#121212 / #ffffff),
- * which matters because the site chrome is neutral too: GitHub's default carries
- * a blue cast that read as a foreign panel on the page.
+ * different products. Chosen for the BACKGROUND: #0a0c10 against the site's own
+ * #0c0c0f, close enough that the capture reads as part of the page instead of a
+ * lighter panel laid on it. Vitesse was neutral where the site is neutral, but
+ * its #121212 sat visibly above the page and no neutral theme sits lower.
  *
  * These are the CAPTURE themes, not the app's default (theme.ts owns that).
  */
 export const THEMES = [
-  { id: "dark", theme: "vitesse-dark" },
-  { id: "light", theme: "vitesse-light" },
+  { id: "dark", theme: "github-dark-high-contrast" },
+  { id: "light", theme: "github-light-high-contrast" },
 ];
