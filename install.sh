@@ -15,6 +15,7 @@
 STAGE_REPO="${STAGE_REPO:-nikok6/stage}"
 STAGE_CMD="stage"
 STAGE_DL_BASE="${STAGE_DL_BASE:-https://github.com/${STAGE_REPO}/releases/download}"
+STAGE_MANIFEST_URL="${STAGE_MANIFEST_URL:-https://stagetui.com/latest.json}"
 STAGE_LATEST_URL="${STAGE_LATEST_URL:-https://github.com/${STAGE_REPO}/releases/latest}"
 STAGE_API_LATEST="${STAGE_API_LATEST:-https://api.github.com/repos/${STAGE_REPO}/releases/latest}"
 STAGE_CHECKSUMS="checksums.txt"
@@ -316,10 +317,30 @@ resolve_version() {
     return
   fi
 
+  # The release manifest first: one document, published BY the release, and the
+  # same one the TUI's update check reads — so an install and an update cannot
+  # disagree about which version is current. It names the tag and where the
+  # binaries are; it deliberately carries no checksums, which still come from
+  # the release's own checksums.txt below.
+  VERSION=""
+  VERSION=$(http_body "$STAGE_MANIFEST_URL" 2>/dev/null |
+    tr '{,' '\n\n' |
+    sed -n 's/.*"tag"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
+    head -1 || true)
+  # A tag reaches a URL and a filename, so anything that is not tag-shaped is
+  # dropped rather than interpolated — the manifest is remote input.
+  case "$VERSION" in
+    v[0-9]*) : ;;
+    *) VERSION="" ;;
+  esac
+
+  # Both GitHub paths stay as the fallback: a manifest that is unreachable —
+  # the Worker down, DNS blocked, an air-gapped mirror — must cost nothing more
+  # than the extra round trip it already cost.
+  #
   # /releases/latest 302s to /releases/tag/<tag>; the redirect costs no API
   # quota, unlike api.github.com's 60-per-hour anonymous limit.
-  VERSION=""
-  if [ "$DL" = curl ]; then
+  if [ -z "$VERSION" ] && [ "$DL" = curl ]; then
     effective=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
       -- "$STAGE_LATEST_URL" 2>/dev/null || true)
     case "$effective" in
