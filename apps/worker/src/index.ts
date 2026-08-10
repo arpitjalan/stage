@@ -105,6 +105,10 @@ export default {
       }
       // Before the first release publishes one. 404 rather than an empty
       // object, so a client can tell "no manifest" from "no releases".
+      // Logged: every installer and update check reads this, so a miss is
+      // either a release that half-published or a deleted object — both worth
+      // seeing without being told by a user.
+      console.error("manifest missing from R2", { path: url.pathname });
       return Response.json({ error: "no manifest published" }, { status: 404, headers: JSON_HEADERS });
     }
 
@@ -119,6 +123,10 @@ export default {
       if (media !== null) {
         return media;
       }
+      // A docs page references a recording that is not in the bucket — the
+      // shape of "re-recorded but never uploaded". Silent otherwise: the page
+      // renders with a dead <video> and nothing says why.
+      console.warn("flow not in R2", { path: url.pathname });
     }
 
     return env.ASSETS.fetch(request);
