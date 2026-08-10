@@ -112,6 +112,24 @@ export default {
       return Response.json({ error: "no manifest published" }, { status: 404, headers: JSON_HEADERS });
     }
 
+    // Release notes, every version, for the app to slice by range: someone
+    // upgrading 0.1.0 -> 0.1.3 wants all three. Published from CHANGELOG.md by
+    // release.yml, so these are the same words as the GitHub release body.
+    if (url.pathname === "/releases.json") {
+      const object = await env.MEDIA.get("releases.json");
+      if (object !== null) {
+        return new Response(object.body, {
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=300",
+            etag: object.httpEtag,
+          },
+        });
+      }
+      console.error("releases.json missing from R2", { path: url.pathname });
+      return Response.json({ error: "no notes published" }, { status: 404, headers: JSON_HEADERS });
+    }
+
     if (url.pathname === "/api/health") {
       return Response.json({ ok: true }, { headers: JSON_HEADERS });
     }
