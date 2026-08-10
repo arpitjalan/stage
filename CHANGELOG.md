@@ -1,47 +1,39 @@
 # Changelog
 
-Written by hand, not generated: a release note says what changed for someone
-using stage, which a commit subject only sometimes does.
-
-The `##` headings are a contract — `release.yml` slices this file by them to
-write the GitHub release body and the notes the app shows after an upgrade. A
-tag whose section is missing fails the release rather than publishing empty
-notes. Rename `Unreleased` to the version before tagging.
-
-## Unreleased
+## v0.1.1
 
 ### Added
 
-- `u` on a branch opens an upstream menu that sets or unsets its tracking
+- `u` on a branch opens an upstream menu. The menu sets or removes the tracking
   branch.
-- `P` names where it is pushing, and offers a force only where one can work.
-  Force pushing can be turned off in settings; both offers honour it.
-- A branch row shows whether its pull request's checks passed.
-- `/` narrows the keyboard reference, matching keys as well as labels.
+- `P` names the remote that it pushes to. It offers a force push only when a
+  force push can succeed.
+- You can turn force push off in the settings. Both offers obey this setting.
+- A branch row shows the check results of its pull request.
+- `/` narrows the keyboard reference. It matches key names as well as labels.
 
 ### Changed
 
-- The review comment list reads like the diff it indexes: every anchored line
-  quoted in the diff's own colours, the comment under the code rather than
-  above it, and wrapped instead of clipped.
-- A comment marks the lines it is about, so its range is visible on the code
-  instead of only stated in the card's header.
-- Comment cards span the pane instead of docking to one side of a split.
-- The staged and unstaged sections of a diff say which they are, in colour.
-- A created or deleted file fills the pane instead of half of it.
-- `stage update` and the installer both resolve the version from one published
-  manifest, so an install and an update check cannot disagree about which
-  release is current.
-- The installer is served from `stagetui.com/install.sh`. The github.com URL
-  serves the same file for anyone who would rather trust GitHub's domain.
+- The review comment list reads like the diff. It quotes every anchored line in
+  the colors of the diff, and the comment sits under the code.
+- A long comment wraps. The list no longer cuts it short.
+- A comment marks the lines that it describes. The range is visible on the code,
+  not only in the header of the card.
+- A comment card spans the pane. It no longer docks to one side of a split view.
+- The staged and unstaged sections of a diff state which they are, in color.
+- A created or deleted file fills the pane. It no longer uses half of the pane.
+- `stage update` and the installer read one published manifest. An install and an
+  update check cannot disagree about the current release.
+- The installer is at `stagetui.com/install.sh`. The github.com URL serves the
+  same file.
 
 ### Fixed
 
-- `d` on a file discards its staged changes too, instead of reporting success
-  and doing nothing.
-- A multi-line comment keeps its whole range lit while you write it.
-- Opening a repository with no commits no longer assumes what a git failure
-  meant.
+- `d` on a file discards the staged changes too. Before this release, it reported
+  success and changed nothing.
+- A multi-line comment keeps the whole range lit while you write it.
+- stage no longer assumes the cause when git fails in a repository with no
+  commits.
 
 ## v0.1.0
 
