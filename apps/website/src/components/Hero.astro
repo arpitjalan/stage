@@ -2,7 +2,10 @@
 import Brand from "./Brand.astro";
 
 const repo = "https://github.com/nikok6/stage";
-const installCmd = `curl -fsSL ${repo}/raw/main/install.sh | sh`;
+// The installer is served from the site, which is also what the README and
+// `stage update` use. github.com/raw serves the same file.
+const installUrl = "https://stagetui.com/install.sh";
+const installCmd = `curl -fsSL ${installUrl} | sh`;
 ---
 
 <header class="top container">

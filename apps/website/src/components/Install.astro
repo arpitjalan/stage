@@ -1,6 +1,8 @@
 ---
-const repo = "https://github.com/nikok6/stage";
-const installHtml = [`curl -fsSL ${repo}/raw/main/install.sh | sh`, "stage          # inside any git repository"]
+// The installer is served from the site, which is also what the README and
+// `stage update` use. github.com/raw serves the same file.
+const installUrl = "https://stagetui.com/install.sh";
+const installHtml = [`curl -fsSL ${installUrl} | sh`, "stage          # inside any git repository"]
   .map((line) => {
     const commented = line.replace(/#(.*)$/, '<span class="c">#$1</span>');
     return `<span class="p">$ </span>${commented}`;

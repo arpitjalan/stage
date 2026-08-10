@@ -6,7 +6,7 @@ description: Get stage onto your machine, and run it in a repository.
 ## The installer
 
 ```bash
-curl -fsSL https://github.com/nikok6/stage/raw/main/install.sh | sh
+curl -fsSL https://stagetui.com/install.sh | sh
 ```
 
 The installer reads your platform, downloads the matching binary from
@@ -28,7 +28,7 @@ Options go after `--`:
 To read the script before you run it:
 
 ```bash
-curl -fsSL -O https://github.com/nikok6/stage/raw/main/install.sh
+curl -fsSL -O https://stagetui.com/install.sh
 less install.sh && sh install.sh
 ```
 
