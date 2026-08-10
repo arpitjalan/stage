@@ -3,10 +3,15 @@ import os from "node:os";
 import path from "node:path";
 
 /** Where `stage update` fetches the installer. install.sh owns the download,
- *  checksum, atomic swap and rollback — keeping that in one place means a fix
- *  reaches every user immediately, including ones on a broken version.
- *  /raw/ 302s to raw.githubusercontent.com; fetch follows that by default. */
-const DEFAULT_INSTALL_URL = "https://github.com/nikok6/stage/raw/main/install.sh";
+ *  checksum, atomic swap and rollback, so keeping that in one place means one
+ *  script to fix — including for a user stuck on a broken version.
+ *
+ *  The same URL the README tells people to curl. Note this one is published by
+ *  a site DEPLOY, not by a merge: an installer fix reaches `stage update` when
+ *  the site ships it. github.com/nikok6/stage/raw/main/install.sh serves the
+ *  same file and STAGE_INSTALL_URL retargets this, which is the way back if
+ *  the domain is ever unreachable. */
+const DEFAULT_INSTALL_URL = "https://stagetui.com/install.sh";
 
 export type InstallOwner = "homebrew" | "npm";
 
