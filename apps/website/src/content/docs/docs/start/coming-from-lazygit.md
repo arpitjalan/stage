@@ -1,35 +1,12 @@
 ---
 title: Coming from lazygit
-description: What transfers, what is new, and how to bring your configuration.
+description: How to bring your configuration, what transfers, and what is new.
 ---
 
 stage follows lazygit's keymap. Where both tools have an action, lazygit's key
 wins, and stage's older key is dropped. There are no aliases to remember.
 
 Most of stage is therefore already in your hands.
-
-## What is the same
-
-| Area | Keys |
-| --- | --- |
-| Panels | `1`-`5`, `tab`, `h` and `l`, `[` and `]` |
-| Files | `space`, `a`, `d`, `enter`, `s` |
-| Committing | `c`, `A`, `C`, `w` |
-| Commits | `r`, `s`, `f`, `d`, `t`, `g`, `e`, `i` |
-| Branches | `space`, `n`, `M`, `r`, `p`, `P`, `f` |
-| Custom patches | `ctrl+p`, `space`, `enter` |
-| Paused operations | `m` |
-
-## What is new
-
-These have no lazygit counterpart:
-
-| Feature | Page |
-| --- | --- |
-| Comment on lines, and send the review to an agent | [Review comments](/docs/review/review-comments/) |
-| Go to a definition from the diff | [Navigating with LSP](/docs/review/navigating-with-lsp/) |
-| Search the repository and the whole working tree | [Finding code](/docs/review/finding-code/) |
-| Line-level staging with a cursor and a range | [Staging](/docs/git/staging/) |
 
 ## Bring your configuration
 
@@ -61,6 +38,29 @@ the command strings work without a change. Read
 
 If you have a lazygit configuration and no stage one, the first run asks whether
 to import it. It asks one time, and a refusal is remembered.
+
+## What is the same
+
+| Area | Keys |
+| --- | --- |
+| Panels | `1`-`5`, `tab`, `h` and `l`, `[` and `]` |
+| Files | `space`, `a`, `d`, `enter`, `s` |
+| Committing | `c`, `A`, `C`, `w` |
+| Commits | `r`, `s`, `f`, `d`, `t`, `g`, `e`, `i` |
+| Branches | `space`, `n`, `M`, `r`, `p`, `P`, `f` |
+| Custom patches | `ctrl+p`, `space`, `enter` |
+| Paused operations | `m` |
+
+## What is new
+
+These have no lazygit counterpart:
+
+| Feature | Page |
+| --- | --- |
+| Comment on lines, and send the review to an agent | [Review comments](/docs/review/review-comments/) |
+| Go to a definition from the diff | [Navigating with LSP](/docs/review/navigating-with-lsp/) |
+| Search the repository and the whole working tree | [Finding code](/docs/review/finding-code/) |
+| Line-level staging with a cursor and a range | [Staging](/docs/git/staging/) |
 
 ## Where the two differ on purpose
 
