@@ -25,6 +25,9 @@ invocation_logs = true
 [assets]
 directory = "../website/dist"
 binding = "ASSETS"
+# Without this the default is "none", which answers a miss with a bare 404 and
+# NO BODY — a blank white page, not the 404.html sitting in the same directory.
+not_found_handling = "404-page"
 
 # Declared here, not clicked in the dashboard: `wrangler deploy` creates the
 # custom domain and its DNS record, so a rebuild from scratch needs no memory
