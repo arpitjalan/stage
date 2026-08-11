@@ -112,6 +112,33 @@ test("a hard-wrapped bullet is rejoined and wrapped to the frame", async () => {
   expect(harness.screen()).toContain("the first half of a long bullet and the second half of it");
 });
 
+// CHANGELOG.md carries blank lines around headings as file formatting. The
+// modal spaces structurally instead of echoing them: a gap after the version
+// tag and above each heading, none between a heading and its first row.
+test("heading spacing is structural, not the source file's blank lines", async () => {
+  serveNotes([
+    {
+      tag: `v${VERSION}`,
+      version: VERSION,
+      notes: "### Added\n\n- one thing\n\n### Changed\n\n- another thing",
+    },
+  ]);
+  const repo = createFixtureRepo();
+  seedBasicRepo(repo);
+  harness = await launchApp(repo, { notesSince: "0.0.1" });
+
+  await harness.waitForText("what changed");
+  const lines = harness.screen().split("\n");
+  const row = (needle: string) => lines.findIndex((line) => line.includes(needle));
+  // A gap under the tag: the first heading sits two rows below it.
+  expect(row("Added")).toBe(row(`v${VERSION}`) + 2);
+  // No gap under a heading: its first bullet is the very next row.
+  expect(row("one thing")).toBe(row("Added") + 1);
+  expect(row("another thing")).toBe(row("Changed") + 1);
+  // Sections stay separated by one gap.
+  expect(row("Changed")).toBe(row("one thing") + 2);
+});
+
 test("nothing published means no modal, and the anchor still moves", async () => {
   // The Worker's answer before a release publishes notes. Without moving the
   // anchor, every launch would refetch for a version that has none.

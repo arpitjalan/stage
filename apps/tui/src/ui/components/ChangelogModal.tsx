@@ -27,10 +27,22 @@ function toBlocks(notes: string): NoteBlock[] {
   for (const line of notes.split("\n")) {
     const trimmed = line.trim();
     if (trimmed === "") {
-      blocks.push({ kind: "blank", text: "" });
+      // Source blanks are the file's own formatting, kept only as separators:
+      // never leading, never doubled, and never under a heading — a heading
+      // introduces what follows, and a gap detaches it from that.
+      const open = blocks[blocks.length - 1];
+      if (open !== undefined && open.kind !== "blank" && open.kind !== "heading") {
+        blocks.push({ kind: "blank", text: "" });
+      }
       continue;
     }
     if (trimmed.startsWith("### ")) {
+      // A heading always gets a gap above it (the tag row's blank covers the
+      // first), so sections stay separated even when the source has no blank.
+      const open = blocks[blocks.length - 1];
+      if (open !== undefined && open.kind !== "blank") {
+        blocks.push({ kind: "blank", text: "" });
+      }
       blocks.push({ kind: "heading", text: trimmed.slice(4) });
       continue;
     }
@@ -132,6 +144,9 @@ function ChangelogModalComponent({
             <box key={release.tag} style={{ width: "100%", flexDirection: "column" }}>
               <text> </text>
               <text fg={theme.accent}>{fitText(release.tag, textWidth)}</text>
+              {/* The tag introduces the whole release, so the gap goes under
+                  it — toBlocks strips any leading blank of its own. */}
+              <text> </text>
               {toBlocks(release.notes).flatMap((block, index) => {
                 const key = `${release.tag}:${index}`;
                 if (block.kind === "blank") {
