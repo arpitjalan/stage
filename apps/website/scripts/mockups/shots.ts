@@ -63,10 +63,14 @@ export const SHOTS: Shot[] = [
   {
     id: "hero",
     cols: 132,
-    // 30 rows keeps the frame's aspect close to a real window without leaving a
-    // band of empty pane under the diff.
-    rows: 30,
-    config: LANDING_CONFIG,
+    // Taller than the rest, and the context is opened to EARN the height: at 30
+    // rows with the default 3 lines of context the diff ran out at row 23 and
+    // left five blank ones, so more rows alone would only have added more empty
+    // pane. 12 lines expands what the diff collapsed as "9 unchanged lines" and
+    // "4 unchanged lines", which fills the frame with the file's real head —
+    // imports and the doc comment — and leaves one blank row before the footer.
+    rows: 38,
+    config: { ...LANDING_CONFIG, diffContext: 12 },
     // The opening screen, untouched: four changed files, the cursor on
     // src/core/patch.ts, its diff side by side, and the real footer hints.
     steps: [{ keys: [], waitFor: "Files", label: "reviewing src/core/patch.ts" }],
