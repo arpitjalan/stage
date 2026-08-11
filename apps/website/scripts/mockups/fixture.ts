@@ -299,6 +299,12 @@ export async function seedFixture(root: string) {
   // A local bare remote, pushed BEFORE the newest commit: the status panel then
   // renders real upstream tracking (`main ↑1`) instead of "(no upstream)".
   const remote = path.join(path.dirname(root), "remote.git");
+  // Removed, not just re-inited: `init --bare` over an existing repository keeps
+  // its refs, and a caller with a FIXED root (the stills) shares this path
+  // between runs. The fixture's commit dates are derived from the day, so
+  // yesterday's remote holds a `main` that today's history cannot fast-forward
+  // — the push is rejected and the whole seed fails.
+  await rm(remote, { recursive: true, force: true });
   await git(root, ["init", "-q", "--bare", remote]);
   await git(root, ["remote", "add", "origin", remote]);
   await git(root, ["push", "-q", "-u", "origin", "HEAD~1:refs/heads/main"]);
