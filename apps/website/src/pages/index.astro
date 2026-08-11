@@ -47,7 +47,16 @@ import Footer from "../components/Footer.astro";
       <TermMockup
         shot="hero"
         chrome={true}
+        class="hero-wide"
         label="stage running in a terminal: the Files panel lists four changed files, and the main pane shows src/core/patch.ts as a side-by-side diff"
+      />
+    </div>
+    <div class="mockup-slot-mobile">
+      <TermMockup
+        shot="hero-mobile"
+        chrome={true}
+        class="hero-narrow"
+        label="stage running in a terminal, showing src/core/patch.ts as a diff with the panels hidden"
       />
     </div>
     <Features />
@@ -59,5 +68,26 @@ import Footer from "../components/Footer.astro";
 <style>
   .mockup-slot {
     max-width: 980px;
+  }
+
+  /*
+   * Two captures, one shown at a time. Not a CSS problem that could be solved by
+   * scaling: the wide grid needs a 4.5px font to fit a phone and TermMockup
+   * floors at 9, so below the breakpoint it scrolls with the sidebar filling
+   * what is visible. The narrow capture is 70 columns, which needs 379px at that
+   * floor — so it gets the whole viewport, container gutters included.
+   */
+  .mockup-slot-mobile {
+    display: none;
+  }
+
+  @media (max-width: 560px) {
+    .mockup-slot {
+      display: none;
+    }
+    .mockup-slot-mobile {
+      display: block;
+      padding: 0 5px;
+    }
   }
 </style>

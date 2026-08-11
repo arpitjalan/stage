@@ -103,6 +103,25 @@ function fragment(theme: string) {
       0 12px 32px -8px rgb(0 0 0 / 0.22);
   }
 
+  /* The titlebar is a fixed 34px whatever the frame is, which reads as a strip
+     on a 930px hero and as a dead band on a 380px one — a fifth of its height.
+     Scaled with the frame below the breakpoint, dots included, so it still says
+     "window" without taking the room the diff needs. */
+  @media (max-width: 560px) {
+    .tm-wrap--chrome {
+      --tm-chrome: 22px;
+    }
+    .tm-lights {
+      top: 8px;
+      left: 9px;
+      gap: 5px;
+    }
+    .tm-lights > span {
+      width: 8px;
+      height: 8px;
+    }
+  }
+
   /* macOS window controls, over the terminal surface rather than on a titlebar —
      the app has no titlebar of its own, so neither does the mockup. */
   .tm-lights {

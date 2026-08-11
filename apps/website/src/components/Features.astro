@@ -21,7 +21,12 @@ import TermMockup from "./TermMockup.astro";
     <div class="cell wide">
       <TermMockup
         shot="staging"
-        class="cell-vis"
+        class="cell-vis staging-wide"
+        label="the staging editor open on src/core/patch.ts, with a range of added lines selected"
+      />
+      <TermMockup
+        shot="staging-mobile"
+        class="cell-vis staging-narrow"
         label="the staging editor open on src/core/patch.ts, with a range of added lines selected"
       />
       <h3>Stage exactly what you mean</h3>
@@ -237,6 +242,22 @@ import TermMockup from "./TermMockup.astro";
     }
     .cell.wide {
       grid-column: auto;
+    }
+  }
+
+  /* The wide staging crop is 92 columns, which needs a 6.5px font on a phone —
+     under TermMockup's floor, so it scrolls. The narrow capture is the same
+     editor laid out at 70 columns and cropped past the panels. */
+  .staging-narrow {
+    display: none;
+  }
+
+  @media (max-width: 560px) {
+    .staging-wide {
+      display: none;
+    }
+    .staging-narrow {
+      display: block;
     }
   }
 </style>

@@ -72,6 +72,37 @@ export const SHOTS: Shot[] = [
     steps: [{ keys: [], waitFor: "Files", label: "reviewing src/core/patch.ts" }],
     note: "Files panel flat (fileTree:false), diff side-by-side (diffLayout:split).",
   },
+  /**
+   * The hero a PHONE gets. Not a crop of the wide one — a separate capture,
+   * because the wide frame cannot be made to fit: 132 columns need a 4.5px font
+   * at 390px, the floor is 9, and below that TermMockup gives up and scrolls,
+   * leaving the leftmost 63 columns on screen of which 41 are sidebar.
+   *
+   * 70 columns is the NARROWEST capture that can exist — MIN_TERMINAL_WIDTH,
+   * below which stage refuses to draw. At 9px it needs 379px, which fits a
+   * 390px viewport only edge to edge, hence the full-bleed rule on the page.
+   *
+   * The sidebar is gone because it cannot be made small: sidebarWidth is a
+   * fraction with a 30-column floor (SIDEBAR_MIN_COLUMNS), so every setting
+   * from 0.2 to 0.4 renders the same 30 columns here — 46% of the frame, and
+   * the diff then wraps every other line. Screen mode drops it to zero, which
+   * is a real app state (`+`), and buys the diff all 70 columns unwrapped.
+   */
+  {
+    id: "hero-mobile",
+    cols: 70,
+    rows: 24,
+    // stack, not split: 48 columns of diff cannot hold two comparison columns.
+    // sidebarWidth 0.2 is the narrowest stage allows, so the panels take 12
+    // columns instead of 18 and the code gets the rest.
+    config: { ...LANDING_CONFIG, diffLayout: "stack" },
+    setup: [
+      { keys: ["text:0"], waitFor: "scroll", label: "focus the main pane" },
+      { keys: ["text:+"], settleMs: 500, label: "screen mode: the sidebar goes away" },
+    ],
+    steps: [{ keys: [], label: "the diff, full width" }],
+    note: "TRIAL: the hero at phone width, no sidebar.",
+  },
   {
     id: "staging",
     cols: 132,
@@ -92,6 +123,32 @@ export const SHOTS: Shot[] = [
     // x=40 keeps the hunk-marker column that sits at the pane's left edge.
     crop: { x: 40, y: 0, cols: 92, rows: WIDE_ROWS },
     note: "The real staging editor: enter on a file, v to select lines.",
+  },
+  /**
+   * The staging editor a PHONE gets, for the hero's reasons: 92 columns need a
+   * 6.5px font at 390px and the floor is 9, so the wide crop scrolls.
+   *
+   * 101 columns is arithmetic, not taste: the sidebar is max(30, floor(w×0.3)),
+   * which is 30 here, the divider takes 1, and that leaves the editor exactly
+   * the 70 columns a phone can show. Cropping past the divider then yields a
+   * full-width editor rather than the 39 columns a 70-column capture would give
+   * it — the sidebar cannot be dropped here as it is on the hero, because `+`
+   * is a global key and the staging context is isolated from the global chain.
+   */
+  {
+    id: "staging-mobile",
+    cols: 101,
+    rows: 30,
+    config: { ...LANDING_CONFIG, diffLayout: "stack" },
+    setup: [
+      { keys: ["enter"], waitFor: "Staging:", label: "open the staging editor" },
+      ...Array.from({ length: 5 }, () => ({ keys: ["text:j"], settleMs: 220, label: "down" })),
+      { keys: ["text:v"], settleMs: 320, label: "start the line selection" },
+      ...Array.from({ length: 3 }, () => ({ keys: ["text:j"], settleMs: 220, label: "extend" })),
+    ],
+    steps: [{ keys: [], label: "line selection, at phone width" }],
+    crop: { x: 31, y: 1, cols: 70, rows: 19 },
+    note: "The staging editor at phone width, cropped past the panels.",
   },
   {
     id: "explorer",
