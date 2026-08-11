@@ -158,8 +158,13 @@ function fragment(theme: string) {
     background: var(--tm-bg);
     color: var(--tm-fg);
     height: calc(var(--tm-rows) * var(--tm-lh) * 1em);
-    /* content-box, so the grid keeps its exact height and the chrome space is
-       added above it in the terminal's own background colour */
+    /* Stated, not assumed: global.css sets `* { box-sizing: border-box }`, which
+       makes the height above INCLUDE the chrome padding — the grid's content box
+       comes out that much shorter and `overflow: hidden` eats the last rows. The
+       footer was cut from every framed mockup, measured at 33px past the frame.
+       content-box keeps the grid its exact height and puts the chrome above it,
+       in the terminal's own background colour. */
+    box-sizing: content-box;
     padding-top: var(--tm-chrome);
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
