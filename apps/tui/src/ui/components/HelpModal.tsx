@@ -110,8 +110,14 @@ export function HelpModal({
   // The query row only exists once `/` has been pressed; an unfiltered
   // reference is exactly as tall as before.
   const queryRows = filterEditing || filter !== "" ? 1 : 0;
-  // The title row, plus the blank + hint row the scroll advertisement adds.
-  const wanted = contentRows + 1 + queryRows;
+  // The blank + hint row under the list render whenever a query is up (when
+  // clipped too, but there the height is capped at maxHeight regardless).
+  // They must be counted: sized without them, they squeezed the scrollbox
+  // below its own content, so a filter with one match showed only the
+  // group's blank spacer — and no scrollbar, since nothing read as clipped.
+  const footerRows = queryRows > 0 ? 2 : 0;
+  // The title row plus everything under it.
+  const wanted = contentRows + 1 + queryRows + footerRows;
   // A tenth short of the room available: the reference is scrollable anyway, so
   // the last rows cost nothing, and leaving the panes visible top and bottom
   // keeps it reading as an overlay rather than a screen of its own.

@@ -312,6 +312,21 @@ describe("modals and help", () => {
     await app.waitForGone("keyboard reference");
   });
 
+  test("a filter with a single match keeps that row on screen", async () => {
+    const app = await launchDirtyRepo();
+    await app.waitForText("[2] Files");
+    await app.press("?");
+    await app.waitForText("keyboard reference");
+    // "whitespace" matches exactly one row. The modal must size itself for
+    // the footer hint rows the query adds — undercounted, they squeeze the
+    // scrollbox below its content and the lone match hides behind the
+    // group's blank spacer, with no scrollbar to say anything is there.
+    await app.type("/whitespace");
+    const frame = await app.waitForText("/whitespace");
+    expect(frame).toContain("Global");
+    expect(frame).toContain("toggle whitespace");
+  });
+
   test("destructive discard asks for confirmation and reverts on y", async () => {
     const app = await launchDirtyRepo();
     await app.waitForText("src/app.ts");
