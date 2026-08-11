@@ -1,0 +1,210 @@
+---
+import "../styles/global.css";
+import Brand from "../components/Brand.astro";
+import Footer from "../components/Footer.astro";
+
+const repo = "https://github.com/nikok6/stage";
+const docs = "/docs/start/what-is-stage/";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>404: page not found — stage</title>
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/favicon.svg" />
+    {/* Same pre-paint theme script as index.astro, and the same storage key as
+        Starlight — a 404 reached from the docs keeps the palette it came with.
+        This page carries no toggle, so the choice is only read here. */}
+    <script is:inline>
+      (() => {
+        const stored = (() => {
+          try {
+            return localStorage.getItem("starlight-theme");
+          } catch {
+            return null;
+          }
+        })();
+        const dark =
+          stored === "dark" ||
+          (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      })();
+    </script>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="top container">
+        <Brand href="/" />
+        <nav class="top-nav">
+          <a class="home" href="/">Home</a>
+          <a href={docs}>Docs</a>
+          <a class="gh" href={repo}>GitHub ↗</a>
+        </nav>
+      </header>
+
+      <main class="notfound">
+        <div class="dots" aria-hidden="true"></div>
+        <div class="container inner">
+          <p class="code">404</p>
+          <h1>page not found</h1>
+          <p class="sub">
+            that link points at nothing. it may have moved, or it never existed.
+          </p>
+          <div class="cta">
+            <a class="btn" href="/">Back home</a>
+            <a class="btn-ghost" href={docs}>Read the docs</a>
+          </div>
+        </div>
+      </main>
+
+      <Footer />
+    </div>
+  </body>
+</html>
+
+<style>
+  /* Keeps the footer on the bottom edge of a short page instead of floating
+     under the message. */
+  .shell {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .top {
+    /* .container's auto side margins would otherwise stop this flex item from
+       stretching, and a shrink-to-fit header centres its own contents instead
+       of putting the mark left and the nav right. */
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 20px;
+    padding-bottom: 20px;
+    position: relative;
+    z-index: 2;
+  }
+  .top-nav {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    font-size: 14px;
+  }
+  .top-nav a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .top-nav a:hover {
+    color: var(--text);
+  }
+  .top-nav .gh {
+    padding: 7px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 550;
+  }
+  .top-nav .gh:hover {
+    border-color: var(--border-strong);
+  }
+
+  .notfound {
+    position: relative;
+    flex: 1 0 auto;
+    display: flex;
+    align-items: center;
+    text-align: center;
+  }
+  /* The landing page's dot field, re-centred: here it sits behind a block in
+     the middle of the viewport rather than a headline at the top. */
+  .dots {
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
+    background-size: 26px 26px;
+    mask-image: radial-gradient(ellipse 66% 70% at 50% 45%, black 30%, transparent 78%);
+    -webkit-mask-image: radial-gradient(ellipse 66% 70% at 50% 45%, black 30%, transparent 78%);
+    pointer-events: none;
+  }
+  .inner {
+    position: relative;
+    width: 100%;
+    padding-top: 56px;
+    padding-bottom: 72px;
+  }
+
+  .code {
+    margin: 0;
+    font-family: var(--mono);
+    /* Four glyphs, so the floor only has to clear the narrowest phone with
+       room for the container's 24px gutters. */
+    font-size: clamp(3rem, 13vw, 5.5rem);
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    color: var(--accent);
+  }
+  h1 {
+    margin: 14px 0 0;
+    font-size: clamp(1.5rem, 5.4vw, 2.4rem);
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    font-weight: 700;
+  }
+  .sub {
+    max-width: 46ch;
+    margin: 16px auto 0;
+    font-size: 17px;
+    color: var(--muted);
+  }
+
+  .cta {
+    margin-top: 30px;
+    display: flex;
+    gap: 14px;
+    justify-content: center;
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+  .btn,
+  .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 20px;
+    height: 46px;
+    border-radius: 10px;
+    font-size: 14.5px;
+    font-weight: 570;
+    text-decoration: none;
+  }
+  .btn {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .btn:hover {
+    filter: brightness(1.08);
+  }
+  .btn-ghost {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+  }
+  .btn-ghost:hover {
+    border-color: var(--border-strong);
+  }
+
+  @media (max-width: 560px) {
+    /* The mark already links home and the primary button repeats it, so the
+       nav can shed that one link before the row starts wrapping. */
+    .top-nav .home {
+      display: none;
+    }
+    .top-nav {
+      gap: 18px;
+    }
+  }
+</style>
