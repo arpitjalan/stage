@@ -47,16 +47,7 @@ import Footer from "../components/Footer.astro";
       <TermMockup
         shot="hero"
         chrome={true}
-        class="hero-wide"
         label="stage running in a terminal: the Files panel lists four changed files, and the main pane shows src/core/patch.ts as a side-by-side diff"
-      />
-    </div>
-    <div class="mockup-slot-mobile">
-      <TermMockup
-        shot="hero-mobile"
-        chrome={true}
-        class="hero-narrow"
-        label="stage running in a terminal, showing src/core/patch.ts as a diff with the panels hidden"
       />
     </div>
     <Features />
@@ -71,23 +62,15 @@ import Footer from "../components/Footer.astro";
   }
 
   /*
-   * Two captures, one shown at a time. Not a CSS problem that could be solved by
-   * scaling: the wide grid needs a 4.5px font to fit a phone and TermMockup
-   * floors at 9, so below the breakpoint it scrolls with the sidebar filling
-   * what is visible. The narrow capture is 70 columns, which needs 379px at that
-   * floor — so it gets the whole viewport, container gutters included.
+   * No mockup on a phone. The frame is 132 columns and stage will not render
+   * below 70, so a phone can only have a shrunken capture or a cropped one —
+   * 9px type at full width, or bigger type showing half the columns. Neither
+   * says what the hero is for, and the four feature vignettes below are already
+   * captured narrow enough to read.
    */
-  .mockup-slot-mobile {
-    display: none;
-  }
-
   @media (max-width: 560px) {
     .mockup-slot {
       display: none;
-    }
-    .mockup-slot-mobile {
-      display: block;
-      padding: 0 5px;
     }
   }
 </style>
