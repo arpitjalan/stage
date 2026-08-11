@@ -273,14 +273,20 @@ export const SHOTS: Shot[] = [
 
 /**
  * The captures' themes — a designed light/dark PAIR, so the two never look like
- * different products. Chosen for the BACKGROUND: #0a0c10 against the site's own
- * #0c0c0f, close enough that the capture reads as part of the page instead of a
- * lighter panel laid on it. Vitesse was neutral where the site is neutral, but
- * its #121212 sat visibly above the page and no neutral theme sits lower.
+ * different products. Chosen for what the PANELS come out as, not the editor
+ * background: stage derives its chrome as blendHex(foreground, background, 0.08)
+ * (theme.ts), so a mockup's dominant colour is always LIGHTER than the theme it
+ * was captured in, and on a near-black page that grey is what reads as a slab.
+ *
+ * Computed across every bundled theme against the site's #0c0c0f: black is the
+ * only floor low enough for the lift not to matter — vitesse-black's panels land
+ * at #121110, about 8 from the page, where the next best is 23 and the previous
+ * choice was 31. vitesse-light pairs with it and is the closest on the light
+ * side too (#f7f7f7 against #fafafa).
  *
  * These are the CAPTURE themes, not the app's default (theme.ts owns that).
  */
 export const THEMES = [
-  { id: "dark", theme: "github-dark-high-contrast" },
-  { id: "light", theme: "github-light-high-contrast" },
+  { id: "dark", theme: "vitesse-black" },
+  { id: "light", theme: "vitesse-light" },
 ];

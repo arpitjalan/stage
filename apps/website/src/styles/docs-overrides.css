@@ -501,7 +501,7 @@ a.site-title::before {
   height: auto;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: #0a0c10; /* github-dark-high-contrast, so letterboxing matches the capture */
+  background: #000000; /* vitesse-black, so letterboxing matches the capture */
 }
 
 .sl-markdown-content .flow-video figcaption {
