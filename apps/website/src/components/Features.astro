@@ -175,6 +175,13 @@ import TermMockup from "./TermMockup.astro";
   }
 
   /* keycaps band — span 2, so it completes the row the narrow cell starts. */
+  /* Grid items default to `min-width: auto`, which is a floor at their content's
+     min-content width — so a cell holding a wide mockup or a keycap row pushes
+     the grid, and the page, wider than the viewport instead of being clipped by
+     its own overflow rule. */
+  .cell {
+    min-width: 0;
+  }
   .cell.band {
     grid-column: 1 / -1;
     flex-direction: row;
@@ -242,6 +249,16 @@ import TermMockup from "./TermMockup.astro";
     }
     .cell.wide {
       grid-column: auto;
+    }
+    /* The band is a row of keycaps beside its copy, and the two together are
+       wider than one column. Left as a row it pushed the whole PAGE past the
+       viewport — a grid item's default `min-width: auto` refuses to shrink
+       below its content, so the overflow escaped the cell rather than being
+       contained by it. */
+    .cell.band {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 14px;
     }
   }
 
