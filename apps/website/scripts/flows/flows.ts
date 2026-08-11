@@ -10,7 +10,7 @@
  */
 
 import type { StageConfig } from "../../../tui/src/core/config";
-import { seedConflictFixture, seedFixture } from "../mockups/fixture";
+import { seedCodeNavFixture, seedConflictFixture, seedFixture } from "../mockups/fixture";
 
 export type Beat = {
   /** Key atoms in termctrl notation: "text:v", "down", "enter", "escape". */
@@ -163,39 +163,67 @@ export const FLOWS: Flow[] = [
     // across two rows and the jump looks like a scroll.
     config: { ...FLOW_CONFIG, wrap: false },
     trustServers: ["typescript"],
-    // Hover and definition results render in the info strip above the footer.
-    overlayClearRows: 2,
+    // The hover's ANSWER renders in the info strip above the footer, and here
+    // that is a signature plus three lines of doc — measured at five rows. Two
+    // (the old value, for a one-line hover) put the keycap pill straight over
+    // the signature, which is the one line the beat exists to show.
+    overlayClearRows: 6,
+    // Its own repository. The shared fixture's destination files are one-line
+    // stubs (see seedCodeNavFixture), so a jump there lands on an empty pane.
+    seed: seedCodeNavFixture,
     setup: [
       { keys: ["text:E"], waitFor: "git panels", settleMs: 400 },
       { keys: ["text:/"], waitFor: "esc clear", settleMs: 300 },
-      { keys: ["text:patchts"], waitFor: "patch.ts", settleMs: 400 },
-      { keys: ["enter"], settleMs: 600 },
-      { keys: ["text:v"], waitFor: "(file)", settleMs: 600 },
-      // The language server needs to be up before the first jump, or `g`
-      // reports "no definition" and the flow records the failure.
-      { keys: ["text:0"], settleMs: 4000 },
+      { keys: ["text:reportts"], waitFor: "report.ts", settleMs: 400 },
+      // TWO enters, and they do different things: the first applies the filter,
+      // the second focuses the main pane. Without the second, the file is on
+      // screen but the EXPLORER still owns the keyboard and every `w` below is
+      // swallowed — the footer is what gives it away.
+      { keys: ["enter"], waitFor: "(file)", settleMs: 600 },
+      { keys: ["enter"], settleMs: 800 },
+      // Setup is not recorded, so waiting here is free — and it is the only
+      // place the language server's startup can be paid for. Once it is up the
+      // round trips are short (measured: 470ms for a definition, 40ms for a
+      // hover), which is what lets the beats below wait on text instead of
+      // holding a fixed guess.
+      { keys: [], settleMs: 6000 },
       // Top of the view, so the first `w` is the same identifier every run.
       { keys: ["text:<"], settleMs: 800 },
     ],
     beats: [
-      // TWO steps, measured: from the top of the view, w×1 and w×3 leave `g`
-      // with nowhere to go, w×2 lands somewhere that resolves to another file
-      // (patch.ts → parse.ts) and w×4 reaches types.ts. The symbol picker was
-      // tried first and is worse — it lands on a declaration, `w` then steps
-      // onto that function's own parameters, and go-to-definition on a
-      // parameter resolves to itself. Recorded proof of that failure: the
-      // header read `src/core/patch.ts` at every single marker.
-      step("text:w", "put the cursor on an identifier", { settleMs: 900 }),
-      step("text:w", undefined, { settleMs: 900 }),
-      // LSP round trips are slow and unbounded; these settles are generous on
-      // purpose. A short one records "resolving definition…" and nothing else.
-      step("text:g", "jump to where it is defined", { settleMs: 4000 }),
-      // Hover AFTER the jump, never before: what w×2 selects is a module
-      // specifier, and hovering one prints the resolved ABSOLUTE PATH into the
-      // frame (see the mockups README). At the destination the cursor is on a
-      // real symbol, so the hover is both safe and worth reading.
-      step("text:K", "read its signature without leaving", { settleMs: 4000 }),
-      step("shift-tab", "come back where you were", { settleMs: 2000, holdMs: 2000 }),
+      // SEVEN hops, onto the CALL rather than the import specifier — jumping
+      // from an import looks like following an import, not like asking what a
+      // function does. The count is measured, not reasoned about: `w` starts at
+      // the top of the file (nothing scrolls it, the file fits the pane), and
+      // the tokens before the call are the imported name, the module, `summary`,
+      // `ms`, and two the tokenizer finds inside the annotation and template.
+      // Words inside a template string ARE hops, which is why the prose in
+      // `summary` sits after the call and not before it.
+      step("text:w", "hop to the call", { settleMs: 420 }),
+      step("text:w", undefined, { settleMs: 260 }),
+      step("text:w", undefined, { settleMs: 260 }),
+      step("text:w", undefined, { settleMs: 260 }),
+      step("text:w", undefined, { settleMs: 260 }),
+      step("text:w", undefined, { settleMs: 260 }),
+      step("text:w", undefined, { settleMs: 700 }),
+      // waitFor, not a long settle: the beat ends when the answer is on screen,
+      // so the clip holds a result rather than an empty wait. The old 4s guess
+      // spent eight played seconds per beat watching a settled frame.
+      step("text:g", "jump to where it is defined", {
+        waitFor: "duration.ts",
+        settleMs: 400,
+        holdMs: 2200,
+      }),
+      step("text:K", "read its signature without leaving", {
+        waitFor: "formatDuration(ms: number",
+        settleMs: 400,
+        holdMs: 2600,
+      }),
+      step("shift-tab", "come back where you were", {
+        waitFor: "report.ts",
+        settleMs: 400,
+        holdMs: 2000,
+      }),
     ],
     note: "Code navigation: w to an identifier, g to its definition, shift+tab back.",
   },

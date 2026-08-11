@@ -403,3 +403,110 @@ export async function seedConflictFixture(root: string) {
 
   return root;
 }
+
+/**
+ * A repository where GOING somewhere is worth watching.
+ *
+ * The shared fixture cannot serve the code-nav flow: its `parse.ts`, `types.ts`
+ * and `plan.ts` are one-line stubs that exist so patch.ts's imports RESOLVE
+ * (without that, the flow records a "Cannot find module" diagnostic instead of
+ * a signature). A jump into a nine-line stub lands on an empty pane, which is
+ * what made the recorded jump read as nothing happening.
+ *
+ * So the destination is the point here: `formatDuration` is a real function
+ * with a doc comment and branches, long enough to fill the pane it lands in,
+ * and reached from a CALL rather than from an import specifier — hovering an
+ * import prints a resolved absolute path (see the mockups README), and jumping
+ * from one looks like following an import rather than asking what a function
+ * does.
+ */
+export async function seedCodeNavFixture(root: string) {
+  await rm(root, { recursive: true, force: true });
+  await mkdir(root, { recursive: true });
+  await git(root, ["init", "-q"]);
+
+  // tsserver needs a project, or every symbol resolves to `any` and the hover
+  // has nothing to say.
+  await write(
+    root,
+    "tsconfig.json",
+    `${JSON.stringify(
+      { compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] },
+      null,
+      2,
+    )}\n`,
+  );
+  await write(
+    root,
+    "src/core/units.ts",
+    'export type Unit = "auto" | "ms" | "s" | "m";\n',
+  );
+  await write(
+    root,
+    "src/core/duration.ts",
+    `import type { Unit } from "./units";
+
+/**
+ * Render a millisecond count the way a log line wants to read it.
+ *
+ * Under a second stays in milliseconds: "0.4s" hides the difference
+ * between 400ms and 440ms.
+ */
+export function formatDuration(ms: number, unit: Unit = "auto"): string {
+  if (ms < 0) {
+    throw new RangeError("a duration cannot be negative");
+  }
+  if (unit === "ms" || (unit === "auto" && ms < 1000)) {
+    return \`\${Math.round(ms)}ms\`;
+  }
+
+  const seconds = ms / 1000;
+  if (unit === "s" || (unit === "auto" && seconds < 90)) {
+    return \`\${seconds.toFixed(1)}s\`;
+  }
+
+  const minutes = seconds / 60;
+  if (unit === "m" || (unit === "auto" && minutes < 90)) {
+    return \`\${minutes.toFixed(1)}m\`;
+  }
+  return \`\${(minutes / 60).toFixed(1)}h\`;
+}
+`,
+  );
+  // The reading surface. The call to formatDuration sits EARLY, so the cursor
+  // reaches it in few hops and the clip spends its time on the jump.
+  await write(
+    root,
+    "src/core/report.ts",
+    `import { formatDuration } from "./duration";
+
+export const summary = (ms: number) => \`\${formatDuration(ms)} elapsed\`;
+
+export interface Run {
+  name: string;
+  ok: boolean;
+  elapsedMs: number;
+}
+
+export function slowest(runs: Run[]): Run | null {
+  let worst: Run | null = null;
+  for (const run of runs) {
+    if (!worst || run.elapsedMs > worst.elapsedMs) {
+      worst = run;
+    }
+  }
+  return worst;
+}
+
+export function failures(runs: Run[]): string[] {
+  return runs.filter((run) => !run.ok).map((run) => run.name);
+}
+`,
+  );
+  await git(root, ["add", "-A"]);
+  await git(root, ["commit", "-q", "-m", "report: summarize a run"], EPOCH);
+
+  // One modified file, so the git panels are not empty behind the reading pane.
+  await write(root, "notes.md", "- report: show the slowest run first\n");
+  return root;
+}
