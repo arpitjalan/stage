@@ -56,6 +56,11 @@ interface ListPanelProps<T> {
   onSelect: (index: number) => void;
   /** Active range-select span (anchor..cursor, inclusive); null = none. */
   range?: { start: number; end: number } | null;
+  /** Height share, overriding the registry's (the focused panel's expansion —
+   *  Sidebar's growOf). Absent = PANEL_DEFS.flexGrow, the pre-expansion
+   *  behaviour, which is what the explorer and search windows get: they render
+   *  alone and fill the column whatever the number says. */
+  flexGrow?: number;
 }
 
 // Row width budget: ListRow's shell spends 1 cell on the selection marker and 1
@@ -243,6 +248,7 @@ function ListPanelComponent<Id extends ListPanelId>({
   onFocus,
   onSelect,
   range,
+  flexGrow,
   renderItem,
 }: {
   id: Id;
@@ -271,9 +277,12 @@ function ListPanelComponent<Id extends ListPanelId>({
   onSelect: (index: number) => void;
   /** See ListPanelProps.range. */
   range?: { start: number; end: number } | null;
+  /** See ListPanelProps.flexGrow. */
+  flexGrow?: number;
   renderItem: (item: PanelItems[Id][number], selected: boolean, index: number) => ReactNode;
 }) {
   const def = PANEL_DEFS[id];
+  const grow = flexGrow ?? def.flexGrow;
   // Register the scrollbox so paging can ask how tall this list is (see
   // lib/panelViewport). Cleared on unmount so a grown mode's hidden panel
   // cannot answer with a stale height.
@@ -299,7 +308,7 @@ function ListPanelComponent<Id extends ListPanelId>({
       theme={theme}
       title={title ?? def.title}
       width={width}
-      flexGrow={def.flexGrow}
+      flexGrow={grow}
       onFocus={onFocus}
     >
       {note ? (
@@ -347,6 +356,7 @@ function ListPanelComponent<Id extends ListPanelId>({
           range={range}
           renderItem={renderItem}
           windowed={def.windowed ?? false}
+          sizeKey={grow}
         />
       )}
     </Panel>

@@ -86,6 +86,14 @@ export interface StageConfig {
   sidebarWidth?: number;
   /** Which side the sidebar sits on; default "left". */
   sidebarSide?: SidebarSide;
+  /** Give the focused panel a bigger share of the sidebar's height, shrinking
+   *  the others rather than hiding them (lazygit's gui.expandFocusedSidePanel).
+   *  Default off. */
+  expandFocusedPanel?: boolean;
+  /** How much bigger, as a MULTIPLIER on the panel's normal share (lazygit's
+   *  gui.expandedSidePanelWeight); only read while `expandFocusedPanel` is on.
+   *  Out-of-range values are pulled into range rather than dropped. */
+  expandedPanelWeight?: number;
   /** Screen mode the app starts in, and returns to on a reload — see ScreenMode. */
   screenMode?: ScreenMode;
   /** Context lines around view-diff hunks (lazygit's diffContextSize). */
@@ -344,6 +352,17 @@ export const DEFAULT_SIDEBAR_WIDTH = 0.3;
 export const SIDEBAR_WIDTH_MIN = 0.15;
 export const SIDEBAR_WIDTH_MAX = 0.5;
 
+/** Settings-modal presets for the expanded panel's multiplier. Unlike
+ *  SIDEBAR_WIDTHS these span the WHOLE accepted range, so no weight exists
+ *  that only hand-editing can reach. */
+export const EXPANDED_PANEL_WEIGHTS: readonly number[] = [1.5, 2, 3, 4];
+export const DEFAULT_EXPANDED_PANEL_WEIGHT = 2; // lazygit's own default
+// Below 1 the "expanded" panel would be SHORTER than it is unfocused; by 4 the
+// other panels are pinned at their minHeight, so a bigger number changes no
+// pixel — measured, not assumed.
+const EXPANDED_PANEL_WEIGHT_MIN = 1;
+const EXPANDED_PANEL_WEIGHT_MAX = 4;
+
 export const DEFAULT_DIFF_CONTEXT = 3; // git's own -U default
 export const DIFF_CONTEXT_MAX = 12;
 
@@ -387,6 +406,11 @@ export const CONFIG_PATHS = {
   sidebarWidth: ["gui", "sidePanelWidth"],
   // Stage's own leaf: lazygit has no such option, so there is nothing to mirror.
   sidebarSide: ["gui", "sidebarSide"],
+  // lazygit's leaves, stage's names: it spells both the column and one panel
+  // inside it "side panel", where stage says sidebar for the column and panel
+  // for one of the five.
+  expandFocusedPanel: ["gui", "expandFocusedSidePanel"],
+  expandedPanelWeight: ["gui", "expandedSidePanelWeight"],
   screenMode: ["gui", "screenMode"],
   scrollSpeed: ["gui", "scrollHeight"],
   fileTree: ["gui", "showFileTree"],
@@ -494,6 +518,22 @@ export async function loadConfig(): Promise<StageConfig> {
       ? value
       : undefined;
   };
+  /**
+   * A finite number PULLED INTO [min, max]; anything not a number still falls
+   * back to the default.
+   *
+   * The one reader here that clamps instead of rejecting, because it reads a
+   * MULTIPLIER: out of range means "as big as it goes", not a typo, and lazygit
+   * ships the same key with no validation at all — its users write 8. Rejecting
+   * turned that into the default 2, which is the opposite of what was asked
+   * for, and silent about it.
+   */
+  const clamped = (field: keyof StageConfig, min: number, max: number): number | undefined => {
+    const value = at(field);
+    return typeof value === "number" && Number.isFinite(value)
+      ? Math.min(Math.max(value, min), max)
+      : undefined;
+  };
   return {
     theme: str("theme"),
     themeLight: str("themeLight"),
@@ -506,6 +546,12 @@ export async function loadConfig(): Promise<StageConfig> {
     sidebarSide: SIDEBAR_SIDES.includes(at("sidebarSide") as SidebarSide)
       ? (at("sidebarSide") as SidebarSide)
       : undefined,
+    expandFocusedPanel: bool("expandFocusedPanel"),
+    expandedPanelWeight: clamped(
+      "expandedPanelWeight",
+      EXPANDED_PANEL_WEIGHT_MIN,
+      EXPANDED_PANEL_WEIGHT_MAX,
+    ),
     screenMode: SCREEN_MODES.includes(at("screenMode") as ScreenMode)
       ? (at("screenMode") as ScreenMode)
       : undefined,

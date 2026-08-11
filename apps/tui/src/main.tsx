@@ -5,6 +5,7 @@ import { createRoot } from "@opentui/react";
 import {
   DEFAULT_AUTO_FETCH_INTERVAL,
   DEFAULT_DIFF_CONTEXT,
+  DEFAULT_EXPANDED_PANEL_WEIGHT,
   DEFAULT_RENAME_THRESHOLD,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
@@ -255,6 +256,8 @@ async function main() {
       initialWrap={config.wrap ?? true}
       initialSidebarWidth={config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH}
       initialSidebarSide={config.sidebarSide ?? "left"}
+      initialExpandFocusedPanel={config.expandFocusedPanel ?? false}
+      initialExpandedPanelWeight={config.expandedPanelWeight ?? DEFAULT_EXPANDED_PANEL_WEIGHT}
       initialScreenMode={config.screenMode ?? "normal"}
       initialDiffContext={config.diffContext ?? DEFAULT_DIFF_CONTEXT}
       initialRenameThreshold={config.renameThreshold ?? DEFAULT_RENAME_THRESHOLD}

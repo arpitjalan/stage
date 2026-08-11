@@ -150,6 +150,8 @@ test("matching settings copy over; mismatched ones keep stage's default", async 
   scrollHeight: 4
   showFileTree: false
   sidePanelWidth: 0.4
+  expandFocusedSidePanel: true
+  expandedSidePanelWeight: 8
   splitDiff: always
   wrapLinesInStagingView: false
   theme:
@@ -172,6 +174,10 @@ confirmOnQuit: true
   expect(config.scrollSpeed).toBe(4);
   expect(config.fileTree).toBe(false);
   expect(config.sidebarWidth).toBe(0.4);
+  expect(config.expandFocusedPanel).toBe(true);
+  // lazygit validates nothing here, so an imported 8 is realistic; it lands at
+  // stage's ceiling rather than falling back to a weight barely above none.
+  expect(config.expandedPanelWeight).toBe(4);
   expect(config.diffContext).toBe(6);
   expect(config.autoFetchInterval).toBe(120);
   expect(config.disableForcePushing).toBe(true);

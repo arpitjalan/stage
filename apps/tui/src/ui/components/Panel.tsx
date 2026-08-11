@@ -48,6 +48,7 @@ export function Panel({
   flexGrow?: number;
   onFocus: () => void;
 }) {
+  const renderer = useRenderer();
   const textWidth = Math.max(1, width - 2);
   const positionText = focused && position ? position : "";
   const titleWidth = Math.max(1, textWidth - positionText.length - (positionText ? 1 : 0));
@@ -90,7 +91,20 @@ export function Panel({
         backgroundColor: theme.panel,
         flexDirection: "column",
       }}
-      onMouseDown={onFocus}
+      // Focus on the RELEASE, not the press. A press that focuses re-lays the
+      // sidebar out whenever the focused panel is expanded (Sidebar's growOf),
+      // which moves every panel below the shrinking one out from under the
+      // pointer — the release then lands on a different renderable, and the
+      // ROW's click gate reads the shifted selection as a drag and swallows
+      // the click. Nothing may relayout between a press and its release.
+      // The gate is the rows' own (see ListRow): a text-selection drag or a
+      // divider release that ends over this panel must not retarget focus.
+      onMouseUp={(event) => {
+        if (paneResizing() || (event.isDragging && selectionDragged(renderer))) {
+          return;
+        }
+        onFocus();
+      }}
     >
       <box style={{ width: "100%", height: 1, paddingLeft: 1, flexDirection: "row" }}>
         {fittedTabs ? (
@@ -155,6 +169,7 @@ export function SelectableList<T>({
   onSelect,
   range,
   windowed = false,
+  sizeKey,
   scrollRef: externalScrollRef,
 }: {
   items: T[];
@@ -169,13 +184,24 @@ export function SelectableList<T>({
   /** Mount only viewport∪cursor windows (PANEL_DEFS.windowed — the explorer).
    *  Static per panel: the subtrees differ, so a runtime flip would remount. */
   windowed?: boolean;
+  /** Anything that changes when this box's HEIGHT changes without its content
+   *  changing (SidePanels passes the effective flexGrow). The follow below keys
+   *  off content alone, so a panel that SHRINKS under a deep cursor — the
+   *  focused panel's expansion collapsing when focus leaves — strands it below
+   *  the fold with nothing left to re-trigger the scroll. The windowed body
+   *  needs no such key: its viewport mirror listens for the box's own resize. */
+  sizeKey?: unknown;
   /** The list panels pass their own, so lib/panelViewport can register it and
    *  paging can read the visible row count. Omitted = Panel owns one. */
   scrollRef?: RefObject<ScrollBoxRenderable | null>;
 }) {
   const ownScrollRef = useRef<ScrollBoxRenderable | null>(null);
   const scrollRef = externalScrollRef ?? ownScrollRef;
-  useScrollRowIntoView(scrollRef, selectedIndex, { contentVersion: items.length });
+  // A STRING, not a tuple: effect deps compare by identity, so a fresh array
+  // every render would re-run the follow on every render.
+  useScrollRowIntoView(scrollRef, selectedIndex, {
+    contentVersion: `${items.length}/${String(sizeKey)}`,
+  });
 
   return (
     <scrollbox
@@ -256,7 +282,8 @@ function WindowedRows<T>({
   // held scroll position is NORMAL (refreshes, expands) — the scrollbox keeps
   // its own scrollTop and selection restore re-clamps, so the mirror must
   // never be forcibly reset to 0. Remounts (empty→populated) resubscribe via
-  // the component lifecycle instead.
+  // the component lifecycle instead. A panel that changes HEIGHT needs no key
+  // here either — the subscription below covers the box's own resize.
   const viewport = useScrollViewport(scrollRef, "list");
   // Before the first real viewport read, assume a generous height rather
   // than windowing a possibly-huge list down to nothing (staging's rule).

@@ -85,6 +85,8 @@ const SETTINGS: Array<{ path: readonly string[]; field: keyof StageConfig }> = [
   { path: ["gui", "showFileTree"], field: "fileTree" },
   { path: ["gui", "showCommandLog"], field: "commandLog" },
   { path: ["gui", "sidePanelWidth"], field: "sidebarWidth" },
+  { path: ["gui", "expandFocusedSidePanel"], field: "expandFocusedPanel" },
+  { path: ["gui", "expandedSidePanelWeight"], field: "expandedPanelWeight" },
   { path: ["gui", "screenMode"], field: "screenMode" },
   { path: ["git", "diffContextSize"], field: "diffContext" },
   { path: ["git", "renameSimilarityThreshold"], field: "renameThreshold" },

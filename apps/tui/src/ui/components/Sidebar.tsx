@@ -5,6 +5,7 @@ import type { FileStats, RepoActivity, StatusModel, Worktree } from "../../core/
 import { slotOf, type FocusArea, type PanelId } from "../keys";
 import {
   panelHotkey,
+  PANEL_DEFS,
   type ListPanelId,
   type PanelFilters,
   type PanelItems,
@@ -52,6 +53,8 @@ export function Sidebar({
   tabCallbacks,
   width,
   solo,
+  expandSlot,
+  expandWeight,
   theme,
   resetKey,
   focus,
@@ -100,6 +103,10 @@ export function Sidebar({
   /** Screen mode's grown sidebar: render only this panel's SLOT (null = the
    *  stack). Never "main" — a grown main pane hides the sidebar instead. */
   solo: PanelId | null;
+  /** The slot whose height share is multiplied by `expandWeight`; null = the
+   *  feature is off and every panel keeps its registry share. */
+  expandSlot: PanelId | null;
+  expandWeight: number;
   theme: StageTheme;
   resetKey: unknown;
   focus: FocusArea;
@@ -150,6 +157,14 @@ export function Sidebar({
   // — the whole screen in full mode, with nothing on it saying how to get out.
   const soloSlot = solo === null ? null : slotOf(solo);
   const show = (id: PanelId) => soloSlot === null || slotOf(id) === soloSlot;
+  // By SLOT for the same reason `show` is: tabs share their slot's registry
+  // share (see PANEL_DEFS), so ]/[ between Commits and Reflog must not change
+  // a height. Multiplied, never replaced — stage's shares are not uniform the
+  // way lazygit's are, so a replacement would make an expanded Stash SHORTER
+  // than an unexpanded Commits.
+  const growOf = (id: ListPanelId) =>
+    PANEL_DEFS[id].flexGrow *
+    (expandSlot !== null && slotOf(id) === slotOf(expandSlot) ? expandWeight : 1);
   return (
     <box style={{ width, height: "100%", flexDirection: "column" }}>
       {/* Inside the sidebar column, not above both: the strip switches
@@ -222,6 +237,7 @@ export function Sidebar({
               <WorktreesPanel
                 focused={focus === "worktrees"}
                 hotkey={panelHotkey("worktrees")}
+                flexGrow={growOf("worktrees")}
                 tabs={filesSlotTabs}
                 onSelectTab={tabCallbacks.files}
                 items={items.worktrees}
@@ -239,6 +255,7 @@ export function Sidebar({
               <SubmodulesPanel
                 focused={focus === "submodules"}
                 hotkey={panelHotkey("submodules")}
+                flexGrow={growOf("submodules")}
                 tabs={filesSlotTabs}
                 onSelectTab={tabCallbacks.files}
                 items={items.submodules}
@@ -256,6 +273,7 @@ export function Sidebar({
               <FilesPanel
                 focused={focus === "files"}
                 hotkey={panelHotkey("files")}
+                flexGrow={growOf("files")}
                 note={filesNote}
                 tabs={filesSlotTabs}
                 onSelectTab={tabCallbacks.files}
@@ -277,6 +295,7 @@ export function Sidebar({
               <RemotesPanel
                 focused={focus === "remotes"}
                 hotkey={panelHotkey("remotes")}
+                flexGrow={growOf("remotes")}
                 tabs={branchSlotTabs}
                 onSelectTab={tabCallbacks.branches}
                 items={items.remotes}
@@ -294,6 +313,7 @@ export function Sidebar({
               <TagsPanel
                 focused={focus === "tags"}
                 hotkey={panelHotkey("tags")}
+                flexGrow={growOf("tags")}
                 tabs={branchSlotTabs}
                 onSelectTab={tabCallbacks.branches}
                 items={items.tags}
@@ -311,6 +331,7 @@ export function Sidebar({
               <BranchesPanel
                 focused={focus === "branches"}
                 hotkey={panelHotkey("branches")}
+                flexGrow={growOf("branches")}
                 tabs={branchSlotTabs}
                 onSelectTab={tabCallbacks.branches}
                 items={items.branches}
@@ -331,6 +352,7 @@ export function Sidebar({
               <ReflogPanel
                 focused={focus === "reflog"}
                 hotkey={panelHotkey("reflog")}
+                flexGrow={growOf("reflog")}
                 tabs={commitsSlotTabs}
                 onSelectTab={tabCallbacks.commits}
                 items={items.reflog}
@@ -349,6 +371,7 @@ export function Sidebar({
               <CommitsPanel
                 focused={focus === "commits"}
                 hotkey={panelHotkey("commits")}
+                flexGrow={growOf("commits")}
                 // The patch/diffing indicator claims the title row when active;
                 // otherwise the tab strip shows (Commits · Reflog). Panel renders
                 // one or the other — the indicator is the transient signal that
@@ -375,6 +398,7 @@ export function Sidebar({
               <StashPanel
                 focused={focus === "stash"}
                 hotkey={panelHotkey("stash")}
+                flexGrow={growOf("stash")}
                 items={items.stash}
                 selectedIndex={selection.stash}
                 filterQuery={filters.stash}

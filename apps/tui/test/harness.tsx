@@ -145,6 +145,10 @@ export interface AppHarness {
   click: (x: number, y: number) => Promise<void>;
   /** Left-click `needle`'s first cell, offset by dx/dy cells. */
   clickText: (needle: string, offset?: { dx?: number; dy?: number }) => Promise<void>;
+  /** Press, render, then release — see the implementation. Use this whenever
+   *  the press itself can move what the release lands on. */
+  slowClick: (x: number, y: number) => Promise<void>;
+  slowClickText: (needle: string, offset?: { dx?: number; dy?: number }) => Promise<void>;
   /** Press at one cell, move across in steps, release at the other — the real
    *  event shape a divider drag or a selection sweep produces. */
   drag: (from: { x: number; y: number }, to: { x: number; y: number }) => Promise<void>;
@@ -293,6 +297,11 @@ export async function launchApp(
     screenMode?: ScreenMode;
     /** Which side the sidebar sits on (config sidebarSide; default left). */
     sidebarSide?: SidebarSide;
+    /** Grow the focused panel's share of the sidebar (config
+     *  expandFocusedPanel; ships default-off, like the app). */
+    expandFocusedPanel?: boolean;
+    /** The multiplier that growth applies (config expandedPanelWeight). */
+    expandedPanelWeight?: number;
   } = {},
 ): Promise<AppHarness> {
   const initialCwd = process.cwd();
@@ -336,6 +345,8 @@ export async function launchApp(
           initialPullMode={options.pullMode}
           initialScreenMode={options.screenMode}
           initialSidebarSide={options.sidebarSide}
+          initialExpandFocusedPanel={options.expandFocusedPanel}
+          initialExpandedPanelWeight={options.expandedPanelWeight}
           onQuit={() => (quit = true)}
         />,
         { width: options.width ?? 120, height: options.height ?? 34 },
@@ -410,6 +421,20 @@ export async function launchApp(
     await settle();
   };
 
+  /** Press, let the app re-render, then release — `click` sends both inside one
+   *  act(), so a layout that reacts to the PRESS never reaches the screen and a
+   *  release landing on the moved renderable cannot be reproduced. */
+  const slowClick = async (x: number, y: number) => {
+    await runAct(async () => {
+      await setup.mockMouse.pressDown(x, y);
+    });
+    await settle();
+    await runAct(async () => {
+      await setup.mockMouse.release(x, y);
+    });
+    await settle();
+  };
+
   return {
     setup,
     repo,
@@ -426,6 +451,11 @@ export async function launchApp(
     },
     locateText,
     click,
+    slowClick,
+    slowClickText: async (needle: string, offset?: { dx?: number; dy?: number }) => {
+      const at = locateText(needle);
+      await slowClick(at.x + (offset?.dx ?? 0), at.y + (offset?.dy ?? 0));
+    },
     clickText: async (needle, offset) => {
       const at = locateText(needle);
       await click(at.x + (offset?.dx ?? 0), at.y + (offset?.dy ?? 0));

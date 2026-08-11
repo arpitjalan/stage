@@ -240,6 +240,38 @@ describe("config", () => {
     }
   });
 
+  test("the expanded-panel keys round-trip under lazygit's names", async () => {
+    await saveConfig({ expandFocusedPanel: true, expandedPanelWeight: 3 });
+    const raw = JSON.parse(fs.readFileSync(configPath(), "utf8"));
+    expect(raw.gui.expandFocusedSidePanel).toBe(true);
+    expect(raw.gui.expandedSidePanelWeight).toBe(3);
+    expect((await loadConfig()).expandFocusedPanel).toBe(true);
+    expect((await loadConfig()).expandedPanelWeight).toBe(3);
+    // Off-preset weights inside the bounds are kept.
+    fs.writeFileSync(configPath(), JSON.stringify({ gui: { expandedSidePanelWeight: 2.7 } }));
+    expect((await loadConfig()).expandedPanelWeight).toBe(2.7);
+    // CLAMPED, not dropped — the divergence from every other numeric reader
+    // here. lazygit ships this key unvalidated and its users write 8; falling
+    // back to the default 2 would answer "as big as it goes" with "barely
+    // bigger", and say nothing about it.
+    for (const [written, loaded] of [
+      [8, 4],
+      [10, 4],
+      [4.5, 4],
+      [0.5, 1],
+      [0, 1],
+      [-3, 1],
+    ] as const) {
+      fs.writeFileSync(configPath(), JSON.stringify({ gui: { expandedSidePanelWeight: written } }));
+      expect((await loadConfig()).expandedPanelWeight).toBe(loaded);
+    }
+    // Non-numbers have no range to be pulled into, so they still fall back.
+    for (const bad of ["big", null, true, [], {}]) {
+      fs.writeFileSync(configPath(), JSON.stringify({ gui: { expandedSidePanelWeight: bad } }));
+      expect((await loadConfig()).expandedPanelWeight).toBeUndefined();
+    }
+  });
+
   test("sidebarSide round-trips; anything but left/right is dropped", async () => {
     await saveConfig({ sidebarSide: "right" });
     expect((await loadConfig()).sidebarSide).toBe("right");

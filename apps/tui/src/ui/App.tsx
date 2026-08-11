@@ -75,6 +75,7 @@ import type {
 import {
   DEFAULT_AUTO_FETCH_INTERVAL,
   DEFAULT_DIFF_CONTEXT,
+  DEFAULT_EXPANDED_PANEL_WEIGHT,
   DEFAULT_RENAME_THRESHOLD,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
@@ -348,6 +349,8 @@ export function App({
   initialWrap = true,
   initialSidebarWidth = DEFAULT_SIDEBAR_WIDTH,
   initialSidebarSide = "left",
+  initialExpandFocusedPanel = false,
+  initialExpandedPanelWeight = DEFAULT_EXPANDED_PANEL_WEIGHT,
   initialScreenMode = "normal",
   initialDiffContext = DEFAULT_DIFF_CONTEXT,
   initialRenameThreshold = DEFAULT_RENAME_THRESHOLD,
@@ -395,6 +398,10 @@ export function App({
   initialSidebarWidth?: number;
   /** Which side of the terminal the sidebar sits on (config `sidebarSide`). */
   initialSidebarSide?: SidebarSide;
+  /** Grow the focused panel's share of the sidebar (config `expandFocusedPanel`). */
+  initialExpandFocusedPanel?: boolean;
+  /** The multiplier that growth applies (config `expandedPanelWeight`). */
+  initialExpandedPanelWeight?: number;
   /** Screen mode to start in (config `screenMode`). */
   initialScreenMode?: ScreenMode;
   /** Context lines around view-diff hunks. */
@@ -798,6 +805,8 @@ export function App({
       wrap: initialWrap,
       sidebarWidth: initialSidebarWidth,
       sidebarSide: initialSidebarSide,
+      expandFocusedPanel: initialExpandFocusedPanel,
+      expandedPanelWeight: initialExpandedPanelWeight,
       diffContext: initialDiffContext,
       renameThreshold: initialRenameThreshold,
       scrollSpeed: initialScrollSpeed,
@@ -5256,6 +5265,12 @@ export function App({
             // so this only reaches the stacked git panels. Never "main" — that
             // case hides the sidebar, so the prop cannot represent it.
             solo={screenMode !== "normal" && !mainFocused ? focus : null}
+            // windowFocus, not focus: reading a diff must not collapse the
+            // panel the diff came from, or every enter/esc would reshuffle
+            // five panel heights. A solo mode renders one panel that fills the
+            // column, so the multiplier is inert there rather than fighting it.
+            expandSlot={settings.expandFocusedPanel.value ? slotOf(windowFocus) : null}
+            expandWeight={settings.expandedPanelWeight.value}
             theme={theme}
             resetKey={sidebarResetKey}
             focus={focus}

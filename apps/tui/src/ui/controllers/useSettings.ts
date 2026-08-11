@@ -3,11 +3,13 @@ import { useCallback, useRef, useState } from "react";
 import {
   DEFAULT_AUTO_FETCH_INTERVAL,
   DEFAULT_DIFF_CONTEXT,
+  DEFAULT_EXPANDED_PANEL_WEIGHT,
   DEFAULT_RENAME_THRESHOLD,
   DEFAULT_SCROLL_SPEED,
   DEFAULT_SIDEBAR_WIDTH,
   DIFF_CONTEXT_MAX,
   DIFF_LAYOUTS,
+  EXPANDED_PANEL_WEIGHTS,
   PULL_MODES,
   RENAME_THRESHOLD_MAX,
   RENAME_THRESHOLD_MIN,
@@ -64,6 +66,7 @@ export type SettingsRowId =
   | "wrap"
   | "sidebarWidth"
   | "sidebarSide"
+  | "expandFocusedPanel"
   | "diffContext"
   | "renameThreshold"
   | "scrollSpeed"
@@ -176,6 +179,16 @@ export function filterKeysRows(rows: KeysRow[], filter: string): KeysRow[] {
       );
 }
 
+/** The preset nearest `value`, so a hand-edited off-preset number (0.33, 2.7)
+ *  enters a cycle where it sits rather than snapping to the list's start. */
+function nearestPreset(presets: readonly number[], value: number): number {
+  return presets.reduce(
+    (best, preset, index) =>
+      Math.abs(preset - value) < Math.abs(presets[best]! - value) ? index : best,
+    0,
+  );
+}
+
 /**
  * One live setting as a state+ref lockstep pair: repeated cycle keys landing
  * in one tick must each advance from the previous press (state would still
@@ -202,6 +215,8 @@ export interface InitialSettings {
   wrap: boolean;
   sidebarWidth: number;
   sidebarSide: SidebarSide;
+  expandFocusedPanel: boolean;
+  expandedPanelWeight: number;
   diffContext: number;
   renameThreshold: number;
   scrollSpeed: number;
@@ -261,6 +276,8 @@ export function useSettings(
   const wrap = useSettingState(initial.wrap);
   const sidebarWidth = useSettingState(initial.sidebarWidth);
   const sidebarSide = useSettingState(initial.sidebarSide);
+  const expandFocusedPanel = useSettingState(initial.expandFocusedPanel);
+  const expandedPanelWeight = useSettingState(initial.expandedPanelWeight);
   const diffContext = useSettingState(initial.diffContext);
   const renameThreshold = useSettingState(initial.renameThreshold);
   const scrollSpeed = useSettingState(initial.scrollSpeed);
@@ -378,6 +395,8 @@ export function useSettings(
     wrap.set(config.wrap ?? true);
     sidebarWidth.set(config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH);
     sidebarSide.set(config.sidebarSide ?? "left");
+    expandFocusedPanel.set(config.expandFocusedPanel ?? false);
+    expandedPanelWeight.set(config.expandedPanelWeight ?? DEFAULT_EXPANDED_PANEL_WEIGHT);
     diffContext.set(config.diffContext ?? DEFAULT_DIFF_CONTEXT);
     renameThreshold.set(config.renameThreshold ?? DEFAULT_RENAME_THRESHOLD);
     scrollSpeed.set(config.scrollSpeed ?? DEFAULT_SCROLL_SPEED);
@@ -432,6 +451,12 @@ export function useSettings(
       group: "Interface",
       label: "Sidebar side",
       value: sidebarSide.value,
+    },
+    {
+      id: "expandFocusedPanel",
+      group: "Interface",
+      label: "Expand focused panel",
+      value: expandFocusedPanel.value ? `${expandedPanelWeight.value}×` : "off",
     },
     {
       id: "fileTree",
@@ -548,16 +573,7 @@ export function useSettings(
       wrap.set(next);
       void saveConfig({ wrap: next }).catch(onSaveError);
     } else if (row.id === "sidebarWidth") {
-      // A hand-edited off-preset value (e.g. 0.33) enters the cycle at the
-      // nearest preset rather than snapping to the list's start.
-      const index = SIDEBAR_WIDTHS.reduce(
-        (best, width, i) =>
-          Math.abs(width - sidebarWidth.ref.current) <
-          Math.abs(SIDEBAR_WIDTHS[best]! - sidebarWidth.ref.current)
-            ? i
-            : best,
-        0,
-      );
+      const index = nearestPreset(SIDEBAR_WIDTHS, sidebarWidth.ref.current);
       const next =
         SIDEBAR_WIDTHS[(index + direction + SIDEBAR_WIDTHS.length) % SIDEBAR_WIDTHS.length]!;
       sidebarWidth.set(next);
@@ -566,6 +582,28 @@ export function useSettings(
       const next: SidebarSide = sidebarSide.ref.current === "left" ? "right" : "left";
       sidebarSide.set(next);
       void saveConfig({ sidebarSide: next }).catch(onSaveError);
+    } else if (row.id === "expandFocusedPanel") {
+      // One cycle over `off` + the presets: position 0 is off, so a weight row
+      // that does nothing (the toggle off) is unrepresentable.
+      const steps = EXPANDED_PANEL_WEIGHTS.length + 1;
+      const position = expandFocusedPanel.ref.current
+        ? nearestPreset(EXPANDED_PANEL_WEIGHTS, expandedPanelWeight.ref.current) + 1
+        : 0;
+      const next = (position + direction + steps) % steps;
+      if (next === 0) {
+        expandFocusedPanel.set(false);
+        // Only the flag is written: the stored weight is a hand-edited or
+        // imported value the settings row has no business clobbering on its
+        // way past off.
+        void saveConfig({ expandFocusedPanel: false }).catch(onSaveError);
+      } else {
+        const weight = EXPANDED_PANEL_WEIGHTS[next - 1]!;
+        expandFocusedPanel.set(true);
+        expandedPanelWeight.set(weight);
+        void saveConfig({ expandFocusedPanel: true, expandedPanelWeight: weight }).catch(
+          onSaveError,
+        );
+      }
     } else if (row.id === "diffContext") {
       const steps = DIFF_CONTEXT_MAX + 1; // 0..MAX inclusive, wrapping
       const next = (diffContext.ref.current + direction + steps) % steps;
@@ -664,6 +702,8 @@ export function useSettings(
     sidebarWidth,
     persistSidebarWidth,
     sidebarSide,
+    expandFocusedPanel,
+    expandedPanelWeight,
     diffContext,
     renameThreshold,
     scrollSpeed,
