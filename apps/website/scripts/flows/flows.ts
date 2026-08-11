@@ -446,6 +446,11 @@ export const FLOWS: Flow[] = [
     // A ~90-column pane cannot hold two diff columns, so this flow reads the
     // diff stacked, and gives the sidebar the least room stage allows.
     config: { ...FLOW_CONFIG, diffLayout: "stack", sidebarWidth: 0.2 },
+    // The agent's pane wears the OPERATOR's themes, not anything set here:
+    // herdr reads ~/.config/herdr/config.toml and the agent its own settings.
+    // Both must be dark or the clip records a light pane beside dark stage and
+    // reads as two different applications. Recorded with herdr's `catppuccin`
+    // and the agent's `dark`.
     host: { session: "stage-flow-review", agent: "claude" },
     setup: [
       // Into the diff of the first changed file.
@@ -465,9 +470,20 @@ export const FLOWS: Flow[] = [
       step("text:emptyPlan changes the contract — callers testing for null break", undefined, { settleMs: 900 }),
       step("ctrl-s", "the card docks to the line", { settleMs: 1200, holdMs: 2000 }),
       step("text:#", "open every comment in one place", { settleMs: 1200, holdMs: 1800 }),
-      // Long enough for the review to appear next door, and no longer: the
-      // agent working through it is not what this clip is about.
-      step("text:s", "send the review to the agent next door", { settleMs: 7000, holdMs: 2500 }),
+      // Waits for the review to LAND next door rather than holding a fixed 7s
+      // guess — the guess ran the clip to 36s, most of it watching the agent
+      // start work, which is not what this clip is about. The paste marker is
+      // the agent echoing what it received, so it is the first frame that
+      // proves the hand-off and the last one worth keeping.
+      step("text:s", "send the review to the agent next door", {
+        waitFor: "Pasted",
+        // Past the paste marker by a little, so the agent is visibly working on
+        // it rather than frozen the instant it arrived — settle is recorded
+        // time and doubles at SLOW, hold is already played time. Tuned to land
+        // the clip at ~30s.
+        settleMs: 2500,
+        holdMs: 5000,
+      }),
     ],
     note: "The loop: comment on the diff, collect, and hand it to the agent.",
   },
