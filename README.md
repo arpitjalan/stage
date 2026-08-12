@@ -1,10 +1,16 @@
 # stage
 
 **A lazygit-style git TUI with review-grade diffs.** stage puts lazygit's daily
-workflow — staging, committing, branching, history editing — behind
-[hunk](https://github.com/modem-dev/hunk)'s diff renderer, so every diff you act on is
-syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
+workflow — staging, committing, branching, history editing — and its keys behind
+[hunk](https://github.com/modem-dev/hunk)'s renderer: syntax-highlighted,
+word-diffed, split-view. On top, a language server in the read view (**go to
+definition, find references, jump to a symbol, hover for a signature**), a
+whole-tree explorer, fuzzy file search and live grep, and **line comments you
+hand straight back to the agent in the next pane**. Built with Bun, React, and
 [OpenTUI](https://github.com/anomalyco/opentui).
+
+**[stagetui.com](https://stagetui.com)** · **[Documentation](https://stagetui.com/docs/start/what-is-stage/)** ·
+[Install](#install) · [Keys](#keys) · [Configuration](#configuration)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
@@ -39,6 +45,27 @@ syntax-highlighted, word-diffed, and split-view. Built with Bun, React, and
   finder (`wathcer` finds `watcher.ts`). `ctrl+g` opens live content grep. Without
   the fff engine the filter falls back to plain substring matching, and grep reports
   that it is in fallback mode. `STAGE_NO_FFF=1` forces that mode.
+  → [Finding code](https://stagetui.com/docs/review/finding-code/)
+- **Code navigation, by language server**: `g` go to definition, `r` find
+  references, `s` jump to a symbol by name, `K` show the signature, `shift+tab` /
+  `tab` walk the jump stack back and forward. `w`/`W` move the cursor by
+  identifier rather than by character. Sixteen languages are covered by servers
+  discovered on your `PATH` — nothing is installed for you, and a language with no
+  server simply gives no navigation.
+  → [Navigating with LSP](https://stagetui.com/docs/review/navigating-with-lsp/)
+- **Review comments, handed back to your agent**: `v` drops a line cursor in the
+  diff, and a comment attaches to a line or a range where you are already reading.
+  `s` sends the whole review to the agent running in a neighbouring herdr or cmux
+  pane — stage asks the terminal which panes hold agents rather than inspecting
+  processes itself.
+  → [Review comments](https://stagetui.com/docs/review/review-comments/)
+- **The whole working tree, not just the diff**: `E` opens an explorer over every
+  file in the repository, with a built-in viewer, so reading is not limited to what
+  changed.
+- **Patch building**: collect files or individual lines out of existing commits
+  into a custom patch, then decide where they go — for when one commit holds two
+  changes and only one belongs on this branch.
+  → [Patch building](https://stagetui.com/docs/git/patch-building/)
 
 ## Install
 
