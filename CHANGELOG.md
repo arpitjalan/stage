@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.1.2
+
+### Added
+
+- The focused panel can take a bigger share of the sidebar. The other panels
+  become smaller and stay on screen. The default is off. The settings row is
+  "Expand focused panel".
+
+### Fixed
+
+- When the signature arrives, `K` removes its progress notice. Before this
+  release, the notice stayed on screen for three more seconds.
+- The keyboard reference shows a single match. Before this release, the modal was
+  too short for it, and no scrollbar said so.
+- The release notes in the app show a gap above each heading. A heading sits with
+  its list, and not with the version number above it.
+
 ## v0.1.1
 
 ### Added
