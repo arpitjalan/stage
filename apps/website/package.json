@@ -14,8 +14,8 @@
     "mockups:preview": "bun scripts/mockups/preview.ts"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.41",
-    "astro": "^7",
-    "lucode-starlight": "^0.1"
+    "@astrojs/starlight": "^0.43.2",
+    "astro": "^7.4.13",
+    "lucode-starlight": "^1.0.0"
   }
 }

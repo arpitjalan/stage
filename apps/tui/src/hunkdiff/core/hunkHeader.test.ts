@@ -5,9 +5,11 @@ import { formatHunkHeader } from "./hunkHeader";
 
 const base = {
   deletionStart: 12,
-  deletionLines: 3,
+  deletionCount: 3,
+  deletionLines: 1,
   additionStart: 12,
-  additionLines: 4,
+  additionCount: 4,
+  additionLines: 2,
 } as Hunk;
 
 describe("formatHunkHeader", () => {

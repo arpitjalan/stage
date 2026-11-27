@@ -112,12 +112,11 @@ Three layers; the boundary rules matter more than the file list:
     error surface itself.
   Modals are one discriminated-union slot (`ActiveModal` in `controllers/context.ts`)
   — two modals at once is unrepresentable, and the keyboard has exactly one gate.
-- **`src/hunkdiff`** — the diff renderer, vendored from hunk @059dd13 (MIT;
-  attribution header on every file, local changes marked `// STAGE:` except in
-  substantially rewritten files, whose headers say so and carry provenance
-  alone; upstream layout preserved, their tests run in our suite). Sits outside the
-  three-layer rule: core/diffs.ts uses its patch parsing, src/ui renders its
-  components.
+- **`src/hunkdiff`** — the diff renderer, based on hunk v0.17.0 (@059dd13)
+  with patch parsing and terminal rendering updates from v0.25.0 (@03f7ea4).
+  Source headers record provenance and `// STAGE:` marks local changes where
+  maintained. Its tests run in our suite. It sits outside the three-layer rule:
+  core/diffs.ts uses its patch parsing, src/ui renders its components.
 - **`src/lib`** — pure helpers. The terminal-cell text and color modules
   delegate to the vendored renderer's implementations (single source of width
   and color truth); `src/lib` adds stage's single-line policy (tab expansion)
@@ -186,9 +185,11 @@ Three layers; the boundary rules matter more than the file list:
   hook, silently falling back to plain text when the language is unknown.
 - **Staging row alignment**: the staging cursor operates on `PatchRow[]`
   (ui/lib/patchLayout.ts), mapped positionally onto `buildStackRows` with
-  `collapsed` rows filtered. Enforced by stagingRowMap.test.ts, fuzzer
-  assertions, and a load-time check in ui/lib/stagingView.ts — never bypass
-  the guarded mapping.
+  `collapsed` rows filtered. `stackHunkContent` groups adjacent change blocks
+  so stack rendering and search follow Git's order while split rendering
+  uses Pierre's similarity-based pairing. Enforced by stagingRowMap.test.ts,
+  fuzzer assertions, and a load-time check in ui/lib/stagingView.ts — never
+  bypass the guarded mapping.
 - **Split row map**: a stack row IS a line; a split row is two, one possibly an
   `empty` filler, and the row is as tall as its TALLER column. The select model
   therefore addresses `(row, side)` and reaches text through
@@ -228,10 +229,10 @@ Three layers; the boundary rules matter more than the file list:
 
 ## Conventions
 
-- **Dependencies are deliberately few** (bun + six runtime packages;
-  `@ff-labs/fff-bun` is pinned EXACT — 0.x native FFI; `@pierre/diffs` EXACT too
-  — its minor releases reorder `hunkContent`, desyncing the staging row map;
-  `vscode-jsonrpc` is the LSP transport, caret-ranged `^8` since it is pure JS).
+- **Dependencies are deliberately few.** `@ff-labs/fff-bun` is pinned exactly
+  for its native FFI. Stage pins `@pierre/diffs` to Hunk v0.25.0's version
+  because the parser controls the staging row map. `vscode-jsonrpc` is the LSP
+  transport.
   Don't add one — devDependencies included — without asking first.
 - **A new feature is a fixed shape**: a function in the owning controller, a
   `KEY_BINDINGS` row, a `bindingHandlers` entry, and a TUI test. The footer and

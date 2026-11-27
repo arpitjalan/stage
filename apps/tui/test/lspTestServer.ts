@@ -245,7 +245,7 @@ connection.onRequest("textDocument/references", (params: { textDocument?: { uri?
 // Canned document symbols naming the VIEWED file's own tokens (main.ts: `name`
 // at 0-based line 1 char 6, `extra` at line 3 char 6), so a same-file landing
 // is assertable. Hierarchical nests `name` under `main` to exercise depth.
-connection.onRequest(
+connection.onRequest<unknown, never>(
   "textDocument/documentSymbol",
   (params: { textDocument?: { uri?: string } }) => {
     const uri = params.textDocument?.uri;

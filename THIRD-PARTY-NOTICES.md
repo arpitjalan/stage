@@ -9,14 +9,16 @@ THIRD-PARTY COMPONENTS
 
 hunk — https://github.com/modem-dev/hunk
 
-  `apps/tui/src/hunkdiff` is vendored from hunk at v0.17.0, with local
-  modifications (marked `// STAGE:` where inline, or described in the file
-  header where the file was substantially rewritten). Theme data tables in
-  `apps/tui/src/ui/themeData.ts` are ported from the same source.
+  `apps/tui/src/hunkdiff` is based on hunk v0.17.0 and incorporates patch
+  parsing and terminal rendering changes from v0.25.0 (03f7ea4). File headers
+  record upstream provenance. Inline modifications are marked `// STAGE:`
+  where maintained. Theme data tables in `apps/tui/src/ui/themeData.ts` are
+  ported from hunk v0.17.0.
 
 MIT License
 
 Copyright (c) Ben Vinegar
+Copyright (c) Modem Labs Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

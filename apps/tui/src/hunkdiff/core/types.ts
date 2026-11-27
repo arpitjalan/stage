@@ -22,6 +22,7 @@ export interface DiffFile {
   lineMoveKinds?: DiffLineMoveKinds;
   isUntracked?: boolean;
   isBinary?: boolean;
+  isUnparseable?: boolean;
   isTooLarge?: boolean;
   statsTruncated?: boolean;
   // Optional capability for fetching the file's full text on either side.

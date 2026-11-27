@@ -12,6 +12,7 @@ export default defineConfig({
     starlight({
       // Document <title> suffix; header wordmark is restyled to "stage" in CSS.
       title: "stage docs",
+      disable404Route: true,
       favicon: "/favicon.svg",
       social: [
         { icon: "github", label: "GitHub", href: "https://github.com/nikok6/stage" },

@@ -5,8 +5,10 @@ import {
   getSharedHighlighter,
   renderDiffWithHighlighter,
   renderFileWithHighlighter,
+  type ChangeContent,
   type FileContents,
   type FileDiffMetadata,
+  type Hunk,
 } from "@pierre/diffs";
 import { formatHunkHeader } from "../../core/hunkHeader";
 import type { DiffFile, DiffLineMoveKind } from "../../core/types";
@@ -1175,6 +1177,34 @@ function insertNoteRows(
   return out;
 }
 
+// STAGE: Pierre can split a change block into several groups to align similar
+// lines side by side. Stack rows and search follow Git's deletion-then-addition
+// order within the original block, which the staging cursor also uses.
+export function* stackHunkContent(hunk: Hunk) {
+  let change: ChangeContent | undefined;
+  for (const content of hunk.hunkContent) {
+    if (content.type === "context") {
+      if (change) {
+        yield change;
+        change = undefined;
+      }
+      yield content;
+      continue;
+    }
+
+    change = change
+      ? {
+          ...change,
+          deletions: change.deletions + content.deletions,
+          additions: change.additions + content.additions,
+        }
+      : content;
+  }
+  if (change) {
+    yield change;
+  }
+}
+
 export function buildStackRows(
   file: DiffFile,
   highlighted: HighlightedDiffCode | null,
@@ -1216,7 +1246,7 @@ export function buildStackRows(
     let deletionLineNumber = hunk.deletionStart;
     let additionLineNumber = hunk.additionStart;
 
-    for (const content of hunk.hunkContent) {
+    for (const content of stackHunkContent(hunk)) {
       if (content.type === "context") {
         for (let offset = 0; offset < content.lines; offset += 1) {
           rows.push({

@@ -17,7 +17,9 @@ export function splitPatchIntoFileChunks(rawPatch: string) {
 
   const flush = () => {
     if (current.length > 0) {
-      chunks.push(`${current.join("\n").trimEnd()}\n`);
+      // Strip only separator newlines. Spaces and tabs on the last hunk
+      // row belong to the patch, including the prefix of an empty context row.
+      chunks.push(`${current.join("\n").replace(/\n+$/, "")}\n`);
       current = [];
     }
   };

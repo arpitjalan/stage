@@ -35,6 +35,7 @@ export type { PlannedReviewRow } from "../ui/diff/reviewRenderPlan";
 export type { DiagnosticSpan, IdentCursor, LineCursor } from "./types";
 export {
   buildStackRows,
+  stackHunkContent,
   type DiffRow,
   type HighlightedDiffCode,
   // STAGE: the inline review card's data shape — the stage layer projects its

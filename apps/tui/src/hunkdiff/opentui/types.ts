@@ -25,6 +25,7 @@ export interface HunkDiffFileInput {
   patch?: string;
   stats?: HunkDiffStats;
   isBinary?: boolean;
+  isUnparseable?: boolean;
   isTooLarge?: boolean;
   isUntracked?: boolean;
   statsTruncated?: boolean;

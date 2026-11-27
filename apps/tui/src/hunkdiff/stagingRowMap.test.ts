@@ -25,6 +25,7 @@ import {
   resolveTheme,
   toInternalDiffFile,
 } from "./opentui";
+import { buildSplitRows } from "./ui/diff/pierre";
 
 const THEME = resolveTheme(undefined, null);
 
@@ -176,6 +177,27 @@ describe("staging row map invariant (buildPatchRows ↔ buildStackRows)", () => 
     );
 
     assertRowAlignment(await unstagedPatch("file.txt"));
+  });
+
+  test("a leading insertion can change split pairing without reordering staging rows", async () => {
+    writeFile("file.ts", "start();\n  return computeTotal(items, taxRate);\nend();\n");
+    await commitAll("base");
+    writeFile(
+      "file.ts",
+      "start();\n  const items = loadItems();\n  const taxRate = getTaxRate();\n  return computeTotal(items, taxRate, discount);\nend();\n",
+    );
+
+    const patch = await unstagedPatch("file.ts");
+    assertRowAlignment(patch);
+
+    const [file] = createHunkDiffFilesFromPatch(patch);
+    const split = buildSplitRows(toInternalDiffFile(file!), null, THEME);
+    expect(
+      split.find((row) => row.type === "split-line" && row.left.kind === "deletion"),
+    ).toMatchObject({
+      left: { lineNumber: 2 },
+      right: { lineNumber: 4 },
+    });
   });
 
   test("file with no trailing newline aligns (\\ No newline marker)", async () => {

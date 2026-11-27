@@ -160,6 +160,38 @@ describe("OpenTUI public components", () => {
     expect(files[0]?.patch).toContain("diff --git a/example.ts b/example.ts");
   });
 
+  test("retains a readable file after a malformed patch chunk", async () => {
+    const files = createHunkDiffFilesFromPatch(
+      [
+        "diff --git a/broken.ts b/broken.ts",
+        "--- a/broken.ts",
+        "+++ b/broken.ts",
+        "@@ -1,3 +1,3 @@",
+        "-old",
+        "+new",
+        "diff --git a/readable.ts b/readable.ts",
+        "--- a/readable.ts",
+        "+++ b/readable.ts",
+        "@@ -1,2 +1,2 @@",
+        "-before",
+        "+after",
+        " ",
+        "",
+      ].join("\n"),
+    );
+
+    expect(files.map((file) => file.path)).toEqual(["broken.ts", "readable.ts"]);
+    expect(files[0]?.isUnparseable).toBe(true);
+    expect(files[1]?.stats).toEqual({ additions: 1, deletions: 1 });
+    const frame = await captureFrame(
+      <HunkReviewStream files={files} layout="stack" width={88} highlight={false} />,
+      92,
+      18,
+    );
+    expect(frame).toContain("Could not parse this file's diff.");
+    expect(frame).toContain("after");
+  });
+
   test("exports the bundled theme names", () => {
     expect(HUNK_DIFF_THEME_NAMES).toContain("github-dark-default");
     expect(HUNK_DIFF_THEME_NAMES).toContain("github-light-default");

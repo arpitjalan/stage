@@ -1,6 +1,6 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { describe, expect, test } from "bun:test";
-import { escapeUntrackedPatchPath, normalizePatchText, stripTerminalControl } from "./normalize";
+import { escapeUntrackedPatchPath, sanitizePatch, stripTerminalControl } from "./normalize";
 
 describe("escapeUntrackedPatchPath", () => {
   test("escapes backslashes before whitespace so escape markers are not doubled", () => {
@@ -39,21 +39,26 @@ describe("stripTerminalControl", () => {
     expect(stripTerminalControl("a\x1bMb")).toBe("ab");
   });
 
+  test("keeps hunk line boundaries around unterminated terminal strings", () => {
+    const patchBody = "+first\x1b]payload\n+second\x07\n";
+    expect(stripTerminalControl(patchBody).split("\n")).toHaveLength(3);
+  });
+
   test("leaves text with no control sequences unchanged", () => {
     expect(stripTerminalControl("plain diff text")).toBe("plain diff text");
   });
 });
 
-describe("normalizePatchText", () => {
+describe("sanitizePatch", () => {
   test("converts CRLF to LF and canonicalizes git prefixes in one pass", () => {
-    expect(normalizePatchText("diff --git foo foo\r\n--- foo\r\n+++ foo\r\n")).toBe(
+    expect(sanitizePatch("diff --git foo foo\r\n--- foo\r\n+++ foo\r\n").text).toBe(
       "diff --git a/foo b/foo\n--- a/foo\n+++ b/foo\n",
     );
   });
 
   test("strips color codes from pager-style colored patch input before parsing", () => {
     const colored = "\x1b[1mdiff --git foo foo\x1b[0m\n--- foo\n+++ foo\n";
-    expect(normalizePatchText(colored)).toBe("diff --git a/foo b/foo\n--- a/foo\n+++ b/foo\n");
+    expect(sanitizePatch(colored).text).toBe("diff --git a/foo b/foo\n--- a/foo\n+++ b/foo\n");
   });
 
   test("strips git-log commit metadata ahead of the diff body", () => {
@@ -69,6 +74,6 @@ describe("normalizePatchText", () => {
       "+++ b/f",
       "",
     ].join("\n");
-    expect(normalizePatchText(log)).toBe("diff --git a/f b/f\n--- a/f\n+++ b/f\n");
+    expect(sanitizePatch(log).text).toBe("diff --git a/f b/f\n--- a/f\n+++ b/f\n");
   });
 });

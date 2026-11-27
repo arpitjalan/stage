@@ -269,12 +269,13 @@ export function patchToDiffFiles(
     text = result.text;
   }
 
-  // createHunkDiffFilesFromPatch does not infer languages, and hunkdiff only syntax
-  // highlights files whose `language` is set, so fill it from the path here.
-  return createHunkDiffFilesFromPatch(text, sourceId).map((file) => ({
-    ...file,
-    language: file.language ?? languageForPath(file.path ?? file.metadata.name),
-  }));
+  // Set the language on the new objects before sharing them so the renderer
+  // retains their normalized identity and exact Git paths.
+  const files = createHunkDiffFilesFromPatch(text, sourceId);
+  for (const file of files) {
+    file.language ??= languageForPath(file.path ?? file.metadata.name);
+  }
+  return files;
 }
 
 /**
@@ -289,11 +290,8 @@ export function fileContentToDiffFiles(
   text: string,
   budget: DiffViewBudget,
 ): HunkDiffFile[] {
-  // ESC/BEL become visible symbols BEFORE synthesis: the parser's
-  // normalizePatchText strips terminal-control sequences, and a cross-line
-  // OSC/DCS would delete the NEWLINES inside it — the declared @@ count then
-  // disagrees with the body and the parser throws. (Raw ESC reaching the
-  // terminal would corrupt the display anyway; ␛[31m is the honest render.)
+  // Show ESC/BEL as visible symbols before synthesizing a patch, so the
+  // renderer's terminal-control stripping preserves the source text visibly.
   const safe = text.replaceAll("\x1b", "␛").replaceAll("\x07", "␇");
   const lines = safe.split("\n");
   if (lines[lines.length - 1] === "") {

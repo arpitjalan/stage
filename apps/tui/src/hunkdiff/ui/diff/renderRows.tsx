@@ -287,7 +287,8 @@ function wrapSpans(spans: RenderSpan[], width: number) {
   for (const span of sanitizeTerminalSpans(spans)) {
     const spanWidth = measureTextWidth(span.text);
     if (spanWidth === 0) {
-      appendRenderSpan(current, span);
+      // The sanitizer may reuse its input spans, while wrapping can merge runs.
+      appendRenderSpan(current, { ...span });
       continue;
     }
 
@@ -1117,6 +1118,10 @@ function renderWrappedStackCellLine(
 
 /** Explain why a file still appears in the review stream even when it has no textual hunks. */
 export function diffMessage(file: DiffFile) {
+  if (file.isUnparseable) {
+    return "Could not parse this file's diff.";
+  }
+
   if (file.metadata.type === "rename-pure") {
     return "No textual hunks. This change only renames the file.";
   }

@@ -8,6 +8,7 @@
 
 import {
   measureDiffSectionGeometry,
+  stackHunkContent,
   toInternalDiffFile,
   type AppTheme,
   type HunkDiffFile,
@@ -118,7 +119,7 @@ export function buildMatches(content: SearchableContent, query: string): SearchM
         let additionIndex = hunk.additionLineIndex;
         let deletionLine = hunk.deletionStart;
         let additionLine = hunk.additionStart;
-        for (const segment of hunk.hunkContent) {
+        for (const segment of stackHunkContent(hunk)) {
           if (segment.type === "context") {
             for (let offset = 0; offset < segment.lines; offset += 1) {
               const text = file.metadata.additionLines[additionIndex + offset] ?? "";

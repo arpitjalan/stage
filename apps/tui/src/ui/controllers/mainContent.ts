@@ -371,7 +371,9 @@ export async function buildFileViewContent(
   // "Nothing to render" is NOT files.length === 0: a mode-only change (chmod)
   // yields a hunk-less FILE entry. Fall back whenever no entry carries text
   // hunks — except binary, whose hunk-less row is the correct rendering.
-  const hasRenderableDiff = files.some((file) => file.metadata.hunks.length > 0 || file.isBinary);
+  const hasRenderableDiff = files.some(
+    (file) => file.metadata.hunks.length > 0 || file.isBinary || file.isUnparseable,
+  );
   if (!hasRenderableDiff) {
     // No text diff to show (unborn HEAD, mode-only change): plain content.
     const read = await readWorktreeFile(root, entry.path);
@@ -541,7 +543,7 @@ async function buildRevLensContent(
     FULL_FILE_CONTEXT,
     signal,
   );
-  if (slice.some((file) => file.metadata.hunks.length > 0 || file.isBinary)) {
+  if (slice.some((file) => file.metadata.hunks.length > 0 || file.isBinary || file.isUnparseable)) {
     // Same guard as the worktree file view (defensive — the tree at a rev
     // should rarely select such a file, but consistency is cheap).
     const deletionOnly = hintsWouldRenderNothing(slice);

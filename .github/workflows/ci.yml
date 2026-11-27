@@ -22,13 +22,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           # Pinned to the version developed against; bump deliberately.
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
       - run: bun install --frozen-lockfile
       - run: bun run lint
-      # bun 1.3.14 segfaults in process TEARDOWN here — after every test has
-      # run, before the summary prints — and took 6 of the 9 CI failures before
-      # this over suites that had fully passed. 1.3.14 is the newest release,
-      # so there is no version to move to.
+      # Bun has occasionally segfaulted in process teardown after the tests
+      # finish and before the summary prints.
       #
       # Retry ONLY that crash. Reaching the summary line means the run produced
       # a real verdict, so it propagates on the spot however it exited; that is
@@ -69,7 +67,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.4.5"
       # No install: the generator imports keys.ts and config.ts, whose only
       # non-local import is a type (erased at runtime).
       - run: bun run website:docs -- --check

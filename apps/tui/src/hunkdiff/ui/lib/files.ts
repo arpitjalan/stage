@@ -5,7 +5,7 @@ import { basename, dirname } from "node:path/posix";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { normalizeDiffPath } from "../../core/diffPaths";
 import type { DiffFile } from "../../core/types";
-import { sanitizeTerminalLine } from "../../lib/terminalText";
+import { formatTerminalPath } from "../../lib/terminalText";
 
 export interface FileListEntry {
   kind: "file";
@@ -27,9 +27,9 @@ export type SidebarEntry = FileListEntry | FileGroupEntry;
 
 /** Build the filename-first label shown inside one sidebar row. */
 function sidebarFileName(file: DiffFile) {
-  const path = sanitizeTerminalLine(normalizeDiffPath(file.path) ?? file.path);
+  const path = formatTerminalPath(normalizeDiffPath(file.path) ?? file.path);
   const previousPath = file.previousPath
-    ? sanitizeTerminalLine(normalizeDiffPath(file.previousPath) ?? file.previousPath)
+    ? formatTerminalPath(normalizeDiffPath(file.previousPath) ?? file.previousPath)
     : undefined;
 
   if (!previousPath || previousPath === path) {
@@ -93,7 +93,7 @@ export function buildSidebarEntries(files: DiffFile[]): SidebarEntry[] {
   let activeGroup: string | null = null;
 
   files.forEach((file, index) => {
-    const path = sanitizeTerminalLine(normalizeDiffPath(file.path) ?? file.path);
+    const path = formatTerminalPath(normalizeDiffPath(file.path) ?? file.path);
     const group = dirname(path);
     const nextGroup = group === "." ? null : group;
 
@@ -137,9 +137,9 @@ export function fileLabelParts(file: DiffFile | undefined): {
     return { filename: "No file selected", stateLabel: null };
   }
 
-  const path = sanitizeTerminalLine(normalizeDiffPath(file.path) ?? file.path);
+  const path = formatTerminalPath(normalizeDiffPath(file.path) ?? file.path);
   const previousPath = file.previousPath
-    ? sanitizeTerminalLine(normalizeDiffPath(file.previousPath) ?? file.previousPath)
+    ? formatTerminalPath(normalizeDiffPath(file.previousPath) ?? file.previousPath)
     : undefined;
   const baseLabel = previousPath && previousPath !== path ? `${previousPath} -> ${path}` : path;
 

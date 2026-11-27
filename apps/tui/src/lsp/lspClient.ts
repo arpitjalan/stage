@@ -550,11 +550,7 @@ function timeout(ms: number): { promise: Promise<never>; cancel: () => void } {
   return { promise, cancel: () => clearTimeout(handle!) };
 }
 
-async function createClient(
-  repoRoot: string,
-  def: LspServerDef,
-  workspaceRoot: string,
-): Promise<LspClient | null> {
+async function createClient(def: LspServerDef, workspaceRoot: string): Promise<LspClient | null> {
   // Resolve argv0 up front (the availability probe): a missing binary spawns a
   // child whose streams die instantly, and writing initialize into a destroyed
   // stdin throws from inside the transport — refuse before spawning.
@@ -907,9 +903,6 @@ async function createClient(
       }
     },
   };
-  // repoRoot participates only in identity bookkeeping the caller owns; keep it
-  // referenced so a future per-repo teardown can find workspace clients.
-  void repoRoot;
   return client;
 }
 
@@ -1014,7 +1007,7 @@ function normalizeSymbols(raw: unknown): LspSymbol[] {
  * config-effective def (command override already applied). null = degrade.
  */
 export async function getLspClient(
-  repoRoot: string,
+  _repoRoot: string,
   def: LspServerDef,
   workspaceRoot: string,
 ): Promise<LspClient | null> {
@@ -1034,7 +1027,7 @@ export async function getLspClient(
     return pending;
   }
   const promise = (async () => {
-    const client = await createClient(repoRoot, def, workspaceRoot);
+    const client = await createClient(def, workspaceRoot);
     // The broken re-check is not redundant: createClient can hand back a client
     // that died inside its own last await (the `initialized` write), and die()
     // has already marked the key. Registering it anyway would strand the pair —

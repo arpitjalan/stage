@@ -4959,8 +4959,7 @@ export function App({
           // dispatch below: every key typed into its input would also fire an
           // app verb. The switch has no runtime guard, so this makes the
           // omission a compile error instead.
-          const unhandled: never = gateModal;
-          void unhandled;
+          const _unhandled: never = gateModal;
           return;
         }
       }

@@ -1,16 +1,16 @@
 // Vendored from hunk (https://github.com/modem-dev/hunk, MIT) at 059dd13; local changes marked STAGE:.
 import { describe, expect, test } from "bun:test";
-import { normalizeGitPatchPrefixes } from "./gitFormat";
+import { sanitizeGitPatch, sanitizeGitPatchText } from "./gitFormat";
 
 /** Build a one-file `diff --git` block with the given header and body lines. */
 function patch(...lines: string[]) {
   return lines.join("\n");
 }
 
-describe("normalizeGitPatchPrefixes", () => {
+describe("sanitizeGitPatchText", () => {
   test("returns text untouched when it contains no git header", () => {
     const text = "hello\nworld\n--- not a real header";
-    expect(normalizeGitPatchPrefixes(text)).toBe(text);
+    expect(sanitizeGitPatchText(text)).toBe(text);
   });
 
   test("leaves already-canonical a/ b/ headers unchanged", () => {
@@ -22,7 +22,7 @@ describe("normalizeGitPatchPrefixes", () => {
       "-a",
       "+b",
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(input);
+    expect(sanitizeGitPatchText(input)).toBe(input);
   });
 
   test("adds a/ b/ prefixes to a noprefix non-rename block", () => {
@@ -34,7 +34,7 @@ describe("normalizeGitPatchPrefixes", () => {
       "-a",
       "+b",
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch(
         "diff --git a/foo.ts b/foo.ts",
         "--- a/foo.ts",
@@ -55,7 +55,7 @@ describe("normalizeGitPatchPrefixes", () => {
       "-a",
       "+b",
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch(
         "diff --git a/foo.ts b/foo.ts",
         "--- a/foo.ts",
@@ -75,7 +75,7 @@ describe("normalizeGitPatchPrefixes", () => {
       "--- old.ts",
       "+++ new.ts",
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch(
         "diff --git a/old.ts b/new.ts",
         "rename from old.ts",
@@ -92,32 +92,26 @@ describe("normalizeGitPatchPrefixes", () => {
       '--- "a/foo bar.ts"',
       '+++ "b/foo bar.ts"',
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch("diff --git a/foo bar.ts b/foo bar.ts", "--- a/foo bar.ts", "+++ b/foo bar.ts"),
     );
   });
 
   test("adds prefixes to quoted noprefix paths containing spaces", () => {
     const input = patch('diff --git "foo bar.ts" "foo bar.ts"', "--- foo bar.ts", "+++ foo bar.ts");
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch("diff --git a/foo bar.ts b/foo bar.ts", "--- a/foo bar.ts", "+++ b/foo bar.ts"),
     );
   });
 
-  // STAGE: stage-authored tests for unquoteGitPath (backslash-doubling fix).
+  // STAGE: check decoded paths separately from parser-safe patch text.
   test("decodes escaped backslashes in quoted paths instead of doubling them", () => {
     const input = patch(
       'diff --git "a/back\\\\slash.txt" "b/back\\\\slash.txt"',
       '--- "a/back\\\\slash.txt"',
       '+++ "b/back\\\\slash.txt"',
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
-      patch(
-        "diff --git a/back\\slash.txt b/back\\slash.txt",
-        "--- a/back\\slash.txt",
-        "+++ b/back\\slash.txt",
-      ),
-    );
+    expect(sanitizeGitPatch(input).filePaths).toEqual([{ path: "back\\slash.txt" }]);
   });
 
   test("decodes octal UTF-8 escapes (core.quotePath) into real characters", () => {
@@ -126,7 +120,7 @@ describe("normalizeGitPatchPrefixes", () => {
       '--- "a/caf\\303\\251.txt"',
       '+++ "b/caf\\303\\251.txt"',
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch("diff --git a/café.txt b/café.txt", "--- a/café.txt", "+++ b/café.txt"),
     );
   });
@@ -137,13 +131,7 @@ describe("normalizeGitPatchPrefixes", () => {
       '--- "a/say \\"hi\\" 你好.ts"',
       '+++ "b/say \\"hi\\" 你好.ts"',
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
-      patch(
-        'diff --git a/say "hi" 你好.ts b/say "hi" 你好.ts',
-        '--- a/say "hi" 你好.ts',
-        '+++ b/say "hi" 你好.ts',
-      ),
-    );
+    expect(sanitizeGitPatch(input).filePaths).toEqual([{ path: 'say "hi" 你好.ts' }]);
   });
 
   test("line-hazard escapes stay visible text — a decoded newline would split the header", () => {
@@ -153,7 +141,7 @@ describe("normalizeGitPatchPrefixes", () => {
       '+++ "b/foo\\nbar.txt"',
     );
     // \n stays as the two-character escape, keeping every header single-line.
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch(
         "diff --git a/foo\\nbar.txt b/foo\\nbar.txt",
         "--- a/foo\\nbar.txt",
@@ -169,8 +157,9 @@ describe("normalizeGitPatchPrefixes", () => {
       'rename from "old\\\\p.txt"',
       'rename to "new\\\\p.txt"',
     );
-    const result = normalizeGitPatchPrefixes(input);
-    expect(result).toContain("diff --git a/old\\p.txt b/new\\p.txt");
+    expect(sanitizeGitPatch(input).filePaths).toEqual([
+      { path: "new\\p.txt", previousPath: "old\\p.txt" },
+    ]);
   });
 
   test("never rewrites hunk-body lines that merely look like file headers", () => {
@@ -182,7 +171,7 @@ describe("normalizeGitPatchPrefixes", () => {
       "-diff --git x y",
       "+changed",
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch(
         "diff --git a/foo.ts b/foo.ts",
         "--- a/foo.ts",
@@ -203,8 +192,33 @@ describe("normalizeGitPatchPrefixes", () => {
       "@@ -0,0 +1 @@",
       "+a",
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch("diff --git a/new.ts b/new.ts", "--- /dev/null", "+++ b/new.ts", "@@ -0,0 +1 @@", "+a"),
+    );
+  });
+
+  test("projects a combined patch to the first parent's view", () => {
+    const input = patch(
+      "diff --cc example.ts",
+      "--- a/example.ts",
+      "+++ b/example.ts",
+      "@@@ -1,2 -1,2 +1,3 @@@",
+      "  keep",
+      "--before",
+      "++after",
+      "++another",
+    );
+    expect(sanitizeGitPatchText(input)).toBe(
+      patch(
+        "diff --git a/example.ts b/example.ts",
+        "--- a/example.ts",
+        "+++ b/example.ts",
+        "@@ -1,2 +1,3 @@",
+        " keep",
+        "-before",
+        "+after",
+        "+another",
+      ),
     );
   });
 
@@ -223,7 +237,7 @@ describe("normalizeGitPatchPrefixes", () => {
       "-p",
       "+q",
     );
-    expect(normalizeGitPatchPrefixes(input)).toBe(
+    expect(sanitizeGitPatchText(input)).toBe(
       patch(
         "diff --git a/one.ts b/one.ts",
         "--- a/one.ts",

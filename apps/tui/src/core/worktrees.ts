@@ -63,18 +63,16 @@ export async function loadWorktrees(root: string): Promise<Worktree[]> {
   const sawBare = records.some((record) => record.bare);
   const worktrees = records
     .filter((record) => !record.bare)
-    .map(
-      (record, index): Worktree => ({
-        path: record.path,
-        name: path.basename(record.path),
-        head: record.head,
-        branch: record.branch,
-        // git lists the main worktree first (documented order).
-        isMain: !sawBare && index === 0,
-        isCurrent: tryRealpath(record.path) === realRoot,
-        pathMissing: !fs.existsSync(record.path),
-      }),
-    );
+    .map((record, index): Worktree => ({
+      path: record.path,
+      name: path.basename(record.path),
+      head: record.head,
+      branch: record.branch,
+      // git lists the main worktree first (documented order).
+      isMain: !sawBare && index === 0,
+      isCurrent: tryRealpath(record.path) === realRoot,
+      pathMissing: !fs.existsSync(record.path),
+    }));
 
   recoverPausedBranches(worktrees, records);
   // Current worktree first (lazygit's order): running FROM a linked worktree
